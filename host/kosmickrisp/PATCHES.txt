@@ -557,3 +557,4 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              (64-512 MiB, MESA_KK_COMPILE_QUEUE_MIB); past it creation waits for the pool
              (STEAMAC-P4/MQ: the pre-cache's destroyed programs stayed queued, 90-110 GiB).
              REPRO_CASE=compile-pool.
+  0131       steamac: register the four native regressions with Mesa’s Meson build.
