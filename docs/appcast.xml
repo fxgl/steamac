@@ -6,6 +6,87 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>FX Steam Launcher</title>
         <item>
+            <title>1.9.16</title>
+            <pubDate>Sat, 28 Nov 2026 13:26:54 +0300</pubDate>
+            <link>https://fxgl.github.io/steamac/</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
+            <sparkle:version>1.9.16</sparkle:version>
+            <sparkle:shortVersionString>1.9.16</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[New since 1.9.15.
+
+- **Shrink Disk.** Settings → Advanced → Shrink Disk… lowers the capacity of a SteamOS disk that grew too big, without recreating it: a one-shot boot shrinks the filesystem, then the launcher rewrites the partition table and truncates the image. An interrupted shrink continues on the next start without losing data, and the launcher can't be quit or updated while the shrink runs.
+- **Bigger displays.** The SteamOS display goes up to 8192 pixels per side, so 5120×1440 and 32:9 monitors, and Studio Display or Pro Display XDR with Retina resolution, run at their native resolution (exactly 4096×2160 runs as 4095×2159: gamescope refuses that mode). In Gaming Mode the Steam interface is drawn at the display's native resolution; games set to Default keep their earlier resolution cap.
+- **Steam Controller (2026):**
+  - over a USB cable or its Puck, input no longer drops out every second or two in Desktop Mode: the launcher opens the controller exclusively while SteamOS has it;
+  - a controller on the Puck becomes player 1, without an extra Xbox pad;
+  - a button press wakes a sleeping SteamOS over USB and over the Puck;
+  - update the controller's firmware with Steam on the Mac while SteamOS isn't running: an update started inside SteamOS doesn't complete.
+- **Moonlight:** PlayStation controllers arrive in SteamOS as a DualSense (PS5 glyphs).
+- **Mouse:** captured mouse motion is sent at most every 4 ms, so fast turns no longer stall and jump.
+- **Game statistics:** Settings → Games fetches a recommended profile only when you click Get Recommendation; opening the tab sends nothing. Recommendations only come from profiles that players rated as working or working with issues.
+- **Sound:** restarting the microphone no longer fails; the playback output is prepared while SteamOS boots, so the first sounds no longer time out on a cold start.
+- **libkrun 1.19.8:** the clock after the Mac sleeps, shared-folder and network fixes.
+- **Fewer crashes:** Hunt: Showdown and Black Mesa on KosmicKrisp; games that create many Vulkan devices and out-of-range copies on MoltenVK; a Joy-Con passed through and back; a disk I/O error, a vanished folder or a network socket failure is explained before SteamOS starts instead of ending the launcher.
+
+Thanks for the contributions: nkarnaukh, Aaron Reisman, Bob McDonald, Alfredo Ochoa, KohutYan, spoon, ericonyourphone, thorinf, Sergio García López and Ikko Eltociear Ashimine.
+
+**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and DirectX 12 feature level 12_0 need macOS 26+). Signed with a Developer ID (FX GAMES FZ LLC) and notarized by Apple. If you run 1.9.11 or later, this version also arrives through **FX Steam Launcher → Check for Updates…**. The GPL and LGPL (DXMT) sources for this build are in `FX-Steam-Launcher-1.9.16-gpl-sources.tar`.
+
+---
+
+Новое с 1.9.15.
+
+- **Уменьшение диска.** Настройки → Дополнительно → Уменьшить диск… уменьшает слишком большой диск SteamOS без пересоздания: лаунчер один раз загружает SteamOS, чтобы сжать файловую систему, затем перезаписывает таблицу разделов и укорачивает образ. Прерванное уменьшение продолжается при следующем запуске без потери данных; пока оно идёт, лаунчер нельзя закрыть или обновить.
+- **Большие экраны.** Экран SteamOS может быть до 8192 пикселей по стороне: мониторы 5120×1440 и 32:9, Studio Display и Pro Display XDR в режиме Retina работают в родном разрешении (ровно 4096×2160 работает как 4095×2159: gamescope отказывается от этого режима). В Gaming Mode интерфейс Steam рисуется в родном разрешении экрана; игры с настройкой «По умолчанию» остаются на прежнем пределе.
+- **Steam Controller (2026):**
+  - по USB-кабелю и через Puck ввод в режиме рабочего стола больше не обрывается каждые пару секунд: пока контроллер у SteamOS, лаунчер открывает его эксклюзивно;
+  - контроллер через Puck становится игроком 1, без лишнего Xbox-пада;
+  - нажатие кнопки будит спящую SteamOS и по USB, и через Puck;
+  - прошивку контроллера обновляйте в Steam на Mac, пока SteamOS не запущена: обновление изнутри SteamOS не завершается.
+- **Moonlight:** контроллеры PlayStation приходят в SteamOS как DualSense (глифы PS5).
+- **Мышь:** движение захваченной мыши отправляется не чаще раза в 4 мс, быстрые повороты больше не замирают и не скачут.
+- **Статистика игр:** Настройки → Игры запрашивает рекомендованный профиль только по кнопке «Получить рекомендацию»; при открытии вкладки ничего не отправляется. Рекомендуются только профили, которые игроки оценили как работающие или работающие с проблемами.
+- **Звук:** повторный запуск микрофона больше не завершается ошибкой; вывод звука готовится во время загрузки SteamOS, и первые звуки после холодного старта больше не отваливаются по таймауту.
+- **libkrun 1.19.8:** часы после сна Mac, исправления общей папки и сети.
+- **Меньше сбоев:** Hunt: Showdown и Black Mesa на KosmicKrisp; игры с большим числом Vulkan-устройств и копирования за пределы буфера на MoltenVK; Joy-Con, переданный в SteamOS и обратно; ошибка ввода-вывода диска, пропавшая папка или сбой сетевого сокета объясняются до запуска SteamOS, а не завершают лаунчер.
+
+Спасибо за вклад: nkarnaukh, Aaron Reisman, Bob McDonald, Alfredo Ochoa, KohutYan, spoon, ericonyourphone, thorinf, Sergio García López и Ikko Eltociear Ashimine.
+
+**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и DirectX 12 уровня 12_0 нужна macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. Если у вас 1.9.11 или новее, эта версия приходит и через **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов (DXMT) этой сборки — в `FX-Steam-Launcher-1.9.16-gpl-sources.tar`.
+
+---
+
+1.9.15 以来的新内容。
+
+- **缩小磁盘。** 设置 → 高级 → 缩小磁盘… 可在不重建的情况下缩小过大的 SteamOS 磁盘：启动器先进行一次专门的启动来缩小文件系统，再改写分区表并截短映像。缩小被中断时，下次启动会继续，不会丢失数据；缩小期间无法退出或更新启动器。
+- **更大的显示器。** SteamOS 显示最大可达每边 8192 像素：5120×1440 与 32:9 显示器、开启 Retina 分辨率的 Studio Display 与 Pro Display XDR 都以原生分辨率运行（恰好 4096×2160 会以 4095×2159 运行：gamescope 拒绝该模式）。游戏模式下 Steam 界面以显示器原生分辨率绘制；设为“默认”的游戏仍保持原有分辨率上限。
+- **Steam Controller（2026）：**
+  - 通过 USB 线或 Puck 连接时，桌面模式下的输入不再每隔一两秒中断：在 SteamOS 使用控制器期间，启动器以独占方式打开它；
+  - 经 Puck 连接的控制器成为玩家 1，不再多出一个 Xbox 手柄；
+  - 通过 USB 或 Puck 按键即可唤醒休眠中的 SteamOS；
+  - 请在 SteamOS 未运行时用 Mac 上的 Steam 更新控制器固件：在 SteamOS 内发起的更新无法完成。
+- **Moonlight：** PlayStation 手柄以 DualSense 进入 SteamOS（PS5 按键图标）。
+- **鼠标：** 捕获状态下的鼠标移动最多每 4 毫秒发送一次，快速转向不再卡顿跳动。
+- **游戏统计：** 设置 → 游戏只在点击“获取推荐”时请求推荐配置，打开该标签页不会发送任何内容。只推荐玩家评为“运行良好”或“可玩但有问题”的配置。
+- **声音：** 重新开始录音不再失败；SteamOS 启动期间就准备好音频输出，冷启动后的首个声音不再超时。
+- **libkrun 1.19.8：** Mac 睡眠后的时钟、共享文件夹与网络修复。
+- **更少崩溃：** KosmicKrisp 上的《猎杀：对决》和 Black Mesa；MoltenVK 上创建大量 Vulkan 设备的游戏与越界复制；直通后又交还的 Joy-Con；磁盘 I/O 错误、文件夹消失或网络套接字故障会在 SteamOS 启动前说明原因，而不是让启动器退出。
+
+感谢贡献者：nkarnaukh、Aaron Reisman、Bob McDonald、Alfredo Ochoa、KohutYan、spoon、ericonyourphone、thorinf、Sergio García López 与 Ikko Eltociear Ashimine。
+
+**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 与 DirectX 12 功能级别 12_0 需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。若你在用 1.9.11 或更新版本，也可通过 **FX Steam Launcher → 检查更新…** 获得此版本。本构建的 GPL 与 LGPL（DXMT）源码见 `FX-Steam-Launcher-1.9.16-gpl-sources.tar`。
+
+]]></description>
+            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.16/FX-Steam-Launcher-1.9.16.dmg" length="96060777" type="application/octet-stream" sparkle:edSignature="ZSIKRwJg99Ri3wmSH0v0D67GXSMY1R40Xf3hcED3iyQBmRWS5/bfGz+EfzSaP50YzuK4KcQkZydrDvXm2bB4Bw=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.16/FX.Steam.Launcher1.9.16-1.9.15.delta" sparkle:deltaFrom="1.9.15" length="1626246" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="n6ao27hGbSeTckWG3TM5Eiuv1gtl+JH5bBdopKE5bg310QQwxS8rMOF6O4usciVI0wpd4pyJ4Bid+VHxuWsHAg=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.16/FX.Steam.Launcher1.9.16-1.9.14.delta" sparkle:deltaFrom="1.9.14" length="1630382" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="UlEYD0pXkSIL6Pt8uk5JfGvGsTdSS2miYKCGE8xNTRbQMLY0s/UlyoONd7sJMgiCrtgMY81P89TaeDZByHXSDA=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.16/FX.Steam.Launcher1.9.16-1.9.13.delta" sparkle:deltaFrom="1.9.13" length="2140530" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="yHdTKfD+l5TmGItal9m0IBoZdZX8drU8ieP6tczUkBolR1/b1mBym9ulOPiJk1EvtOnH+JiAnubgETVKiIkOCA=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.9.15</title>
             <pubDate>Mon, 16 Nov 2026 19:25:26 +0400</pubDate>
             <link>https://fxgl.github.io/steamac/</link>
@@ -149,71 +230,9 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
                 <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.14/FX.Steam.Launcher1.9.14-1.9.11.delta" sparkle:deltaFrom="1.9.11" length="3088838" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="kyoZFUWH9YiXX0Hrzq/BaYQjsaB+HKhJlKqJBiLGd+ke9zmgJvZbd4qidks+zWoSd97dXH3S5CSVAgy2P3f1Ag=="/>
             </sparkle:deltas>
         </item>
-        <item>
-            <title>1.9.13</title>
-            <pubDate>Fri, 06 Nov 2026 20:28:47 +0300</pubDate>
-            <link>https://fxgl.github.io/steamac/</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
-            <sparkle:version>1.9.13</sparkle:version>
-            <sparkle:shortVersionString>1.9.13</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[New since 1.9.12.
-
-- **Reclaim Disk Space.** After uninstalling games, **Settings → Advanced → Reclaim Disk Space…** (SteamOS running) gives the freed blocks back to your Mac. The disk keeps its capacity; the file shrinks only when it is on an APFS volume. Closes #73.
-- **Steam Controller and Input Monitoring.** Settings → Controller now warns when a Steam Controller needs macOS Input Monitoring and offers to enable it (#74).
-- **DXMT no longer stops the VM when macOS can't provide a frame to draw into.** That frame is skipped, and rendering continues with the next one.
-- **MoltenVK:** games whose mesh-shader pipelines crashed Apple's shader compiler (reported as an internal error or an interrupted connection) now compile. Ratchet & Clank: Rift Apart's tessellated geometry draws again (#49, contributed by JDot).
-- **KosmicKrisp:** shaders with very deeply nested branches no longer fail to compile ("bracket nesting level exceeded").
-- **Microphone:** if the microphone is unavailable, permission is denied or CoreAudio starts slowly, recording in SteamOS now fails quickly instead of blocking the VM's sound. Speaker playback is unaffected.
-- **Creating a SteamOS disk:** NTFS, network and other unsupported volumes are rejected before the download starts, not after an hour of downloading. Download timeouts can be resumed and are no longer sent as crash reports.
-- **Settings → Games:** the empty Launch options field no longer shows `VKD3D_CONFIG=dxr`, which looked like a forced setting.
-- **Better problem reports:** controller inventory and DualSense input, window focus during freezes, why a macOS crash report is missing, KosmicKrisp synchronization tracing (`MESA_KK_DEBUG=syncs`), and startup logs for DJMAX RESPECT V, NBA 2K25 and Dead by Daylight.
-
-**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and DirectX 12 feature level 12_0 need macOS 26+). Signed with a Developer ID (FX GAMES FZ LLC) and notarized by Apple. If you run 1.9.11 or later, this version also arrives through **FX Steam Launcher → Check for Updates…**. The GPL and LGPL (DXMT) sources for this build are in `FX-Steam-Launcher-1.9.13-gpl-sources.tar`.
-
----
-
-Новое с 1.9.12.
-
-- **Освобождение места на диске.** После удаления игр **Настройки → Дополнительно → Освободить место на диске…** (при запущенной SteamOS) возвращает освободившиеся блоки на ваш Mac. Ёмкость диска не меняется; файл уменьшается, только если он лежит на томе APFS. Закрывает #73.
-- **Steam Controller и «Мониторинг ввода».** В Настройки → Контроллер появилось предупреждение, если Steam Controller нужен «Мониторинг ввода» macOS, и кнопка, чтобы его включить (#74).
-- **DXMT больше не останавливает ВМ, если macOS не может дать кадр для отрисовки.** Такой кадр пропускается, отрисовка продолжается со следующего.
-- **MoltenVK:** игры, у которых mesh-шейдерные конвейеры роняли компилятор шейдеров Apple (внутренняя ошибка или прерванное соединение), теперь компилируются. В Ratchet & Clank: Rift Apart снова рисуется тесселированная геометрия (#49, автор исправления — JDot).
-- **KosmicKrisp:** шейдеры с очень глубоко вложенными ветвлениями больше не падают при компиляции («bracket nesting level exceeded»).
-- **Микрофон:** если микрофон недоступен, доступ запрещён или CoreAudio запускается медленно, запись в SteamOS сразу завершается ошибкой и не блокирует звук ВМ. На воспроизведение через динамики это не влияет.
-- **Создание диска SteamOS:** тома NTFS, сетевые и другие неподдерживаемые отклоняются до начала скачивания, а не через час загрузки. Скачивание после таймаута можно продолжить, и такие сбои больше не уходят как отчёты о сбоях.
-- **Настройки → Игры:** в пустом поле «Параметры запуска» больше не показывается `VKD3D_CONFIG=dxr`, похожий на принудительную настройку.
-- **Более полные отчёты о проблемах:** список контроллеров и ввод DualSense, фокус окна во время зависаний, причина отсутствия отчёта macOS о сбое, трассировка синхронизации KosmicKrisp (`MESA_KK_DEBUG=syncs`), журналы запуска DJMAX RESPECT V, NBA 2K25 и Dead by Daylight.
-
-**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и DirectX 12 уровня 12_0 нужна macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. Если у вас 1.9.11 или новее, эта версия приходит и через **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов (DXMT) этой сборки — в `FX-Steam-Launcher-1.9.13-gpl-sources.tar`.
-
----
-
-1.9.12 以来的新内容。
-
-- **回收磁盘空间。** 卸载游戏后，**设置 → 高级 → 回收磁盘空间…**（需 SteamOS 运行中）会把已释放的块还给 Mac。磁盘容量不变；只有映像位于 APFS 卷上时文件才会变小。关闭 #73。
-- **Steam Controller 与输入监控。** 当 Steam Controller 需要 macOS“输入监控”权限时，设置 → 控制器会给出提示，并提供启用按钮（#74）。
-- **macOS 无法提供用于绘制的帧时，DXMT 不再停止虚拟机。** 该帧会被跳过，渲染从下一帧继续。
-- **MoltenVK：** 网格着色器管线曾使 Apple 着色器编译器崩溃（显示为内部错误或连接中断）的游戏，现在可以正常编译。《瑞奇与叮当：时空跳转》的曲面细分几何体重新正常绘制（#49，修复由 JDot 贡献）。
-- **KosmicKrisp：** 分支嵌套极深的着色器不再编译失败（“bracket nesting level exceeded”）。
-- **麦克风：** 若麦克风不可用、权限被拒或 CoreAudio 启动缓慢，SteamOS 中的录音会立即报错，不再阻塞虚拟机的声音；扬声器播放不受影响。
-- **创建 SteamOS 磁盘：** NTFS、网络卷及其他不受支持的卷会在开始下载前被拒绝，而不是下载一小时后才失败。下载超时后可以继续，且不再作为崩溃报告发送。
-- **设置 → 游戏：** “启动选项”为空时不再显示看似强制设置的 `VKD3D_CONFIG=dxr`。
-- **更完整的问题报告：** 控制器清单与 DualSense 输入、卡顿时的窗口焦点、缺少 macOS 崩溃报告的原因、KosmicKrisp 同步追踪（`MESA_KK_DEBUG=syncs`），以及 DJMAX RESPECT V、NBA 2K25 和 Dead by Daylight 的启动日志。
-
-**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 与 DirectX 12 功能级别 12_0 需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。若你在用 1.9.11 或更新版本，也可通过 **FX Steam Launcher → 检查更新…** 获得此版本。本构建的 GPL 与 LGPL（DXMT）源码见 `FX-Steam-Launcher-1.9.13-gpl-sources.tar`。
-
-]]></description>
-            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.13/FX-Steam-Launcher-1.9.13.dmg" length="95837308" type="application/octet-stream" sparkle:edSignature="HIj9zYz/jruzvb6CbFZTtgtx6F7YRANkDBfYM8OeNo1k5zn27J+p8kTOeYRSzKY9ID5nKf/TnlwSiaJR+LZKDw=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.13/FX.Steam.Launcher1.9.13-1.9.12.delta" sparkle:deltaFrom="1.9.12" length="2033090" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="CyKIbYxs5ZVm0UchEkZABqhcLBkT1HITqTDMrbReQcyZg1KwRioogxKYLxuvexAzmd70HQpMB/Wak5KstxX9DA=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.13/FX.Steam.Launcher1.9.13-1.9.11.delta" sparkle:deltaFrom="1.9.11" length="2700050" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="St6HY1XNGEuZRLb9SWn0u/5FThoS66NfcNW38QN6cnzgAmCGK2TuvyHbyyGve7cvFGaVmBsT3E+SVzIL5tkCCw=="/>
-            </sparkle:deltas>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: VdDCl2KRIijvZIqnd09GEgTMJrpTJBmjtFSyy1r5M5OnzhBHsvp+a+IKK6BpAK6IWMCpfzC/OZEP5GUJWnFMCg==
-length: 31878
+edSignature: M1Es+5AZAy76xtvF5rfwgnoKC7hSAl6N2xFdoCFMmcu6UcQNH0R8YN/kAuB9vrrVWDyWXHhHQsvm1h2BfTlkAg==
+length: 34476
 -->
