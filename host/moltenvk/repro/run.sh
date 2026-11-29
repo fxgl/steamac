@@ -237,6 +237,9 @@
 # passes and 40,000 dependent buffer copies in one command buffer; Metal 4 failed the single Metal command buffer at
 # commit with OutOfMemory (nothing ran, M1 Max: past ~37,000 render passes) until KosmicKrisp split it every 4096
 # encoders. Every copy must see the one before it. Uses several GB of command-allocator storage.
+# sentry_ag.c statistics on KosmicKrisp (REPRO_CASE=sentry-dn-statistics, also in the full KosmicKrisp run;
+# STEAMAC-DN/DP): vkCmdBeginQuery on a pipeline statistics pool (not supported) faulted kk_CmdBeginQueryIndexedEXT
+# on the pool's NULL occlusion index table; its queries must report zero counters with availability.
 # queue_residency.c (REPRO_CASE=queue-residency; STEAMAC-3/D8/D9): 40 VkDevices alive at once on one physical
 # device each fill and read back their own buffer, then half are replaced; MoltenVK aborted at the 33rd
 # (32 residency sets per shared MTLCommandQueue).
@@ -399,6 +402,12 @@ if [ "${REPRO_CASE:-}" = sentry-ct-encoders ]; then
 	"$work/sentry-ct-encoders"
 	exit
 fi
+if [ "${REPRO_CASE:-}" = sentry-dn-statistics ]; then
+	[ "$driver" = kosmickrisp ] || { echo "sentry-dn-statistics requires KosmicKrisp" >&2; exit 2; }
+	build sentry_ag
+	"$work/sentry_ag" statistics
+	exit
+fi
 if [ "${REPRO_CASE:-}" = sentry-5-copy-range ]; then
 	[ "$driver" = moltenvk ] || { echo "sentry-5-copy-range requires MoltenVK" >&2; exit 2; }
 	build sentry-5-copy-range
@@ -470,6 +479,9 @@ build linear_pitch
 "$work/linear_pitch"
 if [ "$driver" = moltenvk ]; then
 	run_sentry_ag
+else
+	build sentry_ag
+	"$work/sentry_ag" statistics
 fi
 
 if [ "$driver" = moltenvk ]; then

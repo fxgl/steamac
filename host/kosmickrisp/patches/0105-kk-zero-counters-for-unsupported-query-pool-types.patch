@@ -1,0 +1,148 @@
+From: steamac <steamac@fxgam.es>
+Date: Sun, 29 Nov 2026 12:00:00 +0000
+Subject: [PATCH] kk: zero counters for query pools of unsupported types
+
+STEAMAC-DN/DP/5 (1.9.16, M4 Pro, appid 1237320, five crashes of one user):
+SIGSEGV at kk_CmdBeginQueryIndexedEXT+96, ldr w8, [x8, w2, uxtw #2] with
+x8 = pool->oq_indices = NULL, under vn_dispatch_vkCmdBeginQuery.
+
+vkCmdBeginQuery treated every pool but transform feedback as an occlusion
+pool. Since 0103 the occlusion index comes from the host copy oq_indices,
+which only occlusion pools allocate, so a pool of any other type faulted
+(1.9.15 read an unallocated index from the pool buffer instead). Release
+builds create such pools: kk_reports_per_query's UNREACHABLE default compiles
+to "8 bytes per query" for any type. RDR2 already creates pipeline statistics
+pools without pipelineStatisticsQuery (STEAMAC-AG on MoltenVK).
+
+Pools of unsupported types are still created (Venus creates pools
+asynchronously: a refused pool is a CS error at its first use), logged for
+the first 8 pools of a process. Their queries count nothing and become
+available at vkCmdEndQuery with zero counters, one per requested statistic
+for pipeline statistics pools, as MoltenVK does (sentry_ag.c statistics).
+Begin/End on a timestamp pool (invalid) no longer write availability words
+over its reports.
+
+Regression: REPRO_CASE=sentry-dn-statistics REPRO_DRIVER=kosmickrisp runs
+sentry_ag statistics (8-query pool, 11 statistics, begin/end, copies and host
+results: zeros with availability); 1.9.16 faults at the reported offset.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_query_pool.c
+index 91435f3..1b58e0c 100644
+--- a/src/kosmickrisp/vulkan/kk_query_pool.c
++++ b/src/kosmickrisp/vulkan/kk_query_pool.c
+@@ -173,8 +173,35 @@ kk_reports_per_query(struct kk_query_pool *pool)
+    case VK_QUERY_TYPE_TRANSFORM_FEEDBACK_STREAM_EXT:
+       /* Primitives written, then primitives needed */
+       return 2;
++   case VK_QUERY_TYPE_PIPELINE_STATISTICS:
++      /* Not supported (no pipelineStatisticsQuery): one zero counter per
++       * requested statistic, so result copies keep the layout the
++       * application expects. */
++      return MAX2(util_bitcount(pool->vk.pipeline_statistics), 1);
+    default:
+-      UNREACHABLE("Unsupported query type");
++      /* Other unsupported types (primitives generated, ...): one zero
++       * counter. */
++      return 1;
++   }
++}
++
++/* Query types KosmicKrisp records something for. Pools of other types are
++ * created anyway (Venus creates pools asynchronously: a refused pool becomes
++ * a CS error at its first use) and their queries become available with zero
++ * counters at vkCmdEndQuery. RDR2 creates pipeline statistics pools without
++ * the feature (STEAMAC-AG, MoltenVK). Since 0103, vkCmdBeginQuery on a pool of
++ * any type but transform feedback took the occlusion path and faulted on the
++ * pool's NULL oq_indices (STEAMAC-DN/DP, 1.9.16). */
++static bool
++kk_pool_is_recorded(struct kk_query_pool *pool)
++{
++   switch (pool->vk.query_type) {
++   case VK_QUERY_TYPE_OCCLUSION:
++   case VK_QUERY_TYPE_TIMESTAMP:
++   case VK_QUERY_TYPE_TRANSFORM_FEEDBACK_STREAM_EXT:
++      return true;
++   default:
++      return false;
+    }
+ }
+ 
+@@ -301,6 +328,16 @@ kk_CreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo *pCreateInfo,
+     * than 0 */
+    assert(pool->vk.query_count > 0);
+ 
++   if (!kk_pool_is_recorded(pool)) {
++      static uint32_t logged;
++      if (p_atomic_inc_return(&logged) <= 8)
++         mesa_logw("kk: %s query pool (%u queries, statistics 0x%x) is not "
++                   "supported: its queries report zero counters, available "
++                   "at vkCmdEndQuery",
++                   vk_QueryType_to_str(pool->vk.query_type),
++                   pool->vk.query_count, pool->vk.pipeline_statistics);
++   }
++
+    /* We place the availability, then index, and then data (if in this buffer).
+     * Timestamp pools carry availability in the report itself, so they need no
+     * availability array. */
+@@ -611,20 +648,27 @@ kk_CmdBeginQueryIndexedEXT(VkCommandBuffer commandBuffer, VkQueryPool queryPool,
+    kk_cb_record_op(&cmd->record, KK_CB_OP_QUERY);
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+ 
+-   /* GS emulation adds to this query until it ends. */
+-   if (pool->vk.query_type == VK_QUERY_TYPE_TRANSFORM_FEEDBACK_STREAM_EXT) {
++   switch (pool->vk.query_type) {
++   case VK_QUERY_TYPE_TRANSFORM_FEEDBACK_STREAM_EXT:
++      /* GS emulation adds to this query until it ends. */
+       cmd->state.gfx.xfb.queries[index] =
+          kk_query_report_addr(dev, pool, query);
+       return;
++   case VK_QUERY_TYPE_OCCLUSION: {
++      cmd->state.gfx.occlusion.mode = flags & VK_QUERY_CONTROL_PRECISE_BIT
++                                         ? MTL_VISIBILITY_RESULT_MODE_COUNTING
++                                         : MTL_VISIBILITY_RESULT_MODE_BOOLEAN;
++      cmd->state.gfx.dirty |= KK_DIRTY_OCCLUSION;
++      uint32_t oq_index = kk_oq_index(pool, query);
++      cmd->state.gfx.occlusion.index = oq_index % KK_OQ_CHUNK_QUERIES;
++      cmd->state.gfx.occlusion.chunk = oq_index / KK_OQ_CHUNK_QUERIES;
++      return;
++   }
++   default:
++      /* Unsupported types count nothing; timestamp pools cannot be begun
++       * (VUID-vkCmdBeginQuery-queryType-02804). */
++      return;
+    }
+-
+-   cmd->state.gfx.occlusion.mode = flags & VK_QUERY_CONTROL_PRECISE_BIT
+-                                      ? MTL_VISIBILITY_RESULT_MODE_COUNTING
+-                                      : MTL_VISIBILITY_RESULT_MODE_BOOLEAN;
+-   cmd->state.gfx.dirty |= KK_DIRTY_OCCLUSION;
+-   uint32_t oq_index = kk_oq_index(pool, query);
+-   cmd->state.gfx.occlusion.index = oq_index % KK_OQ_CHUNK_QUERIES;
+-   cmd->state.gfx.occlusion.chunk = oq_index / KK_OQ_CHUNK_QUERIES;
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -634,11 +678,19 @@ kk_CmdEndQueryIndexedEXT(VkCommandBuffer commandBuffer, VkQueryPool queryPool,
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+    VK_FROM_HANDLE(kk_query_pool, pool, queryPool);
+ 
+-   if (pool->vk.query_type == VK_QUERY_TYPE_TRANSFORM_FEEDBACK_STREAM_EXT) {
++   switch (pool->vk.query_type) {
++   case VK_QUERY_TYPE_TRANSFORM_FEEDBACK_STREAM_EXT:
+       cmd->state.gfx.xfb.queries[index] = 0u;
+-   } else {
++      break;
++   case VK_QUERY_TYPE_OCCLUSION:
+       cmd->state.gfx.occlusion.mode = MTL_VISIBILITY_RESULT_MODE_DISABLED;
+       cmd->state.gfx.dirty |= KK_DIRTY_OCCLUSION;
++      break;
++   case VK_QUERY_TYPE_TIMESTAMP:
++      /* No availability array: its words would overwrite the reports. */
++      return;
++   default:
++      break;
+    }
+ 
+    /* Make the query available. The Vulkan spec states:
