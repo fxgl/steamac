@@ -17,8 +17,10 @@ titles = importlib.util.module_from_spec(spec)
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(path.parent))
 loader.exec_module(titles)
-KEY = (*titles.VDF_PATH, "2054970", "LaunchOptions")
-WORDS = " ".join(titles.TITLES["2054970"][0])
+DRAGONS_DOGMA_2 = "2054970"
+PRAGMATA = "3357650"
+KEY = (*titles.VDF_PATH, DRAGONS_DOGMA_2, "LaunchOptions")
+WORDS = " ".join(titles.TITLES[DRAGONS_DOGMA_2][0])
 
 
 class TitleDefaultsTests(unittest.TestCase):
@@ -34,7 +36,26 @@ class TitleDefaultsTests(unittest.TestCase):
         timeout.write_text('#!/bin/sh\nshift 3\nexec "$@"\n')
         timeout.chmod(0o755)
         probe = self.bin / "vulkaninfo"
-        probe.write_text('#!' + sys.executable + '\nfrom pathlib import Path\nimport os, sys\nhome = Path(os.environ["HOME"])\nwith (home / "calls").open("a") as out: out.write("probe\\n")\nmode = (home / "mode").read_text()\nif mode == "fail": sys.exit(1)\nprint("GPU0:\\n driverID = DRIVER_ID_MESA_LLVMPIPE\\n shaderBufferInt64Atomics = true\\n shaderImageInt64Atomics = true")\nprint("GPU1:\\n driverID = DRIVER_ID_MESA_VENUS\\n shaderBufferInt64Atomics = " + mode + "\\n shaderImageInt64Atomics = " + mode)\n')
+        probe.write_text('#!' + sys.executable + '''
+from pathlib import Path
+import os, sys
+home = Path(os.environ["HOME"])
+with (home / "calls").open("a") as out:
+    print("probe", file=out)
+mode = (home / "mode").read_text()
+if mode == "fail":
+    sys.exit(1)
+print("GPU0:")
+print(" driverID = DRIVER_ID_MESA_LLVMPIPE")
+print(" shaderBufferInt64Atomics = true")
+print(" shaderImageInt64Atomics = true")
+print(" sparseResidencyImage2D = true")
+print("GPU1:")
+print(" driverID = DRIVER_ID_MESA_VENUS")
+print(" shaderBufferInt64Atomics =", mode)
+print(" shaderImageInt64Atomics =", os.environ.get("TEST_IMAGE_ATOMICS", mode))
+print(" sparseResidencyImage2D =", os.environ.get("TEST_SPARSE_IMAGE_RESIDENCY", "false"))
+''')
         probe.chmod(0o755)
         (self.home / "mode").write_text("true")
         self.env = dict(os.environ, HOME=str(self.home), XDG_RUNTIME_DIR=str(self.home / "runtime"),
@@ -53,8 +74,8 @@ class TitleDefaultsTests(unittest.TestCase):
         stored = values.get(tuple(part.lower() for part in KEY))
         return stored[0] if stored else None
 
-    def state(self):
-        return json.loads(self.marker.read_text())["accounts"]["123"]["2054970"]
+    def state(self, appid=DRAGONS_DOGMA_2):
+        return json.loads(self.marker.read_text())["accounts"]["123"][appid]
 
     def run_script(self):
         result = subprocess.run([sys.executable, "-B", str(path)], env=self.env, capture_output=True, text=True)
@@ -97,14 +118,21 @@ class TitleDefaultsTests(unittest.TestCase):
                 self.assertEqual(self.options(), expected)
 
     def test_user_edit_wins_without_probe(self):
+        self.env["TEST_SPARSE_IMAGE_RESIDENCY"] = "true"
         self.run_script()
-        ours = self.options()
-        self.set_options("USER=1 %command%")
+        original = {}
+        user_options = "USER=1 %command%"
+        for appid in (DRAGONS_DOGMA_2, PRAGMATA):
+            self.assertTrue(self.state(appid)["active"])
+            original[appid] = self.app_options(appid)
+            self.set_app_options(appid, user_options)
         calls = (self.home / "calls").read_bytes()
         self.run_script()
-        self.assertEqual(self.options(), "USER=1 %command%")
-        self.assertTrue(self.state()["user"])
-        self.set_options(ours)
+        self.assertEqual((self.home / "calls").read_bytes(), calls)
+        for appid, options in original.items():
+            self.assertEqual(self.app_options(appid), user_options)
+            self.assertTrue(self.state(appid)["user"])
+            self.set_app_options(appid, options)
         self.run_script()
         self.assertEqual((self.home / "calls").read_bytes(), calls)
 
@@ -138,9 +166,12 @@ class TitleDefaultsTests(unittest.TestCase):
         self.assertNotIn("last", self.state())
 
     def test_raw_arguments_do_not_probe(self):
-        self.set_options("--raw-arguments")
+        raw_options = {DRAGONS_DOGMA_2: "--raw-dd2", PRAGMATA: "--raw-pragmata"}
+        for appid, options in raw_options.items():
+            self.set_app_options(appid, options)
         self.run_script()
-        self.assertEqual(self.options(), "--raw-arguments")
+        for appid, options in raw_options.items():
+            self.assertEqual(self.app_options(appid), options)
         self.assertFalse((self.home / "calls").exists())
 
     def test_failed_probe_does_not_apply_or_revert(self):
@@ -183,6 +214,30 @@ class TitleDefaultsTests(unittest.TestCase):
         stored = values.get(tuple(part.lower() for part in (*titles.VDF_PATH, appid, "LaunchOptions")))
         return stored[0] if stored else None
 
+    def set_app_options(self, appid, value):
+        key = (*titles.VDF_PATH, appid, "LaunchOptions")
+        self.config.write_text(titles.vdf_set(self.config.read_text(), key, value))
+
+    def test_pragmata_default_follows_venus_capabilities(self):
+        baseline = "USER=1 %command% --custom"
+        self.set_app_options(PRAGMATA, baseline)
+        self.run_script()
+        self.assertEqual(self.app_options(PRAGMATA), baseline)
+
+        self.env["TEST_SPARSE_IMAGE_RESIDENCY"] = "true"
+        self.env["TEST_IMAGE_ATOMICS"] = "false"
+        self.run_script()
+        self.assertEqual(self.app_options(PRAGMATA), baseline)
+
+        self.env["TEST_IMAGE_ATOMICS"] = "true"
+        self.run_script()
+        self.assertEqual(self.app_options(PRAGMATA),
+                         "VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6 " + baseline)
+
+        (self.home / "mode").write_text("false")
+        self.run_script()
+        self.assertEqual(self.app_options(PRAGMATA), baseline)
+
     def test_profile_apply_change_remove_restores_baseline(self):
         key = (*titles.VDF_PATH, "570", "LaunchOptions")
         baseline = "USER=1 %command% --custom"
@@ -221,16 +276,21 @@ class TitleDefaultsTests(unittest.TestCase):
 
     def test_profile_overrides_builtin_without_feature_gate(self):
         (self.home / "mode").write_text("false")
-        self.profiles({"2054970": {"env": "PROTON_LOG=1"}})
+        profiles = {DRAGONS_DOGMA_2: {"env": "PROTON_LOG=1"}, PRAGMATA: {"env": "PROTON_LOG=0"}}
+        self.profiles(profiles)
         self.run_script()
-        self.assertEqual(self.options(), "PROTON_LOG=1 %command%")
+        for appid, profile in profiles.items():
+            self.assertEqual(self.app_options(appid), profile["env"] + " %command%")
         self.assertFalse((self.home / "calls").exists())
         self.profiles({})
         self.run_script()
-        self.assertIsNone(self.options())
+        for appid in profiles:
+            self.assertIsNone(self.app_options(appid))
         (self.home / "mode").write_text("true")
+        self.env["TEST_SPARSE_IMAGE_RESIDENCY"] = "true"
         self.run_script()
-        self.assertEqual(self.options(), WORDS + " %command%")
+        for appid in profiles:
+            self.assertEqual(self.app_options(appid), " ".join(titles.TITLES[appid][0]) + " %command%")
 
     def test_forza_has_no_forced_launch_options(self):
         self.assertNotIn("1293830", titles.TITLES)

@@ -111,7 +111,13 @@ timeout chosen later in Steam's settings stays.
 
 Per-title environment that a game needs from the driver it runs on is a default, not code:
 `/usr/lib/steamac/steam-title-defaults` (also an ExecStartPre of `steam.service`) puts the required
-`VAR=value` words in front of a title's Steam launch options (`%command%`). It ships one entry:
+`VAR=value` words in front of a title's Steam launch options (`%command%`).
+PRAGMATA (3357650) uses `VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6` to pass its startup
+graphics check. Its entry checks for 64-bit buffer and image atomics and sparse 2D image residency
+on the Venus device. KosmicKrisp can expose sparse 2D image residency starting with macOS 26.4,
+so the default does not apply with this driver on macOS 26.0–26.3.
+This combination was tested on an Apple M5 with KosmicKrisp.
+
 Dragon's Dogma 2 (2054970) asks for D3D feature level 12_1, which vkd3d-proton derives from ROVs and
 conservative rasterization — on Metal neither exists (conservative rasterization has no Metal API;
 ROVs would need Metal's raster order groups mapped to `VK_EXT_fragment_shader_interlock`), and the

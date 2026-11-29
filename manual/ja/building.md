@@ -99,7 +99,14 @@ ExecStartPre) が `"IdleScreensaverACSeconds" "0"` と `"IdleScreensaverBatteryS
 
 ゲームが動作するドライバーに対して必要とするタイトルごとの環境は、コードではなくデフォルト値として扱います:
 `/usr/lib/steamac/steam-title-defaults` (これも `steam.service` の ExecStartPre) が、必要な
-`VAR=value` の語をタイトルの Steam 起動オプション (`%command%`) の前に付け加えます。出荷時のエントリーは 1 つです:
+`VAR=value` の語をタイトルの Steam 起動オプション (`%command%`) の前に付け加えます。
+PRAGMATA (3357650) は `VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6` を使うと、
+起動時のグラフィックスチェックを通過します。この設定は、Venus デバイスがバッファーと画像の
+64 ビットアトミック操作、および 2D 画像のスパース常駐を提供するときに適用されます。
+KosmicKrisp が 2D 画像のスパース常駐を提供できるのは macOS 26.4 以降です。
+そのため、このドライバーでは macOS 26.0～26.3 で既定値が適用されません。
+Apple M5 と KosmicKrisp の組み合わせで確認済みです。
+
 Dragon's Dogma 2 (2054970) は D3D の機能レベル 12_1 を要求します。vkd3d-proton はこれを ROV と
 コンサバティブラスタライゼーションから導き出しますが、Metal にはどちらもありません (コンサバティブラスタライゼーションには Metal の API がなく、
 ROV には Metal の raster order groups を `VK_EXT_fragment_shader_interlock` に対応付ける必要があります)。また、この
