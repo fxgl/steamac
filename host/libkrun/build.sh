@@ -165,7 +165,9 @@ ln -sfh libkrun.1.dylib "$out/lib/libkrun.dylib.tmp"
 mv -f "$out/lib/libkrun.dylib.tmp" "$out/lib/libkrun.dylib"
 cp "$src/libkrun.pc" "$out/lib/pkgconfig/libkrun.pc.tmp"
 mv -f "$out/lib/pkgconfig/libkrun.pc.tmp" "$out/lib/pkgconfig/libkrun.pc"
+# Keep unchanged header timestamps so Swift can reuse its imported C module.
 for h in libkrun.h libkrun_display.h libkrun_input.h; do
+	[ ! -L "$out/include/$h" ] && cmp -s "$src/include/$h" "$out/include/$h" && continue
 	cp "$src/include/$h" "$out/include/$h.tmp"
 	mv -f "$out/include/$h.tmp" "$out/include/$h"
 done
