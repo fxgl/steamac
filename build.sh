@@ -27,8 +27,13 @@ host() {
 
 guest() {
     guest/kernel/build.sh
-    scripts/build-image.sh builder rootfs      # verified OTA rootfs, needed by the Mesa verify step
-    guest/mesa/build.sh
+    scripts/build-image.sh builder rootfs
+    # An explicit image override still goes through Mesa's verifier.
+    if [[ -z ${ROOTFS_IMG:-} ]] && python3 scripts/guest-artifacts.py check mesa >/dev/null 2>&1; then
+        echo ">> guest Mesa: reused verified libraries"
+    else
+        guest/mesa/build.sh
+    fi
     scripts/build-image.sh initramfs layer disk check
 }
 
@@ -36,6 +41,6 @@ case ${1:-all} in
     host) host ;;
     guest) guest ;;
     dxmt) host/dxmt/build.sh ;;
-    all) host; guest ;;
+    all) guest; host ;;  # Launcher packaging requires current guest artifacts.
     *) echo "usage: $0 [all|host|guest|dxmt]" >&2; exit 64 ;;
 esac

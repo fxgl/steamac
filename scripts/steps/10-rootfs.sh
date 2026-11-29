@@ -57,10 +57,10 @@ cp bundle/rootfs.img.caibx rootfs.img.caibx
 cp bundle/UUID rootfs.uuid
 log "manifest OK: sha256=$m_sha size=$m_size uuid=$(cat rootfs.uuid)"
 
-# --- reconstruct rootfs.img (skip if a verified copy is cached)
-if [[ -f rootfs.img.verified ]] && [[ $(cat rootfs.img.verified) == "$STEAMOS_ROOTFS_SHA256" ]] \
-   && [[ $(stat -c %s rootfs.img 2>/dev/null || echo 0) == "$STEAMOS_ROOTFS_SIZE" ]]; then
-    log "cached rootfs.img already verified"
+# --- reconstruct rootfs.img if its cached bytes fail verification
+if [[ -f rootfs.img && $(stat -c %s rootfs.img) == "$STEAMOS_ROOTFS_SIZE" ]] \
+   && echo "$STEAMOS_ROOTFS_SHA256  rootfs.img" | sha256sum -c --status -; then
+    log "cached rootfs.img SHA-256 verified"
 else
     rm -f rootfs.img.verified
     log "desync extract from $STEAMOS_IMAGES_URL/$STEAMOS_CHUNKS_STORE_PATH (10 GiB, takes a while)"
@@ -71,7 +71,7 @@ else
         -s "$STEAMOS_IMAGES_URL/$STEAMOS_CHUNKS_STORE_PATH/" \
         rootfs.img.caibx rootfs.img
     echo "$STEAMOS_ROOTFS_SHA256  rootfs.img" | sha256sum -c -
-    echo "$STEAMOS_ROOTFS_SHA256" > rootfs.img.verified
 fi
+echo "$STEAMOS_ROOTFS_SHA256" > rootfs.img.verified
 rm -f bundle.sqfs
 log "rootfs ready: $CACHE/rootfs.img"
