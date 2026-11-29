@@ -16,6 +16,10 @@ graphics card" before it draws a frame. Shader model 6_6 goes with it, and so do
 64-bit atomics, which steam.service keeps from D3D12 titles by default (VKD3D_DISABLE_EXTENSIONS
 in steam.service's environment; an empty list in the launch options opts back in per title).
 
+PRAGMATA (3357650) passes its startup graphics check with shader model 6_6 and the driver's
+64-bit buffer and image atomics. Its entry also requires sparse 2D image residency to stay on
+the tested KosmicKrisp path. KosmicKrisp can expose that feature starting with macOS 26.4.
+
 A title's entry applies only where the driver can back it: each lists the Vulkan features the
 Venus device must advertise (DD2: the 64-bit atomics, which KosmicKrisp has from Apple8/M2 on),
 read once from vulkaninfo when an entry needs applying or an owned value needs rechecking.
@@ -46,6 +50,10 @@ TITLES = {
     # that are off by default (see the module docstring).
     "2054970": (("VKD3D_DISABLE_EXTENSIONS=", "VKD3D_FEATURE_LEVEL=12_1", "VKD3D_SHADER_MODEL=6_6"),
                 ("shaderBufferInt64Atomics", "shaderImageInt64Atomics")),
+    # PRAGMATA passes its startup graphics check with SM 6.6 and the driver's atomics.
+    # Require sparse image residency as well to stay on the tested KosmicKrisp path.
+    "3357650": (("VKD3D_DISABLE_EXTENSIONS=", "VKD3D_SHADER_MODEL=6_6"),
+                ("shaderBufferInt64Atomics", "shaderImageInt64Atomics", "sparseResidencyImage2D")),
 }
 
 VDF_PATH = ("UserLocalConfigStore", "Software", "Valve", "Steam", "apps")

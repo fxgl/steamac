@@ -112,8 +112,15 @@ gamescope переводит на него фокус, и следующие к�
 
 Окружение, которое игре нужно от драйвера, — значение по умолчанию, а не код:
 `/usr/lib/steamac/steam-title-defaults` (тоже ExecStartPre `steam.service`) ставит нужные слова
-`VAR=value` перед параметрами запуска игры в Steam (`%command%`). Пока запись одна: Dragon's Dogma 2
-(2054970) требует D3D feature level 12_1, который vkd3d-proton выводит из ROV и conservative
+`VAR=value` перед параметрами запуска игры в Steam (`%command%`).
+PRAGMATA (3357650) проходит проверку видеокарты при запуске с
+`VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6`. Запись применяется, когда устройство Venus
+объявляет 64-битные атомарные операции над буферами и изображениями, а также разреженное размещение
+двумерных изображений. KosmicKrisp может предоставлять разреженное размещение двумерных изображений
+начиная с macOS 26.4, поэтому с этим драйвером на macOS 26.0–26.3 параметры по умолчанию не применяются.
+Параметры проверены на Apple M5 с KosmicKrisp.
+
+Dragon's Dogma 2 (2054970) требует D3D feature level 12_1, который vkd3d-proton выводит из ROV и conservative
 rasterization, — в Metal нет ни того, ни другого (у conservative rasterization нет API в Metal; ROV
 потребовали бы raster order groups Metal под `VK_EXT_fragment_shader_interlock`), а игра проверяет
 только уровень, поэтому он сообщается как `VKD3D_FEATURE_LEVEL=12_1 VKD3D_SHADER_MODEL=6_6`, вместе

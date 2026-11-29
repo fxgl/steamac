@@ -99,7 +99,13 @@ Escape。启动器的鼠标、数位板与键盘会重置 Steam 的计时，但�
 
 游戏需要驱动提供的环境变量是默认值，而不是代码：`/usr/lib/steamac/steam-title-defaults`（同样是
 `steam.service` 的 ExecStartPre）在游戏的 Steam 启动选项（`%command%`）前加上所需的 `VAR=value`。
-目前只有一项：Dragon's Dogma 2（2054970）要求 D3D 功能级别 12_1，vkd3d-proton 根据 ROV 和
+PRAGMATA（3357650）使用 `VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6` 通过启动时的显卡检查。
+其条目要求 Venus 设备公布 64 位缓冲区和图像原子操作，以及二维图像稀疏驻留。
+KosmicKrisp 从 macOS 26.4 起才可能公布二维图像稀疏驻留，因此在 macOS 26.0–26.3 上
+使用该驱动时，不会自动应用这组默认参数。
+已在 Apple M5 上使用 KosmicKrisp 验证这组参数。
+
+Dragon's Dogma 2（2054970）要求 D3D 功能级别 12_1，vkd3d-proton 根据 ROV 和
 conservative rasterization 推出该级别——Metal 两者都没有（conservative rasterization 在 Metal 中没有
 API；ROV 需要把 Metal 的 raster order groups 映射为 `VK_EXT_fragment_shader_interlock`），而该游戏只检查
 级别，因此报告为 `VKD3D_FEATURE_LEVEL=12_1 VKD3D_SHADER_MODEL=6_6`，同时带上
