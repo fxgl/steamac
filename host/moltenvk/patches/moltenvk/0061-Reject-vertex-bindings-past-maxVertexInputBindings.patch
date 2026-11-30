@@ -1,0 +1,127 @@
+From: steamac <steamac@fxgam.es>
+Date: Mon, 30 Nov 2026 12:00:00 +0000
+Subject: [PATCH] Reject vertex bindings past maxVertexInputBindings
+
+STEAMAC-DY/DZ (1.9.16, M5, macOS 27.2.1, BeamNG.drive 284160): SIGABRT in
+MVKGraphicsPipeline::addVertexInputToPipeline<MTLVertexDescriptor>+540,
+Metal's "-[MTLVertexBufferLayoutDescriptorArrayInternal
+objectAtIndexedSubscript:]: bufferIndex(4294967295) must be < 31".
+
+Vertex buffer binding N takes Metal buffer index maxPerStageBufferCount - 1
+- N = 30 - N, so binding 31 became 4294967295. maxVertexInputBindings is 31
+(bindings 0-30); D3D11 has 32 input slots and DXVK numbers bindings by slot,
+so a game using slot 31 gets an invalid binding 31 (inferred: the pipeline
+had binding 31, nothing validates it).
+
+verifyVertexInputBindings() (0026) now also fails pipelines with a used
+binding at or past the limit (VK_ERROR_INITIALIZATION_FAILED, logged). The
+geometry shader's object stage gets the binding's Metal index while its
+shader is converted (SPIRV-Cross faulted in emit_mesh_wrapper), so mesh
+pipelines whose vertex shader reads an attribute of such a binding fail
+before conversion. A vkCmdBindVertexBuffers past the limit was copied past
+the encoder's 31 vertex buffers, over its index buffer binding: those
+bindings are dropped, logged ("[mvk-vertex] ...", first 16 per process).
+Venus drops the draws of the failed pipeline instead of the VM aborting.
+
+Regression: host/moltenvk/repro/vertex_input.c binding_past_limit (aborted
+with the reported assertion), gs_binding_past_limit (SIGBUS) fail creation
+cleanly; bind_past_limit (an indexed draw after a past-limit bind drew
+nothing) reads C0-C3.
+
+Generated-by: LLM
+---
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm
+index 20cb2b5..f721868 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm
+@@ -25,6 +25,7 @@
+ #include "MVKFoundation.h"
+ #include "mvk_datatypes.hpp"
+ 
++#include <atomic>
+ 
+ #pragma mark -
+ #pragma mark MVKCmdBindVertexBuffers
+@@ -37,11 +38,21 @@
+ 												const VkDeviceSize* pOffsets,
+ 												const VkDeviceSize* pSizes,
+ 												const VkDeviceSize* pStrides) {
+-	_firstBinding = firstBinding;
++	// Bindings at or past maxVertexInputBindings (kMVKMaxBufferCount) would be copied past the encoder's vertex buffers,
++	// over its index buffer binding (DXVK binds D3D11's 32nd input slot as binding 31, STEAMAC-DY/DZ). Drop them, logged.
++	uint32_t keptCount = firstBinding < kMVKMaxBufferCount ? std::min(bindingCount, kMVKMaxBufferCount - firstBinding) : 0;
++	if (keptCount < bindingCount) {
++		static std::atomic<uint32_t> logged{0};
++		if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
++			fprintf(stderr, "[mvk-vertex] vkCmdBindVertexBuffers: bindings %u-%u are beyond the %u vertex input bindings (maxVertexInputBindings); not bound\n",
++					firstBinding + keptCount, firstBinding + bindingCount - 1, kMVKMaxBufferCount);
++		}
++	}
++	_firstBinding = keptCount ? firstBinding : 0;
+ 	_bindings.clear();	// Clear for reuse
+-    _bindings.reserve(bindingCount);
++    _bindings.reserve(keptCount);
+     MVKVertexMTLBufferBinding b;
+-    for (uint32_t bindIdx = 0; bindIdx < bindingCount; bindIdx++) {
++    for (uint32_t bindIdx = 0; bindIdx < keptCount; bindIdx++) {
+         MVKBuffer* mvkBuffer = (MVKBuffer*)pBuffers[bindIdx];
+         if (mvkBuffer) {
+             b.mtlBuffer = mvkBuffer->getMTLBuffer();
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+index 38f3d0c..43c8883 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+@@ -1484,6 +1484,31 @@ static void logFailedMetalPipelineDescriptor(id descriptor) {
+ 	SPIRVToMSLConversionConfiguration shaderConfig;
+ 	initShaderConversionConfig(shaderConfig, pCreateInfo, reflectData);
+ 
++	// The object stage reads each vertex attribute from the Metal buffer index of its binding, and SPIRV-Cross indexes
++	// per-buffer tables with that index while converting the shader: a binding past maxVertexInputBindings (no Metal
++	// index, STEAMAC-DY/DZ) faulted in emit_mesh_wrapper, before verifyVertexInputBindings() could reject it.
++	{
++		const VkPipelineVertexInputStateCreateInfo* pVI = pCreateInfo->pVertexInputState;
++		uint32_t bindingLimit = getMetalFeatures().maxPerStageBufferCount;
++		SPIRVShaderInputs vtxInputs;
++		std::string inputErrorLog;
++		if ( !getShaderInputs(_vertexModule->getSPIRV(), spv::ExecutionModelVertex, pVertexSS->pName, vtxInputs, inputErrorLog) ) {
++			setConfigurationResult(reportError(VK_ERROR_INITIALIZATION_FAILED, "Failed to get vertex inputs: %s", inputErrorLog.c_str()));
++			return nullptr;
++		}
++		for (uint32_t i = 0; i < pVI->vertexAttributeDescriptionCount; i++) {
++			const VkVertexInputAttributeDescription* pVKVA = &pVI->pVertexAttributeDescriptions[i];
++			if (pVKVA->binding < bindingLimit) { continue; }
++			for (const auto& vtxInput : vtxInputs) {
++				if (vtxInput.builtin == spv::BuiltInMax && vtxInput.location == pVKVA->location) {
++					setConfigurationResult(reportError(VK_ERROR_INITIALIZATION_FAILED, "Vertex attribute at location %u uses vertex buffer binding %u, beyond the %u vertex input bindings (maxVertexInputBindings): it has no Metal buffer index.",
++														 pVKVA->location, pVKVA->binding, bindingLimit));
++					return nullptr;
++				}
++			}
++		}
++	}
++
+ 	MTLMeshRenderPipelineDescriptor* plDesc = [MTLMeshRenderPipelineDescriptor new];    // retained
+ 
+ 	// pMultisampleState may be NULL (and must be ignored) when rasterization is disabled.
+@@ -2568,8 +2593,21 @@ static MSLVertexFormatInfo mvkMSLMeshVertexFormatInfo(MTLVertexFormat mtlFormat)
+ // Every vertex attribute the vertex shader uses must come from a described vertex buffer binding (VUID-VkPipelineVertexInputStateCreateInfo-binding-00615).
+ // Guest drivers and apps still send attributes of undescribed bindings: their Metal buffer layout would have no stride,
+ // and Metal aborts the process on such a vertex descriptor. Fail the pipeline instead.
++// Vertex buffer bindings take Metal buffer indices downward from the last one (maxPerStageBufferCount - 1 - binding), so a
++// used binding at or past maxVertexInputBindings has none: binding 31 became Metal buffer index 4294967295, and Metal
++// aborted the process on that vertex descriptor layout (STEAMAC-DY/DZ, BeamNG.drive through DXVK, whose bindings are
++// D3D11's 32 input slots). Fail the pipeline instead (VUID-VkVertexInputBindingDescription-binding-00618).
+ bool MVKGraphicsPipeline::verifyVertexInputBindings(const VkPipelineVertexInputStateCreateInfo* pVI,
+ 													 const SPIRVToMSLConversionConfiguration& shaderConfig) {
++	uint32_t bindingLimit = getMetalFeatures().maxPerStageBufferCount;
++	for (uint32_t i = 0; i < pVI->vertexBindingDescriptionCount; i++) {
++		uint32_t binding = pVI->pVertexBindingDescriptions[i].binding;
++		if (binding >= bindingLimit && shaderConfig.isVertexBufferUsed(binding)) {
++			setConfigurationResult(reportError(VK_ERROR_INITIALIZATION_FAILED, "Vertex buffer binding %u is beyond the %u vertex input bindings (maxVertexInputBindings): it has no Metal buffer index.",
++												 binding, bindingLimit));
++			return false;
++		}
++	}
+ 	for (uint32_t i = 0; i < pVI->vertexAttributeDescriptionCount; i++) {
+ 		const VkVertexInputAttributeDescription* pVKVA = &pVI->pVertexAttributeDescriptions[i];
+ 		if (shaderConfig.isShaderInputLocationUsed(pVKVA->location) && !getVertexBindingDescription(pVI, pVKVA->binding)) {

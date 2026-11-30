@@ -55,7 +55,9 @@
 #    bindings, with and without geometry shader emulation), one process per case; points check the
 #    elements read; a shader input without a vertex attribute (STEAMAC-2Y: Metal failed the pipeline) reads zeros;
 #    packed vertex formats (10-10-10-2, RG11B10F, RGB9E5, BGRA8) through geometry shader emulation read their values
-#    (American Truck Simulator's 2_10_10_10 normals failed pipeline creation under zink's provoking-vertex geometry shader).
+#    (American Truck Simulator's 2_10_10_10 normals failed pipeline creation under zink's provoking-vertex geometry shader);
+#    a used binding at maxVertexInputBindings fails creation instead of aborting (STEAMAC-DY/DZ: buffer index 4294967295)
+#    and a vertex buffer bind there no longer overwrites the index buffer binding.
 # 11. device_address.c: atomics on vector components behind buffer device addresses (vkd3d-proton's
 #    scalar-layout uvec3 counter, std430 uvec4 with a dynamic component, ivec2), values read back; an atomic
 #    through an address held as a uvec2 and bitcast to a pointer in a helper (dxil-spirv's

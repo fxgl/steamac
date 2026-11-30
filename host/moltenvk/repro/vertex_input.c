@@ -36,6 +36,13 @@
  *                          American Truck Simulator's GL_INT_2_10_10_10_REV normals via zink) or, for
  *                          B8G8R8A8 (DXVK's D3DCOLOR), read float4 from memory; snorm1010102 is the same
  *                          data through Metal's vertex fetch, as a check of the encoding
+ *   binding_past_limit     'col' at binding maxVertexInputBindings (31 on MoltenVK; BeamNG.drive through DXVK,
+ *                          STEAMAC-DY/DZ): it has no Metal buffer index (Metal aborted on buffer index
+ *                          4294967295); pipeline creation must fail, not abort
+ *   gs_binding_past_limit  the same through the geometry shader's object stage
+ *   bind_past_limit        a valid pipeline drawn indexed after vkCmdBindVertexBuffers at binding
+ *                          maxVertexInputBindings, which was copied over the index buffer binding:
+ *                          the bind is dropped, the points still read C0 C1 C2 C3
  *
  *   vertex_input <spv dir> [case]
  */
@@ -162,6 +169,8 @@ struct test {
 	const char *shader;
 	int integer_bits;				/* signedness cases use high-bit integer payloads */
 	int input_array;				/* second numeric attribute at location 2, same binding */
+	int past_limit;					/* binding 1 is numbered maxVertexInputBindings */
+	int bind_past_limit;			/* indexed draw after a vertex buffer bind at binding maxVertexInputBindings */
 };
 
 static const struct test tests[] = {
@@ -211,6 +220,9 @@ static const struct test tests[] = {
 		.format1 = VK_FORMAT_B10G11R11_UFLOAT_PACK32 },
 	{ "gs_rgb9e5", VK_VERTEX_INPUT_RATE_VERTEX, 16, 0, .gs = 1, .expect = { 0, 1, 2, 3 },
 		.format1 = VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 },
+	{ "binding_past_limit", VK_VERTEX_INPUT_RATE_VERTEX, 16, 0, .past_limit = 1, .expect_fail = 1 },
+	{ "gs_binding_past_limit", VK_VERTEX_INPUT_RATE_VERTEX, 16, 0, .gs = 1, .past_limit = 1, .expect_fail = 1 },
+	{ "bind_past_limit", VK_VERTEX_INPUT_RATE_VERTEX, 16, 0, .bind_past_limit = 1, .expect = { 0, 1, 2, 3 } },
 };
 enum { NTESTS = sizeof(tests) / sizeof(tests[0]) };
 
@@ -283,14 +295,18 @@ static int run(const struct test *t)
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = module("vi.frag.spv"), .pName = "main" },
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_GEOMETRY_BIT, .module = t->gs ? module("vi_points.geom.spv") : VK_NULL_HANDLE, .pName = "main" },
 	};
+	VkPhysicalDeviceProperties props;
+	vkGetPhysicalDeviceProperties(pd, &props);
+	const uint32_t limit = props.limits.maxVertexInputBindings;
+	const uint32_t binding1 = t->past_limit ? limit : 1;
 	VkVertexInputBindingDescription bindings[2] = {
 		{ 0, 8, t->rate },
-		{ 1, t->stride1, t->rate },
+		{ binding1, t->stride1, t->rate },
 	};
 	VkVertexInputAttributeDescription attrs[3] = {
 		{ 0, 0, VK_FORMAT_R32G32_SFLOAT, 0 },
-		{ 1, 1, t->format1 ? t->format1 : VK_FORMAT_R32G32B32A32_SFLOAT, t->offset1 },
-		{ 2, 1, VK_FORMAT_R32G32_SFLOAT, 8 },
+		{ 1, binding1, t->format1 ? t->format1 : VK_FORMAT_R32G32B32A32_SFLOAT, t->offset1 },
+		{ 2, binding1, VK_FORMAT_R32G32_SFLOAT, 8 },
 	};
 	VkVertexInputBindingDivisorDescription div = { 1, 0 };
 	VkPipelineVertexInputDivisorStateCreateInfo divci = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO,
@@ -367,7 +383,15 @@ static int run(const struct test *t)
 	} else {
 		vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
 	}
-	if (t->rate == VK_VERTEX_INPUT_RATE_INSTANCE)
+	if (t->bind_past_limit) {
+		uint32_t *idx;
+		VkBuffer idxb = host_buffer(W * 4, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, (void **)&idx);
+		for (int i = 0; i < W; i++) idx[i] = (uint32_t)i;
+		vkCmdBindIndexBuffer(cmd, idxb, 0, VK_INDEX_TYPE_UINT32);
+		/* Invalid usage (VUID-vkCmdBindVertexBuffers-firstBinding-00624), as DXVK's 32nd input slot. */
+		vkCmdBindVertexBuffers(cmd, limit, 1, &colb, offs);
+		vkCmdDrawIndexed(cmd, W, 1, 0, 0, 0);
+	} else if (t->rate == VK_VERTEX_INPUT_RATE_INSTANCE)
 		vkCmdDraw(cmd, 1, W, 0, 0);
 	else
 		vkCmdDraw(cmd, W, 1, 0, 0);

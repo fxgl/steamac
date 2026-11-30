@@ -173,6 +173,12 @@
 #   distinct buffer/image copy shape is logged once ("[mvk-copy] shape", 128 per process) and
 #   a copy whose level, slice, size or buffer span is out of range of its Metal objects is
 #   logged and not encoded. REPRO_CASE=sentry-5-copy-range: Metal validation aborted before.
+#   MoltenVK 0061 (STEAMAC-DY/DZ, BeamNG.drive via DXVK, M5): vertex binding 31 (past
+#   maxVertexInputBindings 31) became Metal buffer index 4294967295 and Metal aborted on
+#   the vertex descriptor. Pipelines using such a binding fail, logged (mesh pipelines before
+#   object-stage conversion, which faulted in SPIRV-Cross); vertex buffer binds past the limit
+#   (copied over the index buffer binding) are dropped, logged.
+#   vertex_input.c binding_past_limit / gs_binding_past_limit / bind_past_limit.
 #   SPIRV-Cross 0064 (STEAMAC-B6/B7/B8/B9, dxil-spirv continue-construct image writes):
 #   robustImageAccess2 guards OpImageWrite with its own if-scope, which the for-loop
 #   emitter comma-joined into the increment (`expected ')'`). A continue block whose
@@ -480,6 +486,7 @@ mvk_version=$(sed -n 's/.*"api_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1
 	echo "  0058 = steamac: device residency sets per command buffer, not per shared queue (STEAMAC-3/D8/D9: 32-set queue limit)"
 	echo "  0059 = steamac: projected sample-rate interpolation workaround on M2 too (STEAMAC-CA)"
 	echo "  0060 = steamac: buffer/image copy shapes logged once; out-of-range copies logged and skipped (STEAMAC-5/D3/D4)"
+	echo "  0061 = steamac: vertex bindings past maxVertexInputBindings fail the pipeline; binds past it dropped (STEAMAC-DY/DZ)"
 	echo "SPIRV-Cross patches (host/moltenvk/patches/spirv-cross):"
 	for p in "$here"/patches/spirv-cross/*.patch; do echo "  $(basename "$p")"; done
 	echo "  0001/0002 = KhronosGroup/SPIRV-Cross 35f52882+da223760 and 0706157e (PR #2666), library only"
