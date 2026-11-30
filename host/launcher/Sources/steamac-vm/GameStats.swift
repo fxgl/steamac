@@ -408,10 +408,11 @@ final class GameSessionTracker {
         updateActivity()
         guard let s = live.removeValue(forKey: id) else { return }
         let report = makeReport(s, end: how)
-        log("game stats: \(id) ended (\(how.rawValue)): ran \(report.runS) s, played \(report.playS) s, "
-            + "window \(report.launched ? "yes" : "no")"
-            + (report.fps.map { String(format: ", %.1f FPS avg, 1%% low %.1f", $0.avg, $0.low1) } ?? "")
-            + (report.mem?.hostMiB.map { ", host peak \($0) MiB" } ?? ""))
+        // Built in parts: Swift 6.3 (Xcode 26.6) fails to type-check the single concatenation in time.
+        let fps: String = report.fps.map { String(format: ", %.1f FPS avg, 1%% low %.1f", $0.avg, $0.low1) } ?? ""
+        let peak: String = report.mem?.hostMiB.map { ", host peak \($0) MiB" } ?? ""
+        let window = report.launched ? "yes" : "no"
+        log("game stats: \(id) ended (\(how.rawValue)): ran \(report.runS) s, played \(report.playS) s, window \(window)\(fps)\(peak)")
         store.record(report)
         // Offer sharing once, after a game the player saw (never while the VM shuts down).
         if how != .shutdown && report.launched { store.offerSharingIfNeeded(beside: vmWindow()) }
