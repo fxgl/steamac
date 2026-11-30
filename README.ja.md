@@ -18,6 +18,18 @@ GPU アクセラレーションによる Windows ゲームの動作、幅広い�
 
 ![FX Steam Launcher で動作する Steam のゲームパッド向け UI](docs/media/shot-library.jpg)
 
+FX Steam Launcher は macOS アプリです。Valve の署名済み SteamOS イメージをダウンロードし、
+Hypervisor.framework 上の仮想マシンで変更を加えずに実行します。Mac の GPU は Metal 上の Vulkan を通じて
+SteamOS から利用されます。Steam、Proton、FEX は Valve のハードウェアと同じように SteamOS 内で動作し、
+ランチャーは仮想マシン、ウィンドウ、コントローラー、サウンド、ランチャー自体のアップデートを担当します。
+
+## 動作環境
+
+- Apple Silicon 搭載の Mac と macOS 15 以降。KosmicKrisp Vulkan ドライバーには macOS 26 が必要です。
+- ディスク作成中に約 27 GB の空き容量（ランチャーが事前に確認します）。ディスクはスパースファイルで、
+  ゲームをインストールするにつれて使用容量が増えます。
+- Steam アカウント。
+
 ## インストール
 
 1. [リリースページ](https://github.com/fxgl/steamac/releases/latest)から DMG をダウンロードして開き、
@@ -27,8 +39,7 @@ GPU アクセラレーションによる Windows ゲームの動作、幅広い�
    ランチャーが Valve の署名済みイメージ（約 4.5 GB）をダウンロードして検証し、ディスクを作成します。
 3. Steam にサインインしてゲームをインストールします。Proton 11（ARM64）と FEX は Steam が自動で用意します。
 
-Apple Silicon 搭載の Mac、macOS 15 以降、ディスク作成用に約 20 GB の空き容量が必要です。
-ディスクはスパースファイルで、ゲームをインストールするにつれて使用容量が増えます。アップデートはアプリ内で行えます。
+アップデートはアプリ内で行えます（アプリメニューの **Check for Updates…**）。
 
 ## 対応機能
 
@@ -40,16 +51,26 @@ Apple Silicon 搭載の Mac、macOS 15 以降、ディスク作成用に約 20 G
 - メモリへの**サスペンド**、**デスクトップモード**、**クリップボード**と**フォルダー**の共有、
   ローカルネットワークでの **Moonlight** ストリーミングと **Steam Remote Play**。
 - 2 種類の Vulkan ドライバー：**KosmicKrisp**（Metal 4、macOS 26 以降ではデフォルト）と **MoltenVK**（Metal 3）。
+- **DXMT**（Direct3D 11 を Metal で直接実行、実験的）：デフォルトでは無効です。
+  **Settings → Advanced → Allow DXMT** を有効にすると、ゲームごとのプロファイルで選択できます。
 
 どのゲームがどの程度動作するかは、プレイヤーからの報告をまとめた[ゲーム統計](https://fxgl.github.io/steamac/games.html)で確認できます。
 
 ## 制限事項
 
-- DirectX 12 の機能レベル 12_1 やシェーダーモデル 6.6（Unreal Engine 5）を必要とするゲームは起動しません。
+- DirectX 12 の機能レベル 12_1 や 6.0 を超えるシェーダーモデルを必要とするゲーム（Unreal Engine 5 のゲームなど）は起動しません。
 - 仮想マシンをブロックするアンチチートを使用したゲームはプレイできません。
 - 初めて表示されるエフェクトは Metal がコンパイルする際に一度だけカクつきます（約 50～100 ms）。以後はキャッシュが使われます。
 
 詳細は[ステータスと制限事項](manual/ja/status.md)を参照してください。
+
+## 問題の報告と質問
+
+- **ランチャーから**：**Help → Report a Problem…** で、ランチャーと SteamOS のログ（個人情報は伏せ字化）を
+  開発者に直接送信でき、Report ID が表示されます。レポートの内容は[問題の報告](manual/ja/report-a-problem.md)を参照してください。
+- **GitHub で**：[issue を作成](https://github.com/fxgl/steamac/issues/new/choose)し（不具合、ゲームの互換性、
+  機能の提案）、レポートを送信した場合は Report ID を記載してください。
+- **お使いの Mac でのゲームの動作**：**Settings → Games** でゲーム統計を有効にし、ゲームを評価してください。
 
 ## 仕組み
 
@@ -73,7 +94,8 @@ cd steamac
 ```
 
 Xcode 26 以降、Homebrew、rustup、OrbStack（または arm64 と特権コンテナに対応した Docker）が必要です。
-手順の詳細は[ソースからのビルド](manual/ja/building.md)を参照してください。
+手順の詳細は[ソースからのビルド](manual/ja/building.md)を参照してください。個別のパーツの再ビルドとテストの
+実行については [CONTRIBUTING.md](CONTRIBUTING.md#build-and-run)（英語）を参照してください。
 
 ## マニュアル
 
@@ -92,14 +114,16 @@ Xcode 26 以降、Homebrew、rustup、OrbStack（または arm64 と特権コン
 
 ## コントリビュート
 
-不具合やゲームの動作報告、翻訳、パッチを歓迎します。まずは [CONTRIBUTING.md](CONTRIBUTING.md)（英語）をご覧ください。
+不具合やゲームの動作報告、翻訳、パッチを歓迎します。[CONTRIBUTING.md](CONTRIBUTING.md)（英語）に、報告、翻訳、
+ビルド、テスト、プルリクエスト、コミットメッセージなど、プロジェクトでの作業方法をまとめています。
 
 ## ライセンス
 
 プロジェクトのコードは Apache License 2.0（`LICENSE`）の下でライセンスされています。© 2026 FX GAMES FZ LLC。
 例外は `NOTICE` に記載されています。Linux カーネルのパッチと設定は GPL-2.0-only、virglrenderer と Mesa の
 パッチは各プロジェクトと同じ MIT、Valve の `deckard-steamvr-session` パッケージから派生した gamescope の
-セッションファイル 5 点は MIT © Valve Corporation です。Valve の CA 証明書と `docs/media` 内のスクリーンショットは
+セッションファイル 5 点は MIT © Valve Corporation、DXMT のパッチは LGPL-2.1-or-later、DXMT のリモート実行層
+`wmtr/` は BSD-3-Clause です。ウェブサイトのフォントと同梱スクリプトはそれぞれのライセンスに従います。Valve の CA 証明書と `docs/media` 内のスクリーンショットは
 プロジェクトのライセンスの対象外です。ライセンスの全文は `LICENSES/` にあります。
 
 SteamOS はプロジェクトに含まれず、同梱して配布することもありません。ユーザーが Valve のライセンスに同意すると、

@@ -18,6 +18,16 @@ Windows 游戏 GPU 加速、任意手柄、原生声音。
 
 ![在 FX Steam Launcher 中运行的 Steam 大屏幕界面](docs/media/shot-library.jpg)
 
+FX Steam Launcher 是一款 macOS 应用：它下载 Valve 签名的 SteamOS 映像，在 Hypervisor.framework 上的
+虚拟机中原样运行。Mac 的 GPU 通过基于 Metal 的 Vulkan 提供给 SteamOS。Steam、Proton 与 FEX 在 SteamOS
+内的运行方式与在 Valve 硬件上相同；启动器负责虚拟机、窗口、控制器、声音以及自身的更新。
+
+## 系统要求
+
+- 搭载 Apple 芯片、macOS 15 或更高版本的 Mac。KosmicKrisp Vulkan 驱动需要 macOS 26。
+- 创建磁盘期间约需 27 GB 空闲空间；启动器会事先检查。磁盘为稀疏文件，随安装游戏增长。
+- 一个 Steam 账户。
+
 ## 安装
 
 1. 从 [Releases](https://github.com/fxgl/steamac/releases/latest) 下载 DMG，打开后把 FX Steam Launcher
@@ -26,8 +36,7 @@ Windows 游戏 GPU 加速、任意手柄、原生声音。
    许可和 Steam 订户协议。启动器下载 Valve 签名映像（约 4.5 GB），校验后写入磁盘。
 3. 登录 Steam 并安装游戏——Proton 11（ARM64）与 FEX 由 Steam 自行带来。
 
-需要 Apple 芯片 Mac、macOS 15 或更高版本，创建磁盘需约 20 GB 空闲空间。磁盘为稀疏文件，随安装游戏增长。
-更新可在应用内直接安装。
+更新可在应用内直接安装（应用菜单中的 **检查更新…**）。
 
 ## 支持的功能
 
@@ -39,16 +48,26 @@ Windows 游戏 GPU 加速、任意手柄、原生声音。
 - 挂起到内存、**桌面模式**、共享**剪贴板**与**文件夹**、**Moonlight** 串流以及局域网内的
   **Steam 远程畅玩**。
 - 两个 Vulkan 驱动：**KosmicKrisp**（Metal 4，macOS 26+ 上的默认驱动）和 **MoltenVK**（Metal 3）。
+- **DXMT**（Direct3D 11 直接到 Metal，实验性）：默认关闭；在 **设置 → 高级 → 允许 DXMT** 之后，
+  可在按游戏配置中选择。
 
 哪些游戏能运行、表现如何，见玩家汇报的[游戏统计](https://fxgl.github.io/steamac/games.html)。
 
 ## 局限
 
-- 需要 DirectX 12 功能级别 12_1 或 shader model 6.6（Unreal Engine 5）的游戏无法启动。
+- 需要 DirectX 12 功能级别 12_1 或高于 6.0 的 shader model 的游戏（例如 Unreal Engine 5 游戏）无法启动。
 - 屏蔽虚拟机的反作弊不会放行。
 - 新特效在 Metal 编译时会卡顿一次（约 50–100 毫秒），之后走缓存。
 
 详见[状态与限制](manual/zh/status.md)。
+
+## 问题与疑问
+
+- **在启动器中**：**帮助 → 报告问题…** 会把启动器与 SteamOS 日志（已去除个人数据）直接发送给开发者，
+  并显示报告 ID。报告内容见[报告问题](manual/zh/report-a-problem.md)。
+- **在 GitHub 上**：[提交 issue](https://github.com/fxgl/steamac/issues/new/choose)（错误、游戏兼容性或
+  功能建议），如已发送报告，请附上报告 ID。
+- **游戏在你的 Mac 上表现如何**：在 **设置 → 游戏** 中开启游戏统计并为游戏评分。
 
 ## 工作原理
 
@@ -71,7 +90,8 @@ cd steamac
 ```
 
 需要 Xcode 26+、Homebrew、rustup 与 OrbStack（或支持 arm64 与特权容器的 Docker）。
-完整指南见[从源码构建](manual/zh/building.md)。
+完整指南见[从源码构建](manual/zh/building.md)。单独重建各部分与运行测试见
+[CONTRIBUTING.md](CONTRIBUTING.md#build-and-run)（英文）。
 
 ## 手册
 
@@ -90,15 +110,17 @@ cd steamac
 
 ## 参与贡献
 
-欢迎提交错误报告、游戏报告、翻译与补丁。请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。
+欢迎提交错误报告、游戏报告、翻译与补丁。[CONTRIBUTING.md](CONTRIBUTING.md)（英文）说明了所有人参与项目的
+方式：报告、翻译、构建、测试、pull request 与提交信息。
 
 ## 许可证
 
 项目代码采用 Apache License 2.0（`LICENSE`），© 2026 FX GAMES FZ LLC。例外见
-`NOTICE`：Linux 内核补丁与配置——仅 GPL-2.0，virglrenderer 与 Mesa
-补丁——MIT（如这些项目），五个源自 Valve
-`deckard-steamvr-session` 包的 gamescope 会话文件——MIT © Valve Corporation；Valve CA 证书与
-`docs/media` 截图不在项目许可范围内。许可文本在 `LICENSES/`。
+`NOTICE`：Linux 内核补丁与配置——仅 GPL-2.0；virglrenderer 与 Mesa
+补丁——MIT（如这些项目）；五个源自 Valve
+`deckard-steamvr-session` 包的 gamescope 会话文件——MIT © Valve Corporation；DXMT 补丁——
+LGPL-2.1-or-later；DXMT 远程调用层 `wmtr/`——BSD-3-Clause；网站的字体与内置脚本沿用各自的许可。
+Valve CA 证书与 `docs/media` 截图不在项目许可范围内。许可文本在 `LICENSES/`。
 
 SteamOS 非项目组成部分，也不随项目分发：应用在用户接受 Valve 许可后从 Valve 服务器下载签名映像
 （见[无需 Docker 创建 SteamOS 磁盘](manual/zh/building.md#无需-docker-创建-steamos-磁盘)）。
