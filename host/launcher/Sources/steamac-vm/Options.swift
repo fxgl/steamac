@@ -101,6 +101,9 @@ struct Options {
     var selftestPointer = false
     var selftestGameLayers = false
     var sound = true
+    /// Pages the guest reports free (virtio-balloon free page reporting) are replaced with fresh
+    /// memory, which gives them back to macOS (VM.swift). --no-free-page-replace madvise()s them.
+    var freePageReplace = true
     var sshPort = 2222
     /// Steam client of this boot (kernel cmdline `steamac.steam_client=`).
     var steamClient = LauncherSettings.SteamClient.deck
@@ -173,7 +176,7 @@ struct Options {
                       [--krun-log-level 0-5] [--perf-stats]
                       [--no-crash-reports] [--steam-client frame|deck|deckbeta]
                       [--vulkan-driver moltenvk|kosmickrisp] [--lan-remote-play | --no-lan-remote-play]
-                      [--wmtr-lib PATH | --no-wmtr]
+                      [--wmtr-lib PATH | --no-wmtr] [--no-free-page-replace]
            steamac-vm --selftest-display [--headless] [--selftest-out DIR] [--display WxH]
            steamac-vm --selftest-overlay [--selftest-out DIR] [--display WxH]
            steamac-vm --selftest-stall [--selftest-out DIR] [--display WxH]
@@ -282,6 +285,8 @@ struct Options {
                            winemetal calls run on this Mac's Metal by the executor library PATH
                            (default: Settings > Advanced "Allow DXMT", off unless changed)
       --no-wmtr            the guest gets no wmtr context type for this run
+      --no-free-page-replace  keep the RAM that SteamOS frees charged to this Mac (libkrun's default
+                           madvise()); by default it is replaced with fresh memory and given back
 
     Creating a SteamOS disk (no Docker; the same code as Settings > Advanced "Create New Disk…"):
       --create-disk PATH   download the signed SteamOS bundle of the branch (default: the saved setting,
@@ -437,6 +442,7 @@ struct Options {
                 o.vulkanDriver = d
             case "--wmtr-lib": o.wmtrLibrary = try value(a)
             case "--no-wmtr": o.wmtrLibrary = nil
+            case "--no-free-page-replace": o.freePageReplace = false
             case "--shm-mib": o.shmMiB = try int(a)
             case "--gpu-flags":
                 let v = try value(a)
