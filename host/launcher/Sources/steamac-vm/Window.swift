@@ -419,7 +419,7 @@ final class WindowController: NSObject, NSWindowDelegate {
             self?.view.guestCursorPosition(x: x, y: y, windowWidth: w, windowHeight: h)
         }
         let previousReady = progress.onReady
-        progress.onReady = { [weak self] in previousReady?(); self?.overlay.hide() }
+        progress.onReady = { [weak self] in previousReady?(); self?.overlay.hide(launch: true) }
         let previousShutdown = progress.onShutdown
         progress.onShutdown = { [weak self] reboot in
             previousShutdown?(reboot)
