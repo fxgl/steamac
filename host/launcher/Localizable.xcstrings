@@ -181,6 +181,22 @@
         }
       }
     },
+    "%@ closed" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ закрылась"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已关闭"
+          }
+        }
+      }
+    },
     "%@ game memory" : {
       "localizations" : {
         "ru" : {
@@ -225,6 +241,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 位于只读宗卷上：请为 SteamOS 磁盘选择可写入的位置"
+          }
+        }
+      }
+    },
+    "%@ may stutter or close. Quit other apps to free memory." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ может подтормаживать или закрыться. Закройте другие приложения, чтобы освободить память."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 可能会卡顿或关闭。请退出其他应用以释放内存。"
           }
         }
       }
@@ -2331,6 +2363,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "桌面模式跟随 Mac 的键盘布局（Fn/地球仪键、Control-空格），直到你在 SteamOS 中更改布局。首次同步会替换现有布局；之后用户的更改优先。"
+          }
+        }
+      }
+    },
+    "Did it close by itself? Report it with the logs of this session." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрылась сама? Сообщите об этом вместе с журналами этого сеанса."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "是自行关闭的吗？请附上本次会话的日志进行报告。"
           }
         }
       }
@@ -9423,6 +9471,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已是最新版本"
+          }
+        }
+      }
+    },
+    "Your Mac is low on memory" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На Mac мало свободной памяти"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Mac 内存不足"
           }
         }
       }

@@ -185,7 +185,7 @@ struct ReportChoices: Equatable {
 /// Where the report is made: the VM process (window, running guest) or the supervisor after the
 /// VM process ended (no guest, no window).
 struct ReportContext {
-    /// menu | settings | stall | crash | control
+    /// menu | settings | stall | game | crash | control
     var origin: String
     var options: Options?
     var runDir: String?

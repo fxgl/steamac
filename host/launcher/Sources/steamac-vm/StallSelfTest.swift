@@ -237,6 +237,23 @@ enum StallSelfTest {
             Step(name: "14-setting-on", action: { monitor.enabled = true }, wait: 2.6) {
                 expectShown(title: working, detail: workingDetail)
             },
+            // The notice card (main.swift): a game closed, with Report…; low memory, without a link.
+            Step(name: "14a-notice-game-closed", action: {
+                wc.noticeView.show(symbol: "questionmark.circle.fill", tint: 0x66c0f4, title: "Half Sword closed",
+                                   detail: "Did it close by itself? Report it with the logs of this session.",
+                                   link: "Report…", duration: 30) {}
+            }, wait: 0.6) {
+                wc.noticeView.shown && !wc.noticeView.linkFrame.isEmpty ? nil : "notice with a Report… link should be shown"
+            },
+            Step(name: "14b-notice-low-memory", action: {
+                wc.noticeView.show(symbol: "memorychip.fill", tint: 0xf0a030, title: "Your Mac is low on memory",
+                                   detail: "Half Sword may stutter or close. Quit other apps to free memory.", duration: 30)
+            }, wait: 0.6) {
+                wc.noticeView.shown && wc.noticeView.linkFrame.isEmpty ? nil : "low-memory notice (no link) should replace it"
+            },
+            Step(name: "14c-notice-hidden", action: { wc.noticeView.hide() }, wait: 0.6) {
+                wc.noticeView.isIdle ? nil : "notice should be hidden and idle"
+            },
             Step(name: "15-shutdown", action: { guest("shutdown poweroff\n") }, wait: 0.6) {
                 wc.overlay.shown && progress.state.phase == .shutdown(reboot: false)
                     ? expectHidden("shutdown overlay") : "shutdown overlay should be shown"
