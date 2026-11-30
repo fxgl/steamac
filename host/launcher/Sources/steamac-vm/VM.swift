@@ -88,6 +88,16 @@ final class VM {
         try krun("krun_init_log", krun_init_log(KRUN_LOG_TARGET_DEFAULT, o.krunLogLevel, UInt32(KRUN_LOG_STYLE_AUTO), 0))
         ctx = UInt32(try krun("krun_create_ctx", krun_create_ctx()))
         try krun("krun_set_vm_config", krun_set_vm_config(ctx, UInt8(o.cpus), UInt32(o.memMiB)))
+        // Free page reporting (guest CONFIG_PAGE_REPORTING + virtio-balloon): libkrun's default
+        // madvise(MADV_FREE)s the reported pages, which on macOS keeps every page the guest has
+        // written to charged to this process; after a game the RAM it freed stayed in the footprint
+        // and macOS compressed and swapped it (a 12 GiB VM at a 32 GiB footprint, 22 GiB of it
+        // compressed, on a 24 GB Mac). Replace has the VMM swap the reported 2 MiB blocks for fresh
+        // memory, which releases them; the guest's next touch faults a page in again.
+        let freePages = o.freePageReplace ? KRUN_FREE_PAGE_REPORTING_MODE_REPLACE : KRUN_FREE_PAGE_REPORTING_MODE_DEFAULT
+        try krun("krun_set_balloon_free_page_reporting_mode",
+                 krun_set_balloon_free_page_reporting_mode(ctx, UInt32(freePages)))
+        log("memory: free page reporting \(o.freePageReplace ? "replaces freed guest RAM (given back to macOS)" : "madvise()s freed guest RAM (--no-free-page-replace)")")
 
         // No TSI/vsock in this guest; hvc0 = our pty (explicit console instead of the implicit
         // stdio one, so console output also works when stdout is a pipe/file).
