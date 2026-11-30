@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// "Steam client" choice (LauncherSettings.SteamClient) in the Create SteamOS Disk sheet and the
-/// first-run alert; Settings > Advanced has its own row with the "applies on next start" caption.
+/// "Steam client" choice (LauncherSettings.SteamClient) in the SteamOS setup assistant; Settings >
+/// Advanced has its own row with the "applies on next start" caption.
 /// Bound to `steamClient`, which every boot passes as `steamac.steam_client=`.
 struct SteamClientPicker: View {
     @ObservedObject var settings: LauncherSettings
@@ -21,14 +21,4 @@ struct SteamClientPicker: View {
         c == .deck ? String(localized: "\(c.title) (default)") : c.title
     }
 
-    /// First-run alert accessory: the Steam client choice above the crash reports checkbox.
-    static func alertAccessoryView(settings: LauncherSettings, width: CGFloat = 320) -> NSView {
-        let host = NSHostingView(rootView: VStack(alignment: .leading, spacing: 12) {
-            SteamClientPicker(settings: settings)
-            CrashReportsToggle(settings: settings, checkbox: true)
-        }
-        .frame(width: width, alignment: .leading))
-        host.frame.size = host.fittingSize
-        return host
-    }
 }

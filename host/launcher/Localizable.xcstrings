@@ -714,6 +714,22 @@
         }
       }
     },
+    "About %lld min left" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Осталось около %lld мин"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大约还剩 %lld 分钟"
+          }
+        }
+      }
+    },
     "Additional controllers" : {
       "localizations" : {
         "ru" : {
@@ -1185,6 +1201,22 @@
         }
       }
     },
+    "Back" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Назад"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回"
+          }
+        }
+      }
+    },
     "Booting Linux kernel…" : {
       "localizations" : {
         "ru" : {
@@ -1591,6 +1623,22 @@
         }
       }
     },
+    "Choose a SteamOS disk image you already have. It is used in place, never copied." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите уже имеющийся образ диска SteamOS. Он используется на месте и никогда не копируется."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择你已有的 SteamOS 磁盘映像。它会被原地使用，不会被复制。"
+          }
+        }
+      }
+    },
     "Choose a folder to share with SteamOS" : {
       "localizations" : {
         "ru" : {
@@ -1951,22 +1999,6 @@
         }
       }
     },
-    "Create" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Создать"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "创建"
-          }
-        }
-      }
-    },
     "Create New Disk…" : {
       "localizations" : {
         "ru" : {
@@ -1995,22 +2027,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "创建 SteamOS 磁盘"
-          }
-        }
-      }
-    },
-    "Create a new one: the official SteamOS image is downloaded from Valve and verified (about 4.5 GB; the disk uses ~10 GB on your Mac at first). Or choose an existing image, which is used in place and never copied." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Создайте новый образ: официальный образ SteamOS будет загружен с серверов Valve и проверен (около 4,5 ГБ; сначала диск занимает ~10 ГБ на Mac). Или выберите существующий образ — он используется на месте и никогда не копируется."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "创建新磁盘：从 Valve 下载并验证官方 SteamOS 映像（约 4.5 GB；磁盘起初在 Mac 上占用约 10 GB）。也可选择已有映像，直接在原位置使用，不会拷贝。"
           }
         }
       }
@@ -2464,6 +2480,22 @@
         }
       }
     },
+    "Downloading" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загрузка"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载"
+          }
+        }
+      }
+    },
     "Downloading FX Steam Launcher %@…" : {
       "localizations" : {
         "ru" : {
@@ -2528,18 +2560,18 @@
         }
       }
     },
-    "Downloads the official SteamOS image from Valve (signed bundle, ~4.5 GB of data), checks Valve's signature and the image checksum, and writes a new disk. The first start then finishes the setup inside the VM." : {
+    "Downloads the official image from Valve (about 4.5 GB) and checks its signature." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Загружает официальный образ SteamOS с серверов Valve (подписанный пакет, ~4,5 ГБ данных), проверяет подпись Valve и контрольную сумму образа и записывает новый диск. При первом запуске настройка завершается внутри ВМ."
+            "value" : "Загружает официальный образ Valve (около 4,5 ГБ) и проверяет его подпись."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从 Valve 下载官方 SteamOS 映像（已签名的软件包，约 4.5 GB 数据），验证 Valve 的签名和映像校验和，并写入新磁盘。首次启动时会在虚拟机内完成设置。"
+            "value" : "从 Valve 下载官方映像（约 4.5 GB）并校验其签名。"
           }
         }
       }
@@ -2920,22 +2952,6 @@
         }
       }
     },
-    "FX Steam Launcher needs a SteamOS disk image (steamos.img, ~87 GB sparse).\n\n" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "FX Steam Launcher требуется образ диска SteamOS (steamos.img, ~87 ГБ, разреженный).\n\n"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "FX Steam Launcher 需要 SteamOS 磁盘映像（steamos.img，约 87 GB 稀疏文件）。\n\n"
-          }
-        }
-      }
-    },
     "FX Steam Launcher stopped unexpectedly" : {
       "localizations" : {
         "ru" : {
@@ -2996,6 +3012,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "失败：%@"
+          }
+        }
+      }
+    },
+    "Finishing" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершение"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成"
           }
         }
       }
@@ -3768,6 +3800,38 @@
         }
       }
     },
+    "Install" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установить"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装"
+          }
+        }
+      }
+    },
+    "Install SteamOS" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установить SteamOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装 SteamOS"
+          }
+        }
+      }
+    },
     "Install Update" : {
       "localizations" : {
         "ru" : {
@@ -3828,6 +3892,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "退出时安装"
+          }
+        }
+      }
+    },
+    "Installation" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установка"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装"
           }
         }
       }
@@ -4008,6 +4088,22 @@
         }
       }
     },
+    "Less than a minute left" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Осталось меньше минуты"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剩余不到一分钟"
+          }
+        }
+      }
+    },
     "Let Steam Link discover this VM on the same subnet. Opens UDP 27031–27036 and TCP 27036–27037 on the Mac. Allow Local Network access; quit Mac Steam if it uses these ports." : {
       "localizations" : {
         "ru" : {
@@ -4020,6 +4116,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允许 Steam Link 在同一子网发现此虚拟机。在 Mac 上开放 UDP 27031–27036 和 TCP 27036–27037 端口。请允许本地网络访问；若 Mac 版 Steam 占用了这些端口，请先退出。"
+          }
+        }
+      }
+    },
+    "License" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лицензия"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "许可"
           }
         }
       }
@@ -4148,22 +4260,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "登录"
-          }
-        }
-      }
-    },
-    "Looked in:\n%@\n\n" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Поиск выполнен в:\n%@\n\n"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已在以下位置查找：\n%@\n\n"
           }
         }
       }
@@ -4574,22 +4670,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新"
-          }
-        }
-      }
-    },
-    "No SteamOS disk image" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нет образа диска SteamOS"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有 SteamOS 磁盘映像"
           }
         }
       }
@@ -5321,6 +5401,22 @@
         }
       }
     },
+    "Play your Steam library on Valve's SteamOS, running in a lightweight virtual machine on your Mac. First, it needs a SteamOS disk." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Играйте в свою библиотеку Steam в SteamOS от Valve, работающей в лёгкой виртуальной машине на вашем Mac. Сначала нужен диск SteamOS."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Mac 上的轻量虚拟机中运行 Valve 的 SteamOS，畅玩你的 Steam 游戏库。首先需要一个 SteamOS 磁盘。"
+          }
+        }
+      }
+    },
     "Playable with issues" : {
       "comment" : "Game rating",
       "localizations" : {
@@ -5366,6 +5462,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已关机"
+          }
+        }
+      }
+    },
+    "Preparing" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подготовка"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "准备"
           }
         }
       }
@@ -5590,6 +5702,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不会自动请求推荐。点击“获取推荐”或“重试”时，即使未开启共享，启动器也会将游戏的 Steam App ID 以及本机的内存大小、GPU 核心数和性能核心数发送给统计服务。"
+          }
+        }
+      }
+    },
+    "Recommended" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рекомендуется"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推荐"
           }
         }
       }
@@ -6420,6 +6548,38 @@
         }
       }
     },
+    "Set Up" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройка"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置"
+          }
+        }
+      }
+    },
+    "Set Up SteamOS" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройка SteamOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置 SteamOS"
+          }
+        }
+      }
+    },
     "Sets the guest's UI scale. Auto = the window's real size on this Mac's screen." : {
       "localizations" : {
         "ru" : {
@@ -6955,6 +7115,22 @@
         }
       }
     },
+    "Start SteamOS" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запустить SteamOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动 SteamOS"
+          }
+        }
+      }
+    },
     "Start SteamOS to finish growing the home partition and filesystem." : {
       "localizations" : {
         "ru" : {
@@ -7112,6 +7288,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "状态"
+          }
+        }
+      }
+    },
+    "Steam" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam"
           }
         }
       }
@@ -7292,6 +7484,22 @@
         }
       }
     },
+    "SteamOS" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS"
+          }
+        }
+      }
+    },
     "SteamOS End User License Agreement" : {
       "localizations" : {
         "ru" : {
@@ -7304,6 +7512,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SteamOS 最终用户许可协议"
+          }
+        }
+      }
+    },
+    "SteamOS Is Ready" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS готова"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS 已就绪"
           }
         }
       }
@@ -7860,18 +8084,18 @@
         }
       }
     },
-    "Stopped — Create continues where it left off" : {
+    "Stopped" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Остановлено — «Создать» продолжит с места остановки"
+            "value" : "Остановлено"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已停止 — 点按“创建”可从上次停止的位置继续"
+            "value" : "已停止"
           }
         }
       }
@@ -8193,6 +8417,22 @@
         }
       }
     },
+    "The defaults suit most Macs. Everything except the location can be changed later in Settings." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Значения по умолчанию подходят для большинства Mac. Всё, кроме расположения, можно позже изменить в настройках."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认值适用于大多数 Mac。除位置外，其他选项稍后都可以在设置中更改。"
+          }
+        }
+      }
+    },
     "The device must pair again to connect. Its current stream will end." : {
       "localizations" : {
         "ru" : {
@@ -8263,6 +8503,22 @@
         }
       }
     },
+    "The first start finishes the setup inside the virtual machine and signs you in to Steam. It takes a few minutes." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При первом запуске настройка завершается внутри виртуальной машины и выполняется вход в Steam. Это занимает несколько минут."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首次启动会在虚拟机内完成设置并登录 Steam，需要几分钟。"
+          }
+        }
+      }
+    },
     "The guest gets the screen's full pixel density (2 × 2 pixels per point on Retina screens), with the UI scaled to the same size: sharp text, but games draw 4× the pixels. Recommended instead: leave this off and turn on MetalFX super resolution, which upscales the guest 2× to the Retina screen at a fraction of the cost." : {
       "localizations" : {
         "ru" : {
@@ -8323,6 +8579,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此位置为只读。请选择可写文件夹，不要选择已挂载的 FX Steam Launcher 安装映像。"
+          }
+        }
+      }
+    },
+    "The new disk is used from the next start." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новый диск будет использоваться со следующего запуска."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新磁盘将从下次启动开始使用。"
           }
         }
       }
@@ -8701,6 +8973,22 @@
         }
       }
     },
+    "Try Again" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повторить"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试"
+          }
+        }
+      }
+    },
     "Turn on Share game statistics above to upload sessions and ratings" : {
       "localizations" : {
         "ru" : {
@@ -8841,6 +9129,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请使用 NAME=value 格式的词（最多 256 个字符）。名称必须以 VKD3D_、DXVK_、PROTON_、WINE_、MESA_、RADV_、VK_、DXMT_、MTL_ 或 STEAMAC_ 开头；值只能包含英文字母、数字和 _.,:;+-。"
+          }
+        }
+      }
+    },
+    "Use an Existing Disk" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать имеющийся диск"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用现有磁盘"
           }
         }
       }
@@ -9005,6 +9309,22 @@
         }
       }
     },
+    "Valve's License" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лицензия Valve"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valve 的许可"
+          }
+        }
+      }
+    },
     "Verifying Steam installation" : {
       "localizations" : {
         "ru" : {
@@ -9082,6 +9402,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虚拟 CPU"
+          }
+        }
+      }
+    },
+    "Virtual Machine" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виртуальная машина"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机"
           }
         }
       }
@@ -9218,6 +9554,38 @@
         }
       }
     },
+    "Welcome" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приветствие"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎"
+          }
+        }
+      }
+    },
+    "Welcome to FX Steam Launcher" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добро пожаловать в FX Steam Launcher"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎使用 FX Steam Launcher"
+          }
+        }
+      }
+    },
     "What Is Sent…" : {
       "localizations" : {
         "ru" : {
@@ -9330,6 +9698,22 @@
         }
       }
     },
+    "Where FX Steam Launcher looked for a disk" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Где FX Steam Launcher искал диск"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FX Steam Launcher 查找磁盘的位置"
+          }
+        }
+      }
+    },
     "While a game has focus, a click captures the pointer (relative motion for mouse-look)." : {
       "localizations" : {
         "ru" : {
@@ -9359,6 +9743,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "窗口"
+          }
+        }
+      }
+    },
+    "Writing" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запись"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写入"
           }
         }
       }

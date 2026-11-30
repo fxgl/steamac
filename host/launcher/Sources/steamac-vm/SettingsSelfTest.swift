@@ -4,7 +4,7 @@ import SwiftUI
 /// `--selftest-settings [--selftest-out DIR]`: open the Settings window without a VM, write
 /// DIR/settings-<tab>.png for every tab (command-line overrides of this run are shown as in a
 /// real run), then DIR/settings-create-disk.png of the "Create New Disk…" window,
-/// DIR/settings-first-run.png of the first-run alert, DIR/settings-what-is-sent.png (the crash
+/// DIR/settings-first-run*.png of the first-run setup assistant's steps, DIR/settings-what-is-sent.png (the crash
 /// reports popover), DIR/settings-display-presets.png (window size popup open; screen capture),
 /// DIR/settings-display-custom.png (Custom… fields) and DIR/settings-advanced-custom.png (custom VM
 /// size with its warnings), and check that each capture has content.
@@ -487,19 +487,46 @@ enum SettingsSelfTest {
             step()
         }
 
+        /// The first-run assistant: DIR/settings-first-run.png (Welcome) and one PNG per later step,
+        /// Install with a made-up download status.
+        func assistantSteps(then: @escaping () -> Void) {
+            CreateDiskWindowController.show(settings: settings, firstRun: true)
+            guard let model = CreateDiskWindowController.visibleModel else {
+                failures.append("first-run: assistant did not open")
+                return then()
+            }
+            let download = DiskCreator.Status(title: "Downloading SteamOS…", detail: "",
+                                              localizedTitle: String(localized: "Downloading SteamOS…"),
+                                              localizedDetail: String(localized: "\("42")% · \("1.9") of \("4.5") GB · \("38") MB/s"),
+                                              fraction: 0.33, stage: "reconstruct", stageFraction: 0.42)
+            var shots: ArraySlice<(String, () -> Void)> = [
+                ("first-run", { model.preview(step: .welcome) }),
+                ("first-run-setup", { model.preview(step: .setup) }),
+                ("first-run-license", { model.preview(step: .license) }),
+                ("first-run-install", { model.preview(step: .install, status: download, remaining: 7 * 60, running: true) }),
+                ("first-run-ready", { model.preview(step: .install, done: true) }),
+            ]
+            func shot() {
+                guard let (name, show) = shots.popFirst() else {
+                    CreateDiskWindowController.visibleWindow?.close()
+                    return then()
+                }
+                show()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    capture(name, CreateDiskWindowController.visibleWindow.flatMap(SettingsWindowController.snapshot))
+                    shot()
+                }
+            }
+            shot()
+        }
+
         func next() {
             guard let tab = tabs.popFirst() else {
                 CreateDiskWindowController.show(settings: settings)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                     capture("create-disk", CreateDiskWindowController.visibleWindow.flatMap(SettingsWindowController.snapshot))
                     CreateDiskWindowController.visibleWindow?.close()
-                    let alert = FirstRun.makeAlert(settings: settings)
-                    alert.layout()
-                    alert.window.center()
-                    alert.window.makeKeyAndOrderFront(nil)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                        capture("first-run", SettingsWindowController.snapshot(alert.window))
-                        alert.window.orderOut(nil)
+                    assistantSteps {
                         // The "What is sent" popover content, in a plain window.
                         let host = NSHostingView(rootView: WhatIsSentView())
                         let w = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled],
