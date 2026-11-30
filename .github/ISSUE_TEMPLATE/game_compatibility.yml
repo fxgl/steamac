@@ -1,0 +1,80 @@
+name: Game compatibility
+description: A game does not start, crashes or misbehaves.
+title: "Game compatibility: <game> (<App ID>)"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a rating alone, turn on **Share game statistics** in **Settings → Games** and rate the game: ratings feed the [statistics page](https://fxgl.github.io/steamac/games.html) and the recommended profiles.
+        Use this form when a rating cannot describe the problem. Before reporting, set the game's Steam launch options to `PROTON_LOG=1 %command%`, reproduce once and send **Help → Report a Problem…**: without Proton logs the game's own error is not visible.
+  - type: input
+    id: game
+    attributes:
+      label: Game and Steam App ID
+      description: The App ID is the number in the game's store page URL.
+      placeholder: "Age of Empires II: DE (813780)"
+    validations:
+      required: true
+  - type: input
+    id: report-id
+    attributes:
+      label: Report ID
+      description: Shown after Help → Report a Problem… is sent.
+      placeholder: "1a2b3c4d"
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Does not start
+        - Starts, but unplayable
+        - Playable with issues
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Launcher version
+      placeholder: "1.9.17"
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac
+      description: Chip, RAM and macOS version.
+      placeholder: "M4 Max, 64 GB, macOS 26.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: driver
+    attributes:
+      label: Vulkan driver
+      options:
+        - KosmicKrisp
+        - MoltenVK
+    validations:
+      required: true
+  - type: dropdown
+    id: gfx
+    attributes:
+      label: Graphics path
+      description: Settings → Games, the game's profile.
+      options:
+        - Vulkan (DXVK / vkd3d-proton)
+        - DXMT
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: proton
+    attributes:
+      label: Proton version and launch options
+      placeholder: "Proton 11.0 (ARM64); PROTON_LOG=1 %command%"
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happens
+      description: Where it stops (launcher, splash screen, menu, in game), error messages, how long it ran.
+    validations:
+      required: true
