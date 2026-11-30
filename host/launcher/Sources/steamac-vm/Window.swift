@@ -34,6 +34,8 @@ final class WindowController: NSObject, NSWindowDelegate {
     let overlay: OverlayView
     /// "Still working" card shown when the guest GPU goes idle (StallMonitor), above the overlay.
     let stallView: StallIndicatorView
+    /// Short notices near the bottom: a game closed (Report…), low memory at a game start.
+    let noticeView: NoticeCardView
     private var stall: StallMonitor?
     /// "Compiling shaders…" card in the upper left (ShaderCompileMonitor), above the GPU-idle card.
     let compileView: StallIndicatorView
@@ -128,6 +130,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         overlay = OverlayView(frame: rect)
         stallView = StallIndicatorView(frame: rect)
         compileView = StallIndicatorView(frame: rect, placement: .topLeft)
+        noticeView = NoticeCardView(frame: rect)
         pill = ProgressPillView(frame: rect)
         pauseView = PauseOverlayView(frame: rect)
         sleepView = PauseOverlayView(frame: rect, style: .sleeping)
@@ -151,6 +154,8 @@ final class WindowController: NSObject, NSWindowDelegate {
         view.addSubview(stallView)
         compileView.frame = view.bounds
         view.addSubview(compileView)
+        noticeView.frame = view.bounds
+        view.addSubview(noticeView)
         pill.frame = view.bounds
         view.addSubview(pill)
         pill.onClick = { [weak self] in self?.expandPill() }
@@ -160,6 +165,7 @@ final class WindowController: NSObject, NSWindowDelegate {
             self?.updatePill()
         }
         stallView.onVisibilityChange = { [weak self] in self?.refreshHostCursor() }
+        noticeView.onVisibilityChange = { [weak self] in self?.refreshHostCursor() }
         pauseView.frame = view.bounds
         view.addSubview(pauseView)
         sleepView.frame = view.bounds
@@ -623,7 +629,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     private static let keepOverlayStages: Set<String> = ["provision", "steam-download", "steam-install"]
 
     /// Read back the next presented drawable; `composite` = drawable with the overlay, the
-    /// GPU-idle indicator, the progress pill, the "Game paused" / "SteamOS is sleeping" cards and
+    /// GPU-idle indicator, the notice card, the progress pill, the "Game paused" / "SteamOS is sleeping" cards and
     /// the "Resuming…" chip on top, at 2x.
     func captureWindow(_ done: @escaping (_ drawable: CGImage?, _ composite: CGImage?) -> Void) {
         view.renderer.captureNextDraw = { [weak self] bytes, w, h in
@@ -633,6 +639,7 @@ final class WindowController: NSObject, NSWindowDelegate {
                 var composite = self.overlay.renderImage(scale: 2, under: drawable)
                 composite = self.stallView.renderImage(scale: 2, under: composite)
                 composite = self.compileView.renderImage(scale: 2, under: composite)
+                composite = self.noticeView.renderLayerImage(scale: 2, under: composite)
                 composite = self.pill.renderLayerImage(scale: 2, under: composite)
                 for v in [self.pauseView, self.sleepView, self.resumeChip] as [NSView] {
                     composite = v.renderLayerImage(scale: 2, under: composite)

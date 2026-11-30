@@ -622,16 +622,45 @@ do {
     lifecycle.settingsContext = settingsContext
     lifecycle.settingsWindow = settingsWindow
     wc.onOpenSettings = { lifecycle.menuSettings() }
-    func openReport(_ origin: String, on parent: NSWindow) {
+    /// `text`: a description to start from (the notice after a game closed).
+    func openReport(_ origin: String, on parent: NSWindow, text: String? = nil) {
         wc.releasePointer()
         let context = ReportContext(origin: origin, options: options, runDir: Supervisor.runDir, guest: guestLogs,
                                     captureScreenshot: { done in wc.captureWindow { drawable, _ in done(drawable) } },
                                     controllerDiagnostics: { gamepad?.diagnosticLines().joined(separator: "\n") ?? "No gamepad bridge" })
-        MainActor.assumeIsolated { _ = ReportSheet.present(on: parent, context: context) }
+        MainActor.assumeIsolated {
+            let model = ReportSheet.present(on: parent, context: context)
+            if let text, model.text.isEmpty { model.text = text }
+        }
     }
     lifecycle.report = { openReport("menu", on: wc.window) }
     settingsContext.reportProblem = { openReport("settings", on: settingsWindow.window) }
     wc.stallView.onReport = { openReport("stall", on: wc.window) }
+    // From the Mac a game that crashed and one that was quit look the same (its process and GPU
+    // contexts go away; LineScanner.isTeardown), so nothing is reported by itself: after a game
+    // the player saw closes, a notice offers Report… with this session's logs for a few seconds.
+    gameStats.onGameEnd = { id, title, report, how in
+        guard how == .exit, report.launched else { return }
+        let minutes = max(1, (report.playS + 30) / 60)
+        wc.noticeView.show(symbol: "questionmark.circle.fill", tint: 0x66c0f4,
+                           title: String(localized: "\(title) closed"),
+                           detail: String(localized: "Did it close by itself? Report it with the logs of this session."),
+                           link: String(localized: "Report…"), duration: 12) {
+            openReport("game", on: wc.window,
+                       text: "\(title) (Steam app \(id)) closed by itself after \(minutes) min of play.")
+        }
+    }
+    // A game starting while macOS is under memory pressure: the VM's RAM gets compressed and
+    // swapped, and games stutter or close (a 24 GB Mac with 28 GB of swap in use, STEAMAC report).
+    gameStats.onGameStart = { id in
+        let memory = CrashReporting.HostMemory.current()
+        guard memory.pressure == "warning" || memory.pressure == "critical" else { return }
+        log("memory: \(id) started under host memory pressure (\(memory.summary))")
+        wc.noticeView.show(symbol: "memorychip.fill", tint: 0xf0a030,
+                           title: String(localized: "Your Mac is low on memory"),
+                           detail: String(localized: "\(gameStats.title(of: id)) may stutter or close. Quit other apps to free memory."),
+                           duration: 10)
+    }
     MainActor.assumeIsolated { ReportControl.open = { openReport("control", on: wc.window) } }
     MainMenu.install(target: lifecycle, settings: #selector(Lifecycle.menuSettings), report: #selector(Lifecycle.menuReport),
                      checkForUpdates: #selector(Lifecycle.menuCheckForUpdates),

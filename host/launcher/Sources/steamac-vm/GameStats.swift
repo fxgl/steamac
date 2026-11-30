@@ -306,6 +306,10 @@ final class GameSessionTracker {
     private var activeSince: CFTimeInterval = 0
     /// The whole VM is paused (suspend, guest sleep).
     var vmPaused = false { didSet { if vmPaused != oldValue { updateActivity() } } }
+    /// A game's first scope appeared (`game-start`): its app id.
+    var onGameStart: ((Int) -> Void)?
+    /// A game's session ended: its app id, title, the report and how it ended.
+    var onGameEnd: ((Int, String, GameSessionReport, GameSessionReport.End) -> Void)?
 
     init(options: Options, progress: BootProgress, store: GameStatsStore = .shared, vmWindow: @escaping () -> NSWindow?) {
         self.options = options
@@ -367,6 +371,7 @@ final class GameSessionTracker {
             if live[id] == nil {
                 live[id] = Live(appid: id, fromGameStart: true)
                 log("game stats: \(id) started")
+                onGameStart?(id)
             } else {
                 live[id]?.fromGameStart = true
             }
@@ -414,8 +419,14 @@ final class GameSessionTracker {
         let window = report.launched ? "yes" : "no"
         log("game stats: \(id) ended (\(how.rawValue)): ran \(report.runS) s, played \(report.playS) s, window \(window)\(fps)\(peak)")
         store.record(report)
+        onGameEnd?(id, title(of: id), report, how)
         // Offer sharing once, after a game the player saw (never while the VM shuts down).
         if how != .shutdown && report.launched { store.offerSharingIfNeeded(beside: vmWindow()) }
+    }
+
+    /// The game's name as Steam's store knows it, else "App <id>".
+    func title(of id: Int) -> String {
+        store.games.first { $0.appid == id }?.title ?? String(localized: "App \(String(id))", comment: "Game without a known name; Steam app ID")
     }
 
     private func makeReport(_ s: Live, end: GameSessionReport.End) -> GameSessionReport {
