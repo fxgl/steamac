@@ -1,0 +1,23 @@
+name: Feature request
+description: Something the launcher does not do yet.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should change. If you plan to implement it, say so and outline the approach.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Your Mac, the games or tools involved, links to related issues or upstream projects.

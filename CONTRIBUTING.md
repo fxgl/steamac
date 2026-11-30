@@ -1,57 +1,169 @@
 # Contributing
 
-Thanks for helping. There are several ways to contribute, and most of them need no code.
+Thanks for helping. Most contributions need no code: a problem report with logs, a game report or a
+translation helps as much as a patch. This file is how everyone works on the project; if something in it
+is wrong or missing, change it like any other file.
+
+- [Report a problem](#report-a-problem)
+- [Report how a game runs](#report-how-a-game-runs)
+- [Translate](#translate)
+- [Build and run](#build-and-run)
+- [Test](#test)
+- [Where things live](#where-things-live)
+- [Pull requests](#pull-requests)
+- [Commit messages](#commit-messages)
+- [License](#license)
 
 ## Report a problem
 
-The fastest route is **Help → Report a Problem…** in the launcher. It attaches the launcher and
-SteamOS logs (with personal data redacted) and goes straight to the developers. What it contains is
-described in [Report a Problem](manual/report-a-problem.md).
+The fastest route is **Help → Report a Problem…** in the launcher (also in the app menu, in
+Settings → General, and the **Report…** link or button on the “SteamOS is not responding…” card and in
+the window after an unexpected exit). It attaches the launcher and SteamOS logs, with personal data
+redacted, goes straight to the developers and shows a short **Report ID**. What it contains is described
+in [Report a Problem](manual/report-a-problem.md).
 
-For a GitHub issue, include:
+Open a [GitHub issue](https://github.com/fxgl/steamac/issues/new/choose) when you want to follow the
+problem in public or add details. Search the existing issues first, and keep one problem per issue. The
+issue forms ask for:
 
+- the Report ID, if you sent a report;
 - the launcher version and your Mac (chip, RAM, macOS version);
-- the Vulkan driver (KosmicKrisp or MoltenVK) and, for games, whether DXMT was on;
+- the Vulkan driver (KosmicKrisp or MoltenVK) and, for games, the graphics path (Vulkan or DXMT);
 - what you did, what you expected and what happened;
-- the game's name and Steam app ID, if a game is involved.
+- the game's name and Steam App ID, if a game is involved.
+
+When a Windows game fails, set its Steam launch options to `PROTON_LOG=1 %command%`, reproduce the
+problem once and send a new report: without Proton logs the game's own error is not visible.
 
 ## Report how a game runs
 
-Turn on game statistics in **Settings → Games** and rate the games you play. The aggregated results
-appear on the [statistics page](https://fxgl.github.io/steamac/games.html) and feed the recommended
-per-game profiles. What is collected is listed in
-[Crash reports, updates and game statistics](manual/privacy-and-updates.md).
+Turn on **Share game statistics** in **Settings → Games** and rate the games you play (Runs well,
+Playable with issues, Starts but unplayable, Does not start). The aggregated results appear on the
+[statistics page](https://fxgl.github.io/steamac/games.html) and feed the recommended per-game profiles.
+What is collected is listed in
+[Crash reports, updates and game statistics](manual/privacy-and-updates.md#game-statistics).
+
+When a game does not start or misbehaves in a way a rating cannot describe, open a **Game compatibility**
+issue with its App ID and a Report ID.
 
 ## Translate
 
-The launcher, README and manual are maintained in English, Russian and Simplified Chinese:
+| What | Languages | Files |
+|---|---|---|
+| Launcher | English (source), Russian, Simplified Chinese | `host/launcher/Localizable.xcstrings`, `host/launcher/InfoPlist.xcstrings` |
+| README and manual | English, Russian, Simplified Chinese | `README.md`, `README.ru.md`, `README.zh.md`; `manual/`, `manual/ru/`, `manual/zh/` |
+| Website | English, Russian, Simplified Chinese, Spanish (`en`, `ru`, `zh`, `es`) | `docs/` |
 
-- the launcher: `host/launcher/Localizable.xcstrings` and `InfoPlist.xcstrings`;
-- the README (`README.md`, `README.ru.md`, `README.zh.md`) and the manual (`manual/`, `manual/ru/`,
-  `manual/zh/`), which keep the same files and sections in every language.
+The Japanese (`ja`) README (`README.ja.md`) and manual (`manual/ja/`) are maintained by the community on
+a best-effort basis.
 
-The Japanese (`ja`) README (`README.ja.md`) and manual (`manual/ja/`) are maintained by the community on a best-effort basis.
+**Launcher.** Keys are the English text. SwiftUI literals (`Text("…")`, `Button("…")`) are localized
+automatically; every other UI string is `String(localized: "… \(value) …")`, one sentence per key with
+the arguments interpolated, never assembled from fragments. Text for logs and the command line stays a
+plain English string. `host/launcher/build.sh` extracts the strings, adds new keys to
+`Localizable.xcstrings`, marks removed ones stale and prints what is untranslated; commit the catalog
+together with the code that changed it. Russian (`ru`) and Simplified Chinese (`zh-Hans`) must be
+complete: `host/launcher/dist.sh` refuses a release otherwise.
 
-The website (`docs/`) is maintained in English, Russian, Simplified Chinese and Spanish
-(`en`, `ru`, `zh`, `es`). Include a `<span lang>` for each language in every translated label
-and in every news item, and keep dynamic JavaScript labels in all four languages too.
+```sh
+python3 host/launcher/l10n.py check --strict       # every key translated, same format arguments, no stale keys
+python3 host/launcher/l10n.py export ru todo.json  # the keys ru lacks, with their comments, for a translator
+python3 host/launcher/l10n.py import ru done.json  # {"key": "text"} or {"key": {"plural": {"one": …, "other": …}}}
+```
 
-If you change text outside the website in one language and cannot translate it, say so in the pull request.
+After an import, run `host/launcher/build.sh` once: its sync rewrites the catalog in xcstringstool's
+formatting. Xcode can also open the catalogs directly. To see a language without changing the system's:
+`work/out/steamac-vm -AppleLanguages '(ru)' …`. More in [Languages](manual/using.md#languages).
+
+**README and manual.** Every language keeps the same files and sections. The README stays short;
+details go to the matching `manual/` page.
+
+**Website.** Include a `<span lang>` for each language in every translated label and in every news
+item, and keep dynamic JavaScript labels in all four languages too.
+
+If you change text outside the website in one language and cannot translate it, say so in the pull
+request.
 
 ## Build and run
 
-You need a Mac with Apple silicon, macOS 15 or later, Xcode 26+, Homebrew, rustup and OrbStack
-(or Docker with arm64 and privileged containers).
+You need a Mac with Apple silicon, macOS 15 or later, ~150 GB free, Xcode 26+ (the full installation),
+Homebrew, rustup and OrbStack (or Docker with arm64 and privileged containers). Homebrew packages:
+`meson ninja pkg-config dtc xz lld sshpass go`. KosmicKrisp is built only on macOS 26 or later.
 
 ```sh
 ./build.sh          # everything: host stack, guest kernel, Mesa, disk image
-./build.sh host     # only the macOS side
-./build.sh guest    # only the guest side
-./run.sh            # SteamOS in a window
+./build.sh host     # only the macOS side: MoltenVK, KosmicKrisp, libepoxy, virglrenderer, libkrun, launcher
+./build.sh guest    # only the guest side: kernel, rootfs, Mesa, initramfs, layer, disk
+./build.sh dxmt     # DXMT host executor and guest payload (needs Rosetta and linux/amd64 Docker)
+./run.sh            # SteamOS in a window; extra arguments go to work/out/steamac-vm
 ```
 
-Each step is idempotent and can be re-run on its own. Details, including the Homebrew packages and
-how to rebuild single guest artifacts, are in [Building from source](manual/building.md).
+Everything is built into `work/`, which git ignores. Each step is idempotent and can be re-run on its
+own. Details, including how to rebuild single guest artifacts, are in
+[Building from source](manual/building.md).
+
+### Working on the launcher
+
+After one `./build.sh host`, `host/launcher/build.sh` rebuilds only the launcher. Things to know:
+
+- It takes libkrun's headers and dylib from `$KRUN_PREFIX` (default `work/out/host`) and stops with
+  `missing …/include/libkrun.h (build host/libkrun first or set KRUN_PREFIX)` when they are not there.
+- It reads MoltenVK's patch revision from `$KRUN_PREFIX/MOLTENVK.txt`, written by
+  `host/moltenvk/build.sh` (and KosmicKrisp's from `KOSMICKRISP.txt` when
+  `libvulkan_kosmickrisp.dylib` is there). If that file is missing, the script exits with status 1
+  and **no message**: the `sed … | head -1` pipeline discards stderr and fails under
+  `set -euo pipefail`. If the build stops right after the libkrun checks, run `host/moltenvk/build.sh`
+  (or `./build.sh host`), or point `KRUN_PREFIX` at a tree that has the file.
+- It installs `work/out/steamac-vm`, then assembles `work/out/FX Steam Launcher.app`, unless
+  `STEAMAC_NO_BUNDLE=1` is set or the guest images (`Image`, `initramfs.cpio.gz`,
+  `steamac-layer.img`) are not built yet. `bundle.sh` refuses guest artifacts whose `.inputs.json`
+  build receipts are missing or stale and names the step to rerun.
+- It syncs and checks the localizations (see [Translate](#translate)).
+
+The dev binary `work/out/steamac-vm` sends crash reports tagged `environment=development`; pass
+`--no-crash-reports` (or set `STEAMAC_SENTRY=0`) when you do not want them. It uploads no game
+statistics unless `STEAMAC_GAME_STATS_URL` is set and does not check for updates at startup. All options:
+`work/out/steamac-vm --help`.
+
+## Test
+
+There is no CI: the pull request says what you ran. Pick what covers your change.
+
+**Launcher self-tests.** They run without booting a VM:
+
+| Command (`work/out/steamac-vm …`) | What it checks |
+|---|---|
+| `--selftest-settings [--selftest-out DIR]` | The Settings window (a PNG of every tab) and settings validation |
+| `--selftest-provision [--reference-disk IMG]` | The disk creator: GPT against `work/out/steamos.img` (read-only), squashfs and CMS against the `work/cache/rootfs` cache, cpio, SHA-512 crypt, network and filesystem errors |
+| `--selftest-overlay [--selftest-out DIR]` | The boot/shutdown overlay with synthetic progress |
+| `--selftest-pill [--selftest-out DIR]` | Boot overlay vs progress pill, and the no-picture guard |
+| `--selftest-stall [--selftest-out DIR]` | The GPU-idle and “not responding” indicator |
+| `--selftest-display [--headless] [--selftest-out DIR]` | Synthetic frames through the display backend |
+| `--selftest-pointer` | Host pointer to guest cursor mapping (Retina, letterbox, MetalFX) |
+| `--selftest-game-layers` | Game layer visibility and the Metal HUD policy |
+| `--selftest-metal-cache` | Recovery from an inaccessible Metal module cache |
+| `--selftest-remote-play` | Steam Remote Play packet parsing and address rewriting |
+| `--selftest-stream` | Moonlight streaming protocol and media checks |
+
+With a booted VM: `--input-selftest S` (synthetic key, mouse and gamepad input), `--resize-selftest S`
+(with `--frame-dump`), and `--control-fifo PATH` for scripted input and the Settings, Report a Problem
+and statistics commands described in the manual pages.
+
+For any launcher change, run a clean `host/launcher/build.sh` (no new untranslated keys),
+`--selftest-settings` and `--selftest-provision`, plus the self-tests of the area you touched.
+
+**Guest scripts.** `scripts/test/` holds host-side checks that run the real guest scripts against
+fixtures, named after the script they cover, for example
+`python3 scripts/test/steam-native-resolution.py` for `guest/layer/usr/lib/steamac/steam-native-resolution`
+or `bash scripts/test/steam-gfx-path.sh`. `scripts/test/shrink-home.py` covers `guest/initramfs/init`,
+`scripts/test/hid-passthrough.py` the launcher's HID routing. Some tests (`vkd3d-tiled.sh`,
+`provision-test-disk.sh`) need Docker or a throwaway VM; the header of each script says how to run it.
+
+**Graphics stack.** Patch series keep their tests next to them (`host/libkrun/test/`,
+`host/kosmickrisp/test/`, `host/moltenvk/repro/`). Say which games you ran, on which Mac and driver.
+
+**Website.** Serve `docs/` locally (`python3 -m http.server -d docs 8000`) and check the page in all four
+languages. **Statistics service:** `cd services/game-stats && npm install && npm test`.
 
 ## Where things live
 
@@ -66,20 +178,78 @@ how to rebuild single guest artifacts, are in [Building from source](manual/buil
 | `scripts/` | Disk image build and test scripts (`scripts/test/`) |
 | `services/game-stats/` | The public game statistics API |
 | `docs/` | The website (GitHub Pages) |
+| `manual/` | The user and developer manual |
 
 Each component, its pinned upstream and what its patches do are described in
 [How it works](manual/architecture.md).
 
 ## Pull requests
 
-- Branch from `main` and open the pull request against `main`.
-- Keep one logical change per commit. Start the subject with the area it touches, as in the history:
-  `launcher: …`, `libkrun: …`, `MoltenVK: …`, `KosmicKrisp: …`, `Site: …`, `README: …`.
-- Patches to upstream projects go into that component's `patches/` series as numbered files
-  (`0026-short-description.patch`). Mention the number in the commit subject.
-- Say how you tested it: Mac, macOS version, Vulkan driver and the games or scripts you ran.
-- If the change affects what users see or do, update the English, Russian and Simplified Chinese
-  README and manual, or say which translations are still needed.
+1. Fork the repository and branch from the current `main`:
+
+   ```sh
+   git remote add upstream https://github.com/fxgl/steamac.git
+   git fetch upstream
+   git switch -c short-topic upstream/main
+   ```
+
+2. Keep one topic per pull request and one logical change per commit. A fix, a refactor and a
+   translation pass are separate commits; unrelated changes are separate pull requests.
+3. Keep the branch on top of `main` by rebasing (`git rebase upstream/main`, then
+   `git push --force-with-lease`), not by merging `main` into it.
+4. Open the pull request against `main` and fill in the template: what and why, the issues and Sentry
+   ids it addresses, how you tested it, screenshots for visible changes, translations and docs.
+5. For a larger change (a new feature, a new patch series, a different default), open an issue first so
+   the approach is agreed before the work.
+
+If the change affects what users see or do, update the English, Russian and Simplified Chinese README
+and manual in the same pull request, or say which translations are still needed.
+
+Patches to upstream projects go into that component's `patches/` series as numbered files, using the
+next free number (`host/libkrun/patches/NNNN-short-description.patch`). Mention the number in the commit
+subject.
+
+**How a pull request lands.** The maintainer reviews it, rebases your commits onto `main` (you stay the
+author, the pull request number is added to the subject) and often adds a follow-up commit
+`<area> review fixes (#N): …`. GitHub then shows the pull request as **Closed**, not **Merged**, and the
+commits in `main` have different hashes from your branch; the maintainer's comment names the commit. That is
+the normal flow, not a rejection. Start your next change from a fresh `upstream/main`.
+
+## Commit messages
+
+```
+<area>: <what the change does, in the imperative> (<references>)
+
+<Why: the symptom, its cause, and what the change does about it.>
+
+<How it was verified.>
+```
+
+- **Area**: the component, as in `git log`: `launcher`, `guest`, `HID`, `libkrun`, `virglrenderer`,
+  `MoltenVK`, `KosmicKrisp`, `SPIRV-Cross`, `DXMT`, `game-stats`, `Site`, `README`, `docs`. A commit that
+  adds to a patch series names the patch numbers:
+  `KosmicKrisp 0105 (STEAMAC-DN/DP): zero counters for query pools of unsupported types`.
+- **References** at the end of the subject: Sentry issue ids (`STEAMAC-CV`) and GitHub issues (`#101`).
+- **Body**: why, not only what. Name the evidence (the crash, the log line, the measurement) and the
+  cause, then what changed.
+- **Verification**: what you built and ran, for example `launcher build; --selftest-settings and
+  --selftest-provision pass`. If something cannot be tested, say why. Mention translations
+  (`New strings translated (ru, zh-Hans)`) and docs (`README en/ru/zh`).
+
+An example from the history:
+
+```
+launcher: unregister HID callbacks when a passthrough device is released (STEAMAC-CV)
+
+STEAMAC-CV (1.9.15, M4, Joy-Con L/R): SIGSEGV at HIDPassthrough.swift:474 loading the weak owner of an
+unretained Device callback context, registers holding ASCII/date bytes (freed memory). Device.deinit
+unscheduled and closed the IOHIDDevice but never unregistered its input-report and removal callbacks.
+[…]
+
+deinit now unregisters both callbacks with the original context before unscheduling, closing and
+freeing the report buffer. Verified: launcher build, --selftest-settings and --selftest-provision pass.
+No regression test: delivering reports needs a virtual HID device (IOHIDUserDevice entitlement).
+```
 
 ## License
 
@@ -89,3 +259,6 @@ configuration (`guest/kernel/patches/`, `guest/kernel/config/`, `guest/kernel/co
 MIT for Mesa and virglrenderer patches (`guest/mesa/`, `host/virglrenderer/patches/`) and the
 Valve-derived gamescope session files; LGPL-2.1-or-later (LGPL-2.1+) for DXMT patches (`host/dxmt/patches/`);
 and BSD-3-Clause for the DXMT remoting layer (`wmtr/`). See [NOTICE](NOTICE) and [LICENSES/](LICENSES/).
+
+If you add third-party files (vendored code, fonts, images), add them to `NOTICE` with their license and
+put the license text in `LICENSES/` if it is not there yet.

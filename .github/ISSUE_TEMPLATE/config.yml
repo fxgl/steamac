@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a Problem from the launcher
+    url: https://github.com/fxgl/steamac/blob/main/manual/report-a-problem.md
+    about: Help → Report a Problem… sends the logs straight to the developers. Start there, then add the Report ID to an issue.
+  - name: Game statistics
+    url: https://fxgl.github.io/steamac/games.html
+    about: How games run on each Mac, from players' reports. Rate games in Settings → Games.
+  - name: Manual
+    url: https://github.com/fxgl/steamac/blob/main/manual/README.md
+    about: Settings, controllers, Vulkan drivers, streaming, building from source.

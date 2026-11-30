@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in the launcher or SteamOS does not work as described.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Send a report from the launcher first: **Help → Report a Problem…** attaches the launcher and SteamOS logs (personal data redacted) and shows a Report ID. Put that ID below.
+        For one game that does not run, use the **Game compatibility** form instead.
+  - type: input
+    id: report-id
+    attributes:
+      label: Report ID
+      description: Shown after Help → Report a Problem… is sent. Leave empty if you could not send one, and say why below.
+      placeholder: "1a2b3c4d"
+  - type: input
+    id: version
+    attributes:
+      label: Launcher version
+      description: Finder → Get Info on FX Steam Launcher, or the DMG name.
+      placeholder: "1.9.17"
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac
+      description: Chip, RAM and macOS version.
+      placeholder: "M2 Pro, 32 GB, macOS 26.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: driver
+    attributes:
+      label: Vulkan driver
+      description: Settings → Advanced → Vulkan driver.
+      options:
+        - KosmicKrisp
+        - MoltenVK
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead. Exact error messages help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Does it happen every time? Did it work in an earlier version?
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Only if you could not send a report from the launcher. Remove anything personal.
