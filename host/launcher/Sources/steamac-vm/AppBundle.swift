@@ -255,9 +255,9 @@ enum AppBundle {
     }
 }
 
-/// First start of the app without a usable disk image: explain, then create a new disk
-/// (CreateDiskWindowController, no Docker) or let the user pick an existing image (Settings >
-/// Advanced "Disk image"); the supervisor then boots it.
+/// First start of the app without a usable disk image: the SteamOS setup assistant
+/// (CreateDiskWindowController: create a new disk, no Docker, or pick an existing image); the
+/// supervisor then boots it.
 enum FirstRun {
     static func run(settings: LauncherSettings) -> Never {
         let app = NSApplication.shared
@@ -265,53 +265,16 @@ enum FirstRun {
         app.setActivationPolicy(.regular)
         MainMenu.installMinimal()
         app.activate()
-        let alert = makeAlert(settings: settings)
-        while true {
-            let choice = alert.runModal()
-            var chosen: String?
-            if choice == .alertFirstButtonReturn {
-                chosen = CreateDiskWindowController.runModal(settings: settings)
-            } else if choice == .alertSecondButtonReturn {
-                let panel = NSOpenPanel()
-                AppBundle.configureDiskPanel(panel)
-                panel.message = String(localized: "Raw GPT disk image (e.g. steamos.img). It stays where it is.")
-                if panel.runModal() == .OK, let url = panel.url,
-                   MainActor.assumeIsolated({ AppBundle.acceptDiskSelection(url.path) }) {
-                    chosen = url.path
-                }
-            } else {
-                log("first run: no disk chosen; quitting")
-                exit(0)
-            }
-            guard let path = chosen else { continue }
-            settings.diskImage = path
-            log("first run: disk image \(path)")
-            // Tell the supervisor to start the VM now (same marker as a guest reboot).
-            if let dir = Supervisor.runDir {
-                FileManager.default.createFile(atPath: Supervisor.rebootMarker(dir), contents: Data(Supervisor.firstRunMarker.utf8))
-            }
+        guard let path = CreateDiskWindowController.runFirstRun(settings: settings) else {
+            log("first run: no disk chosen; quitting")
             exit(0)
         }
-    }
-
-    /// The first-run alert (also captured by --selftest-settings).
-    static func makeAlert(settings: LauncherSettings) -> NSAlert {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "No SteamOS disk image")
-        let looked = AppBundle.defaultDiskCandidates().map { "• " + ($0 as NSString).abbreviatingWithTildeInPath }
-        var info = String(localized: "FX Steam Launcher needs a SteamOS disk image (steamos.img, ~87 GB sparse).\n\n")
-        if !settings.diskImage.isEmpty {
-            let path = (settings.diskImage as NSString).abbreviatingWithTildeInPath
-            info += path + "\n\n" + AppBundle.invalidDiskMessage + "\n\n"
+        settings.diskImage = path
+        log("first run: disk image \(path)")
+        // Tell the supervisor to start the VM now (same marker as a guest reboot).
+        if let dir = Supervisor.runDir {
+            FileManager.default.createFile(atPath: Supervisor.rebootMarker(dir), contents: Data(Supervisor.firstRunMarker.utf8))
         }
-        let paths = looked.joined(separator: "\n")
-        info += String(localized: "Looked in:\n\(paths)\n\n")
-        info += String(localized: "Create a new one: the official SteamOS image is downloaded from Valve and verified (about 4.5 GB; the disk uses ~10 GB on your Mac at first). Or choose an existing image, which is used in place and never copied.")
-        alert.informativeText = info
-        alert.accessoryView = SteamClientPicker.alertAccessoryView(settings: settings)
-        alert.addButton(withTitle: String(localized: "Create New Disk…"))
-        alert.addButton(withTitle: String(localized: "Use Existing Disk…"))
-        alert.addButton(withTitle: String(localized: "Quit"))
-        return alert
+        exit(0)
     }
 }

@@ -33,6 +33,10 @@ final class DiskCreator {
         var localizedDetail: String
         /// Overall 0...1.
         var fraction: Double
+        /// The `segments` key (meta, download, verify, reconstruct, write, payload).
+        var stage = ""
+        /// Progress within `stage`, 0...1.
+        var stageFraction = 0.0
     }
 
     struct Result {
@@ -109,7 +113,8 @@ final class DiskCreator {
         englishTitle.locale = Locale(identifier: "en")
         onStatus?(Status(title: String(localized: englishTitle), detail: detail,
                          localizedTitle: String(localized: title), localizedDetail: localizedDetail ?? detail,
-                         fraction: (start + weight * max(0, min(1, fraction))) / 100))
+                         fraction: (start + weight * max(0, min(1, fraction))) / 100, stage: stage,
+                         stageFraction: max(0, min(1, fraction))))
     }
 
     // MARK: tools

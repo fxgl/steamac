@@ -1,15 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// "Send crash reports and diagnostics" (CrashReporting): Settings > General, the first-run
-/// alert (SteamClientPicker.alertAccessoryView) and the Create SteamOS Disk sheet. Bound to
+/// "Send crash reports and diagnostics" (CrashReporting): Settings > General and the SteamOS
+/// setup assistant's Set Up step (CreateDiskWindowController). Bound to
 /// `sendCrashReports`; the VM process applies a change right away, the supervisor before the
 /// next boot or report.
 struct CrashReportsToggle: View {
     @ObservedObject var settings: LauncherSettings
     /// Settings window: the "applies now" / command-line override captions.
     var showsApplies = false
-    /// First-run alert and Create SteamOS Disk sheet: a checkbox (Settings uses switches).
+    /// SteamOS setup assistant: a checkbox (Settings uses switches).
     var checkbox = false
     @State private var showDetails = false
 
