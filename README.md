@@ -18,6 +18,18 @@ GPU-accelerated Windows games, any controller, native sound.
 
 ![Steam's gamepad UI running in FX Steam Launcher](docs/media/shot-library.jpg)
 
+FX Steam Launcher is a macOS app that downloads Valve's signed SteamOS image and runs it, unmodified,
+in a virtual machine on Hypervisor.framework. The Mac's GPU reaches SteamOS through Vulkan on Metal.
+Steam, Proton and FEX run inside SteamOS as they do on Valve's hardware; the launcher provides the VM,
+the window, controllers, sound and its own updates.
+
+## Requirements
+
+- A Mac with Apple silicon and macOS 15 or later. The KosmicKrisp Vulkan driver needs macOS 26.
+- About 27 GB free while the disk is created; the launcher checks the space first. The disk is sparse
+  and grows as you install games.
+- A Steam account.
+
 ## Install
 
 1. Download the DMG from [Releases](https://github.com/fxgl/steamac/releases/latest), open it and drag
@@ -27,8 +39,7 @@ GPU-accelerated Windows games, any controller, native sound.
    launcher downloads Valve's signed image (~4.5 GB), checks it and writes the disk.
 3. Sign in to Steam and install games. Steam brings Proton 11 (ARM64) and FEX itself.
 
-You need a Mac with Apple silicon, macOS 15 or later, and ~20 GB free to create the disk. The disk is
-sparse and grows as you install games. Updates install from inside the app.
+Updates install from inside the app (**Check for Updates…** in the app menu).
 
 ## What works
 
@@ -40,16 +51,28 @@ sparse and grows as you install games. Updates install from inside the app.
 - **Suspend** to memory, **Desktop Mode**, a shared **clipboard** and **folder**, **Moonlight** streaming
   and **Steam Remote Play** on your network.
 - Two Vulkan drivers: **KosmicKrisp** (Metal 4, macOS 26+, the default there) and **MoltenVK** (Metal 3).
+- **DXMT** (Direct3D 11 straight to Metal, experimental): off by default; after
+  **Settings → Advanced → Allow DXMT** a per-game profile can select it.
 
 Which games run and how well, reported by players: [game statistics](https://fxgl.github.io/steamac/games.html).
 
 ## Limitations
 
-- Games that need DirectX 12 feature level 12_1 or shader model 6.6 (Unreal Engine 5) don't start.
+- Games that need DirectX 12 feature level 12_1 or a shader model above 6.0 (Unreal Engine 5 games,
+  for example) don't start.
 - Anti-cheat that blocks virtual machines won't let you in.
 - A new effect stutters once while Metal compiles it (~50–100 ms); after that it is cached.
 
 More in [Status and limitations](manual/status.md).
+
+## Problems and questions
+
+- **In the launcher**: **Help → Report a Problem…** sends the launcher and SteamOS logs, with personal
+  data redacted, straight to the developers and shows a Report ID. What it contains:
+  [Report a Problem](manual/report-a-problem.md).
+- **On GitHub**: [open an issue](https://github.com/fxgl/steamac/issues/new/choose) (bug, game
+  compatibility or feature request) and include the Report ID, if you sent one.
+- **How a game runs on your Mac**: turn on game statistics in **Settings → Games** and rate the game.
 
 ## How it works
 
@@ -73,7 +96,8 @@ cd steamac
 ```
 
 You need Xcode 26+, Homebrew, rustup and OrbStack (or Docker with arm64 and privileged containers).
-The full guide is in [Building from source](manual/building.md).
+The full guide is in [Building from source](manual/building.md). Rebuilding single parts and running the
+tests are described in [CONTRIBUTING.md](CONTRIBUTING.md#build-and-run).
 
 ## Manual
 
@@ -92,15 +116,19 @@ The full guide is in [Building from source](manual/building.md).
 
 ## Contributing
 
-Bug reports, game reports, translations and patches are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports, game reports, translations and patches are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
+describes how everyone works on the project: reporting, translating, building, testing, pull requests
+and commit messages.
 
 ## License
 
 The project code is licensed under Apache License 2.0 (`LICENSE`), © 2026 FX GAMES FZ LLC. Exceptions
-are listed in `NOTICE`: Linux kernel patches and configuration — GPL-2.0-only, virglrenderer and Mesa
-patches — MIT (as in those projects), five gamescope session files derived from Valve's
-`deckard-steamvr-session` package — MIT © Valve Corporation; the Valve CA certificate and screenshots
-in `docs/media` are not covered by the project license. License texts are in `LICENSES/`.
+are listed in `NOTICE`: Linux kernel patches and configuration — GPL-2.0-only; virglrenderer and Mesa
+patches — MIT (as in those projects); five gamescope session files derived from Valve's
+`deckard-steamvr-session` package — MIT © Valve Corporation; DXMT patches — LGPL-2.1-or-later; the
+DXMT remoting layer `wmtr/` — BSD-3-Clause; the website's fonts and vendored script keep their own
+licenses. The Valve CA certificate and screenshots in `docs/media` are not covered by the project
+license. License texts are in `LICENSES/`.
 
 SteamOS is not part of the project and is not distributed with it: the app downloads a signed image
 from Valve's servers after the user accepts Valve's license (see
