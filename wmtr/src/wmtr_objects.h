@@ -46,7 +46,10 @@ static void object_drop(struct wmtr_host *h, uint64_t obj, int pool) {
   pthread_mutex_lock(&h->object_lock);
   struct object_entry *e = object_find(h, obj, 0);
   if (pool && e && e->pool_refs) e->pool_refs--;
-  if (e && e->refs && !--e->refs) { e->value = UINT64_MAX; h->object_count--; }
+  if (e && e->refs && !--e->refs) {
+    if (e->queue) qr_forget(h, obj);
+    e->value = UINT64_MAX; h->object_count--;
+  }
   pthread_mutex_unlock(&h->object_lock);
 }
 struct object_walk { struct wmtr_host *h; uint8_t *base; uint32_t size; int mode; uint16_t call; };
@@ -89,7 +92,7 @@ static int object_field(struct object_walk *w, obj_handle_t *field) {
     }
     if (e->value != value) {
       w->h->object_count++;
-      e->value = value; e->refs = e->pool_refs = 0; e->plain = w->call == 108;
+      e->value = value; e->refs = e->pool_refs = 0; e->plain = w->call == 108; e->queue = w->call == 9;
       e->open_encoder = w->call == 30 || w->call == 31 || w->call == 32 || w->call == 129;
     }
     e->refs++;
