@@ -147,6 +147,26 @@ enum PointerSelfTest {
             check("cursor policy mode=\(mode.rawValue), captured=\(captured)",
                   WindowController.hostCursorShouldBeHidden(mouseMode: mode, captured: captured) == want)
         }
+        // The anchoring jump (nil) only where the guest does not report the game's cursor.
+        do {
+            let start = WindowController.guestCursorStart
+            check("untracked, unknown cursor: anchoring jump",
+                  start(false, nil, 0, (300, 200), false, nil) == nil)
+            check("untracked game, idle, cursor reported earlier: anchoring jump",
+                  start(false, (10, 10), 2, (300, 200), true, (290, 205)) == nil)
+            expect("untracked, moving: estimate kept",
+                   start(false, (120, 80), 0.01, (300, 200), false, nil) ?? (-1, -1), (120, 80))
+            expect("tracked, stale, cursor shown: reported position",
+                   start(true, (10, 10), 2, (300, 200), true, (290, 205)) ?? (-1, -1), (290, 205))
+            expect("tracked, unknown, cursor shown: reported position",
+                   start(true, nil, 0, (300, 200), true, (290, 205)) ?? (-1, -1), (290, 205))
+            expect("tracked, stale, mouse-look (hidden): estimate kept, no jump",
+                   start(true, (10, 10), 2, (300, 200), false, (290, 205)) ?? (-1, -1), (10, 10))
+            expect("tracked, unknown, no position: under the pointer, no jump",
+                   start(true, nil, 2, (300, 200), true, nil) ?? (-1, -1), (300, 200))
+            expect("tracked, moving: estimate kept",
+                   start(true, (120, 80), 0.01, (300, 200), true, (290, 205)) ?? (-1, -1), (120, 80))
+        }
         do {
             let picture = CAMetalLayer(), game = CAMetalLayer(), ordinary = CALayer()
             picture.bounds = CGRect(x: 0, y: 0, width: 1200, height: 750)

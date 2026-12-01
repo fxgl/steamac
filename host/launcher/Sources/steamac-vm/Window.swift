@@ -83,6 +83,11 @@ final class WindowController: NSObject, NSWindowDelegate {
     private static let relInterval: CFTimeInterval = 0.004
     /// Auto mode: where the guest cursor is (guest pixels); nil = unknown, re-anchor first.
     private var guestCursor: (Int, Int)?
+    /// The focused game's X cursor as the agent reports it (DXMT cursor tracking): shown or hidden
+    /// (mouse-look), and its last position in surface pixels. The agent sends changes only, so the
+    /// last position stays current. nil = not reported for this focus.
+    private var gameCursorShown: Bool?
+    private var gameCursorReport: (Int, Int)?
     private var lastPointerMotion = Date.distantPast
     /// The surface gamescope moves the cursor on, in its pixels, as the agent reports it with
     /// each focus line (nil = not reported: the display).
@@ -407,7 +412,11 @@ final class WindowController: NSObject, NSWindowDelegate {
         progress.onFocus = { [weak self] f in previousFocus?(f); self?.guestFocusChanged(f) }
         progress.onFocusSurface = { [weak self] s in self?.guestSurfaceChanged(s) }
         let previousCursor = progress.onCursorVisible
-        progress.onCursorVisible = { [weak self] v in previousCursor?(v); self?.view.guestCursorVisibility(v) }
+        progress.onCursorVisible = { [weak self] v in
+            previousCursor?(v)
+            self?.gameCursorShown = v
+            self?.view.guestCursorVisibility(v)
+        }
         let previousCursorImage = progress.onCursorImage
         progress.onCursorImage = { [weak self] w, h, xhot, yhot, bgra in
             previousCursorImage?(w, h, xhot, yhot, bgra)
@@ -416,6 +425,10 @@ final class WindowController: NSObject, NSWindowDelegate {
         let previousCursorPosition = progress.onCursorPosition
         progress.onCursorPosition = { [weak self] x, y, w, h in
             previousCursorPosition?(x, y, w, h)
+            if let self, w > 0, h > 0 {
+                let (sw, sh) = self.pointerMap.surface
+                self.gameCursorReport = (x * sw / w, y * sh / h)
+            }
             self?.view.guestCursorPosition(x: x, y: y, windowWidth: w, windowHeight: h)
         }
         let previousReady = progress.onReady
@@ -732,6 +745,8 @@ final class WindowController: NSObject, NSWindowDelegate {
     /// Idle time after which the guest cursor may have been moved by the guest (warps, a game's
     /// smaller surface clamping); the next motion re-anchors.
     static let reanchorAfterIdle: TimeInterval = 1.5
+    /// A pause after which a tracked game's reported cursor replaces the estimate.
+    static let gameResyncAfterIdle: TimeInterval = 0.05
 
     private var usesTablet: Bool {
         mouseMode == .tablet
@@ -784,6 +799,8 @@ final class WindowController: NSObject, NSWindowDelegate {
         updateNoPictureGate()
         log("input: guest focus \(f)")
         guestCursor = nil
+        gameCursorShown = nil
+        gameCursorReport = nil
         // Back in Steam / desktop (or a game without auto-capture): give the pointer back.
         if captured && mouseMode == .auto && !clickCaptures { releasePointer() }
         updateTitle()
@@ -1034,12 +1051,30 @@ extension WindowController {
         inputs.tablet.send([(EV.ABS, ABS.X, x), (EV.ABS, ABS.Y, y)])
     }
 
+    /// Auto mode: where the guest cursor is before mirroring a move; nil = unknown, send the
+    /// anchoring jump. A game whose cursor the guest reports (`tracked`: DXMT cursor tracking) may
+    /// read relative motion as mouse-look, so it never gets the jump (Overwatch looked at the sky
+    /// after alt-tab or a pause): a stale estimate syncs to the reported cursor while the game shows
+    /// one, else it is kept (unknown: under the pointer). Games move their own cursor (Overwatch
+    /// recentres it after mouse-look), so a tracked estimate goes stale after a short pause. Without
+    /// a report the jump stays the only way to place the cursor. Checked by --selftest-pointer.
+    static func guestCursorStart(tracked: Bool, current: (Int, Int)?, idle: TimeInterval, target: (Int, Int),
+                                 shown: Bool, reported: (Int, Int)?) -> (Int, Int)? {
+        guard tracked else { return idle > reanchorAfterIdle ? nil : current }
+        if current == nil || idle > gameResyncAfterIdle, shown, let reported { return reported }
+        return current ?? target
+    }
+
     /// Auto mode: steer the guest cursor onto the host pointer with relative motion.
     private func moveEmulated(_ e: NSEvent) {
         guard let inputs else { return }
         let target = guestPoint(e)
         let now = Date()
-        if guestCursor == nil || now.timeIntervalSince(lastPointerMotion) > WindowController.reanchorAfterIdle {
+        if let start = Self.guestCursorStart(tracked: focusedGame != nil && view.cursorTracking && gameCursorShown != nil,
+                                             current: guestCursor, idle: now.timeIntervalSince(lastPointerMotion),
+                                             target: target, shown: gameCursorShown == true, reported: gameCursorReport) {
+            guestCursor = start
+        } else {
             let (sw, sh) = pointerMap.surface
             let far = -Int32(4 * (max(sw, scanoutSize.0) + max(sh, scanoutSize.1)))
             inputs.mouse.send([(EV.REL, REL.X, far), (EV.REL, REL.Y, far)])
