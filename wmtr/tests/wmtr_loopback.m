@@ -671,6 +671,24 @@ test_hostile_requests(id<MTLDevice> dev) {
   }
 }
 
+/* section 9: a stop marker for a listener, written to the event ring the way the host's push_event writes it */
+static void ring_push_stop(uint64_t listener) {
+  struct wmtr_ring *R = blob_base[0];
+  uint64_t head = R->event_head;
+  R->event_ring[head % WMTR_EVENT_RING] = (struct wmtr_event){listener, 0};
+  __atomic_store_n(&R->event_head, head + 1, __ATOMIC_RELEASE);
+}
+
+/* section 9: a listener thread (call 109) until it returns */
+struct listener_run { uint64_t id; volatile int done; };
+static void *listener_thread(void *arg) {
+  struct listener_run *l = arg;
+  struct unixcall_generic_obj_noret p = {.handle = l->id};
+  remote(109, &p);
+  __atomic_store_n(&l->done, 1, __ATOMIC_RELEASE);
+  return NULL;
+}
+
 int main(void) {
   @autoreleasepool {
     test_vr_cadence();
@@ -1037,6 +1055,25 @@ int main(void) {
               "20 ms spin: %llu sleeps in 20 gaps of 0.3 ms (%llu gaps lasted >= 20 ms)",
               st2.idle_sleeps - st1.idle_sleeps, long_gaps);
         wmtr_host_set_spin(H, WMTR_HOST_SPIN_US_DEFAULT * 1000);
+      }
+      /* 9. two devices, two listener threads on the one event ring: each returns once its device is destroyed,
+       * whichever thread reads the stop marker (dropping another device's marker left its thread waiting and hung
+       * the game's exit) */
+      {
+        /* listener ids only route events: any distinct nonzero values do */
+        struct listener_run l1 = {0x1111}, l2 = {0x2222};
+        pthread_t t1, t2;
+        pthread_create(&t1, NULL, listener_thread, &l1);
+        pthread_create(&t2, NULL, listener_thread, &l2);
+        usleep(50000); /* both threads waiting on the ring */
+        ring_push_stop(l2.id); /* back to back, as two device destroys (call 110) push them: one thread reads both */
+        ring_push_stop(l1.id);
+        for (int i = 0; i < 300 && !(__atomic_load_n(&l1.done, __ATOMIC_ACQUIRE) && __atomic_load_n(&l2.done, __ATOMIC_ACQUIRE)); i++)
+          usleep(10000);
+        CHECK(l1.done && l2.done, "listener threads after both devices were destroyed: first returned %d, second %d",
+              l1.done, l2.done);
+        if (l1.done) pthread_join(t1, NULL); /* a hung thread is left behind: the test reports it and moves on */
+        if (l2.done) pthread_join(t2, NULL);
       }
       wmtr_host_destroy(H);
       CHECK(n_released == 2 && released[1] == v2.ret_view, "destroy did not release the leftover view (%d releases)", n_released);
