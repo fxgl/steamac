@@ -514,6 +514,7 @@ do {
                               pixelScale: options.pixelScale, renderer: renderer, inputs: inputs, mouseMode: options.mouseMode)
     if let f = Supervisor.windowFrame, !f.isEmpty { wc.window.setFrame(NSRectFromString(f), display: false) }
     presenter.view = wc.view
+    wc.view.guestRefreshRate = options.refreshRate
     PerfStats.instance.attach(view: wc.view)
     wc.view.metalLayer.framebufferOnly = false   // SIGUSR1 can read back the presented drawable
     windowController = wc

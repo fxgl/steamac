@@ -242,6 +242,7 @@ final class VMView: NSView {
         nc.addObserver(self, selector: #selector(displayConfigurationChanged(_:)),
                        name: NSApplication.didChangeScreenParametersNotification, object: nil)
         logDisplayConfiguration(reason: "window attached")
+        updateFramePacing()
         // DXMT's game layer bypasses Renderer. Sample its actual policy, not the main
         // scanout layer's policy, so a report can distinguish unsynced presents from
         // a mismatched host mode. This does not drive rendering or change its cadence.
@@ -255,6 +256,28 @@ final class VMView: NSView {
 
     @objc private func displayConfigurationChanged(_ notification: Notification) {
         logDisplayConfiguration(reason: notification.name.rawValue)
+        updateFramePacing()
+    }
+
+    /// The guest's virtual refresh rate (EDID), for Renderer.minimumFrameDuration.
+    var guestRefreshRate = 0 { didSet { updateFramePacing() } }
+
+    /// Recomputed when the window changes screens or a screen's mode changes: whole refreshes
+    /// of this screen per guest frame. A variable-refresh screen reports its fastest refresh, so a
+    /// frame there is shown when it arrives once that minimum has passed.
+    private func updateFramePacing() {
+        guard let screen = window?.screen else { return }
+        let d = Renderer.minimumFrameDuration(guestRefresh: guestRefreshRate,
+                                              refreshInterval: screen.minimumRefreshInterval,
+                                              environment: ProcessInfo.processInfo.environment)
+        guard d != renderer.minimumFrameDuration else { return }
+        renderer.minimumFrameDuration = d
+        let range = String(format: "%.3f/%.3f ms", screen.minimumRefreshInterval * 1000,
+                           screen.maximumRefreshInterval * 1000)
+        log(d > 0
+            ? String(format: "display pacing: guest frames stay on screen at least %.2f ms (guest %d Hz, host refresh %@)",
+                     d * 1000, guestRefreshRate, range)
+            : "display pacing: guest frames shown at the next refresh (guest \(guestRefreshRate) Hz, host refresh \(range))")
     }
 
     /// Mode refresh can be zero on variable-refresh screens: retain the AppKit interval

@@ -42,6 +42,8 @@ final class PerfStats {
     private var lastShown: CFTimeInterval = 0
     private var vsyncBase: CFTimeInterval = 0
     private var vsyncPeriod: CFTimeInterval = 0
+    /// Renderer.minimumFrameDuration, for the on-screen estimate.
+    private var minimumFrameDuration: CFTimeInterval = 0
     private var timer: DispatchSourceTimer?
     private var displayLink: CADisplayLink?
     private let linkTarget = LinkTarget()
@@ -130,6 +132,7 @@ final class PerfStats {
         return t
     }
 
+    func setMinimumFrameDuration(_ d: CFTimeInterval) { locked { minimumFrameDuration = d } }
     func uploaded(ms: Double) { locked { uploadMs.append(ms) } }
     func waitedForDrawable(ms: Double) { locked { drawableWaitMs.append(ms) } }
 
@@ -144,6 +147,12 @@ final class PerfStats {
                 if prev > 0 {
                     // One new drawable per refresh at most: a second one waits for the next.
                     if shown < prev + vsyncPeriod / 2 { shown = prev + vsyncPeriod }
+                    // Presented with a minimum duration: not before the previous one has been on
+                    // screen that long, at the first refresh after it.
+                    if minimumFrameDuration > 0, shown < prev + minimumFrameDuration {
+                        let steps = ((prev + minimumFrameDuration - vsyncBase) / vsyncPeriod).rounded(.up)
+                        shown = vsyncBase + steps * vsyncPeriod
+                    }
                     let refreshes = Int(((shown - prev) / vsyncPeriod).rounded())
                     refreshesPerFrame[refreshes, default: 0] += 1
                 }
