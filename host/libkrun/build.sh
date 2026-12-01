@@ -51,6 +51,8 @@
 # slowest step (STEAMAC-DA: PCM_PREPARE timeouts with no host line). It also creates the
 # playback output unit while the guest boots: a cold CoreAudio took 2 s for it here, and the
 # guest timed out its first PREPARE.
+# Patch 0024 uses Hypervisor-backed guest RAM to avoid charging anonymous pages twice
+# on macOS (libkrun#938). Free-page reporting uses the same backing when replacing blocks.
 #
 # Output (work/out/host):
 #   lib/libkrun.1.dylib      install_name @rpath/libkrun.1.dylib, ad-hoc signed
