@@ -129,6 +129,7 @@ enum SettingsSelfTest {
             + SteamControllerRouting.selfCheck() + GenericHIDRouting.selfCheck() + PadPort.coalesceSelfCheck()
             + Ext4Probe.selfCheck() + DiskShrinker.selfCheck()
             + sharedLibrarySelfCheck()
+            + GameSessionTracker.selfCheck()
         var lowDPI = Options()
         lowDPI.dpi = 50
         lowDPI.displayWidth = 8192
