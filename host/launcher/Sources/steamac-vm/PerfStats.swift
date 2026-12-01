@@ -12,11 +12,15 @@ import Synchronization
 ///           distribution and libkrun's per-flush copy into our frame (alloc_frame -> present_frame)
 ///   shown   new frames on screen: each drawable is shown at the first display refresh after its
 ///           command buffer completed (displaySyncEnabled), and never at the same refresh as the
-///           previous one. The refresh grid comes from the view's CADisplayLink: macOS 15 reports
-///           MTLDrawable.presentedTime 0 for nearly every drawable, so it cannot be used.
+///           previous one (or, with even pacing, before its minimum on-screen time has passed).
+///           The refresh grid comes from the view's CADisplayLink, so this estimate works where
+///           MTLDrawable.presentedTime is 0 (macOS 15, for nearly every drawable).
 ///           Interval distribution, refreshes per frame (`vsyncs 2:1194 3:4` = 1194 frames held for
 ///           2 refreshes, 4 for 3), flush -> screen latency, flushes replaced in the mailbox before
 ///           the main thread took them, main-thread upload and nextDrawable waits.
+///   presented  MTLDrawable.presentedTime where macOS reports it (`zero=` counts drawables without
+///           one): interval between frames, wait from render completion to the screen, and phase
+///           against the CADisplayLink grid (constant on a fixed refresh, spread with Adaptive-Sync).
 ///
 /// Intervals over 25 ms (more than 1.5 frames at 60 Hz) and 50 ms are the visible stutters.
 final class PerfStats {
@@ -42,6 +46,14 @@ final class PerfStats {
     private var lastShown: CFTimeInterval = 0
     private var vsyncBase: CFTimeInterval = 0
     private var vsyncPeriod: CFTimeInterval = 0
+    /// Renderer.minimumFrameDuration, for the on-screen estimate.
+    private var minimumFrameDuration: CFTimeInterval = 0
+    /// Real presentation (MTLDrawable.presentedTime) since the last report.
+    private var presentedZero = 0
+    private var presentedTimes: [CFTimeInterval] = []
+    private var presentedIntervalMs: [Double] = []
+    private var presentWaitMs: [Double] = []
+    private var presentPhaseMs: [Double] = []
     private var timer: DispatchSourceTimer?
     private var displayLink: CADisplayLink?
     private let linkTarget = LinkTarget()
@@ -130,6 +142,23 @@ final class PerfStats {
         return t
     }
 
+    func setMinimumFrameDuration(_ d: CFTimeInterval) { locked { minimumFrameDuration = d } }
+
+    /// Metal presented handler: `at` = MTLDrawable.presentedTime (0 = not reported or dropped).
+    func presented(at: CFTimeInterval, completedAt: CFTimeInterval) {
+        locked {
+            guard at > 0 else { presentedZero += 1; return }
+            if completedAt > 0 { presentWaitMs.append((at - completedAt) * 1000) }
+            if let last = presentedTimes.last { presentedIntervalMs.append((at - last) * 1000) }
+            presentedTimes.append(at)
+            if presentedTimes.count > 2 { presentedTimes.removeFirst(presentedTimes.count - 2) }
+            if vsyncPeriod > 0 {
+                var phase = (at - vsyncBase).truncatingRemainder(dividingBy: vsyncPeriod)
+                if phase < 0 { phase += vsyncPeriod }
+                presentPhaseMs.append(phase * 1000)
+            }
+        }
+    }
     func uploaded(ms: Double) { locked { uploadMs.append(ms) } }
     func waitedForDrawable(ms: Double) { locked { drawableWaitMs.append(ms) } }
 
@@ -144,6 +173,12 @@ final class PerfStats {
                 if prev > 0 {
                     // One new drawable per refresh at most: a second one waits for the next.
                     if shown < prev + vsyncPeriod / 2 { shown = prev + vsyncPeriod }
+                    // Presented with a minimum duration: not before the previous one has been on
+                    // screen that long, at the first refresh after it.
+                    if minimumFrameDuration > 0, shown < prev + minimumFrameDuration {
+                        let steps = ((prev + minimumFrameDuration - vsyncBase) / vsyncPeriod).rounded(.up)
+                        shown = vsyncBase + steps * vsyncPeriod
+                    }
                     let refreshes = Int(((shown - prev) / vsyncPeriod).rounded())
                     refreshesPerFrame[refreshes, default: 0] += 1
                 }
@@ -188,6 +223,22 @@ final class PerfStats {
         line += " replaced=\(max(0, flushes.count - took))"
         line += " upload avg/max=\(PerfStats.avgMax(up)) drawable-wait max=\(PerfStats.f(wait.max() ?? 0))"
         log(line)
+        // Real presentation: wait = completion -> on screen, phase = position in the CADisplayLink
+        // refresh grid. A fixed refresh spreads waits over a refresh and keeps one phase; a
+        // variable refresh following the frames keeps waits short and lets the phase drift.
+        var pZero = 0, pInt: [Double] = [], pWait: [Double] = [], pPhase: [Double] = []
+        locked {
+            swap(&pZero, &presentedZero); swap(&pInt, &presentedIntervalMs)
+            swap(&pWait, &presentWaitMs); swap(&pPhase, &presentPhaseMs)
+        }
+        if !pInt.isEmpty || pZero > 0 {
+            func p3(_ v: [Double]) -> String {
+                "\(PerfStats.f(PerfStats.pct(v, 5)))/\(PerfStats.f(PerfStats.pct(v, 50)))/\(PerfStats.f(PerfStats.pct(v, 95)))"
+            }
+            log("perf: presented n=\(pInt.count) zero=\(pZero) interval p5/p50/p95=\(p3(pInt))"
+                + " wait p5/p50/p95=\(p3(pWait)) phase p5/p50/p95=\(p3(pPhase))"
+                + " (refresh \(refresh > 0 ? String(format: "%.2f ms", refresh * 1000) : "?"))")
+        }
     }
 
     private static func f(_ v: Double) -> String { String(format: "%.1f", v) }
