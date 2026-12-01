@@ -44,6 +44,12 @@ final class PerfStats {
     private var vsyncPeriod: CFTimeInterval = 0
     /// Renderer.minimumFrameDuration, for the on-screen estimate.
     private var minimumFrameDuration: CFTimeInterval = 0
+    /// Real presentation (MTLDrawable.presentedTime) since the last report.
+    private var presentedZero = 0
+    private var presentedTimes: [CFTimeInterval] = []
+    private var presentedIntervalMs: [Double] = []
+    private var presentWaitMs: [Double] = []
+    private var presentPhaseMs: [Double] = []
     private var timer: DispatchSourceTimer?
     private var displayLink: CADisplayLink?
     private let linkTarget = LinkTarget()
@@ -133,6 +139,22 @@ final class PerfStats {
     }
 
     func setMinimumFrameDuration(_ d: CFTimeInterval) { locked { minimumFrameDuration = d } }
+
+    /// Metal presented handler: `at` = MTLDrawable.presentedTime (0 = not reported or dropped).
+    func presented(at: CFTimeInterval, completedAt: CFTimeInterval) {
+        locked {
+            guard at > 0 else { presentedZero += 1; return }
+            if completedAt > 0 { presentWaitMs.append((at - completedAt) * 1000) }
+            if let last = presentedTimes.last { presentedIntervalMs.append((at - last) * 1000) }
+            presentedTimes.append(at)
+            if presentedTimes.count > 2 { presentedTimes.removeFirst(presentedTimes.count - 2) }
+            if vsyncPeriod > 0 {
+                var phase = (at - vsyncBase).truncatingRemainder(dividingBy: vsyncPeriod)
+                if phase < 0 { phase += vsyncPeriod }
+                presentPhaseMs.append(phase * 1000)
+            }
+        }
+    }
     func uploaded(ms: Double) { locked { uploadMs.append(ms) } }
     func waitedForDrawable(ms: Double) { locked { drawableWaitMs.append(ms) } }
 
@@ -197,6 +219,22 @@ final class PerfStats {
         line += " replaced=\(max(0, flushes.count - took))"
         line += " upload avg/max=\(PerfStats.avgMax(up)) drawable-wait max=\(PerfStats.f(wait.max() ?? 0))"
         log(line)
+        // Real presentation: wait = completion -> on screen, phase = position in the CADisplayLink
+        // refresh grid. A fixed refresh spreads waits over a refresh and keeps one phase; a
+        // variable refresh following the frames keeps waits short and lets the phase drift.
+        var pZero = 0, pInt: [Double] = [], pWait: [Double] = [], pPhase: [Double] = []
+        locked {
+            swap(&pZero, &presentedZero); swap(&pInt, &presentedIntervalMs)
+            swap(&pWait, &presentWaitMs); swap(&pPhase, &presentPhaseMs)
+        }
+        if !pInt.isEmpty || pZero > 0 {
+            func p3(_ v: [Double]) -> String {
+                "\(PerfStats.f(PerfStats.pct(v, 5)))/\(PerfStats.f(PerfStats.pct(v, 50)))/\(PerfStats.f(PerfStats.pct(v, 95)))"
+            }
+            log("perf: presented n=\(pInt.count) zero=\(pZero) interval p5/p50/p95=\(p3(pInt))"
+                + " wait p5/p50/p95=\(p3(pWait)) phase p5/p50/p95=\(p3(pPhase))"
+                + " (refresh \(refresh > 0 ? String(format: "%.2f ms", refresh * 1000) : "?"))")
+        }
     }
 
     private static func f(_ v: Double) -> String { String(format: "%.1f", v) }

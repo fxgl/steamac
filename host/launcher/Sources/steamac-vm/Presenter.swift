@@ -261,16 +261,18 @@ final class VMView: NSView {
 
     /// The guest's virtual refresh rate (EDID), for Renderer.minimumFrameDuration.
     var guestRefreshRate = 0 { didSet { updateFramePacing() } }
+    private var framePacingLogged = false
 
     /// Recomputed when the window changes screens or a screen's mode changes: whole refreshes
     /// of this screen per guest frame. A variable-refresh screen reports its fastest refresh, so a
     /// frame there is shown when it arrives once that minimum has passed.
     private func updateFramePacing() {
-        guard let screen = window?.screen else { return }
+        guard guestRefreshRate > 0, let screen = window?.screen else { return }
         let d = Renderer.minimumFrameDuration(guestRefresh: guestRefreshRate,
                                               refreshInterval: screen.minimumRefreshInterval,
                                               environment: ProcessInfo.processInfo.environment)
-        guard d != renderer.minimumFrameDuration else { return }
+        guard d != renderer.minimumFrameDuration || !framePacingLogged else { return }
+        framePacingLogged = true
         renderer.minimumFrameDuration = d
         let range = String(format: "%.3f/%.3f ms", screen.minimumRefreshInterval * 1000,
                            screen.maximumRefreshInterval * 1000)

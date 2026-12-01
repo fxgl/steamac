@@ -6,6 +6,11 @@ import QuartzCore
 
 /// Uploads guest frames into an MTLTexture (swizzled per virtio-gpu format) and draws them
 /// aspect-fit into a CAMetalLayer, optionally upscaled by MetalFX (`superResolution`).
+/// When a drawable's command buffer completed, read by its presented handler (perf stats).
+private final class CompletionTime: @unchecked Sendable {
+    var at: CFTimeInterval = 0
+}
+
 final class Renderer {
     let device: MTLDevice
     private let queue: MTLCommandQueue
@@ -288,7 +293,14 @@ final class Renderer {
         }
         if let perf {
             perf.waitedForDrawable(ms: (CACurrentMediaTime() - t0) * 1000)
-            cb.addCompletedHandler { _ in perf.rendered(flushedAt: flushedAt) }
+            // The drawable's real on-screen time against when its rendering completed: a fixed
+            // refresh shows it at the next grid refresh, a variable one when it arrives.
+            let completed = CompletionTime()
+            cb.addCompletedHandler { _ in
+                completed.at = CACurrentMediaTime()
+                perf.rendered(flushedAt: flushedAt)
+            }
+            drawable.addPresentedHandler { d in perf.presented(at: d.presentedTime, completedAt: completed.at) }
         }
         encode(into: drawable.texture, commandBuffer: cb)
         if let capture = captureNextDraw, !layer.framebufferOnly {
