@@ -1,0 +1,46 @@
+From: lex <lex@users.noreply.github.com>
+Subject: [PATCH] venus: wait for an async present on oldSwapchain before creating
+
+vkQueuePresentKHR returns once the async present thread holds the chain
+locks; the thread may still be presenting to that chain, dispatching the
+Wayland display queue (wsi_wl_swapchain_queue_present). An application that
+then recreates the swapchain with that chain as oldSwapchain reaches
+wsi_wl_surface_create_swapchain, which retires the old chain with
+wl_display_roundtrip_queue on the same display queue. With two threads
+dispatching one queue, the roundtrip's wl_callback.done can be read and
+dispatched by the present thread after the roundtrip checked its flag and
+before it polled again: the roundtrip then waits forever on an idle socket.
+
+Seen with Noita (GL through zink, gamescope WSI) on steamac after 0004:
+the main thread hung in vn_CreateSwapchainKHR -> wsi_CreateSwapchainKHR ->
+wsi_wl_surface_create_swapchain (wl_display_roundtrip_queue, ppoll on the
+gamescope socket) with both socket directions empty and the present thread
+idle. VN_PERF=no_async_present avoided it.
+
+vn_CreateSwapchainKHR now waits for any present in flight on oldSwapchain
+(lock/unlock its chain->mutex), as vn_DestroySwapchainKHR already does.
+
+--- a/src/virtio/vulkan/vn_wsi.c
++++ b/src/virtio/vulkan/vn_wsi.c
+@@ -838,6 +838,21 @@
+    if (!chain)
+       return vn_error(dev->instance, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
++   /* vkQueuePresentKHR returns once the async present thread holds the chain
++    * locks, so that thread may still be presenting to oldSwapchain. Creating
++    * the new chain retires the old one with a Wayland roundtrip on the same
++    * display queue the present dispatches; two threads dispatching one queue
++    * can consume the roundtrip's reply in the wrong thread and leave this
++    * one waiting forever. Wait for that present, as vn_DestroySwapchainKHR
++    * does.
++    */
++   if (pCreateInfo->oldSwapchain != VK_NULL_HANDLE) {
++      struct vn_swapchain *old_chain =
++         vn_wsi_chain_lookup(dev, pCreateInfo->oldSwapchain);
++      simple_mtx_lock(&old_chain->mutex);
++      simple_mtx_unlock(&old_chain->mutex);
++   }
++
+    VkResult result =
+       wsi_CreateSwapchainKHR(device, pCreateInfo, pAllocator, pSwapchain);
+    if (result != VK_SUCCESS) {
