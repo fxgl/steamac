@@ -32,6 +32,15 @@ increase GPU load if you already had Retina resolution enabled.
 Gamescope [blocks exactly 4096 × 2160](https://github.com/ValveSoftware/gamescope/blob/a962a4dc136369708657605f87057ba3f9991fda/src/Backends/DRMBackend.cpp#L1008-L1026)
 at any refresh rate, so SteamOS Gaming Mode uses the 4095 × 2159 fallback for that size.
 
+**Variable refresh rate.** The VM's display reports VRR support, so SteamOS offers **Enable VRR**
+in the Quick Access menu → Performance. With it on, gamescope composites when the game presents a
+frame instead of on the virtual refresh, at most at the refresh rate set here: set it to the Mac
+display's highest rate (for example 120 Hz) and games at any lower frame rate keep their own frame
+timing, with no per-game setting. A 60 FPS game on a 120 Hz virtual display without VRR waits
+0–8 ms for the next virtual refresh, so its frames leave the VM 8.3, 16.7 or 25 ms apart. In native
+fullscreen on an Adaptive-Sync display macOS also shows each frame when it arrives; a window is
+shown at the display's fixed refresh.
+
 **VM RAM and graphics share the Mac's memory.** Automatic VM RAM is half of physical RAM
 (4–16 GiB). On every boot the launcher also reserves at least 3 GiB, or a quarter of host RAM,
 for macOS, other apps and driver overhead; the remainder is the GPU budget (256 MiB–16 GiB,

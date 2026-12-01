@@ -1,0 +1,169 @@
+From: steamac <steamac@localhost>
+Subject: [PATCH] drm/virtio: advertise variable refresh, flip when frames arrive
+
+virtio-gpu completes page flips on DRM's emulated fixed-rate vblank timer
+(DRM_CRTC_VBLANK_TIMER_FUNCS) at the mode's refresh rate, and its
+connector has no vrr_capable property. gamescope therefore composites on
+that fixed clock: a game rendering at 60 FPS on a 120 Hz virtual display
+lands its frames 8.3, 16.7 or 25 ms apart (each waits for the next tick),
+and the host can only reproduce that unevenness.
+
+Attach vrr_capable = 1 to every connector, so gamescope reports the display
+as VRR capable and Steam offers its VRR switch. While an active CRTC has
+VRR_ENABLED set, complete a flip when it arrives, as an Adaptive-Sync panel
+starts a refresh, but at most once per refresh period of the mode (the
+panel's maximum rate; an hrtimer completes an early flip at its slot, and
+the next period counts from that slot, not from when the timer ran).
+Without that bound gamescope, which repaints on every pointer event with
+VRR active, flipped at 100-130 Hz on a 120 Hz mode and the host dropped
+frames. Events keep drm_crtc_send_vblank_event()'s timestamp (the last
+tick of the vblank timer, frozen once it is switched off): stamping the
+completion time instead (gamescope re-arms its vblank timer from it) cost
+Noita frames, about 51 instead of 58-60 FPS while moving. With VRR
+disabled nothing changes.
+---
+--- a/drivers/gpu/drm/virtio/virtgpu_drv.h
++++ b/drivers/gpu/drm/virtio/virtgpu_drv.h
+@@ -27,6 +27,7 @@
+ #define VIRTIO_DRV_H
+ 
+ #include <linux/dma-direction.h>
++#include <linux/hrtimer.h>
+ #include <linux/virtio.h>
+ #include <linux/virtio_ids.h>
+ #include <linux/virtio_config.h>
+@@ -210,6 +211,10 @@
+ 	int cur_x;
+ 	int cur_y;
+ 	bool needs_modeset;
++	/* Variable refresh: flip events at most once per refresh period. */
++	struct hrtimer vrr_timer;
++	ktime_t vrr_last_flip;
++	struct drm_pending_vblank_event *vrr_event;
+ };
+ #define drm_crtc_to_virtio_gpu_output(x) \
+ 	container_of(x, struct virtio_gpu_output, crtc)
+--- a/drivers/gpu/drm/virtio/virtgpu_display.c
++++ b/drivers/gpu/drm/virtio/virtgpu_display.c
+@@ -113,6 +113,14 @@
+ 	struct virtio_gpu_device *vgdev = dev->dev_private;
+ 	struct virtio_gpu_output *output = drm_crtc_to_virtio_gpu_output(crtc);
+ 
++	hrtimer_cancel(&output->vrr_timer);
++	spin_lock_irq(&dev->event_lock);
++	if (output->vrr_event) {
++		drm_crtc_send_vblank_event(crtc, output->vrr_event);
++		output->vrr_event = NULL;
++	}
++	spin_unlock_irq(&dev->event_lock);
++
+ 	drm_crtc_vblank_off(crtc);
+ 
+ 	virtio_gpu_cmd_set_scanout(vgdev, output->index, 0, 0, 0, 0, 0);
+@@ -125,6 +133,57 @@
+ 	return 0;
+ }
+ 
++/*
++ * Variable refresh: like an Adaptive-Sync panel, a flip completes when it
++ * arrives, but at most once per refresh period of the mode (its maximum
++ * rate). Without that bound a compositor that repaints on every input
++ * event (gamescope moving its cursor) flips faster than the host display
++ * can show and the host has to drop frames.
++ */
++static enum hrtimer_restart virtio_gpu_vrr_timer(struct hrtimer *timer)
++{
++	struct virtio_gpu_output *output =
++		container_of(timer, struct virtio_gpu_output, vrr_timer);
++	struct drm_crtc *crtc = &output->crtc;
++	/* The slot itself, so timer latency does not push later slots back. */
++	ktime_t slot = hrtimer_get_expires(timer);
++	unsigned long flags;
++
++	spin_lock_irqsave(&crtc->dev->event_lock, flags);
++	if (output->vrr_event) {
++		drm_crtc_send_vblank_event(crtc, output->vrr_event);
++		output->vrr_event = NULL;
++		output->vrr_last_flip = slot;
++	}
++	spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
++	return HRTIMER_NORESTART;
++}
++
++/* Called with dev->event_lock held. */
++static void virtio_gpu_vrr_flip(struct virtio_gpu_output *output,
++				struct drm_crtc_state *crtc_state,
++				struct drm_pending_vblank_event *event)
++{
++	struct drm_crtc *crtc = &output->crtc;
++	int vrefresh = drm_mode_vrefresh(&crtc_state->mode);
++	ktime_t now = ktime_get();
++	ktime_t next = vrefresh > 0 ?
++		ktime_add_ns(output->vrr_last_flip, div_u64(NSEC_PER_SEC, vrefresh)) : now;
++
++	/* One flip is in flight at a time; never strand an older event. */
++	if (output->vrr_event) {
++		drm_crtc_send_vblank_event(crtc, output->vrr_event);
++		output->vrr_event = NULL;
++	}
++	if (ktime_compare(now, next) >= 0) {
++		drm_crtc_send_vblank_event(crtc, event);
++		output->vrr_last_flip = now;
++	} else {
++		output->vrr_event = event;
++		hrtimer_start(&output->vrr_timer, next, HRTIMER_MODE_ABS);
++	}
++}
++
+ static void virtio_gpu_crtc_atomic_flush(struct drm_crtc *crtc,
+ 					 struct drm_atomic_commit *state)
+ {
+@@ -148,7 +207,15 @@
+ 	crtc_state->event = NULL;
+ 
+ 	if (event) {
+-		if (drm_crtc_vblank_get(crtc) == 0)
++		/*
++		 * With variable refresh enabled the host shows a frame when it
++		 * arrives, so the flip completes then (bounded by the mode's
++		 * refresh rate), not at the next tick of the fixed-rate vblank
++		 * timer.
++		 */
++		if (crtc_state->vrr_enabled && crtc_state->active)
++			virtio_gpu_vrr_flip(output, crtc_state, event);
++		else if (drm_crtc_vblank_get(crtc) == 0)
+ 			drm_crtc_arm_vblank_event(crtc, event);
+ 		else
+ 			drm_crtc_send_vblank_event(crtc, event);
+@@ -282,6 +349,8 @@
+ 	int ret;
+ 
+ 	output->index = index;
++	hrtimer_setup(&output->vrr_timer, virtio_gpu_vrr_timer, CLOCK_MONOTONIC,
++		      HRTIMER_MODE_ABS);
+ 	if (index == 0) {
+ 		output->info.enabled = cpu_to_le32(true);
+ 		output->info.r.width = cpu_to_le32(XRES_DEF);
+@@ -305,6 +374,12 @@
+ 	drm_connector_helper_add(connector, &virtio_gpu_conn_helper_funcs);
+ 	if (vgdev->has_edid)
+ 		drm_connector_attach_edid_property(connector);
++	/*
++	 * Let compositors (gamescope) present each frame when it is ready
++	 * instead of on the fixed virtual refresh: see atomic_flush.
++	 */
++	drm_connector_attach_vrr_capable_property(connector);
++	drm_connector_set_vrr_capable_property(connector, true);
+ 
+ 	drm_simple_encoder_init(dev, encoder, DRM_MODE_ENCODER_VIRTUAL);
+ 	drm_encoder_helper_add(encoder, &virtio_gpu_enc_helper_funcs);
+@@ -396,6 +471,8 @@
+ 	if (!vgdev->num_scanouts)
+ 		return;
+ 
+-	for (i = 0 ; i < vgdev->num_scanouts; ++i)
++	for (i = 0 ; i < vgdev->num_scanouts; ++i) {
++		hrtimer_cancel(&vgdev->outputs[i].vrr_timer);
+ 		drm_edid_free(vgdev->outputs[i].drm_edid);
++	}
+ }
