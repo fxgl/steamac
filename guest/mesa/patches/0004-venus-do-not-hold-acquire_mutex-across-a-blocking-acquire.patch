@@ -1,0 +1,117 @@
+From: lex <lex@users.noreply.github.com>
+Subject: [PATCH] venus: do not hold acquire_mutex across a blocking acquire
+
+With async present (renderers without implicit fencing), the present thread
+holds chain->mutex for the whole present and drops only acquire_mutex while
+it waits for the queue, then takes it again before the frame reaches the
+compositor. vn_AcquireNextImage2KHR held acquire_mutex for the whole
+wsi_common_acquire_next_image2 call. When every swapchain image was busy, a
+blocking acquire (UINT64_MAX) waited in wl_display_dispatch_queue_timeout for
+a wl_buffer.release while holding acquire_mutex. The compositor releases a
+buffer only after a newer frame, the one held by the present thread, which
+waited for acquire_mutex: a permanent deadlock.
+
+Seen with Noita (GL through zink, gamescope WSI) on steamac: the game froze
+when a spell was first cast (a slow frame left all three images busy).
+zink's gdrv0 thread was in the Wayland acquire, vn_wsi[0,0] in simple_mtx_lock,
+the main thread in glXSwapBuffers; gamescope and every fence were idle.
+VN_PERF=no_async_present avoided it.
+
+A blocking acquire now waits in slices of at most 4 ms. It holds
+acquire_mutex only for one slice and, when no image became free, waits for
+any present in flight on the chain (lock/unlock chain->mutex) before the
+next slice. The overall timeout is kept, but VK_TIMEOUT can come late by
+the rest of a present in flight when every image is busy (zink waits with
+UINT64_MAX). Acquires with timeout 0, renderers with implicit fencing and
+VN_PERF=no_async_present keep the single call.
+
+--- a/src/virtio/vulkan/vn_wsi.c
++++ b/src/virtio/vulkan/vn_wsi.c
+@@ -884,7 +884,74 @@
+ 
+    return wsi_DestroySwapchainKHR(device, swapchain, pAllocator);
+ }
++
++/* Longest time a blocking acquire holds acquire_mutex in one go. */
++#define VN_WSI_ACQUIRE_SLICE_NS (4ull * 1000 * 1000)
++
++/* The async present thread holds chain->mutex for the whole present and drops
++ * only acquire_mutex while it waits for the queue (vn_wsi_fence_wait,
++ * vn_wsi_sync_wait). It takes acquire_mutex again before the frame reaches
++ * the compositor. If the application acquires meanwhile and every image is
++ * busy, a single blocking acquire holds acquire_mutex while it waits for a
++ * buffer release, and the compositor releases a buffer only after it gets a
++ * newer frame: the one held by the present thread, which now waits for
++ * acquire_mutex. With the usual UINT64_MAX timeout neither ever returns.
++ *
++ * So a blocking acquire waits in slices, never holding acquire_mutex longer
++ * than one slice, and lets any present in flight on the chain complete
++ * between slices. Without async present there is nothing to wait for.
++ */
++static VkResult
++vn_wsi_acquire_next_image(struct vn_device *dev,
++                          struct vn_swapchain *chain,
++                          VkDevice device,
++                          const VkAcquireNextImageInfoKHR *pAcquireInfo,
++                          uint32_t *pImageIndex)
++{
++   const struct wsi_device *wsi = &dev->physical_device->wsi_device;
++   VkResult result;
+ 
++   if (pAcquireInfo->timeout == 0 ||
++       dev->renderer->info.has_implicit_fencing ||
++       VN_PERF(NO_ASYNC_PRESENT)) {
++      simple_mtx_lock(&chain->acquire_mutex);
++      result = wsi_common_acquire_next_image2(wsi, device, pAcquireInfo,
++                                              pImageIndex);
++      simple_mtx_unlock(&chain->acquire_mutex);
++      return result;
++   }
++
++   const int64_t deadline =
++      os_time_get_absolute_timeout(pAcquireInfo->timeout);
++   VkAcquireNextImageInfoKHR slice_info = *pAcquireInfo;
++
++   while (true) {
++      uint64_t slice = VN_WSI_ACQUIRE_SLICE_NS;
++      if (deadline != (int64_t)OS_TIMEOUT_INFINITE) {
++         const int64_t now = os_time_get_nano();
++         if (now >= deadline)
++            return VK_TIMEOUT;
++         slice = MIN2(slice, (uint64_t)(deadline - now));
++      }
++      slice_info.timeout = slice;
++
++      simple_mtx_lock(&chain->acquire_mutex);
++      result = wsi_common_acquire_next_image2(wsi, device, &slice_info,
++                                              pImageIndex);
++      simple_mtx_unlock(&chain->acquire_mutex);
++
++      if (result != VK_TIMEOUT && result != VK_NOT_READY)
++         return result;
++
++      /* No free image within this slice. A present in flight on this chain
++       * may be waiting for acquire_mutex, and its frame is what lets the
++       * compositor release a buffer: wait until it has finished.
++       */
++      simple_mtx_lock(&chain->mutex);
++      simple_mtx_unlock(&chain->mutex);
++   }
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vn_AcquireNextImage2KHR(VkDevice device,
+                         const VkAcquireNextImageInfoKHR *pAcquireInfo,
+@@ -897,10 +964,8 @@
+    struct vn_swapchain *chain =
+       vn_wsi_chain_lookup(dev, pAcquireInfo->swapchain);
+ 
+-   simple_mtx_lock(&chain->acquire_mutex);
+-   result = wsi_common_acquire_next_image2(&dev->physical_device->wsi_device,
+-                                           device, pAcquireInfo, pImageIndex);
+-   simple_mtx_unlock(&chain->acquire_mutex);
++   result = vn_wsi_acquire_next_image(dev, chain, device, pAcquireInfo,
++                                      pImageIndex);
+ 
+    if (VN_DEBUG(WSI) && result != VK_SUCCESS) {
+       const int idx = result >= VK_SUCCESS ? *pImageIndex : -1;
