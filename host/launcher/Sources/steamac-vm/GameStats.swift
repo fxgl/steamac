@@ -340,10 +340,7 @@ final class GameSessionTracker {
             if let previous = focused, previous != id, live[previous]?.fromGameStart == false {
                 end(previous, .replaced)
             }
-            if live[id] == nil {
-                live[id] = Live(appid: id, fromGameStart: false)
-                log("game stats: \(id) started (first focus)")
-            }
+            if live[id] == nil { begin(id, fromGameStart: false) }
             if live[id]?.firstWindow == nil { live[id]?.firstWindow = Date() }
             focused = id
         case .sessionEnded:
@@ -369,9 +366,7 @@ final class GameSessionTracker {
         switch e {
         case .start(let id):
             if live[id] == nil {
-                live[id] = Live(appid: id, fromGameStart: true)
-                log("game stats: \(id) started")
-                onGameStart?(id)
+                begin(id, fromGameStart: true)
             } else {
                 live[id]?.fromGameStart = true
             }
@@ -422,6 +417,32 @@ final class GameSessionTracker {
         onGameEnd?(id, title(of: id), report, how)
         // Offer sharing once, after a game the player saw (never while the VM shuts down).
         if how != .shutdown && report.launched { store.offerSharingIfNeeded(beside: vmWindow()) }
+    }
+
+    /// A new session, created by `game-start` or by the game's first focus (the focus can come
+    /// first): onGameStart hears of it once, whichever path created it.
+    private func begin(_ id: Int, fromGameStart: Bool) {
+        live[id] = Live(appid: id, fromGameStart: fromGameStart)
+        log("game stats: \(id) started\(fromGameStart ? "" : " (first focus)")")
+        onGameStart?(id)
+    }
+
+    /// --selftest-settings: onGameStart fires once per session whether the focus or `game-start`
+    /// comes first, and not again for either of them later in the session. No session ends, so
+    /// nothing is recorded.
+    static func selfCheck() -> [String] {
+        let progress = BootProgress()
+        let tracker = GameSessionTracker(options: Options(), progress: progress) { nil }
+        var starts: [Int] = []
+        tracker.onGameStart = { starts.append($0) }
+        progress.onFocus?(.game(570))
+        progress.onGameEvent?(.start(appid: 570))
+        progress.onGameEvent?(.start(appid: 730))
+        progress.onFocus?(.game(730))
+        progress.onFocus?(.game(570))
+        progress.onGameEvent?(.start(appid: 730))
+        progress.onFocus?(.steam)
+        return starts == [570, 730] ? [] : ["game stats: onGameStart \(starts), expected [570, 730] (focus first, start first, repeats)"]
     }
 
     /// The game's name as Steam's store knows it, else "App <id>".
