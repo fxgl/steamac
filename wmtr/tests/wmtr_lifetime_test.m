@@ -19,6 +19,16 @@ static NTSTATUS noop(void *p) { dispatched++; return 0; }
 static NTSTATUS command_buffer(void *p) {
   ((struct unixcall_generic_obj_obj_ret *)p)->ret = (uint64_t)[(id<MTLCommandQueue>)((struct unixcall_generic_obj_obj_ret *)p)->handle commandBuffer]; return 0;
 }
+static id next_queue; /* the next call 9 returns this queue (+1), as if a new queue reused its address */
+static NTSTATUS new_queue(void *p) {
+  struct unixcall_generic_obj_uint64_obj_ret *a = p;
+  a->ret = next_queue ? (uint64_t)next_queue : (uint64_t)[MTLCreateSystemDefaultDevice() newCommandQueueWithMaxCommandBufferCount:a->arg];
+  next_queue = nil; return 0;
+}
+static uint64_t last_set_queue, last_set;
+static NTSTATUS add_residency_set(void *p) {
+  last_set_queue = ((struct unixcall_generic_obj_obj_noret *)p)->handle; last_set = ((struct unixcall_generic_obj_obj_noret *)p)->arg; return 0;
+}
 static NTSTATUS queue(void *p) { ((struct unixcall_generic_obj_ret *)p)->ret = (uint64_t)[[MTLCreateSystemDefaultDevice() newCommandQueue] autorelease]; return 0; }
 static NTSTATUS blit_encoder(void *p) {
   dispatched++;
@@ -30,7 +40,7 @@ static NTSTATUS bad_string(void *p) { char buffer[8]; [(id)((struct unixcall_nss
 static uintptr_t sm50_next; static int sm50_destroyed[4];
 static NTSTATUS sm50_init(void *p) { *((struct sm50_initialize_params *)p)->shader = (sm50_shader_t)++sm50_next; return 0; }
 static NTSTATUS sm50_destroy(void *p) { sm50_destroyed[(uintptr_t)((struct sm50_destroy_params *)p)->shader]++; return 0; }
-const void *wmtr_impl_funcs[WMTR_NCALLS] = {[74]=sm50_init, [75]=sm50_destroy, [0]=retain_object, [1]=release_object, [4]=make_owned, [5]=query, [53]=make_probe, [62]=queue, [11]=command_buffer, [30]=blit_encoder, [38]=noop, [8]=bad_string, [92]=query};
+const void *wmtr_impl_funcs[WMTR_NCALLS] = {[74]=sm50_init, [75]=sm50_destroy, [0]=retain_object, [1]=release_object, [4]=make_owned, [5]=query, [53]=make_probe, [62]=queue, [11]=command_buffer, [9]=new_queue, [137]=add_residency_set, [30]=blit_encoder, [38]=noop, [8]=bad_string, [92]=query};
 uint64_t wmtr_test_present_create_view(void *c, uint64_t hwnd, void *dev, uint64_t *layer) { return 0; }
 void wmtr_test_present_release_view(void *c, uint64_t v) {}
 static void *blob(void *ctx, uint32_t n, uint64_t *size) { *size = WMTR_RING_BLOB_BYTES; return n ? NULL : ctx; }
@@ -132,6 +142,53 @@ int main(void) { @autoreleasepool {
   struct sm50_destroy_params dp={shaders[1]}; CHECK(call(a,75,&dp,sizeof dp)==0);
   destroy_host(a);
   CHECK(sm50_destroyed[1]==1 && sm50_destroyed[2]==1 && sm50_destroyed[3]==1);
+  /* Queue recovery: its state lives exactly as long as the client's queue (a queue at a reused address
+   * must not inherit a replacement or sets), holds the sets it re-adds, and has no queue limit.
+   * The residency sets are probes: the fake call 137 only records which queue got which set. */
+  a = new_host(); CHECK(call(a,10,&pa,sizeof pa)==0);
+  struct unixcall_generic_obj_uint64_obj_ret nq = {0, 8, 0}; CHECK(call(a,9,&nq,sizeof nq)==0 && nq.ret);
+  id set = [[LifetimeProbe alloc] init];
+  struct unixcall_generic_obj_obj_noret add = {nq.ret, (uint64_t)set}; CHECK(call(a,137,&add,sizeof add)==0);
+  [set release]; CHECK(alive==1); /* the recovery state holds its own reference */
+  cb = (struct unixcall_generic_obj_obj_ret){nq.ret,0}; CHECK(call(a,11,&cb,sizeof cb)==0);
+  CHECK([(id<MTLCommandBuffer>)cb.ret commandQueue] == (id)nq.ret); /* no failure: the client's queue */
+  qr_failed(a->callbacks, (id)nq.ret, (id)nq.ret, MTLCommandBufferErrorPageFault); /* its completion handler */
+  cb = (struct unixcall_generic_obj_obj_ret){nq.ret,0}; CHECK(call(a,11,&cb,sizeof cb)==0 && cb.ret && cb.handle==nq.ret);
+  id<MTLCommandQueue> repl = [(id<MTLCommandBuffer>)cb.ret commandQueue];
+  CHECK(repl && repl != (id)nq.ret && last_set_queue == (uint64_t)repl && last_set == (uint64_t)set);
+  /* a late failure of a buffer from the replaced queue does not replace again */
+  qr_failed(a->callbacks, (id)nq.ret, (id)nq.ret, MTLCommandBufferErrorAccessRevoked);
+  cb = (struct unixcall_generic_obj_obj_ret){nq.ret,0}; CHECK(call(a,11,&cb,sizeof cb)==0);
+  CHECK([(id<MTLCommandBuffer>)cb.ret commandQueue] == repl);
+  /* the client's last release takes the state, the replacement and the sets with it */
+  pool = pa.ret; CHECK(call(a,1,&pool,8)==0); /* the command buffers (and their handlers) go */
+  CFIndex repl_refs = CFGetRetainCount([repl retain]);
+  id<MTLCommandQueue> old_queue = [(id)nq.ret retain]; /* kept, so that call 9 can return its address again */
+  handle = nq.ret; CHECK(call(a,1,&handle,8)==0);
+  CHECK(CFDictionaryGetCount(a->queues) == 0 && alive == 0);
+  CHECK(CFGetRetainCount(repl) == repl_refs - 1); [repl release];
+  /* a new queue at that address starts clean */
+  next_queue = old_queue;
+  nq = (struct unixcall_generic_obj_uint64_obj_ret){0, 8, 0}; CHECK(call(a,9,&nq,sizeof nq)==0 && nq.ret == (uint64_t)old_queue);
+  cb = (struct unixcall_generic_obj_obj_ret){nq.ret,0}; CHECK(call(a,11,&cb,sizeof cb)==0);
+  CHECK([(id<MTLCommandBuffer>)cb.ret commandQueue] == old_queue);
+  struct queue_recovery *qs = (void *)CFDictionaryGetValue(a->queues, old_queue);
+  CHECK(qs && qs->current == old_queue && CFArrayGetCount(qs->sets) == 0 && !qs->failed);
+  destroy_host(a); /* frees the state of a queue the client never released */
+  /* more than 16 queues recover; at most 3 recoveries per 30 s per client */
+  a = new_host(); CHECK(call(a,10,&pa,sizeof pa)==0);
+  uint64_t made[20];
+  for (int i = 0; i < 20; i++) {
+    nq = (struct unixcall_generic_obj_uint64_obj_ret){0, 8, 0}; CHECK(call(a,9,&nq,sizeof nq)==0); made[i] = nq.ret;
+  }
+  for (int i = 16; i < 20; i++) {
+    qr_failed(a->callbacks, (id)made[i], (id)made[i], MTLCommandBufferErrorTimeout);
+    cb = (struct unixcall_generic_obj_obj_ret){made[i],0}; CHECK(call(a,11,&cb,sizeof cb)==0);
+    id served = [(id<MTLCommandBuffer>)cb.ret commandQueue];
+    CHECK(i < 19 ? served != (id)made[i] : served == (id)made[i]);
+  }
+  destroy_host(a);
+  CHECK(alive==0);
   printf("wmtr_lifetime_test: %s\n", failures ? "FAILED" : "all passed");
   return failures != 0;
 } }
