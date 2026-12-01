@@ -153,6 +153,10 @@ struct wmtr_host {
   pthread_mutex_t view_lock;
   uint64_t *views;
   uint32_t n_views, cap_views;
+  /* parsed shaders (SM50Initialize) the client has not destroyed (SM50Destroy): destroyed with the
+   * client, so one that exits without SM50Destroy does not leave their IR behind */
+  pthread_mutex_t sm50_lock;
+  CFMutableSetRef sm50_live;
   _Atomic uint64_t n_req, n_sync, n_bytes, n_worker, n_sleep;
   _Atomic uint32_t missing_drawable_logs; /* nextDrawable runs on the blocking worker */
   uint32_t nil_present_logs; /* present calls run only on the executor */
@@ -1055,6 +1059,21 @@ handle_created(struct wmtr_host *h, const struct wmtr_req_ext *r, uint8_t *paylo
 /* ------------------------------------------------------------------------------------------- */
 struct job { struct wmtr_host *h; uint8_t *copy; uint32_t len; };
 
+/* 74 is tracked after it succeeds, 75 before it runs: once SM50Destroy has freed the shader, a concurrent
+ * SM50Initialize (compile queue) can get the same address back */
+static void
+track_sm50(struct wmtr_host *h, uint16_t call, uint8_t *params) {
+  if (call != 74 && call != 75) return;
+  pthread_mutex_lock(&h->sm50_lock);
+  if (call == 74) {
+    struct sm50_initialize_params *p = (void *)params;
+    if (!p->ret && p->shader && *p->shader) CFSetAddValue(h->sm50_live, *p->shader);
+  } else {
+    CFSetRemoveValue(h->sm50_live, ((struct sm50_destroy_params *)params)->shader);
+  }
+  pthread_mutex_unlock(&h->sm50_lock);
+}
+
 static void
 execute(struct wmtr_host *h, uint8_t *rec, uint32_t len) {
   if (atomic_load_explicit(&h->n_free_ovf_hint, memory_order_relaxed)) {
@@ -1118,7 +1137,9 @@ execute(struct wmtr_host *h, uint8_t *rec, uint32_t len) {
           uint64_t t0 = cs ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
           @autoreleasepool {
             @try {
+              if (r->h.call == 75) track_sm50(h, 75, payload);
               st = host_call(h, r->h.call, payload, r, relocs, orig);
+              if (st == STATUS_SUCCESS && r->h.call == 74) track_sm50(h, 74, payload);
               if (object_checks(h) && st == STATUS_SUCCESS) {
                 walk.mode = OBJECT_EXPORT;
                 pthread_mutex_lock(&h->object_lock);
@@ -1335,6 +1356,8 @@ wmtr_host_create(void *ring, const struct wmtr_host_ops *ops, void *ctx) {
   h->callbacks = [[WMTRCallbackState alloc] init];
   h->callbacks->host = h;
   pthread_mutex_init(&h->view_lock, NULL);
+  pthread_mutex_init(&h->sm50_lock, NULL);
+  h->sm50_live = CFSetCreateMutable(NULL, 0, NULL);
   h->compile_q = dispatch_queue_create("wmtr.compile", DISPATCH_QUEUE_CONCURRENT);
   h->block_q = dispatch_queue_create("wmtr.block", DISPATCH_QUEUE_CONCURRENT);
   pthread_attr_t a;
@@ -1407,6 +1430,17 @@ wmtr_host_destroy(struct wmtr_host *h) {
   h->n_views = 0;
   free(h->views); h->views = NULL; h->cap_views = 0;
   pthread_mutex_unlock(&h->view_lock);
+  /* and the parsed shaders it never destroyed, as its SM50Destroy calls would (the queues are drained) */
+  CFIndex n_sm50 = CFSetGetCount(h->sm50_live);
+  const void **sm50 = n_sm50 ? malloc(n_sm50 * sizeof *sm50) : NULL;
+  if (sm50) CFSetGetValues(h->sm50_live, sm50);
+  for (CFIndex i = 0; sm50 && i < n_sm50; i++) {
+    struct sm50_destroy_params dp = {.shader = (sm50_shader_t)sm50[i]};
+    ((impl_fn)wmtr_impl_funcs[75])(&dp);
+  }
+  free(sm50);
+  CFRelease(h->sm50_live);
+  pthread_mutex_destroy(&h->sm50_lock);
   if (h->owns_vr) {
     struct wmtr_vr *vr = atomic_exchange(&h->vr, NULL);
     if (h->owns_vr == 2) vr_shared_release(vr);
