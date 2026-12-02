@@ -696,12 +696,21 @@ enum ProvisionSelfTest {
                 }
             }
             if let desync = DiskCreator.desyncPath {
-                let store = dir + "/store", cache = dir + "/cache", index = dir + "/rootfs.caibx"
+                // desync parses index and store locations as URLs: a tab (STEAMAC-EC: a volume named
+                // "SEAGATE14TB<tab>"), '%' and '#' in the directory must not break creation.
+                let base = dir + "/vol\t%#x"
+                let store = base + "/store", cache = base + "/cache", index = base + "/bundles/1.2/rootfs.caibx"
                 try fm.createDirectory(atPath: store, withIntermediateDirectories: true)
                 try fm.createDirectory(atPath: cache, withIntermediateDirectories: true)
+                try fm.createDirectory(atPath: base + "/bundles/1.2", withIntermediateDirectories: true)
+                check(DiskCreator.desyncLocation(cache, relativeTo: base + "/bundles/1.2") == "../../cache"
+                      && DiskCreator.desyncLocation("https://example.com/x.castr/", relativeTo: base) == "https://example.com/x.castr/"
+                      && DiskCreator.desyncLocation(base + "/store/", relativeTo: base) == "store/",
+                      "desync locations relative to its working directory; URLs unchanged")
                 let make = Process(), output = Pipe()
                 make.executableURL = URL(fileURLWithPath: desync)
-                make.arguments = ["make", "--store", store, index, source]
+                make.currentDirectoryURL = URL(fileURLWithPath: base)
+                make.arguments = ["make", "--store", "store", "bundles/1.2/rootfs.caibx", source]
                 make.standardOutput = output; make.standardError = output
                 try make.run()
                 let diagnostic = output.fileHandleForReading.readDataToEndOfFile()
@@ -714,7 +723,7 @@ enum ProvisionSelfTest {
                     if name == "repaired", let chunk = (fm.enumerator(atPath: cache)?.allObjects as? [String])?.first(where: { $0.hasSuffix(".cacnk") }) {
                         try Data("broken cache chunk".utf8).write(to: URL(fileURLWithPath: cache + "/" + chunk))
                     }
-                    let extracted = dir + "/" + name
+                    let extracted = base + "/" + name
                     try creator.reconstruct(desync, index, extracted, stores: [store], cache: useCache ? cache : nil,
                                             dataBytes: info.bytes, concurrency: useCache ? 16 : 1)
                     check(try Data(contentsOf: URL(fileURLWithPath: extracted)) == data,
