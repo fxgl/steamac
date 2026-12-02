@@ -1,0 +1,5 @@
+#version 450
+// sentry-e9-cache-msl.c: one value written by a pipeline created with a (damaged) pipeline cache.
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) buffer Out { uint v[]; } o;
+void main() { o.v[0] = 0x1234u; }

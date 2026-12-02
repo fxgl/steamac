@@ -179,6 +179,10 @@
 #   object-stage conversion, which faulted in SPIRV-Cross); vertex buffer binds past the limit
 #   (copied over the index buffer binding) are dropped, logged.
 #   vertex_input.c binding_past_limit / gs_binding_past_limit / bind_past_limit.
+#   MoltenVK 0062 (STEAMAC-E9, Counter-Strike 2): Metal compiled a cached MSL source cut off at
+#   a zero byte (7196 bytes ending inside an indent: "expected '}'"), from pipeline cache data
+#   whose MSL bytes were zeroed. Such entries (or ones that do not decompress) are dropped
+#   before compiling, logged; the pipeline is converted again. REPRO_CASE=sentry-e9-cache-msl.
 #   SPIRV-Cross 0064 (STEAMAC-B6/B7/B8/B9, dxil-spirv continue-construct image writes):
 #   robustImageAccess2 guards OpImageWrite with its own if-scope, which the for-loop
 #   emitter comma-joined into the increment (`expected ')'`). A continue block whose
@@ -487,6 +491,7 @@ mvk_version=$(sed -n 's/.*"api_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1
 	echo "  0059 = steamac: projected sample-rate interpolation workaround on M2 too (STEAMAC-CA)"
 	echo "  0060 = steamac: buffer/image copy shapes logged once; out-of-range copies logged and skipped (STEAMAC-5/D3/D4)"
 	echo "  0061 = steamac: vertex bindings past maxVertexInputBindings fail the pipeline; binds past it dropped (STEAMAC-DY/DZ)"
+	echo "  0062 = steamac: pipeline cache entries whose MSL has a zero byte or does not decompress are dropped (STEAMAC-E9)"
 	echo "SPIRV-Cross patches (host/moltenvk/patches/spirv-cross):"
 	for p in "$here"/patches/spirv-cross/*.patch; do echo "  $(basename "$p")"; done
 	echo "  0001/0002 = KhronosGroup/SPIRV-Cross 35f52882+da223760 and 0706157e (PR #2666), library only"

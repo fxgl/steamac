@@ -248,6 +248,10 @@
 # sentry-5-copy-range.c (MoltenVK only, REPRO_CASE=sentry-5-copy-range; STEAMAC-5/D3/D4): a 128x128 readback is
 # checked byte for byte and its shape logged once ("[mvk-copy] shape"); the same copy into a 4 KiB buffer is logged
 # ("buffer span past the Metal buffer") and not encoded, where Metal API validation aborted the process.
+# sentry-e9-cache-msl.c (MoltenVK only, REPRO_CASE=sentry-e9-cache-msl, also in the full MoltenVK run; STEAMAC-E9): a
+# pipeline cache whose cached MSL has zeroed bytes (a damaged cache file) must drop that entry ("[mvk-cache] dropped")
+# instead of compiling the source cut off at the zero byte ("Shader library compile failed"); a pipeline created with
+# the cache still writes its value. The unmodified cache is the control.
 # All run with Metal API validation in assert mode (MTL_DEBUG_LAYER), so a Metal validation error
 # fails the run instead of aborting a VM later.
 # All applicable tests must pass on MoltenVK. On KosmicKrisp all but 5 and 10 must pass (1 sizes the descriptor pool with
@@ -320,6 +324,29 @@ run_sentry_ag() {
 		return 1
 	fi
 	python3 "$here/sentry_ag_gpu.py" "${REPRO_MOLTENVK_SOURCE:-$root/work/build/host-moltenvk/src}" "$work/sentry-ag-gpu"
+}
+
+# run_sentry_e9 <sentry_e9.comp.spv>
+run_sentry_e9() {
+	build sentry-e9-cache-msl
+	for mode in control damaged; do
+		e9_log=$work/sentry-e9-$mode.log
+		"$work/sentry-e9-cache-msl" "$1" "$mode" > "$e9_log" 2>&1 || { cat "$e9_log"; return 1; }
+		grep '^OK sentry-e9' "$e9_log"
+		if grep -q 'Shader library compile failed' "$e9_log"; then
+			cat "$e9_log"
+			echo "FAIL sentry-e9-cache-msl $mode: Metal compiled a cached MSL source" >&2
+			return 1
+		fi
+		dropped=$(grep -c '^\[mvk-cache\] dropped' "$e9_log" || true)
+		expected=0
+		[ "$mode" = damaged ] && expected=1
+		if [ "$dropped" -ne "$expected" ]; then
+			cat "$e9_log"
+			echo "FAIL sentry-e9-cache-msl $mode: $dropped dropped cache entries, expected $expected" >&2
+			return 1
+		fi
+	done
 }
 
 if [ "${REPRO_CASE:-}" = shared_image ]; then
@@ -420,6 +447,12 @@ if [ "${REPRO_CASE:-}" = sentry-5-copy-range ]; then
 		{ echo "FAIL sentry-5-copy-range: no shape line for the valid copy" >&2; exit 1; }
 	grep -q '^\[mvk-copy\] buffer span past the Metal buffer vkCmdCopyImageToBuffer' "$log" ||
 		{ echo "FAIL sentry-5-copy-range: the out-of-range copy was not reported" >&2; exit 1; }
+	exit
+fi
+if [ "${REPRO_CASE:-}" = sentry-e9-cache-msl ]; then
+	[ "$driver" = moltenvk ] || { echo "sentry-e9-cache-msl requires MoltenVK" >&2; exit 2; }
+	glslangValidator -V --quiet --target-env vulkan1.3 "$here/shaders/sentry_e9.comp" -o "$work/sentry_e9.comp.spv"
+	run_sentry_e9 "$work/sentry_e9.comp.spv"
 	exit
 fi
 if [ "${REPRO_CASE:-}" = sentry-ag ]; then
@@ -523,6 +556,7 @@ if [ "$driver" = moltenvk ]; then
 
 	build vertex_input
 	"$work/vertex_input" "$gspv"
+	run_sentry_e9 "$gspv/sentry_e9.comp.spv"
 fi
 
 if [ "$driver" = moltenvk ]; then

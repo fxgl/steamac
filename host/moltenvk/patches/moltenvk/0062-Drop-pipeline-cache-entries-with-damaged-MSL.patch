@@ -1,0 +1,94 @@
+From: steamac <steamac@fxgam.es>
+Date: Wed, 2 Dec 2026 23:30:00 +0000
+Subject: [PATCH] Drop pipeline cache entries with damaged MSL
+
+STEAMAC-E9 (1.9.17, M5, macOS 26.6, Counter-Strike 2): "Shader library
+compile failed (Error code 3): program_source:220:3: error: expected '}'".
+The failed-library capture (0048/0054) holds the whole source Metal compiled:
+7196 bytes, 220 lines, the last one two spaces of an indent, cut inside a
+fragment function. SPIRV-Cross does not emit such a source.
+
+Pipeline cache initial data comes from the game's files. readData() parses
+an entry whose MSL bytes were zeroed (inferred: an interrupted write of the
+cache file), and the NSString of its MSL ends at the first zero byte, so
+Metal compiles a cut-off source; the entry is dropped afterwards (0020) and
+the pipeline is converted again, but only after a Metal compile and an
+error report. MVKCompressor::decompress() also ignored a short decompress.
+
+decompress() returns whether the content decompressed to its recorded size.
+readData() drops an entry whose MSL does not decompress or contains a zero
+byte, before compiling it, logged ("[mvk-cache] dropped ...", first 16 per
+process).
+
+Regression: host/moltenvk/repro/sentry-e9-cache-msl.c (REPRO_CASE=
+sentry-e9-cache-msl): a cache whose MSL has 4 zeroed bytes inside the kernel
+body reproduced "Shader library compile failed ... expected '}'" and the
+"Library failure MSL" capture; now the entry is dropped, no compile error,
+and the pipeline created with the cache writes its value. The unmodified
+cache is the control.
+
+Generated-by: LLM
+---
+diff --git a/MoltenVK/MoltenVK/Utility/MVKCodec.h b/MoltenVK/MoltenVK/Utility/MVKCodec.h
+index c61f539..ccc2238 100644
+--- a/MoltenVK/MoltenVK/Utility/MVKCodec.h
++++ b/MoltenVK/MoltenVK/Utility/MVKCodec.h
+@@ -70,12 +70,15 @@ public:
+ 		return wasCompressed;
+ 	}
+ 
+-	/** Decompress the retained compressed content into the data container. */
+-	void decompress(C& uncompressed) {
++	/**
++	 * Decompress the retained compressed content into the data container. Returns false if
++	 * the content did not decompress to its recorded size (damaged pipeline cache data).
++	 */
++	bool decompress(C& uncompressed) {
+ 		uncompressed.resize(_uncompressedSize);
+-		mvkDecompress(_compressed.data(), _compressed.size(),
+-					  (uint8_t*)uncompressed.data(), uncompressed.size(),
+-					  _algorithm);
++		return mvkDecompress(_compressed.data(), _compressed.size(),
++							 (uint8_t*)uncompressed.data(), uncompressed.size(),
++							 _algorithm) == _uncompressedSize;
+ 	}
+ 
+ 	std::vector<uint8_t> _compressed;
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+index 43c8883..6b761f1 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+@@ -26,6 +26,7 @@
+ #include "MTLRenderPipelineDescriptor+MoltenVK.h"
+ #include "mvk_datatypes.hpp"
+ #include <sys/stat.h>
++#include <atomic>
+ #include <sstream>
+ 
+ #ifndef MVK_USE_CEREAL
+@@ -3677,6 +3678,25 @@ static MTLBlendFactor blendFactorWithSecondaryOutput(VkBlendFactor factor, bool
+ 					MVKCompressor<std::string> compressedMSL;
+ 					reader(compressedMSL);
+ 
++					// Initial data comes from the application's files. A file with zeroed bytes (likely an
++					// interrupted write) still parses, but its MSL ends at the first zero byte, and Metal
++					// fails the cut-off source ("expected '}'" at its last line, STEAMAC-E9: Counter-Strike 2,
++					// MSL bytes=7196 ending in the middle of an indent). Drop such an entry without compiling
++					// it: the pipeline is converted from its SPIR-V again.
++					std::string msl;
++					bool decompressed = compressedMSL.decompress(msl);
++					size_t nul = msl.find('\0');
++					if ( !decompressed || nul != std::string::npos ) {
++						static std::atomic<uint32_t> logged{0};
++						if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
++							fprintf(stderr, "[mvk-cache] dropped a pipeline cache entry with damaged MSL (%s, %zu bytes, zero byte at %zu, entry point %s)\n",
++									decompressed ? "decompressed" : "decompression failed", msl.size(),
++									nul == std::string::npos ? msl.size() : nul, resultInfo.entryPoint.mtlFunctionName.c_str());
++						}
++						addPerformanceInterval(getPerformanceStats().pipelineCache.readPipelineCache, startTime);
++						break;
++					}
++
+ 					// Add the shader library to the staging cache.
+ 					MVKShaderLibraryCache* slCache = getShaderLibraryCache(smKey);
+ 					addPerformanceInterval(getPerformanceStats().pipelineCache.readPipelineCache, startTime);
