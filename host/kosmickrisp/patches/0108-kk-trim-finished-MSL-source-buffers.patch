@@ -1,0 +1,28 @@
+From: thorinf <thorin.j.a.farnsworth@gmail.com>
+Date: Wed, 2 Dec 2026 00:14:21 +0000
+Subject: [PATCH] kk: trim finished MSL source buffers
+
+Keep geometric growth during text generation. At handoff, request the
+finished source length including the terminator so live shaders can
+release unused capacity. Keep the original buffer if shrinking fails.
+
+diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
+--- a/src/kosmickrisp/compiler/nir_to_msl.c
++++ b/src/kosmickrisp/compiler/nir_to_msl.c
+@@ -3292,8 +3292,15 @@
+    ctx.indentlevel--;
+    P(&ctx, "}\n");
+    char *ret = ctx.text->buf;
++   /* The finished source can outlive compilation with a pipeline cache. */
++   size_t text_size = (size_t)ctx.text->length + 1;
++   if (text_size < ctx.text->capacity) {
++      char *trimmed = reralloc_size(ctx.text, ret, text_size);
++      if (trimmed != NULL)
++         ret = trimmed;
++   }
+    _mesa_hash_table_destroy(ctx.types, NULL);
+-   ralloc_steal(options->mem_ctx, ctx.text->buf);
++   ralloc_steal(options->mem_ctx, ret);
+    ralloc_free(ctx.text);
+    return ret;
+ }
