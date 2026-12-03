@@ -81,7 +81,8 @@ if ! echo "$KSHA256  $tarball" | shasum -a 256 -c - > /dev/null 2>&1; then
 	mv "$tarball.part" "$tarball"
 fi
 
-docker build --platform linux/arm64 -q -t "$IMAGE" "$here" > /dev/null
+docker build --platform linux/arm64 -q -t "$IMAGE" \
+    -f "$root/docker/steamac.kernel.Dockerfile" "$root/docker" > /dev/null
 docker volume create "$VOLUME" > /dev/null
 
 docker run --rm --platform linux/arm64 \

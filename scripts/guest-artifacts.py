@@ -17,19 +17,20 @@ OUT = ROOT / "work/out"
 MESA_INPUTS = (
     "guest/mesa/build.sh", "guest/mesa/versions.env", "guest/mesa/container", "guest/mesa/patches",
     "scripts/config.env", "scripts/steps/10-rootfs.sh",
-    "scripts/builder/Dockerfile", "scripts/keys/steamdeck-images.pem",
+    "scripts/keys/steamdeck-images.pem",
 )
 INPUTS = {
     "kernel": ("guest/kernel/build.sh", "guest/kernel/container-build.sh",
-               "guest/kernel/Dockerfile", "guest/kernel/check-config.sh",
+               "docker/steamac.kernel.Dockerfile", "guest/kernel/check-config.sh",
                "guest/kernel/config", "guest/kernel/patches"),
     "initramfs": ("guest/initramfs/init", "scripts/build-image.sh",
                   "scripts/steps/20-initramfs.sh", "scripts/config.env",
-                  "scripts/builder/Dockerfile"),
+                  "docker/steamac.disk-builder.Dockerfile"),
     "mesa": MESA_INPUTS,
     "mesa-aarch64": MESA_INPUTS,
     "mesa-x86": MESA_INPUTS,
     "layer": ("guest/layer/usr", "guest/progress-agent", "scripts/build-image.sh",
+              "docker/steamac.disk-builder.Dockerfile",
               "scripts/steps/25-progress-agent.sh", "scripts/steps/30-layer.sh") + MESA_INPUTS,
 }
 OUTPUTS = {

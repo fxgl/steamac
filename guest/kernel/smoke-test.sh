@@ -9,7 +9,8 @@ root=$(cd "$here/../.." && pwd)
 IMAGE=steamac-kernel-smoke:trixie
 
 [ -f "$root/work/out/Image" ] || { echo "smoke-test: build work/out/Image first" >&2; exit 2; }
-docker build --platform linux/arm64 -q -t "$IMAGE" "$here/smoke" > /dev/null
+docker build --platform linux/arm64 -q -t "$IMAGE" \
+    -f "$root/docker/steamac.kernel-smoke.Dockerfile" "$root/docker" > /dev/null
 
 log=$root/work/out/kernel-smoke.log
 docker run --rm --platform linux/arm64 \
