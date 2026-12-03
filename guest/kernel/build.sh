@@ -38,9 +38,8 @@
 #             PCM core both lose it) and playback stalls for good with a full buffer.
 #   0008      drm/virtio: vrr_capable on every connector; with VRR_ENABLED a flip completes
 #             when it arrives, at most once per refresh period (hrtimer), instead of on the
-#             fixed-rate vblank timer, and its event carries the completion time. gamescope
-#             then composites when the game presents (Steam: Quick Access > Performance >
-#             Enable VRR); without VRR nothing changes.
+#             fixed-rate vblank timer. gamescope then composites when the game presents
+#             (Steam: Quick Access > Performance > Enable VRR); without VRR nothing changes.
 #   Not taken from libkrunfw: 0018 fence passing (claims feature bit 5 = BLOB_ALIGNMENT),
 #   0003-0012 vsock dgram/TSI (we use virtio-net), 0019 compat input (muvm-specific),
 #   0023 hard-coded 64K placement (superseded by 0001).
