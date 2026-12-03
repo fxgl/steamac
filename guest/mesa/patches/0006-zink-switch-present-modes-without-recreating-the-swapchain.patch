@@ -1,0 +1,249 @@
+From: lex <lex@users.noreply.github.com>
+Subject: [PATCH] zink: switch present modes without recreating the swapchain
+
+A swap interval change made kopper recreate the swapchain with the new
+present mode. Noita switches its swap interval between 1 and 0 at runtime
+(wglSwapIntervalEXT, several times a second while moving through the
+world, apparently its own adaptive vsync), so it recreated its swapchain
+every time. Each recreation costs a frame, and under gamescope it also
+exposes a gamescope bug: destroying the old swapchain removes the content
+override the new one installed on the same surface, and until the next
+present the pointer is clamped to an empty surface, so the cursor jumps
+to the window's top-left corner.
+
+With VK_EXT_swapchain_maintenance1, create the swapchain with every
+present mode a swap interval can select (FIFO and the interval-0 mode),
+when the surface reports them compatible with the swapchain's mode
+(VK_EXT_surface_maintenance1), and select the mode per present with
+VkSwapchainPresentModeInfoEXT. A swap interval change then recreates the
+swapchain only when the new mode is not one of them. The rebuilt pNext
+chain no longer points into the previous swapchain's create info.
+---
+--- a/src/gallium/drivers/zink/zink_device_info.py
++++ b/src/gallium/drivers/zink/zink_device_info.py
+@@ -296,6 +296,10 @@
+               features=True,
+               conditions=["$feats.scalarBlockLayout"]),
+     Extension("VK_KHR_swapchain"),
++    Extension("VK_EXT_swapchain_maintenance1",
++              alias="swapchain_maint1",
++              features=True,
++              conditions=["$feats.swapchainMaintenance1"]),
+     Extension("VK_EXT_rasterization_order_attachment_access",
+               alias="rast_order_access",
+               features=True,
+--- a/src/gallium/drivers/zink/zink_instance.py
++++ b/src/gallium/drivers/zink/zink_instance.py
+@@ -49,6 +49,8 @@
+     Extension("VK_KHR_xcb_surface"),
+     Extension("VK_KHR_win32_surface"),
+     Extension("VK_EXT_swapchain_colorspace"),
++    Extension("VK_KHR_get_surface_capabilities2"),
++    Extension("VK_EXT_surface_maintenance1"),
+ ]
+ 
+ if platform.system() == "Darwin":
+--- a/src/gallium/drivers/zink/zink_kopper.c
++++ b/src/gallium/drivers/zink/zink_kopper.c
+@@ -30,12 +30,12 @@
+ #include "zink_resource.h"
+ #include "zink_kopper.h"
+ 
+-static void
+-zink_kopper_set_present_mode_for_interval(struct kopper_displaytarget *cdt, int interval)
++static VkPresentModeKHR
++kopper_present_mode_for_interval(const struct kopper_displaytarget *cdt, int interval)
+ {
+ #if DETECT_OS_WINDOWS
+     // not hooked up yet so let's not sabotage benchmarks
+-    cdt->present_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
++    return VK_PRESENT_MODE_IMMEDIATE_KHR;
+ #else
+    assert(interval >= 0); /* TODO: VK_PRESENT_MODE_FIFO_RELAXED_KHR */
+    if (interval == 0) {
+@@ -50,17 +50,106 @@
+        */
+       if (cdt->present_modes & BITFIELD_BIT(VK_PRESENT_MODE_IMMEDIATE_KHR) &&
+           cdt->type != KOPPER_WAYLAND)
+-         cdt->present_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
++         return VK_PRESENT_MODE_IMMEDIATE_KHR;
+       else
+-         cdt->present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+-   } else if (interval > 0) {
+-      cdt->present_mode = VK_PRESENT_MODE_FIFO_KHR;
++         return VK_PRESENT_MODE_MAILBOX_KHR;
+    }
++   return VK_PRESENT_MODE_FIFO_KHR;
++#endif
++}
++
++static void
++zink_kopper_set_present_mode_for_interval(struct kopper_displaytarget *cdt, int interval)
++{
++   cdt->present_mode = kopper_present_mode_for_interval(cdt, interval);
++#if !DETECT_OS_WINDOWS
+    assert(cdt->present_modes & BITFIELD_BIT(cdt->present_mode));
+ #endif
+ }
+ 
++static bool
++kopper_swapchain_has_mode(const struct kopper_swapchain *cswap, VkPresentModeKHR mode)
++{
++   if (cswap->scci.presentMode == mode)
++      return true;
++   for (unsigned i = 0; i < cswap->num_modes; i++) {
++      if (cswap->modes[i] == mode)
++         return true;
++   }
++   return false;
++}
++
++/* With VK_EXT_swapchain_maintenance1, create the swapchain with every present
++ * mode a swap interval can select (FIFO and the interval-0 mode) when the
++ * surface reports them compatible, so a swap interval change selects the mode
++ * per present instead of recreating the swapchain. Some applications switch
++ * the swap interval at runtime (Noita turns vsync off and on several times a
++ * second), which otherwise recreates the swapchain every time.
++ */
+ static void
++kopper_init_present_modes(struct zink_screen *screen, struct kopper_displaytarget *cdt,
++                          struct kopper_swapchain *cswap)
++{
++   cswap->num_modes = 0;
++   if (!screen->info.have_EXT_swapchain_maintenance1 ||
++       !screen->instance_info->have_EXT_surface_maintenance1 ||
++       !screen->instance_info->have_KHR_get_surface_capabilities2 ||
++       !VKSCR(GetPhysicalDeviceSurfaceCapabilities2KHR))
++      return;
++
++   VkSurfacePresentModeEXT spm = {
++      .sType = VK_STRUCTURE_TYPE_SURFACE_PRESENT_MODE_EXT,
++      .presentMode = cswap->scci.presentMode,
++   };
++   VkPhysicalDeviceSurfaceInfo2KHR info = {
++      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR,
++      .pNext = &spm,
++      .surface = cdt->surface,
++   };
++   VkPresentModeKHR compat[8];
++   VkSurfacePresentModeCompatibilityEXT pmc = {
++      .sType = VK_STRUCTURE_TYPE_SURFACE_PRESENT_MODE_COMPATIBILITY_EXT,
++      .presentModeCount = ARRAY_SIZE(compat),
++      .pPresentModes = compat,
++   };
++   VkSurfaceCapabilities2KHR caps2 = {
++      .sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR,
++      .pNext = &pmc,
++   };
++   VkResult error = VKSCR(GetPhysicalDeviceSurfaceCapabilities2KHR)(screen->pdev, &info, &caps2);
++   if (error != VK_SUCCESS && error != VK_INCOMPLETE)
++      return;
++
++   cswap->modes[cswap->num_modes++] = cswap->scci.presentMode;
++   const VkPresentModeKHR wanted[] = {
++      kopper_present_mode_for_interval(cdt, 0),
++      kopper_present_mode_for_interval(cdt, 1),
++   };
++   for (unsigned w = 0; w < ARRAY_SIZE(wanted) && cswap->num_modes < ARRAY_SIZE(cswap->modes); w++) {
++      if (kopper_swapchain_has_mode(cswap, wanted[w]) ||
++          !(cdt->present_modes & BITFIELD_BIT(wanted[w])))
++         continue;
++      for (unsigned c = 0; c < MIN2(pmc.presentModeCount, ARRAY_SIZE(compat)); c++) {
++         if (compat[c] == wanted[w]) {
++            cswap->modes[cswap->num_modes++] = wanted[w];
++            break;
++         }
++      }
++   }
++   if (cswap->num_modes < 2) {
++      cswap->num_modes = 0;
++      return;
++   }
++   cswap->modes_info = (VkSwapchainPresentModesCreateInfoEXT){
++      .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_MODES_CREATE_INFO_EXT,
++      .pNext = cswap->scci.pNext,
++      .presentModeCount = cswap->num_modes,
++      .pPresentModes = cswap->modes,
++   };
++   cswap->scci.pNext = &cswap->modes_info;
++}
++
++static void
+ init_dt_type(struct kopper_displaytarget *cdt)
+ {
+    VkStructureType type = cdt->info.bos.sType;
+@@ -314,8 +403,11 @@
+    cswap->scci.presentMode = cdt->present_mode;
+    cswap->scci.minImageCount = cdt->caps.minImageCount;
+    cswap->scci.preTransform = cdt->caps.currentTransform;
+-   if (cdt->formats[1])
+-      cswap->scci.pNext = &cdt->format_list;
++   /* scci may be a copy of the previous swapchain's, whose pNext can point
++    * into that swapchain: rebuild the chain
++    */
++   cswap->scci.pNext = cdt->formats[1] ? &cdt->format_list : NULL;
++   kopper_init_present_modes(screen, cdt, cswap);
+ 
+    /* different display platforms have, by vulkan spec, different sizing methodologies */
+    switch (cdt->type) {
+@@ -917,6 +1009,17 @@
+       }
+       cpi->info.pNext = &cpi->rinfo;
+    }
++   if (cpi->swapchain->num_modes) {
++      cpi->mode = kopper_swapchain_has_mode(cpi->swapchain, cdt->present_mode) ?
++                  cdt->present_mode : cpi->swapchain->scci.presentMode;
++      cpi->mode_info = (VkSwapchainPresentModeInfoEXT){
++         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_MODE_INFO_EXT,
++         .pNext = cpi->info.pNext,
++         .swapchainCount = 1,
++         .pPresentModes = &cpi->mode,
++      };
++      cpi->info.pNext = &cpi->mode_info;
++   }
+    /* Ex GLX_EXT_buffer_age:
+     *
+     *  Buffers' ages are initialized to 0 at buffer creation time.
+@@ -952,7 +1055,7 @@
+    cdt->swapchain->images[res->obj->dt_idx].acquired = NULL;
+    res->obj->dt_idx = UINT32_MAX;
+    /* pick up pending present mode updates here */
+-   if (cdt->present_mode != cdt->swapchain->scci.presentMode) {
++   if (!kopper_swapchain_has_mode(cdt->swapchain, cdt->present_mode)) {
+       VkResult ret = update_swapchain(screen, cdt, cdt->caps.currentExtent.width, cdt->caps.currentExtent.height);
+       if (ret != VK_SUCCESS)
+          mesa_loge("zink: failed to set swap interval!");
+@@ -1227,6 +1330,9 @@
+    zink_kopper_set_present_mode_for_interval(cdt, interval);
+ 
+    if (old_present_mode == cdt->present_mode)
++      return;
++   /* the swapchain can switch to it per present (VK_EXT_swapchain_maintenance1) */
++   if (cdt->swapchain && kopper_swapchain_has_mode(cdt->swapchain, cdt->present_mode))
+       return;
+    if (res->obj->dt_idx == UINT32_MAX) {
+       /* only update swapchain when there is no current acquire to avoid flickering,
+--- a/src/gallium/drivers/zink/zink_kopper.h
++++ b/src/gallium/drivers/zink/zink_kopper.h
+@@ -63,6 +63,12 @@
+    uint32_t last_present_prune;
+    struct hash_table_u64 *presents;
+    VkSwapchainCreateInfoKHR scci;
++   /* VK_EXT_swapchain_maintenance1: present modes this swapchain can switch
++    * between per present (scci.presentMode first); 0 = only scci.presentMode
++    */
++   VkSwapchainPresentModesCreateInfoEXT modes_info;
++   VkPresentModeKHR modes[2];
++   uint32_t num_modes;
+    unsigned num_acquires;
+    unsigned max_acquires;
+    unsigned async_presents;
+@@ -110,6 +116,8 @@
+    VkPresentRegionsKHR rinfo;
+    VkPresentRegionKHR region;
+    VkRectLayerKHR regions[64];
++   VkSwapchainPresentModeInfoEXT mode_info;
++   VkPresentModeKHR mode;
+    uint32_t image;
+    struct kopper_swapchain *swapchain;
+    struct zink_resource *res;
