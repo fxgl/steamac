@@ -638,16 +638,20 @@ do {
     wc.stallView.onReport = { openReport("stall", on: wc.window) }
     // From the Mac a game that crashed and one that was quit look the same (its process and GPU
     // contexts go away; LineScanner.isTeardown), so nothing is reported by itself: after a game
-    // the player saw closes, a notice offers Report… with this session's logs for a few seconds.
+    // the player saw closes after a short session or under memory pressure
+    // (GameSessionTracker.offersReportAfterExit), a notice offers Report… with this session's logs.
     gameStats.onGameEnd = { id, title, report, how in
-        guard how == .exit, report.launched else { return }
+        guard how == .exit, report.launched,
+              GameSessionTracker.offersReportAfterExit(playS: report.playS,
+                                                       hostPressure: CrashReporting.HostMemory.current().pressure)
+        else { return }
         let minutes = max(1, (report.playS + 30) / 60)
         wc.noticeView.show(symbol: "questionmark.circle.fill", tint: 0x66c0f4,
                            title: String(localized: "\(title) closed"),
                            detail: String(localized: "Did it close by itself? Report it with the logs of this session."),
                            link: String(localized: "Report…"), duration: 12) {
             openReport("game", on: wc.window,
-                       text: "\(title) (Steam app \(id)) closed by itself after \(minutes) min of play.")
+                       text: String(localized: "\(title) (Steam app \(id)) closed by itself after \(minutes) min of play."))
         }
     }
     // A game starting while macOS is under memory pressure: the VM's RAM gets compressed and
