@@ -58,6 +58,13 @@ reporting; `host/virglrenderer/test/memory_budget.c` queries heaps/budgets and f
 buffers up to the advertised heap (run with `VN_DEBUG=mem_budget` to expose the budget extension;
 Venus leaves it disabled by default). Never run the allocation test on the developer's disk.
 
+**RAM that SteamOS frees goes back to macOS.** SteamOS reports the memory it frees (after a game
+closes, for example) through free page reporting, and the launcher swaps those 2 MiB blocks for
+fresh memory, so the launcher's footprint in Activity Monitor drops instead of staying at its peak
+and being compressed or swapped by macOS. `--no-free-page-replace` keeps libkrun's default, which
+only marks the freed pages as reusable and leaves them charged to the launcher. When a game starts
+while macOS is short of memory, a “Your Mac is low on memory” card suggests quitting other apps.
+
 **More room for games:** free space on the Mac is not automatically free space inside SteamOS.
 The home capacity is fixed when a disk is created. **Settings → Advanced → Grow Disk…** increases
 it without recreating the disk or deleting games (grow only, up to 4096 GiB). For the running disk,

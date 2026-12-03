@@ -6,7 +6,10 @@
 
 If something does not work, send a report to the developers directly from the launcher:
 **Help → Report a Problem…** (or from the app menu), the **Report a Problem…** button in
-Settings → General, the **Report…** link on the “SteamOS is not responding…” card, and the
+Settings → General, the **Report…** link on the “SteamOS is not responding…” card, the **Report…** link on the “<game> closed”
+card that appears for a few seconds when a game closes after less than 10 minutes of play or while the
+Mac is low on memory (the description is prefilled with the game, its Steam app ID and the minutes
+played), and the
 **Report…** button in the “FX Steam Launcher stopped unexpectedly” window that appears after
 the VM exits unexpectedly (crash, error). The dialog has:
 email (required, remembered on this Mac so the developers can reply), a description (what you did,
