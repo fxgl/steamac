@@ -9,13 +9,17 @@ lands its frames 8.3, 16.7 or 25 ms apart (each waits for the next tick),
 and the host can only reproduce that unevenness.
 
 Attach vrr_capable = 1 to every connector, so gamescope reports the display
-as VRR capable and Steam offers its VRR switch. While a commit has
-VRR_ENABLED set on the CRTC, complete a flip when it arrives, as an
-Adaptive-Sync panel starts a refresh, but at most once per refresh period of
-the mode (the panel's maximum rate; an hrtimer completes an early flip when
-the period is up). Without that bound gamescope, which repaints on every
-pointer event with VRR active, flipped at 100-130 Hz on a 120 Hz mode and the
-host dropped frames. With VRR disabled nothing changes.
+as VRR capable and Steam offers its VRR switch. While an active CRTC has
+VRR_ENABLED set, complete a flip when it arrives, as an Adaptive-Sync panel
+starts a refresh, but at most once per refresh period of the mode (the
+panel's maximum rate; an hrtimer completes an early flip at its slot, and
+the next period counts from that slot, not from when the timer ran).
+Without that bound gamescope, which repaints on every pointer event with
+VRR active, flipped at 100-130 Hz on a 120 Hz mode and the host dropped
+frames. VRR flip events are stamped with the time the flip completed:
+drm_crtc_send_vblank_event() would stamp the last tick of the vblank
+timer, which is off-grid here and frozen once the timer is switched off.
+With VRR disabled nothing changes.
 ---
 --- a/drivers/gpu/drm/virtio/virtgpu_drv.h
 +++ b/drivers/gpu/drm/virtio/virtgpu_drv.h
@@ -40,14 +44,53 @@ host dropped frames. With VRR disabled nothing changes.
  	container_of(x, struct virtio_gpu_output, crtc)
 --- a/drivers/gpu/drm/virtio/virtgpu_display.c
 +++ b/drivers/gpu/drm/virtio/virtgpu_display.c
-@@ -113,6 +113,14 @@
+@@ -106,6 +106,38 @@
+ 	drm_crtc_vblank_on(crtc);
+ }
+ 
++/*
++ * Send a variable-refresh flip event stamped with the time the flip
++ * completed. drm_crtc_send_vblank_event() stamps the last tick of the
++ * fixed-rate vblank timer instead, and the VRR path holds no vblank
++ * reference, so once the timer is switched off (vblank offdelay) every
++ * event would carry the same stale time. Same fields as the core's
++ * send_vblank_event().
++ */
++static void virtio_gpu_vrr_send_event(struct drm_crtc *crtc,
++				      struct drm_pending_vblank_event *e,
++				      ktime_t when)
++{
++	struct timespec64 tv = ktime_to_timespec64(when);
++	u64 seq = drm_crtc_vblank_count(crtc);
++
++	e->pipe = drm_crtc_index(crtc);
++	switch (e->event.base.type) {
++	case DRM_EVENT_VBLANK:
++	case DRM_EVENT_FLIP_COMPLETE:
++		e->event.vbl.sequence = seq;
++		e->event.vbl.tv_sec = tv.tv_sec;
++		e->event.vbl.tv_usec = tv.tv_nsec / 1000;
++		break;
++	case DRM_EVENT_CRTC_SEQUENCE:
++		if (seq)
++			e->event.seq.sequence = seq;
++		e->event.seq.time_ns = ktime_to_ns(when);
++		break;
++	}
++	drm_send_event_timestamp_locked(crtc->dev, &e->base, when);
++}
++
+ static void virtio_gpu_crtc_atomic_disable(struct drm_crtc *crtc,
+ 					   struct drm_atomic_commit *state)
+ {
+@@ -113,6 +145,14 @@
  	struct virtio_gpu_device *vgdev = dev->dev_private;
  	struct virtio_gpu_output *output = drm_crtc_to_virtio_gpu_output(crtc);
  
 +	hrtimer_cancel(&output->vrr_timer);
 +	spin_lock_irq(&dev->event_lock);
 +	if (output->vrr_event) {
-+		drm_crtc_send_vblank_event(crtc, output->vrr_event);
++		virtio_gpu_vrr_send_event(crtc, output->vrr_event, ktime_get());
 +		output->vrr_event = NULL;
 +	}
 +	spin_unlock_irq(&dev->event_lock);
@@ -55,7 +98,7 @@ host dropped frames. With VRR disabled nothing changes.
  	drm_crtc_vblank_off(crtc);
  
  	virtio_gpu_cmd_set_scanout(vgdev, output->index, 0, 0, 0, 0, 0);
-@@ -125,6 +133,55 @@
+@@ -125,6 +165,57 @@
  	return 0;
  }
  
@@ -71,13 +114,15 @@ host dropped frames. With VRR disabled nothing changes.
 +	struct virtio_gpu_output *output =
 +		container_of(timer, struct virtio_gpu_output, vrr_timer);
 +	struct drm_crtc *crtc = &output->crtc;
++	/* The slot itself, so timer latency does not push later slots back. */
++	ktime_t slot = hrtimer_get_expires(timer);
 +	unsigned long flags;
 +
 +	spin_lock_irqsave(&crtc->dev->event_lock, flags);
 +	if (output->vrr_event) {
-+		drm_crtc_send_vblank_event(crtc, output->vrr_event);
++		virtio_gpu_vrr_send_event(crtc, output->vrr_event, slot);
 +		output->vrr_event = NULL;
-+		output->vrr_last_flip = ktime_get();
++		output->vrr_last_flip = slot;
 +	}
 +	spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
 +	return HRTIMER_NORESTART;
@@ -96,11 +141,11 @@ host dropped frames. With VRR disabled nothing changes.
 +
 +	/* One flip is in flight at a time; never strand an older event. */
 +	if (output->vrr_event) {
-+		drm_crtc_send_vblank_event(crtc, output->vrr_event);
++		virtio_gpu_vrr_send_event(crtc, output->vrr_event, now);
 +		output->vrr_event = NULL;
 +	}
 +	if (ktime_compare(now, next) >= 0) {
-+		drm_crtc_send_vblank_event(crtc, event);
++		virtio_gpu_vrr_send_event(crtc, event, now);
 +		output->vrr_last_flip = now;
 +	} else {
 +		output->vrr_event = event;
@@ -111,7 +156,7 @@ host dropped frames. With VRR disabled nothing changes.
  static void virtio_gpu_crtc_atomic_flush(struct drm_crtc *crtc,
  					 struct drm_atomic_commit *state)
  {
-@@ -148,7 +205,15 @@
+@@ -148,7 +239,15 @@
  	crtc_state->event = NULL;
  
  	if (event) {
@@ -122,13 +167,13 @@ host dropped frames. With VRR disabled nothing changes.
 +		 * refresh rate), not at the next tick of the fixed-rate vblank
 +		 * timer.
 +		 */
-+		if (crtc_state->vrr_enabled)
++		if (crtc_state->vrr_enabled && crtc_state->active)
 +			virtio_gpu_vrr_flip(output, crtc_state, event);
 +		else if (drm_crtc_vblank_get(crtc) == 0)
  			drm_crtc_arm_vblank_event(crtc, event);
  		else
  			drm_crtc_send_vblank_event(crtc, event);
-@@ -282,6 +347,8 @@
+@@ -282,6 +381,8 @@
  	int ret;
  
  	output->index = index;
@@ -137,7 +182,7 @@ host dropped frames. With VRR disabled nothing changes.
  	if (index == 0) {
  		output->info.enabled = cpu_to_le32(true);
  		output->info.r.width = cpu_to_le32(XRES_DEF);
-@@ -305,6 +372,12 @@
+@@ -305,6 +406,12 @@
  	drm_connector_helper_add(connector, &virtio_gpu_conn_helper_funcs);
  	if (vgdev->has_edid)
  		drm_connector_attach_edid_property(connector);
@@ -150,7 +195,7 @@ host dropped frames. With VRR disabled nothing changes.
  
  	drm_simple_encoder_init(dev, encoder, DRM_MODE_ENCODER_VIRTUAL);
  	drm_encoder_helper_add(encoder, &virtio_gpu_enc_helper_funcs);
-@@ -396,6 +469,8 @@
+@@ -396,6 +503,8 @@
  	if (!vgdev->num_scanouts)
  		return;
  
