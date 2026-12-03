@@ -53,6 +53,7 @@
 # guest timed out its first PREPARE.
 # Patch 0024 uses Hypervisor-backed guest RAM to avoid charging anonymous pages twice
 # on macOS (libkrun#938). Free-page reporting uses the same backing when replacing blocks.
+# Patch 0025 updates the macOS VMM test fixtures for the vCPU pause state and display API.
 #
 # Output (work/out/host):
 #   lib/libkrun.1.dylib      install_name @rpath/libkrun.1.dylib, ad-hoc signed
