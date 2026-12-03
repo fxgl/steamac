@@ -8,8 +8,8 @@
 
 The launcher sends crash reports and a few errors to the developers' own Sentry server
 (`sentry.fxgam.es`, sentry-cocoa 9.30.0 SDK via SwiftPM). Enabled by default; disable it with the
-**Send crash reports and diagnostics** checkbox in Settings → General, in the first-launch window,
-or in the Create SteamOS Disk window (the “What is sent” link displays the list below). When disabled,
+**Send crash reports and diagnostics** checkbox in Settings → General, or in the setup
+assistant's Set Up step (at first launch and from Settings → Advanced → Create New Disk…) (the “What is sent” link displays the list below). When disabled,
 the SDK does not start at all and makes no network connections (reports already saved on disk remain
 there and are not sent). For one launch: `--no-crash-reports` or `STEAMAC_SENTRY=0`.
 

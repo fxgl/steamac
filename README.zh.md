@@ -32,8 +32,9 @@ FX Steam Launcher 是一款 macOS 应用：它下载 Valve 签名的 SteamOS 映
 
 1. 从 [Releases](https://github.com/fxgl/steamac/releases/latest) 下载 DMG，打开后把 FX Steam Launcher
    拖到“应用程序”。应用经 Apple 签名与公证。
-2. 启动并选择 **新建磁盘…**：选择 SteamOS 分支、游戏分区大小与 Steam 客户端，接受 Valve 的 SteamOS
-   许可和 Steam 订户协议。启动器下载 Valve 签名映像（约 4.5 GB），校验后写入磁盘。
+2. 启动并选择 **安装 SteamOS**：设置助理会询问磁盘存放位置和使用哪个 Steam 客户端（SteamOS 分支与游戏分区
+   大小在“高级”中），然后接受 Valve 的 SteamOS 许可和 Steam 订户协议。启动器下载 Valve 签名映像（约 4.5 GB），
+   校验后写入磁盘。
 3. 登录 Steam 并安装游戏——Proton 11（ARM64）与 FEX 由 Steam 自行带来。
 
 更新可在应用内直接安装（应用菜单中的 **检查更新…**）。

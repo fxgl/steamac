@@ -34,9 +34,10 @@ the window, controllers, sound and its own updates.
 
 1. Download the DMG from [Releases](https://github.com/fxgl/steamac/releases/latest), open it and drag
    FX Steam Launcher to Applications. It is signed and notarized by Apple.
-2. Launch it and choose **Create New Disk…**: pick the SteamOS branch, the size of the games partition
-   and the Steam client, and accept Valve's SteamOS license and the Steam Subscriber Agreement. The
-   launcher downloads Valve's signed image (~4.5 GB), checks it and writes the disk.
+2. Launch it and choose **Install SteamOS**: the setup assistant asks where to keep the disk and which
+   Steam client to use (the SteamOS branch and the size of the games partition are under Advanced),
+   then you accept Valve's SteamOS license and the Steam Subscriber Agreement. The launcher downloads
+   Valve's signed image (~4.5 GB), checks it and writes the disk.
 3. Sign in to Steam and install games. Steam brings Proton 11 (ARM64) and FEX itself.
 
 Updates install from inside the app (**Check for Updates…** in the app menu).

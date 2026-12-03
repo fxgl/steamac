@@ -20,7 +20,7 @@ Finder から (引数なしで) 起動すると、バンドル内のカーネル
 Settings → Advanced → Disk image で指定した SteamOS ディスクを使います。デフォルトは
 `~/Library/Application Support/es.fxgam.steamac/steamos.img` で、それ以外の場合はリポジトリの
 `work/out/steamos.img` (バンドルの隣、またはビルドした場所) を使います。ディスクがない場合は、
-初回起動ウィンドウが **Create New Disk…** ([Docker を使わない SteamOS ディスクの作成](building.md#docker-を使わない-steamos-ディスクの作成)を参照) または **Use Existing Disk…** を提示します
+セットアップアシスタントが開き、**Install SteamOS** ([Docker を使わない SteamOS ディスクの作成](building.md#docker-を使わない-steamos-ディスクの作成)を参照) または **Use an Existing Disk** を提示します
 (イメージはその場で使われ、コピーされることはありません。`scripts/build-image.sh` でもビルドできます)。ディスクは
 このレイアウトのパーティションを持つ raw SteamOS GPT ディスクでなければなりません: Steam Deck のリカバリーアーカイブや macOS 版 Steam の
 インストーラーは選択時に拒否され、保存済みのディスクがそうでない場合は起動前に拒否されます
