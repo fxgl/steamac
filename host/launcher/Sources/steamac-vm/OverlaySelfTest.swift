@@ -170,6 +170,7 @@ enum OverlaySelfTest {
         let probe = at(CGPoint(x: b.width * 0.08, y: b.height * 0.85))   // guest frame: red quadrant
         if wc.overlay.shown {
             if probe.0 > 60 { f.append("\(name): overlay should cover the guest frame, got \(probe)") }
+            if !wc.overlay.fillClippedToTrack { f.append("\(name): bar fill is not clipped to the track") }
             if !s.indeterminate && s.fraction > 0.1 && s.fraction < 0.9 {
                 let bar = wc.overlay.barFrame
                 let filled = at(CGPoint(x: bar.minX + bar.width * CGFloat(s.fraction) * 0.5, y: bar.midY))

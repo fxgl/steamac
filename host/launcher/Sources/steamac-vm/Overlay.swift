@@ -25,7 +25,11 @@ final class OverlayView: NSView {
     private let detailLayer = CATextLayer()
     private let footer = CATextLayer()
     private let track = CALayer()
+    /// Clips the fill to the track; the track itself does not clip, so its glow shows.
+    private let trackClip = CALayer()
     private let fill = CAGradientLayer()
+    /// The failure layout (detail centred under the title) is in place.
+    private var laidOutFailed = false
     /// Boot steps: a dot, a halo around the current one and a label each, lines between them.
     private let stepDots = (0..<3).map { _ in CALayer() }
     private let stepHalo = CALayer()
@@ -46,6 +50,8 @@ final class OverlayView: NSView {
     var onVisibilityChange: ((Bool) -> Void)?
     /// Progress bar track, in view coordinates (self-test pixel checks).
     var barFrame: CGRect { track.frame }
+    /// --selftest-overlay: the fill (moving from -0.28 w to w while indeterminate) is clipped to the track.
+    var fillClippedToTrack: Bool { fill.superlayer === trackClip && trackClip.masksToBounds && trackClip.frame == track.bounds }
     var currentTitle: String { state.title }
 
     /// Seconds from the start of the intro to the flash the logo lands in.
@@ -116,12 +122,13 @@ final class OverlayView: NSView {
         percentLayer.alignmentMode = .right
         detailLayer.alignmentMode = .left
         track.backgroundColor = OverlayView.color(0xffffff, 0.1)
-        track.masksToBounds = true
+        trackClip.masksToBounds = true
         fill.colors = [OverlayView.color(0x1a9fff), OverlayView.color(0x66c0f4)]
         fill.startPoint = CGPoint(x: 0, y: 0.5)
         fill.endPoint = CGPoint(x: 1, y: 0.5)
         fill.anchorPoint = CGPoint(x: 0, y: 0.5)
-        track.addSublayer(fill)
+        track.addSublayer(trackClip)
+        trackClip.addSublayer(fill)
         // The bar glows like the light behind it.
         track.shadowColor = OverlayView.color(0x1a9fff)
         track.shadowOpacity = 0.6
@@ -395,6 +402,7 @@ final class OverlayView: NSView {
                                         monospacedDigits: true)
         let failed = s.stageId == "boot-failed"
         track.isHidden = failed
+        if failed != laidOutFailed { needsLayout = true }
         // A failure's detail is the reason: centred under the title, not beside a percent.
         detailLayer.alignmentMode = failed ? .center : .left
         percentLayer.string = attributed(s.indeterminate || failed ? "" : "\(Int((s.fraction * 100).rounded(.down)))%",
@@ -455,7 +463,7 @@ final class OverlayView: NSView {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for l in [layer!] + layer!.sublayers! + [fill, iconGlint, wordmarkGlint, wordmarkMask] { l.contentsScale = scale }
+        for l in [layer!] + layer!.sublayers! + [trackClip, fill, iconGlint, wordmarkGlint, wordmarkMask] { l.contentsScale = scale }
         background.frame = b
         backdrop.layer.frame = b
         backdrop.layer.drawableSize = CGSize(width: max(1, b.width * scale * BootBackdrop.resolution),
@@ -470,6 +478,8 @@ final class OverlayView: NSView {
         track.frame = CGRect(x: b.midX - barWidth / 2, y: barY, width: barWidth, height: barHeight)
         track.cornerRadius = barHeight / 2
         track.shadowRadius = 8 * k
+        trackClip.frame = track.bounds
+        trackClip.cornerRadius = barHeight / 2
         fill.cornerRadius = barHeight / 2
         fill.bounds = CGRect(x: 0, y: 0, width: fill.bounds.width, height: barHeight)
         fill.position = CGPoint(x: 0, y: barHeight / 2)
@@ -492,7 +502,8 @@ final class OverlayView: NSView {
         iconGlint.position = CGPoint(x: -iconSize, y: iconSize / 2)
         detailLayer.frame = CGRect(x: track.frame.minX, y: track.frame.minY - 24 * k, width: barWidth - 70 * k, height: 18 * k)
         percentLayer.frame = CGRect(x: track.frame.maxX - 70 * k, y: track.frame.minY - 24 * k, width: 70 * k, height: 18 * k)
-        if state.stageId == "boot-failed" {
+        laidOutFailed = state.stageId == "boot-failed"
+        if laidOutFailed {
             detailLayer.frame = CGRect(x: 40 * k, y: track.frame.minY - 6 * k, width: b.width - 80 * k, height: 18 * k)
         }
 
