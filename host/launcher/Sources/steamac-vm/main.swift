@@ -386,9 +386,11 @@ do {
     // Log bundles and compact-disk replies share fx.progress with BootProgress.
     let guestLogs = GuestLogs(port: progressPort)
     let diskCompact = DiskCompact(port: progressPort)
+    let memoryReclaim = MemoryReclaim(port: progressPort, automatic: options.memoryReclaim)
     progressPort.start { line in
         if guestLogs.handle(line) { return }
         if diskCompact.handle(line) { return }
+        if memoryReclaim.handle(line) { return }
         progress.guestLine(line)
     }
     progress.onRebootIntent = {
@@ -427,6 +429,11 @@ do {
                     clockPort: clockPort, sleepPort: sleepPort, padPorts: padPorts, clipboardPort: clipboardPort,
                     inputs: inputs, netSocket: Supervisor.netSocket)
     lifecycle.vm = vm
+    // SteamOS drops its page cache while macOS is short of memory and no game runs.
+    let previousGameEvent = progress.onGameEvent
+    progress.onGameEvent = { e in previousGameEvent?(e); memoryReclaim.gameEvent(e) }
+    memoryReclaim.start()
+    DebugControl.memoryReclaim = memoryReclaim
     let gamepad = padPorts.isEmpty ? nil : GamepadBridge(ports: padPorts, settings: settings, typeOverride: options.padType)
     progress.onShutdown = { [weak gamepad] _ in gamepad?.guestStopping() }
     let sound = SoundControl()

@@ -130,6 +130,7 @@ enum SettingsSelfTest {
             + Ext4Probe.selfCheck() + DiskShrinker.selfCheck()
             + sharedLibrarySelfCheck()
             + GameSessionTracker.selfCheck()
+            + MemoryReclaim.selfCheck()
         var lowDPI = Options()
         lowDPI.dpi = 50
         lowDPI.displayWidth = 8192
