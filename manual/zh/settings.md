@@ -50,6 +50,12 @@ KosmicKrisp 和 MoltenVK 都通过 Venus 的 device-local 堆以及启用后的 
 `host/virglrenderer/test/memory_budget.c` 查询堆和预算，并分配真实 GPU 缓冲直至通告的堆容量
 （用 `VN_DEBUG=mem_budget` 暴露预算扩展；Venus 默认不启用）。切勿在开发者的磁盘上运行该分配测试。
 
+**SteamOS 释放的内存会还给 macOS。** SteamOS 通过 free page reporting 报告它释放的内存
+（例如游戏关闭之后），启动器把这些 2 MiB 的块换成全新的内存，因此活动监视器中启动器的占用会下降，
+而不是停留在峰值、被 macOS 压缩或换出。`--no-free-page-replace` 保留 libkrun 的默认行为：
+释放的页面只被标记为可重用，仍计在启动器名下。游戏启动时如果 Mac 内存不足，
+会出现“你的 Mac 内存不足”卡片，建议退出其他应用。
+
 **装更多游戏：** Mac 上的空闲空间不会自动变成 SteamOS 内的空闲空间。
 home 容量在创建磁盘时固定。**设置 → 高级 → 扩展磁盘…** 可不重建磁盘、不删游戏地扩容
 （只增不减，上限 4096 GiB）。对运行中的磁盘，
