@@ -83,6 +83,19 @@ final class DiskCreator {
         "meta": (0, 1), "download": (1, 2), "verify": (3, 1), "reconstruct": (4, 70), "write": (74, 25), "payload": (99, 1),
     ]
 
+    /// Overall fraction at `fraction` of `stage`.
+    static func overallFraction(stage: String, _ fraction: Double) -> Double {
+        let (start, weight) = segments[stage] ?? (0, 0)
+        return (start + weight * max(0, min(1, fraction))) / 100
+    }
+
+    /// The overall range (0...1) the given stages cover together.
+    static func overallRange(stages: [String]) -> ClosedRange<Double> {
+        let spans = stages.compactMap { segments[$0] }
+        guard let lo = spans.map(\.0).min(), let hi = spans.map({ $0.0 + $0.1 }).max() else { return 0...0 }
+        return lo / 100 ... hi / 100
+    }
+
     /// Called on the worker thread.
     var onStatus: ((Status) -> Void)?
     private let lock = NSLock()
@@ -108,12 +121,11 @@ final class DiskCreator {
 
     private func status(_ stage: String, _ title: LocalizedStringResource, _ detail: String = "", _ fraction: Double = 0,
                         localizedDetail: String? = nil) {
-        let (start, weight) = DiskCreator.segments[stage] ?? (0, 0)
         var englishTitle = title
         englishTitle.locale = Locale(identifier: "en")
         onStatus?(Status(title: String(localized: englishTitle), detail: detail,
                          localizedTitle: String(localized: title), localizedDetail: localizedDetail ?? detail,
-                         fraction: (start + weight * max(0, min(1, fraction))) / 100, stage: stage,
+                         fraction: DiskCreator.overallFraction(stage: stage, fraction), stage: stage,
                          stageFraction: max(0, min(1, fraction))))
     }
 
