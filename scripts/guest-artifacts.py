@@ -34,7 +34,8 @@ INPUTS = {
 }
 OUTPUTS = {
     "kernel": (OUT / "Image",),
-    "initramfs": (OUT / "initramfs.cpio.gz",),
+    "initramfs": (OUT / "initramfs.cpio.gz", OUT / "initramfs.cpio.gz.busybox-version",
+                  OUT / "initramfs.cpio.gz.busybox-copyright"),
     "mesa": (OUT / "mesa-venus",),
     # A '*' in the last component matches one or more files (libgallium-<version>.so)
     "mesa-aarch64": tuple(OUT / "mesa-venus" / p for p in (
@@ -42,7 +43,7 @@ OUTPUTS = {
         "usr/lib/libEGL_mesa.so*", "usr/lib/libgbm.so*", "usr/lib/dri", "usr/lib/gbm", "usr/share/glvnd",
         "usr/share/drirc.d")),
     "mesa-x86": (OUT / "mesa-venus/usr/share/guestos", OUT / "mesa-venus/usr/lib/steamac"),
-    "layer": (OUT / "steamac-layer.img",),
+    "layer": (OUT / "steamac-layer.img", OUT / "steamac-layer.img.rustc-version"),
 }
 COMMANDS = {
     "kernel": "guest/kernel/build.sh",
@@ -150,7 +151,7 @@ def output_paths(path):
 
 def output_digest(kind, resources=None):
     digest = hashlib.sha256()
-    paths = OUTPUTS[kind] if resources is None else (resources / OUTPUTS[kind][0].name,)
+    paths = OUTPUTS[kind] if resources is None else tuple(resources / path.name for path in OUTPUTS[kind])
     for index, pattern in enumerate(paths):
         for path in output_paths(pattern):
             hash_tree(digest, path, f"{index}" if path == pattern else f"{index}/{path.name}")

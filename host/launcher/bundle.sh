@@ -116,6 +116,9 @@ for f in Image initramfs.cpio.gz steamac-layer.img; do
     cp -c "$OUT/$f" "$TMP/Contents/Resources/$f" 2>/dev/null || cp "$OUT/$f" "$TMP/Contents/Resources/$f"
     cp "$OUT/$f.inputs.json" "$TMP/Contents/Resources/$f.inputs.json"
 done
+for f in initramfs.cpio.gz.busybox-version initramfs.cpio.gz.busybox-copyright steamac-layer.img.rustc-version; do
+    cp "$OUT/$f" "$TMP/Contents/Resources/$f"
+done
 cp "$OUT/host/bin/gvproxy" "$TMP/Contents/Resources/gvproxy"
 cp "$OUT/host/bin/desync" "$TMP/Contents/Resources/desync"
 chmod 755 "$TMP/Contents/Resources/gvproxy" "$TMP/Contents/Resources/desync"

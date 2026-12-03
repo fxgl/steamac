@@ -157,5 +157,6 @@ find "$ST" -type f ! -perm -u+x -exec chmod 0644 {} +
 epoch=${SOURCE_DATE_EPOCH:-1767225600}
 rm -f "$OUT.tmp"
 mkfs.erofs -zlz4hc -T "$epoch" -U 5fea1f2a-0c6b-4d5e-9a1e-0000000000a1 --all-root -L steamac-layer "$OUT.tmp" "$ST" >/dev/null
+cp "${AGENT%/*}/rustc-version" "$OUT.rustc-version"
 mv "$OUT.tmp" "$OUT"
 echo "[layer] $OUT: $(stat -c %s "$OUT") bytes; $(cat "$ST/usr/lib/steamac/layer-release")"
