@@ -272,6 +272,8 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
     private var samples: [String] = []
     private let device = MTLCreateSystemDefaultDevice()
     private let regionDiagnostics = MemoryRegionDiagnostics()
+    /// Guest RAM, which sizes the region walk (MemoryRegionDiagnostics.regionLimit). Set by VM.init.
+    private var guestMemMiB = 0
     private var instrumentation = MetalInstrumentation()
     private typealias VulkanStats = @convention(c) (UnsafeMutablePointer<UInt64>) -> Void
     private let vulkanStats: VulkanStats? = {
@@ -280,6 +282,11 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
     }()
 
     private init() { samples.reserveCapacity(12) }
+
+    func setGuestMemory(miB: Int) {
+        lock.lock(); defer { lock.unlock() }
+        guestMemMiB = miB
+    }
 
     func start() {
         lock.lock()
@@ -316,7 +323,9 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
             line += " footprint=\(info.phys_footprint >> 20) resident=\(info.resident_size >> 20)"
                 + " internal=\(info.internal >> 20) compressed=\(info.compressed >> 20)"
                 + " external=\(info.external >> 20) reusable=\(info.reusable >> 20)"
-            if let regions = regionDiagnostics.sample(footprint: info.phys_footprint, hostPressure: host.pressure) {
+            let guestMemMiB = lock.withLock { self.guestMemMiB }
+            if let regions = regionDiagnostics.sample(footprint: info.phys_footprint, hostPressure: host.pressure,
+                                                      guestMemMiB: guestMemMiB) {
                 line += " " + regions
             }
         } else {
