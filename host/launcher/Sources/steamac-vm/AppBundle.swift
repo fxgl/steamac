@@ -265,12 +265,16 @@ enum FirstRun {
         app.setActivationPolicy(.regular)
         MainMenu.installMinimal()
         app.activate()
-        guard let path = CreateDiskWindowController.runFirstRun(settings: settings) else {
+        guard let (path, start) = CreateDiskWindowController.runFirstRun(settings: settings) else {
             log("first run: no disk chosen; quitting")
             exit(0)
         }
         settings.diskImage = path
         log("first run: disk image \(path)")
+        guard start else {
+            log("first run: window closed after the disk was written; it boots at the next launch")
+            exit(0)
+        }
         // Tell the supervisor to start the VM now (same marker as a guest reboot).
         if let dir = Supervisor.runDir {
             FileManager.default.createFile(atPath: Supervisor.rebootMarker(dir), contents: Data(Supervisor.firstRunMarker.utf8))

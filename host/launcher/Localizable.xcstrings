@@ -127,18 +127,18 @@
         }
       }
     },
-    "%@ GB free there; about 14 GB are needed (the disk is sparse) plus ~6 GB of download cache." : {
+    "%@ GB free there; about 27 GB are needed while the disk is created. The disk is sparse and grows as you install games." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Здесь свободно %@ ГБ; потребуется около 14 ГБ (образ диска разреженный) и ещё ~6 ГБ для кэша загрузки."
+            "value" : "Здесь свободно %@ ГБ; на время создания диска нужно около 27 ГБ. Образ диска разреженный и растёт по мере установки игр."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "该位置有 %@ GB 可用空间；约需 14 GB（磁盘为稀疏文件），另需约 6 GB 下载缓存空间。"
+            "value" : "该位置有 %@ GB 可用空间；创建磁盘期间约需 27 GB。磁盘为稀疏文件，随安装游戏增长。"
           }
         }
       }
@@ -3027,7 +3027,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "完成"
+            "value" : "收尾"
           }
         }
       }
@@ -6559,7 +6559,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设置"
+            "value" : "配置"
           }
         }
       }
@@ -6575,7 +6575,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设置 SteamOS"
+            "value" : "配置 SteamOS"
           }
         }
       }
@@ -7292,22 +7292,6 @@
         }
       }
     },
-    "Steam" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Steam"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Steam"
-          }
-        }
-      }
-    },
     "Steam Controller" : {
       "localizations" : {
         "ru" : {
@@ -7480,22 +7464,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Steam 更新已安装"
-          }
-        }
-      }
-    },
-    "SteamOS" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SteamOS"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SteamOS"
           }
         }
       }
@@ -9402,22 +9370,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虚拟 CPU"
-          }
-        }
-      }
-    },
-    "Virtual Machine" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Виртуальная машина"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "虚拟机"
           }
         }
       }

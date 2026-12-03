@@ -26,6 +26,16 @@ final class CreateDiskModel: ObservableObject {
     enum Phase: Int, CaseIterable {
         case prepare, download, write, finish
 
+        /// DiskCreator's stages that make up the phase.
+        var stages: [String] {
+            switch self {
+            case .prepare: ["meta", "download", "verify"]
+            case .download: ["reconstruct"]
+            case .write: ["write"]
+            case .finish: ["payload"]
+            }
+        }
+
         init(stage: String) {
             switch stage {
             case "reconstruct": self = .download
@@ -92,8 +102,10 @@ final class CreateDiskModel: ObservableObject {
 
     var pathExists: Bool { FileManager.default.fileExists(atPath: path) }
 
-    /// About 14 GB for the disk (sparse) plus ~6 GB of download cache.
-    static let neededBytes: Int64 = 20_000_000_000
+    /// Peak use while the disk is created: the rootfs, its download cache and the sparse disk.
+    /// DiskCreator's preflight asks for about this much (README, manual/building.md), so the
+    /// warning shows before an install that would fail.
+    static let neededBytes: Int64 = 27_000_000_000
 
     /// Free and total bytes of the volume the disk would be written to.
     var volumeSpace: (free: Int64, total: Int64)? {
@@ -108,10 +120,36 @@ final class CreateDiskModel: ObservableObject {
     var freeSpace: String {
         guard let free = volumeSpace?.free else { return "" }
         let gigabytes = String(format: "%.0f", Double(free) / 1e9)
-        return String(localized: "\(gigabytes) GB free there; about 14 GB are needed (the disk is sparse) plus ~6 GB of download cache.")
+        return String(localized: "\(gigabytes) GB free there; about 27 GB are needed while the disk is created. The disk is sparse and grows as you install games.")
     }
 
     var phase: Phase { done ? .finish : Phase(stage: status?.stage ?? "") }
+
+    /// Progress within the current phase, 0...1. Preparing spans DiskCreator's meta, download and
+    /// verify stages, so its bar runs once across all three instead of restarting at each.
+    var phaseFraction: Double {
+        if done { return 1 }
+        guard let status else { return 0 }
+        return Self.phaseFraction(phase, overall: status.fraction)
+    }
+
+    static func phaseFraction(_ phase: Phase, overall: Double) -> Double {
+        let r = DiskCreator.overallRange(stages: phase.stages)
+        return r.upperBound > r.lowerBound ? max(0, min(1, (overall - r.lowerBound) / (r.upperBound - r.lowerBound))) : 0
+    }
+
+    /// --selftest-settings: Preparing's bar never goes back while meta, download and verify run.
+    static func phaseSelfCheck() -> [String] {
+        let creatorStages: [(String, Double)] = [("meta", 0), ("meta", 1), ("download", 0), ("download", 0.5),
+                                                 ("download", 1), ("verify", 0), ("verify", 1)]
+        var last = -1.0
+        for (stage, f) in creatorStages {
+            let v = phaseFraction(Phase(stage: stage), overall: DiskCreator.overallFraction(stage: stage, f))
+            if v < last { return ["setup assistant: Preparing bar went back at \(stage) \(f): \(last) -> \(v)"] }
+            last = v
+        }
+        return last == 1 ? [] : ["setup assistant: Preparing bar ends at \(last), not 1"]
+    }
 
     func start() {
         guard !running, licenseAccepted else { return }
@@ -347,10 +385,13 @@ private struct WelcomeStep: View {
     let chooseExisting: () -> Void
     @State private var showLooked = false
 
+    /// The app icon, when running from the .app (a bare dev binary would show a generic icon).
+    private static var appIcon: NSImage? { Bundle.main.bundlePath.hasSuffix(".app") ? NSApp.applicationIconImage : nil }
+
     var body: some View {
         VStack(spacing: 18) {
             Group {
-                if let icon = OverlayView.appIcon {
+                if let icon = Self.appIcon {
                     Image(nsImage: icon).resizable().interpolation(.high)
                 } else {
                     Image(systemName: "gamecontroller.fill")
@@ -554,11 +595,11 @@ private struct InstallStep: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(verbatim: title).font(.system(size: 19, weight: .semibold))
                     Spacer()
-                    Text(verbatim: "\(Int(((model.status?.stageFraction ?? 0) * 100).rounded(.down)))%")
+                    Text(verbatim: "\(Int((model.phaseFraction * 100).rounded(.down)))%")
                         .font(.system(size: 19, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(Palette.accentSoft)
                 }
-                ProgressBar(fraction: model.status?.stageFraction ?? 0)
+                ProgressBar(fraction: model.phaseFraction)
                 HStack(alignment: .firstTextBaseline) {
                     Text(verbatim: model.error == nil ? model.status?.localizedDetail ?? "" : "")
                         .monospacedDigit().lineLimit(1)
@@ -786,15 +827,37 @@ final class CreateDiskWindowController: NSObject, NSWindowDelegate {
     }
 
     /// First run: blocks until there is a disk (a new one, or an existing image) and returns its
-    /// path, or nil when the user quits.
-    static func runFirstRun(settings: LauncherSettings) -> String? {
+    /// path and whether to start SteamOS now, or nil when the user quits before there is one. A
+    /// disk written before the window was closed (on "SteamOS Is Ready") is kept, not started.
+    static func runFirstRun(settings: LauncherSettings) -> (path: String, start: Bool)? {
         let c = CreateDiskWindowController(settings: settings, firstRun: true)
         c.modal = true
         c.window.center()
         let code = NSApp.runModal(for: c.window)
         c.window.orderOut(nil)
-        guard code == .OK else { return nil }
-        return c.model.result?.path ?? c.chosenPath
+        return firstRunOutcome(code: code, written: c.model.result?.path, chosen: c.chosenPath)
+    }
+
+    static func firstRunOutcome(code: NSApplication.ModalResponse, written: String?,
+                                chosen: String?) -> (path: String, start: Bool)? {
+        let start = code == .OK
+        if let written { return (written, start) }
+        guard start, let chosen else { return nil }
+        return (chosen, true)
+    }
+
+    /// --selftest-settings: closing the window after the disk was written keeps the disk.
+    static func firstRunSelfCheck() -> [String] {
+        var f: [String] = []
+        if firstRunOutcome(code: .cancel, written: "/d.img", chosen: nil).map({ $0 == ("/d.img", false) }) != true {
+            f.append("first run: a written disk is lost when the window is closed")
+        }
+        if firstRunOutcome(code: .OK, written: "/d.img", chosen: nil).map({ $0 == ("/d.img", true) }) != true
+            || firstRunOutcome(code: .OK, written: nil, chosen: "/e.img").map({ $0 == ("/e.img", true) }) != true
+            || firstRunOutcome(code: .cancel, written: nil, chosen: nil) != nil {
+            f.append("first run: start / existing disk / quit outcomes")
+        }
+        return f
     }
 
     /// Settings > Advanced: the new disk becomes the configured disk image (next start).
