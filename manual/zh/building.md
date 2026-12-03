@@ -33,11 +33,11 @@ sha256。
 工作区输入与其输出字节绑定。相关脏修改使其失效；无关提交则不影响。
 `host/launcher/bundle.sh` 在修改应用前拒绝缺失/过期收据；
 `dist.sh` 在打包已有应用前也会校验其中的收据与资源。
-报错会指明重跑哪一步。不碰现有 SteamOS
-磁盘即可刷新客户机产物：`guest/kernel/build.sh`（其输入变化或收据缺失时才需要）、
-`scripts/build-image.sh builder rootfs`、`guest/mesa/build.sh`、`guest/fossilize/build.sh`（着色器预编译回放器），然后
-`scripts/build-image.sh initramfs layer`；最后 `host/launcher/build.sh`。无戳记产物
-正常构建一次即可；内核构建复用构建卷，无需 `clean`。
+报错会指明重跑哪一步。要刷新打包所需的客户机产物，请先运行
+`./build.sh guest-artifacts`，再运行 `host/launcher/build.sh`。
+第一个命令会构建内核、initramfs 和客户机层，在有经过验证的 Mesa 库时复用它们，
+并跳过 SteamOS 磁盘组装。内核构建复用构建卷，无需 `clean`。
+如需预编译着色器，请在构建客户机产物前运行 `guest/fossilize/build.sh` 来构建回放器。
 `ALLOW_NO_VENUS=1` 层仅用于测试，不可发布。
 
 虚拟机选项：`./run.sh --display 1920x1080 --cpus 10 --mem 24576`（完整列表：
