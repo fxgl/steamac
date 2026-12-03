@@ -1,0 +1,10 @@
+# Watch for a reclaim-memory request from the session agent (no polkit / sudo).
+[Unit]
+Description=FX Steam Launcher reclaim-memory request
+
+[Path]
+PathExists=/home/steamos/.local/share/steamac/reclaim-request
+Unit=fx-reclaim-memory.service
+
+[Install]
+WantedBy=multi-user.target

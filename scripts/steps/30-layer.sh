@@ -106,6 +106,15 @@ grep -q 'fx-progress-agent sleep suspend$' "$ST/usr/lib/systemd/system/systemd-s
     && grep -q '^PathExists=/home/steamos/.local/share/steamac/compact-request$' \
         "$ST/usr/lib/systemd/system/fx-compact-disk.path" \
     || { echo "[layer] fx-compact-disk (compact-disk script / path+service / multi-user wants) missing" >&2; exit 1; }
+# Give spare memory back to the Mac: same pattern, drop_caches + compact_memory as root.
+[[ -x $ST/usr/lib/steamac/reclaim-memory ]] \
+    && [[ -f $ST/usr/lib/systemd/system/fx-reclaim-memory.service \
+          && -f $ST/usr/lib/systemd/system/fx-reclaim-memory.path ]] \
+    && [[ -L $ST/usr/lib/systemd/system/multi-user.target.wants/fx-reclaim-memory.path ]] \
+    && grep -q '^ExecStart=/usr/lib/steamac/reclaim-memory$' "$ST/usr/lib/systemd/system/fx-reclaim-memory.service" \
+    && grep -q '^PathExists=/home/steamos/.local/share/steamac/reclaim-request$' \
+        "$ST/usr/lib/systemd/system/fx-reclaim-memory.path" \
+    || { echo "[layer] fx-reclaim-memory (reclaim-memory script / path+service / multi-user wants) missing" >&2; exit 1; }
 
 # Sanity: the pieces the initramfs and the A/B flow depend on.
 for f in usr/bin/splctl usr/lib/rauc/post-install.sh usr/lib/steamac/kernelsetup.sh \
@@ -113,7 +122,7 @@ for f in usr/bin/splctl usr/lib/rauc/post-install.sh usr/lib/steamac/kernelsetup
          usr/lib/steamac/steam-shader-defaults usr/lib/steamac/steam-client usr/lib/steamac/steam-gfx-path \
          usr/lib/steamac/nested-desktop usr/lib/steamac/desktop-bin/kwin_wayland_wrapper \
          usr/lib/steamac/desktop-bin/steamosctl usr/lib/steamos/gamescope-session \
-         usr/lib/steamac/compact-disk; do
+         usr/lib/steamac/compact-disk usr/lib/steamac/reclaim-memory; do
     [[ -x $ST/$f ]] || { echo "[layer] $f missing or not executable" >&2; exit 1; }
     bash -n "$ST/$f"
 done

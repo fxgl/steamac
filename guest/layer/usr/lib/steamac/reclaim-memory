@@ -1,0 +1,68 @@
+#!/bin/bash
+# The bash -c bodies below run as steamos and expand their own arguments.
+# shellcheck disable=SC2016
+# Give memory SteamOS no longer needs back to the Mac: write back dirty pages, drop the clean
+# page cache (a game's assets stay cached after it quits) and compact, so whole 2 MiB blocks
+# are free; free page reporting (virtio-balloon, the launcher's Replace mode) then hands them
+# to macOS. Invoked as root by fx-reclaim-memory.service when the session agent drops
+# reclaim-request (the launcher's `reclaim-memory <id>`: after the last game quits, or under
+# host memory pressure with no game running).
+set -euo pipefail
+DIR=/home/steamos/.local/share/steamac
+REQ=$DIR/reclaim-request
+RES=$DIR/reclaim-result
+# The directory is controlled by steamos. Never access it with root privileges,
+# including after a type check (the user can replace paths at any time).
+ID=$(runuser -u steamos -- bash -c '
+	req=$1
+	if [[ ! -f $req || -L $req ]]; then
+		rm -f -- "$req"
+		exit 1
+	fi
+	# O_NONBLOCK also handles a regular file replaced with a FIFO after the check.
+	id=$(dd if="$req" iflag=nonblock bs=128 count=1 status=none | tr -cd "A-Za-z0-9-" | head -c 32)
+	rm -f -- "$req"
+	printf "%s" "$id"
+' bash "$REQ") || exit 1
+write_result() {
+	printf '%s %s %s\n' "$1" "${ID:-unknown}" "$2" |
+		runuser -u steamos -- bash -c '
+			set -eu
+			tmp=$(mktemp "$1/reclaim-result.XXXXXXXX")
+			trap '\''rm -f -- "$tmp"'\'' EXIT
+			cat >"$tmp"
+			mv -fT -- "$tmp" "$2"
+		' bash "$DIR" "$RES"
+}
+if [[ -z $ID ]]; then
+	write_result failed empty-id
+	exit 1
+fi
+# A game started after the launcher asked (the request can wait behind a disk trim): keep its
+# assets cached. Same scopes as the agent's games.rs: app-steam-app<appid>-*.scope with
+# processes, not app 0 or Steam's UI (769).
+game_running() {
+	local scope id procs
+	for scope in "${CGROUP:-/sys/fs/cgroup}"/user.slice/user-*.slice/user@*.service/app.slice/app-steam-app*.scope; do
+		# cgroupfs files always report size 0: read the contents, -s would never match.
+		procs=$(cat "$scope/cgroup.procs" 2>/dev/null) || continue
+		[[ -n $procs ]] || continue
+		id=${scope##*/app-steam-app}
+		id=${id%%-*}
+		[[ $id =~ ^[0-9]+$ && $id != 0 && $id != 769 ]] && return 0
+	done
+	return 1
+}
+if game_running; then
+	write_result failed game-running
+	exit 0
+fi
+free_mib() { awk '/^MemFree:/ { print int($2 / 1024) }' /proc/meminfo; }
+before=$(free_mib)
+sync
+if echo 1 >/proc/sys/vm/drop_caches && echo 1 >/proc/sys/vm/compact_memory; then
+	write_result ok "MemFree $before -> $(free_mib) MiB"
+else
+	write_result failed proc-sys-vm-write-failed
+	exit 1
+fi
