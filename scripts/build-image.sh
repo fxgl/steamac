@@ -7,7 +7,7 @@
 #                                 (includes guest/progress-agent, built in Rust)
 #
 # All loop/mkfs/btrfs work runs in a privileged linux/arm64 OrbStack container
-# built from scripts/builder/Dockerfile (pinned). Idempotent: the verified
+# built from docker/steamac.disk-builder.Dockerfile (pinned). Idempotent: the verified
 # rootfs reconstruction is cached in work/cache/, everything else is rebuilt.
 #
 # Usage: scripts/build-image.sh [step...]
@@ -47,7 +47,7 @@ for step in "${steps[@]}"; do
                 --build-arg DEBIAN_SNAPSHOT="$DEBIAN_SNAPSHOT" \
                 --build-arg DESYNC_VERSION="$DESYNC_VERSION" \
                 --build-arg DESYNC_SHA256="$DESYNC_SHA256" \
-                "$REPO/scripts/builder"
+                -f "$REPO/docker/steamac.disk-builder.Dockerfile" "$REPO/docker"
             ;;
         rootfs)    run_in_builder /src/scripts/steps/10-rootfs.sh ;;
         initramfs)
