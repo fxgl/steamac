@@ -65,6 +65,13 @@ and being compressed or swapped by macOS. `--no-free-page-replace` keeps libkrun
 uses `madvise(MADV_FREE)`, leaving the freed pages charged to the launcher. When a game starts
 while macOS is short of memory, a “Your Mac is low on memory” card suggests quitting other apps.
 
+Files a game read stay in SteamOS's page cache after it quits, and that memory is not free, so
+free page reporting cannot return it. While macOS reports memory pressure (warning or critical) and
+no game runs, the launcher asks SteamOS to drop its clean page cache and compact memory, at most once
+every 2 minutes; it also asks 15 s after the last game quits if the Mac is still short of memory then.
+SteamOS checks again that no game is running before it drops anything. `--no-memory-reclaim` turns
+this off.
+
 **More room for games:** free space on the Mac is not automatically free space inside SteamOS.
 The home capacity is fixed when a disk is created. **Settings → Advanced → Grow Disk…** increases
 it without recreating the disk or deleting games (grow only, up to 4096 GiB). For the running disk,
