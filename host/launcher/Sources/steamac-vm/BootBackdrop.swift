@@ -57,6 +57,9 @@ final class BootBackdrop {
         layer.isOpaque = true
         layer.magnificationFilter = .linear
         layer.isHidden = pipeline == nil
+        // The Metal performance HUD attaches to every CAMetalLayer once injected; Presenter.applyHUD
+        // shows it on the guest picture only, so the boot backdrop never gets its own.
+        if MetalHUD.loaded { layer.developerHUDProperties = ["mode": "off"] }
     }
 
     var available: Bool { pipeline != nil }
