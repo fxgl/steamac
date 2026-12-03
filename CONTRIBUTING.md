@@ -38,7 +38,7 @@ problem once and send a new report: without Proton logs the game's own error is 
 ## Report how a game runs
 
 Turn on **Share game statistics** in **Settings → Games** and rate the games you play (Runs well,
-Playable with issues, Starts but unplayable, Does not start). The aggregated results appear on the
+Playable with issues, Starts, but unplayable, Does not start). The aggregated results appear on the
 [statistics page](https://fxgl.github.io/steamac/games.html) and feed the recommended per-game profiles.
 What is collected is listed in
 [Crash reports, updates and game statistics](manual/privacy-and-updates.md#game-statistics).
@@ -198,8 +198,10 @@ Each component, its pinned upstream and what its patches do are described in
 3. Keep the branch on top of `main` by rebasing (`git rebase upstream/main`, then
    `git push --force-with-lease`), not by merging `main` into it.
 4. Open the pull request against `main` and fill in the template: what and why, the issues and Sentry
-   ids it addresses, how you tested it, screenshots for visible changes, translations and docs.
-5. For a larger change (a new feature, a new patch series, a different default), open an issue first so
+   ids it addresses, screenshots for visible changes, translations and docs.
+5. Say how you tested it: the Mac, the macOS version, the Vulkan driver, and the games or scripts you
+   ran.
+6. For a larger change (a new feature, a new patch series, a different default), open an issue first so
    the approach is agreed before the work.
 
 If the change affects what users see or do, update the English, Russian and Simplified Chinese README
