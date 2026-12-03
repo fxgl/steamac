@@ -1,0 +1,48 @@
+From: thorinf <thorin.j.a.farnsworth@gmail.com>
+Date: Tue, 1 Dec 2026 20:18:38 +0000
+Subject: [PATCH] vmm: refresh macOS unit test fixtures
+
+Update the vCPU fixtures for the pause state argument and remove the stale
+GPU test import so the macOS VMM test target builds.
+
+diff --git a/src/vmm/src/macos/vstate.rs b/src/vmm/src/macos/vstate.rs
+index 10ac9ae..0bdb5be 100644
+--- a/src/vmm/src/macos/vstate.rs
++++ b/src/vmm/src/macos/vstate.rs
+@@ -993,6 +993,7 @@ mod tests {
+             exit_evt,
+             vcpu_list,
+             false,
++            Arc::new(VmPause::new(1)),
+         )
+         .unwrap();
+         (vcpu, gm)
+@@ -1044,6 +1045,7 @@ mod tests {
+             EventFd::new(utils::eventfd::EFD_NONBLOCK).unwrap(),
+             vcpu_list,
+             false,
++            Arc::new(VmPause::new(1)),
+         )
+         .unwrap();
+         assert!(vcpu.configure_aarch64(&mem_info).is_ok());
+@@ -1058,6 +1060,7 @@ mod tests {
+             EventFd::new(utils::eventfd::EFD_NONBLOCK).unwrap(),
+             vcpu_list,
+             false,
++            Arc::new(VmPause::new(2)),
+         )
+         .unwrap();
+         assert!(vcpu.configure_aarch64(&mem_info).is_ok());
+diff --git a/src/vmm/src/resources.rs b/src/vmm/src/resources.rs
+index 873cd03..4009d01 100644
+--- a/src/vmm/src/resources.rs
++++ b/src/vmm/src/resources.rs
+@@ -412,8 +412,6 @@ impl VmResources {
+
+ #[cfg(test)]
+ mod tests {
+-    #[cfg(feature = "gpu")]
+-    use crate::resources::DisplayBackendConfig;
+     use crate::resources::VmResources;
+     use crate::vmm_config::kernel_cmdline::KernelCmdlineConfig;
+     use crate::vmm_config::machine_config::{CpuFeaturesTemplate, VmConfig, VmConfigError};
