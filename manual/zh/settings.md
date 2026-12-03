@@ -56,6 +56,11 @@ KosmicKrisp 和 MoltenVK 都通过 Venus 的 device-local 堆以及启用后的 
 使用 `madvise(MADV_FREE)`，释放的页面仍计入启动器的内存占用。游戏启动时如果 Mac 内存不足，
 会出现“你的 Mac 内存不足”卡片，建议退出其他应用。
 
+游戏读取过的文件在其退出后仍留在 SteamOS 的页缓存中，这部分内存并非空闲，free page reporting 无法归还。
+当 macOS 报告内存压力（warning 或 critical）且没有游戏运行时，启动器会请 SteamOS 丢弃干净的页缓存并整理内存，
+最多每 2 分钟一次；最后一个游戏退出 15 秒后，如果 Mac 仍然内存不足，也会再请求一次。
+SteamOS 在丢弃之前会再次确认没有游戏在运行。`--no-memory-reclaim` 可关闭此功能。
+
 **装更多游戏：** Mac 上的空闲空间不会自动变成 SteamOS 内的空闲空间。
 home 容量在创建磁盘时固定。**设置 → 高级 → 扩展磁盘…** 可不重建磁盘、不删游戏地扩容
 （只增不减，上限 4096 GiB）。对运行中的磁盘，
