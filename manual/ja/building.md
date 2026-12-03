@@ -44,6 +44,12 @@ SteamOS ディスクの組み立ては省略します。カーネルのビルド
 シェーダーの事前コンパイルを使うには、ゲスト成果物の構築前に `guest/fossilize/build.sh` でリプレイヤーを構築します。
 `ALLOW_NO_VENUS=1` のレイヤーはテスト専用で、リリースできません。
 
+ARM64 Debian Linux でイメージビルダーの依存関係をインストール済みの場合は、
+`STEAMAC_GUEST_MODE=native` を設定して `scripts/build-image.sh` を実行できます。
+レイヤーの構築には `aarch64-unknown-linux-musl` ターゲットを備えた Rust ツールチェーンと
+検証済みのゲスト用 Mesa と Neptune の成果物も必要です。initramfs とディスクの処理にはデバイスやマウントの権限が必要です。
+ネイティブビルドはテスト専用です。リリース用のビルド証明を作成するには Docker で再ビルドしてください。
+
 VM のオプション: `./run.sh --display 1920x1080 --cpus 10 --mem 24576` (全一覧:
 `work/out/steamac-vm --help`)。
 
