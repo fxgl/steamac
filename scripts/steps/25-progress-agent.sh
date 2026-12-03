@@ -24,5 +24,7 @@ if grep -q 'ld-musl' "$bin"; then
     echo "[progress-agent] $bin is dynamically linked" >&2; exit 1
 fi
 install -m 0755 "$bin" "$OUT/fx-progress-agent.tmp"
+rust_version=$(rustc --version)
+printf '%s\n' "$rust_version" | cut -d ' ' -f 2 > "$OUT/rustc-version"
 mv "$OUT/fx-progress-agent.tmp" "$OUT/fx-progress-agent"
-echo "[progress-agent] $OUT/fx-progress-agent: $(stat -c %s "$OUT/fx-progress-agent") bytes, sha256 $(sha256sum "$OUT/fx-progress-agent" | cut -c1-16), $(rustc -V)"
+echo "[progress-agent] $OUT/fx-progress-agent: $(stat -c %s "$OUT/fx-progress-agent") bytes, sha256 $(sha256sum "$OUT/fx-progress-agent" | cut -c1-16), $rust_version"
