@@ -57,6 +57,22 @@
         }
       }
     },
+    "%@ (Steam app %lld) closed by itself after %lld min of play." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (приложение Steam %2$lld) закрылась сама после %3$lld мин игры."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@（Steam 应用 %2$lld）在游玩 %3$lld 分钟后自行关闭。"
+          }
+        }
+      }
+    },
     "%@ (default)" : {
       "localizations" : {
         "ru" : {
