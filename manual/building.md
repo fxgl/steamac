@@ -54,11 +54,13 @@ a 60 Hz guest on a 120 Hz display held frames for one, two or three refreshes (`
 refreshes that fit in one guest frame, less 0.5 ms (`present(_:afterMinimumDuration:)`, recomputed
 when the window changes screens): 60 Hz holds every frame for 2 refreshes on 120 Hz and 4 on 240 Hz,
 2 or 3 as the ratio requires on 144 Hz, never 1; nothing changes when the guest refresh is more
-than half the display's (60 Hz on a 60 or 100 Hz display, 120 Hz on 120 or 144 Hz). It never exceeds a guest frame, so it cannot slow the guest down, and on an
-Adaptive-Sync display (which reports its fastest refresh) a frame is shown when it arrives once
-that minimum has passed. While a presented frame still waits, the next one is drawn when it is
-shown instead of blocking the main thread in `nextDrawable`. The log says `display pacing: guest
-frames stay on screen at least … ms`; `STEAMAC_EVEN_PACING=0` restores presenting at the next refresh.
+than half the display's (60 Hz on a 60 or 100 Hz display, 120 Hz on 120 or 144 Hz). It never
+exceeds a guest frame, so it cannot slow the guest down, and on an Adaptive-Sync display (which
+reports its fastest refresh) a frame is shown when it arrives once that minimum has passed. While
+a presented frame still waits, the next one is drawn when it is shown (or after 0.1 s if macOS
+never reports it) instead of blocking the main thread in `nextDrawable`. The log says `display
+pacing: guest frames stay on screen at least … ms`; `STEAMAC_EVEN_PACING=0` restores presenting
+at the next refresh.
 For a game that runs at 60 FPS (Noita), a 60 Hz guest refresh on a 120 Hz display gives even
 2-refresh frames; a 120 Hz guest on a 120 Hz display cannot be evened out.
 Stutters when a new effect first appears come from Metal shader compilation (~50–100 ms per

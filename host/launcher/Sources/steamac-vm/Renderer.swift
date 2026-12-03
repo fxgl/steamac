@@ -40,6 +40,10 @@ final class Renderer {
     private var queuedPresents = 0
     private var lastQueuedPresent: CFTimeInterval = 0
     private var deferredDraw: (layer: CAMetalLayer, flushedAt: CFTimeInterval)?
+    /// A presented handler can be missed (a window going off screen): after this long the count
+    /// is ignored, and a timer draws a deferred frame even if the guest sends no new one.
+    private static let presentedHandlerTimeout: CFTimeInterval = 0.1
+    private var deferredDrawTimerArmed = false
 
     /// The whole display refreshes that fit in one guest frame (`refreshInterval`: the screen's
     /// shortest, `NSScreen.minimumRefreshInterval`), less 0.5 ms so a display a little slower
@@ -267,10 +271,17 @@ final class Renderer {
     func draw(to layer: CAMetalLayer, flushedAt: CFTimeInterval = 0) {
         let paced = minimumFrameDuration > 0
         if paced, queuedPresents >= 1 {
-            // A drawable's presented handler can be missed (a window going off screen): never
-            // wait on the count for longer than a few frames.
-            if CACurrentMediaTime() - lastQueuedPresent < 0.1 {
+            let waited = CACurrentMediaTime() - lastQueuedPresent
+            if waited < Self.presentedHandlerTimeout {
                 deferredDraw = (layer, max(flushedAt, deferredDraw?.flushedAt ?? 0))
+                if !deferredDrawTimerArmed {
+                    deferredDrawTimerArmed = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (Self.presentedHandlerTimeout - waited)) { [weak self] in
+                        guard let self else { return }
+                        self.deferredDrawTimerArmed = false
+                        if let d = self.deferredDraw { self.draw(to: d.layer, flushedAt: d.flushedAt) }
+                    }
+                }
                 return
             }
             queuedPresents = 0

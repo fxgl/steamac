@@ -12,11 +12,15 @@ import Synchronization
 ///           distribution and libkrun's per-flush copy into our frame (alloc_frame -> present_frame)
 ///   shown   new frames on screen: each drawable is shown at the first display refresh after its
 ///           command buffer completed (displaySyncEnabled), and never at the same refresh as the
-///           previous one. The refresh grid comes from the view's CADisplayLink: macOS 15 reports
-///           MTLDrawable.presentedTime 0 for nearly every drawable, so it cannot be used.
+///           previous one (or, with even pacing, before its minimum on-screen time has passed).
+///           The refresh grid comes from the view's CADisplayLink, so this estimate works where
+///           MTLDrawable.presentedTime is 0 (macOS 15, for nearly every drawable).
 ///           Interval distribution, refreshes per frame (`vsyncs 2:1194 3:4` = 1194 frames held for
 ///           2 refreshes, 4 for 3), flush -> screen latency, flushes replaced in the mailbox before
 ///           the main thread took them, main-thread upload and nextDrawable waits.
+///   presented  MTLDrawable.presentedTime where macOS reports it (`zero=` counts drawables without
+///           one): interval between frames, wait from render completion to the screen, and phase
+///           against the CADisplayLink grid (constant on a fixed refresh, spread with Adaptive-Sync).
 ///
 /// Intervals over 25 ms (more than 1.5 frames at 60 Hz) and 50 ms are the visible stutters.
 final class PerfStats {
