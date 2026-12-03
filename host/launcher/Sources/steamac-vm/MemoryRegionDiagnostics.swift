@@ -18,11 +18,16 @@ final class MemoryRegionDiagnostics {
             && (last == nil || now - last! >= 60)
     }
 
-    func sample(footprint: UInt64, hostPressure: String) -> String? {
+    func sample(footprint: UInt64, hostPressure: String, guestMemMiB: Int) -> String? {
         guard let reason = sampleReason(footprint: footprint, physical: ProcessInfo.processInfo.physicalMemory,
                                         pressure: hostPressure, now: ProcessInfo.processInfo.systemUptime) else { return nil }
-        return reason + " " + Self.regions()
+        return reason + " " + Self.regions(limit: Self.regionLimit(guestMemMiB: guestMemMiB))
     }
+
+    /// Free page reporting in Replace mode splits guest RAM into 2 MiB VM entries, so a 16 GiB
+    /// guest alone is 8192 regions. The walk covers every guest entry plus 8192 for the rest of
+    /// the process (libraries, malloc zones, Metal and Vulkan mappings).
+    static func regionLimit(guestMemMiB: Int) -> Int { max(0, guestMemMiB) / 2 + 8192 }
 
     /// Four ten-second samples cover the preceding 30 seconds. A new physical-RAM crossing
     /// bypasses the periodic pressure gate; sustained rapid growth remains bounded to one
@@ -83,6 +88,10 @@ final class MemoryRegionDiagnostics {
             || pressureThenGrowth.sampleReason(footprint: 10 * gib, physical: 128 * gib, pressure: "normal", now: 10)?.contains("rapid-growth") != true {
             failures.append("memory-region new growth must not wait for the pressure rate gate")
         }
+        if regionLimit(guestMemMiB: 16 * 1024) <= 16 * 1024 / 2 || regionLimit(guestMemMiB: 0) != 8192
+            || regionLimit(guestMemMiB: 64 * 1024) < 64 * 1024 / 2 + 8192 {
+            failures.append("memory-region walk limit must cover every 2 MiB guest entry with headroom")
+        }
         var address: mach_vm_address_t = 0
         let size: mach_vm_size_t = 8 << 20
         // 240 is an application-specific VM tag, not an address or user identifier.
@@ -98,14 +107,14 @@ final class MemoryRegionDiagnostics {
         return failures
     }
 
-    static func regions() -> String {
+    static func regions(limit: Int = 8192) -> String {
         struct Totals { var resident: UInt64 = 0; var swapped: UInt64 = 0 }
         var totals: [UInt32: Totals] = [:]
         var address: mach_vm_address_t = 0
         var depth: natural_t = 0
         var complete = false
         let page = UInt64(vm_kernel_page_size)
-        for _ in 0..<8192 {
+        for _ in 0..<limit {
             var size: mach_vm_size_t = 0
             var info = vm_region_submap_info_data_64_t()
             var count = mach_msg_type_number_t(MemoryLayout<vm_region_submap_info_data_64_t>.size / MemoryLayout<integer_t>.size)

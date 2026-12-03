@@ -88,6 +88,7 @@ final class VM {
         try krun("krun_init_log", krun_init_log(KRUN_LOG_TARGET_DEFAULT, o.krunLogLevel, UInt32(KRUN_LOG_STYLE_AUTO), 0))
         ctx = UInt32(try krun("krun_create_ctx", krun_create_ctx()))
         try krun("krun_set_vm_config", krun_set_vm_config(ctx, UInt8(o.cpus), UInt32(o.memMiB)))
+        VMMemoryDiagnostics.shared.setGuestMemory(miB: o.memMiB)
         // Free page reporting (guest CONFIG_PAGE_REPORTING + virtio-balloon): libkrun's default
         // madvise(MADV_FREE)s the reported pages, which on macOS keeps every page the guest has
         // written to charged to this process; after a game the RAM it freed stayed in the footprint
