@@ -104,6 +104,8 @@ struct Options {
     /// Pages the guest reports free (virtio-balloon free page reporting) are replaced with fresh
     /// memory, which gives them back to macOS (VM.swift). --no-free-page-replace madvise()s them.
     var freePageReplace = true
+    /// SteamOS drops its page cache under host memory pressure with no game running (MemoryReclaim).
+    var memoryReclaim = true
     var sshPort = 2222
     /// Steam client of this boot (kernel cmdline `steamac.steam_client=`).
     var steamClient = LauncherSettings.SteamClient.deck
@@ -177,6 +179,7 @@ struct Options {
                       [--no-crash-reports] [--steam-client frame|deck|deckbeta]
                       [--vulkan-driver moltenvk|kosmickrisp] [--lan-remote-play | --no-lan-remote-play]
                       [--wmtr-lib PATH | --no-wmtr] [--no-free-page-replace]
+                      [--no-memory-reclaim]
            steamac-vm --selftest-display [--headless] [--selftest-out DIR] [--display WxH]
            steamac-vm --selftest-overlay [--selftest-out DIR] [--display WxH]
            steamac-vm --selftest-stall [--selftest-out DIR] [--display WxH]
@@ -287,6 +290,9 @@ struct Options {
       --no-wmtr            the guest gets no wmtr context type for this run
       --no-free-page-replace  keep the RAM that SteamOS frees charged to this Mac (libkrun's default
                            madvise()); by default it is replaced with fresh memory and given back
+      --no-memory-reclaim  SteamOS keeps its page cache; by default, while macOS is under memory pressure
+                           and no game runs (also 15 s after the last game quits), it drops it and
+                           compacts memory, so free page reporting gives that RAM back to the Mac
 
     Creating a SteamOS disk (no Docker; the same code as Settings > Advanced "Create New Disk…"):
       --create-disk PATH   download the signed SteamOS bundle of the branch (default: the saved setting,
@@ -443,6 +449,7 @@ struct Options {
             case "--wmtr-lib": o.wmtrLibrary = try value(a)
             case "--no-wmtr": o.wmtrLibrary = nil
             case "--no-free-page-replace": o.freePageReplace = false
+            case "--no-memory-reclaim": o.memoryReclaim = false
             case "--shm-mib": o.shmMiB = try int(a)
             case "--gpu-flags":
                 let v = try value(a)
