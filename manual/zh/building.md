@@ -214,8 +214,9 @@ SSH 一键开关：**设置 → 高级 → 启用 SSH**（或 `--ssh-port N` /
 
 ## 无需 Docker 创建 SteamOS 磁盘
 
-应用用户不需要 Docker：启动器自己创建磁盘——经首次启动窗口的**新建磁盘…**或**设置 → 高级 → 新建磁盘…**（stable/rc
-分支、home 大小、位置、`steamos` 用户密码；进度、停止与创建）。只提供 stable 与
+应用用户不需要 Docker：启动器自己创建磁盘——经设置助理（首次启动时的**安装 SteamOS**）或**设置 → 高级 → 新建磁盘…**（配置：位置及所需空间、
+Steam 客户端与崩溃报告，stable/rc 分支、home 大小与 `steamos` 用户密码在“高级”中；然后是 Valve 的许可；
+最后是安装，显示阶段、进度、剩余时间、停止与恢复）。只提供 stable 与
 rc：beta/preview/main 可能用 Valve 开发签名密钥，启动器不信任。已保存的不支持分支回落 stable 并记日志。不带窗口亦可：
 
 ```sh

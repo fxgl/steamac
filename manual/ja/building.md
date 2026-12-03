@@ -251,9 +251,10 @@ SSH は 1 つのスイッチで切り替えます: **Settings → Advanced → E
 
 ## Docker を使わない SteamOS ディスクの作成
 
-アプリのユーザーは Docker を必要としません: ランチャー自身がディスクを作成します — 初回起動
-ウィンドウの **Create New Disk…** または **Settings → Advanced → Create New Disk…** から作成できます (stable/rc
-ブランチ、home のサイズ、場所、ユーザー `steamos` のパスワード。進捗、Stop、Resume)。提示されるのは stable
+アプリのユーザーは Docker を必要としません: ランチャー自身がディスクを作成します — 初回起動時の
+セットアップアシスタントの **Install SteamOS** または **Settings → Advanced → Create New Disk…** から作成できます (Set Up:
+場所と必要な空き容量、Steam クライアント、クラッシュレポート。stable/rc ブランチ、home のサイズ、ユーザー `steamos` の
+パスワードは Advanced に。続いて Valve のライセンス、最後にフェーズ・進捗・残り時間・Stop・Resume 付きのインストール)。提示されるのは stable
 と rc のみです: beta/preview/main は Valve の開発用署名鍵を使っている場合があり、それはランチャーに
 信頼されていません。保存済みのサポートされないブランチは stable にフォールバックし、ログに記録されます。同じことを
 ウィンドウなしで行うには:

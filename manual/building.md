@@ -262,9 +262,11 @@ status.
 
 ## Creating the SteamOS disk without Docker
 
-The app user does not need Docker: the launcher creates the disk itself — through the first-launch
-window's **Create New Disk…** or **Settings → Advanced → Create New Disk…** (stable/rc
-branch, home size, location, password for user `steamos`; progress, Stop, and Resume). Only stable
+The app user does not need Docker: the launcher creates the disk itself — through the setup
+assistant's **Install SteamOS** at first launch or **Settings → Advanced → Create New Disk…** (Set Up:
+location with the space it needs, Steam client and crash reports, with the stable/rc branch, home size and
+password for user `steamos` under Advanced; then Valve's license; then the installation with its phase,
+progress, time left, Stop, and Resume). Only stable
 and rc are offered: beta/preview/main may use Valve's development signing key, which is not trusted
 by the launcher. A saved unsupported branch falls back to stable and is logged. The same
 without a window:

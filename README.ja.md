@@ -34,8 +34,9 @@ SteamOS から利用されます。Steam、Proton、FEX は Valve のハード�
 
 1. [リリースページ](https://github.com/fxgl/steamac/releases/latest)から DMG をダウンロードして開き、
    FX Steam Launcher を「アプリケーション」にドラッグします。アプリは署名済みで、Apple の公証を受けています。
-2. アプリを起動して **Create New Disk…** を選び、SteamOS のブランチ、ゲーム用パーティションの容量、
-   Steam クライアントを指定します。Valve の SteamOS ライセンスと Steam 利用規約に同意すると、
+2. アプリを起動して **Install SteamOS** を選びます。セットアップアシスタントがディスクの保存場所と
+   Steam クライアントを尋ねます（SteamOS のブランチとゲーム用パーティションの容量は Advanced にあります）。
+   Valve の SteamOS ライセンスと Steam 利用規約に同意すると、
    ランチャーが Valve の署名済みイメージ（約 4.5 GB）をダウンロードして検証し、ディスクを作成します。
 3. Steam にサインインしてゲームをインストールします。Proton 11（ARM64）と FEX は Steam が自動で用意します。
 
