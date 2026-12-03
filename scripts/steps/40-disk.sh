@@ -49,11 +49,13 @@
 # home:  empty, as after factory reset; steamos-create-homedir and the
 #        steamos-offload bind mounts populate it on first boot.
 set -euo pipefail
-. /src/scripts/config.env
-. /src/scripts/steps/lib.sh
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+WORK=${STEAMAC_WORK:-$REPO/work}
+. "$REPO/scripts/config.env"
+. "$REPO/scripts/steps/lib.sh"
 
-OUT=/work/out/steamos.img
-CACHE=/work/cache/rootfs/$STEAMOS_BUILDID
+OUT=$WORK/out/steamos.img
+CACHE=$WORK/cache/rootfs/$STEAMOS_BUILDID
 ROOTFS=$CACHE/rootfs.img
 
 log() { echo "[disk] $*" >&2; }
@@ -202,5 +204,5 @@ mv "$TMP" "$OUT"
 {
     echo "# steamac disk $(date -u +%FT%TZ) rootfs $STEAMOS_BUILDID ($STEAMOS_VERSION)"
     for n in "${names[@]}"; do echo "$n ${PARTUUID[$n]}"; done
-} > /work/out/steamos.img.partuuids
+} > "$WORK/out/steamos.img.partuuids"
 log "$OUT ready (apparent $(du -h --apparent-size "$OUT" | cut -f1), allocated $(du -h "$OUT" | cut -f1))"

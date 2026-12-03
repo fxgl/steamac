@@ -16,9 +16,11 @@
 #      and its [image.rootfs] sha256/size equal our pins.
 #   4. the reconstructed rootfs.img sha256 == manifest sha256.
 set -euo pipefail
-. /src/scripts/config.env
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+WORK=${STEAMAC_WORK:-$REPO/work}
+. "$REPO/scripts/config.env"
 
-CACHE=/work/cache/rootfs/${STEAMOS_BUILDID}
+CACHE=$WORK/cache/rootfs/${STEAMOS_BUILDID}
 mkdir -p "$CACHE"
 cd "$CACHE"
 
@@ -37,7 +39,7 @@ size=$(stat -c %s "$bundle")
 sig_size=$(tail -c 8 "$bundle" | od -An -t u8 --endian=big | tr -d ' ')
 head -c $((size - sig_size - 8)) "$bundle" > bundle.sqfs
 tail -c $((sig_size + 8)) "$bundle" | head -c "$sig_size" > bundle.sig
-ca=/src/scripts/keys/steamdeck-images.pem
+ca=$REPO/scripts/keys/steamdeck-images.pem
 fp=$(openssl x509 -in "$ca" -noout -fingerprint -sha256 | cut -d= -f2)
 if [[ $fp != "$STEAMOS_CA_FP_SHA256" ]]; then
     log "CA fingerprint $fp does not match pinned $STEAMOS_CA_FP_SHA256"; exit 1

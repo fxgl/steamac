@@ -1,5 +1,5 @@
 #!/bin/bash
-# Step 20 (builder container): work/out/initramfs.cpio.gz
+# Step 20: work/out/initramfs.cpio.gz
 #   /init      = guest/initramfs/init
 #   /bin/*     = static busybox (Debian busybox-static, pinned via the snapshot
 #                in config.env) + one symlink per applet
@@ -16,9 +16,11 @@
 # The kernel has every driver built in (GuestKernel), so no modules.
 # Reproducible: fixed mtimes, sorted entries, root ownership.
 set -euo pipefail
-. /src/scripts/config.env
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+WORK=${STEAMAC_WORK:-$REPO/work}
+. "$REPO/scripts/config.env"
 
-OUT=/work/out/initramfs.cpio.gz
+OUT=$WORK/out/initramfs.cpio.gz
 ST=$(mktemp -d)
 trap 'rm -rf "$ST"' EXIT
 
@@ -31,11 +33,14 @@ fetch() { # fetch <url> <sha256> <file>
 }
 is_static() { file "$1" | grep -q 'statically linked' || { echo "$1 is not static" >&2; exit 1; }; }
 
-# --- static fsck.fat + mkfs.fat (cached per version in /work/cache/dosfstools)
-DOSFS=/work/cache/dosfstools/$DOSFSTOOLS_VERSION
+# Share verified tarballs, never executables from a different build environment.
+mode=${STEAMAC_GUEST_MODE:-docker}
+
+# --- static fsck.fat + mkfs.fat
+DOSFS=$WORK/cache/dosfstools/$DOSFSTOOLS_VERSION/$mode
 if [[ ! -x $DOSFS/fsck.fat || ! -x $DOSFS/mkfs.fat ]]; then
     mkdir -p "$DOSFS"
-    tarball=$DOSFS/dosfstools-$DOSFSTOOLS_VERSION.tar.gz
+    tarball=${DOSFS%/*}/dosfstools-$DOSFSTOOLS_VERSION.tar.gz
     fetch "$DOSFSTOOLS_URL" "$DOSFSTOOLS_SHA256" "$tarball"
     B=$(mktemp -d)
     tar -xzf "$tarball" -C "$B"
@@ -47,12 +52,12 @@ if [[ ! -x $DOSFS/fsck.fat || ! -x $DOSFS/mkfs.fat ]]; then
     rm -rf "$B"
 fi
 
-# --- static mke2fs (cached per version in /work/cache/e2fsprogs); private
+# --- static mke2fs; private
 # libuuid/libblkid, no NLS/libarchive (nothing dlopen()ed at runtime)
-E2FS=/work/cache/e2fsprogs/$E2FSPROGS_VERSION
+E2FS=$WORK/cache/e2fsprogs/$E2FSPROGS_VERSION/$mode
 if [[ ! -x $E2FS/mke2fs ]]; then
     mkdir -p "$E2FS"
-    tarball=$E2FS/e2fsprogs-$E2FSPROGS_VERSION.tar.xz
+    tarball=${E2FS%/*}/e2fsprogs-$E2FSPROGS_VERSION.tar.xz
     fetch "$E2FSPROGS_URL" "$E2FSPROGS_SHA256" "$tarball"
     B=$(mktemp -d)
     tar -xJf "$tarball" -C "$B"
@@ -66,11 +71,11 @@ if [[ ! -x $E2FS/mke2fs ]]; then
     rm -rf "$B"
 fi
 
-# --- static btrfstune (cached per version in /work/cache/btrfs-progs)
-BTRFS=/work/cache/btrfs-progs/$BTRFSPROGS_VERSION
+# --- static btrfstune
+BTRFS=$WORK/cache/btrfs-progs/$BTRFSPROGS_VERSION/$mode
 if [[ ! -x $BTRFS/btrfstune ]]; then
     mkdir -p "$BTRFS"
-    tarball=$BTRFS/btrfs-progs-v$BTRFSPROGS_VERSION.tar.xz
+    tarball=${BTRFS%/*}/btrfs-progs-v$BTRFSPROGS_VERSION.tar.xz
     fetch "$BTRFSPROGS_URL" "$BTRFSPROGS_SHA256" "$tarball"
     B=$(mktemp -d)
     tar -xJf "$tarball" -C "$B"
@@ -91,7 +96,7 @@ for a in $("$ST/bin/busybox" --list); do
     [[ $a == busybox ]] || ln -s busybox "$ST/bin/$a"
 done
 ln -s bin "$ST/sbin"
-install -m 0755 /src/guest/initramfs/init "$ST/init"
+install -m 0755 "$REPO/guest/initramfs/init" "$ST/init"
 mknod -m 0600 "$ST/dev/console" c 5 1
 mknod -m 0666 "$ST/dev/null" c 1 3
 # real tools replace busybox applets of the same name (busybox has a mke2fs)

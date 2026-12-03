@@ -42,6 +42,11 @@ sha256。
 如需预编译着色器，请在构建客户机产物前运行 `guest/fossilize/build.sh` 来构建回放器。
 `ALLOW_NO_VENUS=1` 层仅用于测试，不可发布。
 
+在安装了镜像构建依赖的 ARM64 Debian Linux 上，可设置 `STEAMAC_GUEST_MODE=native`
+来运行 `scripts/build-image.sh`。构建层还需要支持 `aarch64-unknown-linux-musl` 目标的
+Rust 工具链和经过验证的客户机 Mesa 和 Neptune 产物。构建 initramfs 和磁盘需要设备或挂载权限。
+原生构建的镜像仅供测试。请使用 Docker 重新构建以生成发布凭据。
+
 虚拟机选项：`./run.sh --display 1920x1080 --cpus 10 --mem 24576`（完整列表：
 `work/out/steamac-vm --help`）。
 

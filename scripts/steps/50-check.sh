@@ -5,12 +5,14 @@
 #   - rootfs-A sha256 still equals the signed OTA image (pristine check)
 #   - initramfs listing, layer listing (loop-mounted erofs)
 set -euo pipefail
-. /src/scripts/config.env
-. /src/scripts/steps/lib.sh
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+WORK=${STEAMAC_WORK:-$REPO/work}
+. "$REPO/scripts/config.env"
+. "$REPO/scripts/steps/lib.sh"
 
-IMG=/work/out/steamos.img
-LAYER=/work/out/steamac-layer.img
-INITRD=/work/out/initramfs.cpio.gz
+IMG=$WORK/out/steamos.img
+LAYER=$WORK/out/steamac-layer.img
+INITRD=$WORK/out/initramfs.cpio.gz
 LOOPS=(); MNTS=()
 cleanup() {
     for ((i = ${#MNTS[@]} - 1; i >= 0; i--)); do umount "${MNTS[i]}" 2>/dev/null || :; done
@@ -69,7 +71,7 @@ hdr "initramfs ($INITRD)"
 zcat "$INITRD" | cpio -t --quiet 2>/dev/null | grep -v '^bin/.' | sort | tr '\n' ' '; echo
 echo "  applets: $(zcat "$INITRD" | cpio -t --quiet 2>/dev/null | grep -c '^bin/.')"
 T=$(mktemp -d); (cd "$T" && zcat "$INITRD" | cpio -id --quiet)
-cmp "$T/init" /src/guest/initramfs/init && echo "  /init == guest/initramfs/init"
+cmp "$T/init" "$REPO/guest/initramfs/init" && echo "  /init == guest/initramfs/init"
 file "$T/bin/busybox" | sed 's/^/  /'
 rm -rf "$T"
 
@@ -78,7 +80,7 @@ L=$(newloop -r "$LAYER"); LOOPS+=("$L")
 mnt "$L" "$M/layer" -t erofs -o ro
 for manager in system user; do
     conf=usr/lib/systemd/$manager.conf.d/99-steamac-vcpu-affinity.conf
-    cmp "/src/guest/layer/$conf" "$M/layer/$conf"
+    cmp "$REPO/guest/layer/$conf" "$M/layer/$conf"
     echo "  $conf matches guest layer source"
 done
 (cd "$M/layer" && find . -not -type d | sort | sed 's/^/  /')

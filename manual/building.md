@@ -45,6 +45,12 @@ before building the guest artifacts.
 Keep `initramfs.cpio.gz.busybox-version`, `initramfs.cpio.gz.busybox-copyright` and
 `steamac-layer.img.rustc-version` with the images. The build receipts cover these license inputs too.
 
+On ARM64 Debian Linux, set `STEAMAC_GUEST_MODE=native` when running
+`scripts/build-image.sh` with the image builder's dependencies installed locally.
+The layer step also needs a Rust toolchain with the `aarch64-unknown-linux-musl`
+target and verified guest Mesa and Neptune outputs. Initramfs and disk work require device
+or mount privileges. Native images are for testing only. Rebuild with Docker for release receipts.
+
 VM options: `./run.sh --display 1920x1080 --cpus 10 --mem 24576` (full list:
 `work/out/steamac-vm --help`).
 
