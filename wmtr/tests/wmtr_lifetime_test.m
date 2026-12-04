@@ -10,6 +10,18 @@ static int alive, dispatched, failures;
 - (instancetype)init { if ((self = [super init])) alive++; return self; }
 - (void)dealloc { alive--; [super dealloc]; }
 @end
+/* Use observable lifetimes for ownership checks, not Metal's private queue retains. */
+static id throwing_queue;
+@interface QueueProbe : LifetimeProbe
+@end
+@implementation QueueProbe
+- (id)device { return self; }
+- (id)newCommandQueueWithMaxCommandBufferCount:(NSUInteger)count { return [[QueueProbe alloc] init]; }
+- (id)commandBuffer {
+  if (self == throwing_queue) [NSException raise:@"QueueProbeFailure" format:@"commandBuffer failed"];
+  return nil;
+}
+@end
 static NTSTATUS make_probe(void *p) { ((struct unixcall_generic_obj_ret *)p)->ret = (uint64_t)[[[LifetimeProbe alloc] init] autorelease]; return 0; }
 static NTSTATUS make_owned(void *p) { ((struct unixcall_generic_obj_ret *)p)->ret = (uint64_t)[[LifetimeProbe alloc] init]; return 0; }
 static NTSTATUS query(void *p) { dispatched++; ((struct unixcall_generic_obj_uint64_ret *)p)->ret = 42; return 0; }
@@ -62,6 +74,7 @@ static NTSTATUS call(struct wmtr_host *h, uint16_t n, void *params, uint32_t siz
 }
 int main(void) { @autoreleasepool {
   setenv("WMTR_TEST_STRICT_OBJECTS", "1", 1);
+  setenv("WMTR_QUEUE_RECOVERY", "1", 1);
   struct wmtr_host *a=new_host(), *b=new_host(); CHECK(a && b);
   struct unixcall_generic_obj_uint64_ret color={WMTColorSpaceHDR10,0};
   CHECK(call(a,92,&color,sizeof color)==0 && color.ret==42); /* enum, not an object handle */
@@ -160,13 +173,11 @@ int main(void) { @autoreleasepool {
   qr_failed(a->callbacks, (id)nq.ret, (id)nq.ret, MTLCommandBufferErrorAccessRevoked);
   cb = (struct unixcall_generic_obj_obj_ret){nq.ret,0}; CHECK(call(a,11,&cb,sizeof cb)==0);
   CHECK([(id<MTLCommandBuffer>)cb.ret commandQueue] == repl);
-  /* the client's last release takes the state, the replacement and the sets with it */
-  pool = pa.ret; CHECK(call(a,1,&pool,8)==0); /* the command buffers (and their handlers) go */
-  CFIndex repl_refs = CFGetRetainCount([repl retain]);
+  /* The client's last release removes the recovery state and drops its residency sets. */
+  pool = pa.ret; CHECK(call(a,1,&pool,8)==0);
   id<MTLCommandQueue> old_queue = [(id)nq.ret retain]; /* kept, so that call 9 can return its address again */
   handle = nq.ret; CHECK(call(a,1,&handle,8)==0);
   CHECK(CFDictionaryGetCount(a->queues) == 0 && alive == 0);
-  CHECK(CFGetRetainCount(repl) == repl_refs - 1); [repl release];
   /* a new queue at that address starts clean */
   next_queue = old_queue;
   nq = (struct unixcall_generic_obj_uint64_obj_ret){0, 8, 0}; CHECK(call(a,9,&nq,sizeof nq)==0 && nq.ret == (uint64_t)old_queue);
@@ -175,6 +186,27 @@ int main(void) { @autoreleasepool {
   struct queue_recovery *qs = (void *)CFDictionaryGetValue(a->queues, old_queue);
   CHECK(qs && qs->current == old_queue && CFArrayGetCount(qs->sets) == 0 && !qs->failed);
   destroy_host(a); /* frees the state of a queue the client never released */
+  /* With no Metal-owned references, both queues must die on the last guest release, or at
+   * teardown after an exception on the replacement. Unleasing the replacement frees it early. */
+  for (int throws = 0; throws <= 1; throws++) {
+    a = new_host();
+    next_queue = [[QueueProbe alloc] init];
+    nq = (struct unixcall_generic_obj_uint64_obj_ret){0, 8, 0}; CHECK(call(a,9,&nq,sizeof nq)==0 && nq.ret);
+    qr_failed(a->callbacks, (id)nq.ret, (id)nq.ret, MTLCommandBufferErrorPageFault);
+    id replacement = qr_serving(a, (id)nq.ret);
+    CHECK(replacement && replacement != (id)nq.ret && alive == 2);
+    throwing_queue = throws ? replacement : nil;
+    cb = (struct unixcall_generic_obj_obj_ret){nq.ret,0};
+    CHECK(call(a,11,&cb,sizeof cb) == (throws ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS) && cb.handle == nq.ret);
+    throwing_queue = nil;
+    CHECK(alive == 2);
+    if (!throws) {
+      handle = nq.ret; CHECK(call(a,1,&handle,8)==0);
+      CHECK(alive == 0);
+    }
+    destroy_host(a);
+    CHECK(alive == 0);
+  }
   /* more than 16 queues recover; at most 3 recoveries per 30 s per client */
   a = new_host(); CHECK(call(a,10,&pa,sizeof pa)==0);
   uint64_t made[20];
@@ -187,6 +219,12 @@ int main(void) { @autoreleasepool {
     id served = [(id<MTLCommandBuffer>)cb.ret commandQueue];
     CHECK(i < 19 ? served != (id)made[i] : served == (id)made[i]);
   }
+  a->recoveries[0] = 0; /* make room in the rate window without waiting */
+  cb = (struct unixcall_generic_obj_obj_ret){made[19],0};
+  CHECK(call(a,11,&cb,sizeof cb)==0 && cb.ret && [(id<MTLCommandBuffer>)cb.ret commandQueue] != (id)made[19]);
+  qr_failed(a->callbacks, (id)made[0], (id)made[0], MTLCommandBufferErrorTimeout);
+  cb = (struct unixcall_generic_obj_obj_ret){made[0],0};
+  CHECK(call(a,11,&cb,sizeof cb)==0 && [(id<MTLCommandBuffer>)cb.ret commandQueue] == (id)made[0]);
   destroy_host(a);
   CHECK(alive==0);
   printf("wmtr_lifetime_test: %s\n", failures ? "FAILED" : "all passed");

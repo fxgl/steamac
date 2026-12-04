@@ -854,6 +854,7 @@ qr_serving(struct wmtr_host *h, id<MTLCommandQueue> client) {
     h->recovery_paused_logged = 1;
     return q->current;
   }
+  h->recovery_paused_logged = 0;
   id<MTLCommandQueue> fresh = [client.device newCommandQueueWithMaxCommandBufferCount:q->max_cbs], old = q->current;
   if (!fresh) return old;
   *oldest = now;
@@ -1000,9 +1001,16 @@ host_call(struct wmtr_host *h, uint16_t call, uint8_t *params, const struct wmtr
     struct unixcall_generic_obj_obj_ret *p = (void *)params;
     id<MTLCommandQueue> client = (id<MTLCommandQueue>)(uintptr_t)p->handle, serving = qr_serving(h, client);
     if (!serving) break;
-    p->handle = (obj_handle_t)serving;
-    NTSTATUS st = ((impl_fn)wmtr_impl_funcs[11])(params);
-    p->handle = (obj_handle_t)client; /* object bookkeeping walks the params after the call */
+    impl_fn command_buffer = (impl_fn)wmtr_impl_funcs[11];
+    NTSTATUS st;
+    if (serving == client) {
+      st = command_buffer(p);
+    } else {
+      /* Keep the leased handle in params even if the implementation faults. */
+      struct unixcall_generic_obj_obj_ret replacement = {(obj_handle_t)serving, p->ret};
+      st = command_buffer(&replacement);
+      p->ret = replacement.ret;
+    }
     WMTRCallbackState *state = h->callbacks;
     if (st == STATUS_SUCCESS && p->ret)
       [(id<MTLCommandBuffer>)(uintptr_t)p->ret addCompletedHandler:^(id<MTLCommandBuffer> cb) {
