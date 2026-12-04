@@ -16,8 +16,12 @@ present mode a swap interval can select (FIFO and the interval-0 mode),
 when the surface reports them compatible with the swapchain's mode
 (VK_EXT_surface_maintenance1), and select the mode per present with
 VkSwapchainPresentModeInfoEXT. A swap interval change then recreates the
-swapchain only when the new mode is not one of them. The rebuilt pNext
-chain no longer points into the previous swapchain's create info.
+swapchain only when the new mode is not one of them. The swapchain asks
+for the largest minImageCount of its modes, since with a mode list the
+WSI no longer adds images for MAILBOX itself. The KHR surface_maintenance1
+name is requested too, because zink enables the KHR swapchain_maintenance1
+name when the device has it. The rebuilt pNext chain no longer points into
+the previous swapchain's create info.
 ---
 --- a/src/gallium/drivers/zink/zink_device_info.py
 +++ b/src/gallium/drivers/zink/zink_device_info.py
@@ -34,11 +38,12 @@ chain no longer points into the previous swapchain's create info.
                features=True,
 --- a/src/gallium/drivers/zink/zink_instance.py
 +++ b/src/gallium/drivers/zink/zink_instance.py
-@@ -49,6 +49,8 @@
+@@ -49,6 +49,9 @@
      Extension("VK_KHR_xcb_surface"),
      Extension("VK_KHR_win32_surface"),
      Extension("VK_EXT_swapchain_colorspace"),
 +    Extension("VK_KHR_get_surface_capabilities2"),
++    Extension("VK_KHR_surface_maintenance1"),
 +    Extension("VK_EXT_surface_maintenance1"),
  ]
  
@@ -61,7 +66,7 @@ chain no longer points into the previous swapchain's create info.
  #else
     assert(interval >= 0); /* TODO: VK_PRESENT_MODE_FIFO_RELAXED_KHR */
     if (interval == 0) {
-@@ -50,17 +50,106 @@
+@@ -50,17 +50,124 @@
         */
        if (cdt->present_modes & BITFIELD_BIT(VK_PRESENT_MODE_IMMEDIATE_KHR) &&
            cdt->type != KOPPER_WAYLAND)
@@ -110,8 +115,12 @@ chain no longer points into the previous swapchain's create info.
 +                          struct kopper_swapchain *cswap)
 +{
 +   cswap->num_modes = 0;
++   /* zink enables the KHR swapchain_maintenance1 name when the device has it,
++    * which depends on the KHR surface_maintenance1 name
++    */
 +   if (!screen->info.have_EXT_swapchain_maintenance1 ||
-+       !screen->instance_info->have_EXT_surface_maintenance1 ||
++       !(screen->instance_info->have_KHR_surface_maintenance1 ||
++         screen->instance_info->have_EXT_surface_maintenance1) ||
 +       !screen->instance_info->have_KHR_get_surface_capabilities2 ||
 +       !VKSCR(GetPhysicalDeviceSurfaceCapabilities2KHR))
 +      return;
@@ -159,6 +168,20 @@ chain no longer points into the previous swapchain's create info.
 +      cswap->num_modes = 0;
 +      return;
 +   }
++   /* with a mode list the WSI sizes the swapchain by minImageCount alone (Mesa's
++    * Wayland WSI no longer adds images for MAILBOX), so ask for the image count
++    * of the most demanding mode
++    */
++   uint32_t min_images = MAX2(cswap->scci.minImageCount, caps2.surfaceCapabilities.minImageCount);
++   caps2.pNext = NULL;
++   for (unsigned m = 1; m < cswap->num_modes; m++) {
++      spm.presentMode = cswap->modes[m];
++      if (VKSCR(GetPhysicalDeviceSurfaceCapabilities2KHR)(screen->pdev, &info, &caps2) == VK_SUCCESS)
++         min_images = MAX2(min_images, caps2.surfaceCapabilities.minImageCount);
++   }
++   if (cdt->caps.maxImageCount)
++      min_images = MIN2(min_images, cdt->caps.maxImageCount);
++   cswap->scci.minImageCount = min_images;
 +   cswap->modes_info = (VkSwapchainPresentModesCreateInfoEXT){
 +      .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_MODES_CREATE_INFO_EXT,
 +      .pNext = cswap->scci.pNext,
@@ -172,7 +195,7 @@ chain no longer points into the previous swapchain's create info.
  init_dt_type(struct kopper_displaytarget *cdt)
  {
     VkStructureType type = cdt->info.bos.sType;
-@@ -314,8 +403,11 @@
+@@ -314,8 +421,11 @@
     cswap->scci.presentMode = cdt->present_mode;
     cswap->scci.minImageCount = cdt->caps.minImageCount;
     cswap->scci.preTransform = cdt->caps.currentTransform;
@@ -186,7 +209,7 @@ chain no longer points into the previous swapchain's create info.
  
     /* different display platforms have, by vulkan spec, different sizing methodologies */
     switch (cdt->type) {
-@@ -917,6 +1009,17 @@
+@@ -917,6 +1027,17 @@
        }
        cpi->info.pNext = &cpi->rinfo;
     }
@@ -204,7 +227,7 @@ chain no longer points into the previous swapchain's create info.
     /* Ex GLX_EXT_buffer_age:
      *
      *  Buffers' ages are initialized to 0 at buffer creation time.
-@@ -952,7 +1055,7 @@
+@@ -952,7 +1073,7 @@
     cdt->swapchain->images[res->obj->dt_idx].acquired = NULL;
     res->obj->dt_idx = UINT32_MAX;
     /* pick up pending present mode updates here */
@@ -213,7 +236,7 @@ chain no longer points into the previous swapchain's create info.
        VkResult ret = update_swapchain(screen, cdt, cdt->caps.currentExtent.width, cdt->caps.currentExtent.height);
        if (ret != VK_SUCCESS)
           mesa_loge("zink: failed to set swap interval!");
-@@ -1227,6 +1330,9 @@
+@@ -1227,6 +1348,9 @@
     zink_kopper_set_present_mode_for_interval(cdt, interval);
  
     if (old_present_mode == cdt->present_mode)
