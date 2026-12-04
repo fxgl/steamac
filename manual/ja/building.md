@@ -37,7 +37,7 @@ sha256 が検証されます。
 `dist.sh` も、パッケージングの前に、既存のアプリ内のレシートとリソースを検証します。
 エラーには再実行すべき手順が示されます。既存の SteamOS ディスクに触れずにゲストの成果物を更新するには:
 `guest/kernel/build.sh` (入力が変わった場合か、レシートがない場合のみ)、
-`scripts/build-image.sh builder rootfs`、`guest/mesa/build.sh`、次に
+`scripts/build-image.sh builder rootfs`、`guest/mesa/build.sh`、`guest/fossilize/build.sh` (シェーダー事前コンパイル用リプレイヤー)、次に
 `scripts/build-image.sh initramfs layer`、最後に `host/launcher/build.sh` を実行します。スタンプのない成果物は
 通常のビルドを一度行う必要があります。カーネルのビルドは `clean` なしでビルドボリュームを再利用します。
 `ALLOW_NO_VENUS=1` のレイヤーはテスト専用で、リリースできません。

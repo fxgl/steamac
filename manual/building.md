@@ -37,7 +37,7 @@ do not. `host/launcher/bundle.sh` refuses missing/stale receipts before modifyin
 `dist.sh` also validates the receipts and resources inside an existing app before packaging it.
 The error names the step to rerun. To refresh guest artifacts without touching an existing SteamOS
 disk: `guest/kernel/build.sh` (only when its inputs changed or its receipt is missing),
-`scripts/build-image.sh builder rootfs`, `guest/mesa/build.sh`, then
+`scripts/build-image.sh builder rootfs`, `guest/mesa/build.sh`, `guest/fossilize/build.sh` (shader pre-compilation replayer), then
 `scripts/build-image.sh initramfs layer`; finally `host/launcher/build.sh`. An unstamped artifact
 needs its normal build once; kernel builds reuse the build volume without `clean`.
 `ALLOW_NO_VENUS=1` layers are test-only and cannot be released.

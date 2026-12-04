@@ -124,13 +124,14 @@ def input_digest(kind):
     if kind == "layer":
         check("mesa")
         add_record(digest, "mesa-receipt", file_digest(stamp_path("mesa")))
-        # This optional build output is ignored by Git, so ls-files cannot
-        # include it. Bind both its absence and its complete working-tree bytes.
-        dxmt = OUT / "dxmt"
-        if dxmt.exists() or dxmt.is_symlink():
-            hash_tree(digest, dxmt, "work/out/dxmt")
-        else:
-            add_record(digest, "work/out/dxmt", "ABSENT")
+        # These optional build outputs are ignored by Git, so ls-files cannot
+        # include them. Bind both their absence and their complete working-tree bytes.
+        for optional in ("dxmt", "fossilize"):
+            tree = OUT / optional
+            if tree.exists() or tree.is_symlink():
+                hash_tree(digest, tree, f"work/out/{optional}")
+            else:
+                add_record(digest, f"work/out/{optional}", "ABSENT")
     if kind == "mesa":
         for architecture in ("mesa-aarch64", "mesa-x86"):
             check(architecture)

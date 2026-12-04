@@ -1,0 +1,195 @@
+#!/usr/bin/python3
+"""steamac: compile installed games' Vulkan pipelines into the Mac's shader caches while no game runs.
+
+Steam keeps every title's pipelines as Fossilize archives in shadercache/<appid>/fozpipelinesv6:
+the pipelines its players' games created on the same Proton build (downloaded "Steam swarm"
+bucket, steamapprun_pipeline_cache.<bucket>/steam_pipeline_cache.foz), and the ones this
+machine's own runs recorded. The archives hold Vulkan creation inputs (SPIR-V and state), not
+binaries: replaying them through Venus makes KosmicKrisp compile them to Metal on the Mac, and
+Metal's and Mesa's caches keep the result. A game then finds its programs compiled instead of
+stopping for 50-750 ms per new one (report ebc67619: Boltgun's first minute went from 1,595 to
+3,405 frames of ~3,600). Steam's own background replay cannot do this here (guest/fossilize).
+
+Every CHECK_SECONDS while the session runs: when no game (app-steam-app<appid>-*.scope, except
+Steam's own 0 and 769) runs, replay the archives of each title whose archives changed since the
+last complete replay, with /usr/lib/steamac/fossilize-replay at nice 10. A game starting stops
+the replay at once (its whole process group); the title is replayed again later. Completed titles
+are remembered by their archives' names, sizes and mtimes in $STATE/shader-precache.json. The
+launcher shows the Mac side as "Compiling shaders…" (its count of KosmicKrisp programs).
+Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_GFX_STATE, STEAMAC_CGROUP_ROOT, STEAMAC_REPLAYER.
+"""
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+CHECK_SECONDS = 30
+POLL_SECONDS = 2
+# Steam's own scopes: the client (0) and Steamworks Common Redistributables (769).
+NOT_GAMES = {0, 769}
+
+
+def log(text):
+    print("steam-shader-precache: " + text, file=sys.stderr, flush=True)
+
+
+def steam_root():
+    return Path(os.environ.get("STEAMAC_STEAM_ROOT") or Path.home() / ".local/share/Steam")
+
+
+def state_path():
+    state = os.environ.get("STEAMAC_GFX_STATE") or Path.home() / ".local/share/steamac"
+    return Path(state) / "shader-precache.json"
+
+
+def replayer():
+    return os.environ.get("STEAMAC_REPLAYER") or "/usr/lib/steamac/fossilize-replay"
+
+
+def game_running(root=None):
+    """A Steam game scope (as the progress agent's games.rs finds them) holds a process."""
+    root = Path(root or os.environ.get("STEAMAC_CGROUP_ROOT") or "/sys/fs/cgroup")
+
+    def walk(directory, depth):
+        try:
+            entries = list(directory.iterdir())
+        except OSError:
+            return False
+        for entry in entries:
+            name = entry.name
+            if name.startswith("app-steam-app") and name.endswith(".scope"):
+                appid, _, suffix = name[len("app-steam-app"):-len(".scope")].partition("-")
+                if appid.isdigit() and suffix and int(appid) not in NOT_GAMES:
+                    try:
+                        if (entry / "cgroup.procs").read_text().strip():
+                            return True
+                    except OSError:
+                        pass
+            elif depth < 4 and (name.endswith(".slice") or name.endswith(".service")) and entry.is_dir():
+                if walk(entry, depth + 1):
+                    return True
+        return False
+
+    return walk(root, 0)
+
+
+def archives(appdir):
+    """A title's replayable archives: every .foz under fozpipelinesv6 but Steam's replay
+    bookkeeping (replay_cache*, *whitelist*)."""
+    base = appdir / "fozpipelinesv6"
+    if not base.is_dir():
+        return []
+    return sorted(p for p in base.rglob("*.foz")
+                  if p.is_file() and not p.name.startswith("replay_cache") and "whitelist" not in p.name)
+
+
+def signature(appdir, files):
+    out = []
+    for p in files:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        out.append([str(p.relative_to(appdir)), st.st_size, st.st_mtime_ns])
+    return out
+
+
+def load_state():
+    try:
+        data = json.loads(state_path().read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    path = state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(state, indent=1, sort_keys=True))
+    os.replace(tmp, path)
+
+
+def pending(state):
+    """(appid, archives, signature) of the titles whose archives changed, by appid."""
+    out = []
+    base = steam_root() / "steamapps/shadercache"
+    if not base.is_dir():
+        return out
+    for appdir in sorted(base.iterdir(), key=lambda p: p.name):
+        if not appdir.name.isdigit():
+            continue
+        files = archives(appdir)
+        if not files:
+            continue
+        sig = signature(appdir, files)
+        if state.get(appdir.name) != sig:
+            out.append((appdir.name, files, sig))
+    return out
+
+
+def replay(appid, files):
+    """True when the replay finished; False when a game started (stopped) or it failed."""
+    threads = max(1, (os.cpu_count() or 2) - 1)
+    cmd = [replayer(), "--num-threads", str(threads), "--master-process", "--quiet-slave",
+           *map(str, files)]
+    started = time.monotonic()
+    log(f"{appid}: replaying {len(files)} archive(s) on {threads} thread(s)")
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True,
+                            preexec_fn=lambda: os.nice(10))
+    while True:
+        try:
+            proc.wait(POLL_SECONDS)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+        if game_running():
+            log(f"{appid}: a game started, replay stopped after {time.monotonic() - started:.0f} s")
+            os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+            return False
+    if proc.returncode != 0:
+        log(f"{appid}: replay failed (exit {proc.returncode}) after {time.monotonic() - started:.0f} s")
+        return False
+    log(f"{appid}: replayed in {time.monotonic() - started:.0f} s")
+    return True
+
+
+def run_once(state):
+    """Replays what changed while no game runs; True if it ran to the end."""
+    for appid, files, sig in pending(state):
+        if game_running():
+            return False
+        if replay(appid, files):
+            state[appid] = sig
+            save_state(state)
+        elif game_running():
+            return False
+        else:
+            # Failed for this title's archives: do not retry them until they change.
+            state[appid] = sig
+            save_state(state)
+    return True
+
+
+def main():
+    if not os.access(replayer(), os.X_OK):
+        log(f"{replayer()} missing: nothing to do")
+        return 0
+    state = load_state()
+    while True:
+        if not game_running():
+            run_once(state)
+        time.sleep(CHECK_SECONDS)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

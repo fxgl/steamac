@@ -49,6 +49,21 @@ if [[ -d $ST/usr/lib/steamac/dxmt ]]; then
     echo "[layer] included DXMT from $DXMT ($dxmt_info)"
 fi
 
+# Fossilize's replayer for steam-shader-precache (pipelines compiled into the Mac's caches while no
+# game runs), staged in /work/out/fossilize by guest/fossilize/build.sh. Optional: without it the
+# service exits at once.
+FOSSILIZE=/work/out/fossilize
+fossilize_info=ABSENT
+if [[ -x $FOSSILIZE/usr/lib/steamac/fossilize-replay ]]; then
+    install -m 0755 "$FOSSILIZE/usr/lib/steamac/fossilize-replay" "$ST/usr/lib/steamac/fossilize-replay"
+    fossilize_info=$(sha256sum "$FOSSILIZE/usr/lib/steamac/fossilize-replay" | cut -c1-16)
+    echo "[layer] included fossilize-replay from $FOSSILIZE ($fossilize_info)"
+fi
+[[ -x $ST/usr/lib/steamac/steam-shader-precache ]] \
+    && grep -q '^ExecStart=/usr/lib/steamac/steam-shader-precache$' "$ST/usr/lib/systemd/user/steamac-shader-precache.service" \
+    && [[ -L $ST/usr/lib/systemd/user/gamescope-session.target.wants/steamac-shader-precache.service ]] \
+    || { echo "[layer] steam-shader-precache (script, steamac-shader-precache.service, gamescope wants) missing" >&2; exit 1; }
+
 AGENT=/work/cache/progress-agent/fx-progress-agent
 [[ -x $AGENT ]] || { echo "[layer] $AGENT missing: run step 25 (scripts/build-image.sh layer does)" >&2; exit 1; }
 install -m 0755 "$AGENT" "$ST/usr/lib/steamac/fx-progress-agent"
@@ -134,7 +149,7 @@ done
 # layer-release: content hash (excluding itself) so a boot log identifies the layer.
 tree_hash=$(cd "$ST" && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
 cat > "$ST/usr/lib/steamac/layer-release" <<EOF
-steamac-layer content=$tree_hash rootfs-pin=$STEAMOS_BUILDID venus=$venus_info dxmt=$dxmt_info
+steamac-layer content=$tree_hash rootfs-pin=$STEAMOS_BUILDID venus=$venus_info dxmt=$dxmt_info fossilize=$fossilize_info
 EOF
 
 # Directory/file modes come from the repo checkout; normalise and make root-owned.

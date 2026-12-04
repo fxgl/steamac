@@ -37,7 +37,7 @@
 записи до изменения приложения; `dist.sh` также проверяет записи и ресурсы внутри уже собранного
 приложения перед упаковкой. Ошибка указывает, какой шаг повторить. Чтобы обновить гостевые артефакты
 без изменения существующего диска SteamOS: `guest/kernel/build.sh` (если его входы изменились или
-записи нет), `scripts/build-image.sh builder rootfs`, `guest/mesa/build.sh`, затем
+записи нет), `scripts/build-image.sh builder rootfs`, `guest/mesa/build.sh`, `guest/fossilize/build.sh` (replayer для предкомпиляции шейдеров), затем
 `scripts/build-image.sh initramfs layer` и наконец `host/launcher/build.sh`. Для старого артефакта без
 записи нужна обычная сборка один раз; ядро переиспользует том сборки без `clean`.
 Слои `ALLOW_NO_VENUS=1` предназначены только для тестов и не допускаются в релиз.

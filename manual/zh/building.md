@@ -35,7 +35,7 @@ sha256。
 `dist.sh` 在打包已有应用前也会校验其中的收据与资源。
 报错会指明重跑哪一步。不碰现有 SteamOS
 磁盘即可刷新客户机产物：`guest/kernel/build.sh`（其输入变化或收据缺失时才需要）、
-`scripts/build-image.sh builder rootfs`、`guest/mesa/build.sh`，然后
+`scripts/build-image.sh builder rootfs`、`guest/mesa/build.sh`、`guest/fossilize/build.sh`（着色器预编译回放器），然后
 `scripts/build-image.sh initramfs layer`；最后 `host/launcher/build.sh`。无戳记产物
 正常构建一次即可；内核构建复用构建卷，无需 `clean`。
 `ALLOW_NO_VENUS=1` 层仅用于测试，不可发布。
