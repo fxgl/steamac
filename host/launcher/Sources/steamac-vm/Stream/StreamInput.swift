@@ -301,8 +301,10 @@ final class StreamInput {
               && remote[2]?.supportedButtons == 0x10ffff, "PlayStation controller arrival without MISC")
         input.handle(packet(0x55000004, [2, 2] + le(3) + [0xff, 0xff, 0x30, 0]))
         check(remote[2]?.kind == .dualSense, "PlayStation controller arrival with MISC")
-        let stateBody = le(0x1a) + le(2) + le(4) + le(0x14) + le(0x5405) + [128, 255]
-            + le(32767) + le(32767) + le(0x8000) + le(0x8000) + le(0x9c) + le(0) + le(0x55)
+        // Built in parts: Swift 6.3 (Xcode 26.3) fails to type-check the single concatenation in time.
+        let stateHead: [UInt8] = le(0x1a) + le(2) + le(4) + le(0x14) + le(0x5405) + [128, 255]
+        let sticks: [UInt8] = le(32767) + le(32767) + le(0x8000) + le(0x8000)
+        let stateBody: [UInt8] = stateHead + sticks + le(0x9c) + le(0) + le(0x55)
         input.handle(packet(0x0c, stateBody))
         if let pad = remote[2] {
             let s = GamepadBridge.read(pad, as: pad.kind, swapABXY: false, deadzone: 0)
