@@ -9438,6 +9438,22 @@
         }
       }
     },
+    "Virtual Machine" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виртуальная машина"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机"
+          }
+        }
+      }
+    },
     "Virtual controller" : {
       "localizations" : {
         "ru" : {

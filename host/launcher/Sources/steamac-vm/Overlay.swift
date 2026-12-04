@@ -28,8 +28,6 @@ final class OverlayView: NSView {
     /// Clips the fill to the track; the track itself does not clip, so its glow shows.
     private let trackClip = CALayer()
     private let fill = CAGradientLayer()
-    /// The failure layout (detail centred under the title) is in place.
-    private var laidOutFailed = false
     /// Boot steps: a dot, a halo around the current one and a label each, lines between them.
     private let stepDots = (0..<3).map { _ in CALayer() }
     private let stepHalo = CALayer()
@@ -84,7 +82,7 @@ final class OverlayView: NSView {
         }
     }
 
-    private static let stepTitles = [String(localized: "Virtual Machine"), String(localized: "SteamOS"), String(localized: "Steam")]
+    private static let stepTitles = [String(localized: "Virtual Machine"), "SteamOS", "Steam"]
 
     private static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
@@ -228,7 +226,7 @@ final class OverlayView: NSView {
     /// True when hidden and idle (no layer animations running, no backdrop frames).
     var isIdle: Bool {
         isHidden && displayLink == nil
-            && ([layer!] + layer!.sublayers! + track.sublayers! + [iconGlint, wordmarkGlint])
+            && ([layer!] + layer!.sublayers! + [trackClip, fill, iconGlint, wordmarkGlint])
                 .allSatisfy { ($0.animationKeys() ?? []).isEmpty }
     }
 
@@ -402,10 +400,15 @@ final class OverlayView: NSView {
                                         monospacedDigits: true)
         let failed = s.stageId == "boot-failed"
         track.isHidden = failed
-        if failed != laidOutFailed { needsLayout = true }
-        // A failure's detail is the reason: centred under the title, not beside a percent.
-        detailLayer.alignmentMode = failed ? .center : .left
-        percentLayer.string = attributed(s.indeterminate || failed ? "" : "\(Int((s.fraction * 100).rounded(.down)))%",
+        // Without a percent, give the detail the full column so long shrink messages fit.
+        let showPercent = !s.indeterminate && !failed
+        let bar = track.frame
+        let detailFrame = CGRect(x: showPercent ? bar.minX : 40 * k, y: bar.minY - (failed ? 6 : 24) * k,
+                                 width: showPercent ? max(0, bar.width - 70 * k) : max(0, bounds.width - 80 * k),
+                                 height: 18 * k)
+        if detailLayer.frame != detailFrame { detailLayer.frame = detailFrame }
+        detailLayer.alignmentMode = showPercent ? .left : .center
+        percentLayer.string = attributed(showPercent ? "\(Int((s.fraction * 100).rounded(.down)))%" : "",
                                          size: 13 * k, weight: .semibold, color: OverlayView.color(0xc7e6ff), monospacedDigits: true)
         if !s.indeterminate {
             fill.bounds.size.width = track.bounds.width * CGFloat(max(0, min(1, s.fraction)))
@@ -500,12 +503,7 @@ final class OverlayView: NSView {
         iconMask.frame = icon.bounds
         iconGlint.bounds = CGRect(x: 0, y: 0, width: iconSize * 0.35, height: iconSize * 2)
         iconGlint.position = CGPoint(x: -iconSize, y: iconSize / 2)
-        detailLayer.frame = CGRect(x: track.frame.minX, y: track.frame.minY - 24 * k, width: barWidth - 70 * k, height: 18 * k)
         percentLayer.frame = CGRect(x: track.frame.maxX - 70 * k, y: track.frame.minY - 24 * k, width: 70 * k, height: 18 * k)
-        laidOutFailed = state.stageId == "boot-failed"
-        if laidOutFailed {
-            detailLayer.frame = CGRect(x: 40 * k, y: track.frame.minY - 6 * k, width: b.width - 80 * k, height: 18 * k)
-        }
 
         // Boot steps, under the bar: three labelled dots joined by lines.
         let stepWidth = 150 * k, dot = 9 * k
