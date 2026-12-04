@@ -1,29 +1,19 @@
 import Metal
 import QuartzCore
 
-/// Animated light behind the boot overlay (OverlayView), drawn by a Metal fragment shader: a
-/// star field that streaks outward while the intro warps, ribbons of light flowing under the
-/// logo, a core glow behind it that brightens with progress, and the intro's flash and
-/// shockwave. Rendered at reduced resolution (it is soft) and only while OverlayView's display
-/// link runs; `snapshot` draws the same picture offscreen for captures.
+/// Shared Metal layer for the launch effect and the ambient glow/ribbons. The soft backdrop
+/// and the dot grid render below native resolution; AppKit draws the wordmark and text above.
 final class BootBackdrop {
-    /// Matches `U` in the shader (12 floats).
+    /// Matches `U` in the shader (8 floats).
     struct Uniforms {
         var res = SIMD2<Float>(1, 1)
         /// The logo, in shader units: origin at the middle, y up, height 1.
         var center = SIMD2<Float>(0, 0)
         var time: Float = 0
-        /// Distance the star field has travelled (integrated from `warp`).
-        var travel: Float = 0
-        /// 0 drift … 1 full streaks.
-        var warp: Float = 0
-        var flash: Float = 0
-        /// Shockwave radius 0 → 1; 0 = none.
-        var ring: Float = 0
+        /// Strength of the glow behind the wordmark.
         var core: Float = 1
         var progress: Float = 0
-        /// Ribbons of light, 0 → 1.
-        var reveal: Float = 1
+        var padding: Float = 0
     }
 
     let layer = CAMetalLayer()
@@ -32,6 +22,7 @@ final class BootBackdrop {
     private let device: MTLDevice?
     private let queue: MTLCommandQueue?
     private let pipeline: MTLRenderPipelineState?
+    private let launchLogo: BootLaunchLogo?
     private var hudSuppressed = false
 
     init() {
@@ -52,6 +43,7 @@ final class BootBackdrop {
             }
         }
         self.pipeline = pipeline
+        launchLogo = pipeline != nil ? device.map { BootLaunchLogo(device: $0) } : nil
         layer.device = device
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = true
@@ -62,9 +54,21 @@ final class BootBackdrop {
 
     var available: Bool { pipeline != nil }
 
-    func draw(_ u: Uniforms) {
-        guard let pipeline, let queue, let drawable = layer.nextDrawable(),
-              let cmd = queue.makeCommandBuffer() else { return }
+    func prepareIntro(_ geometry: BootLaunchLogo.Geometry) -> BootLaunchLogo.PendingSession? {
+        launchLogo?.prepare(geometry: geometry)
+    }
+
+    struct IntroFrame {
+        let session: BootLaunchLogo.Session
+        let geometry: BootLaunchLogo.Geometry
+        let time: Double
+    }
+
+    /// Returns the wordmark opacity for the submitted frame, or nil if no drawable was available.
+    @discardableResult
+    func draw(_ u: Uniforms, intro: IntroFrame? = nil) -> Float? {
+        guard intro?.session.ready != false, let pipeline, let queue, let drawable = layer.nextDrawable(),
+              let cmd = queue.makeCommandBuffer() else { return nil }
         if MetalHUD.loaded && !hudSuppressed {
             drawable.addPresentedHandler { [weak self] drawable in
                 guard drawable.presentedTime > 0 else { return }
@@ -77,32 +81,97 @@ final class BootBackdrop {
                 }
             }
         }
-        var u = u
-        u.res = SIMD2(Float(layer.drawableSize.width), Float(layer.drawableSize.height))
-        encode(cmd, pipeline, drawable.texture, u)
+        let merge = encodeFrame(cmd, pipeline, drawable.texture, u, intro)
         cmd.present(drawable)
         cmd.commit()
+        return merge
     }
 
-    /// The picture for `u` at `width` x `height` pixels.
-    func snapshot(_ u: Uniforms, width: Int, height: Int) -> CGImage? {
+    final class IntroCapture {
+        let session: BootLaunchLogo.Session
+        let geometry: BootLaunchLogo.Geometry
+        var nextFrame = 0
+        var frames = 0
+        var cpuTotal = 0.0, cpuPeak = 0.0, gpuTotal = 0.0, gpuPeak = 0.0
+
+        init(session: BootLaunchLogo.Session, geometry: BootLaunchLogo.Geometry) {
+            self.session = session
+            self.geometry = geometry
+        }
+
+        func record(cpu: Double, gpu: Double) {
+            frames += 1
+            cpuTotal += cpu
+            cpuPeak = max(cpuPeak, cpu)
+            gpuTotal += gpu
+            gpuPeak = max(gpuPeak, gpu)
+        }
+    }
+
+    func introCapture(_ geometry: BootLaunchLogo.Geometry) -> IntroCapture? {
+        guard let session = launchLogo?.capture(geometry: geometry) else { return nil }
+        return IntroCapture(session: session, geometry: geometry)
+    }
+
+    /// Offscreen composite. Captures advance on fixed 60 Hz ticks, independent of display timing.
+    func snapshot(_ u: Uniforms, width: Int, height: Int,
+                  intro: (capture: IntroCapture, time: Double)? = nil) -> (CGImage, Float)? {
         guard let pipeline, let device, let queue, width > 0, height > 0 else { return nil }
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        desc.usage = [.renderTarget, .shaderRead]
+        desc.usage = .renderTarget
         desc.storageMode = .shared
-        guard let texture = device.makeTexture(descriptor: desc), let cmd = queue.makeCommandBuffer() else { return nil }
-        var u = u
-        u.res = SIMD2(Float(width), Float(height))
-        encode(cmd, pipeline, texture, u)
-        cmd.commit()
-        cmd.waitUntilCompleted()
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                       bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        guard let texture = device.makeTexture(descriptor: desc) else { return nil }
+        func render(_ time: Double?) -> Float? {
+            let start = CACurrentMediaTime()
+            guard let cmd = queue.makeCommandBuffer() else { return nil }
+            let frame = time.flatMap { t in
+                intro.map { IntroFrame(session: $0.capture.session, geometry: $0.capture.geometry, time: t) }
+            }
+            let merge = encodeFrame(cmd, pipeline, texture, u, frame)
+            cmd.commit()
+            let cpu = CACurrentMediaTime() - start
+            cmd.waitUntilCompleted()
+            guard cmd.status == .completed else {
+                log("overlay: backdrop capture failed: \(String(describing: cmd.error))")
+                return nil
+            }
+            if let time, time <= BootLaunchLogo.duration {
+                intro?.capture.record(cpu: cpu, gpu: cmd.gpuEndTime - cmd.gpuStartTime)
+            }
+            return merge
+        }
+        if let (capture, time) = intro {
+            let frame = Int((time * 60).rounded())
+            let endFrame = Int((BootLaunchLogo.duration * 60).rounded())
+            while capture.nextFrame < frame && capture.nextFrame <= endFrame {
+                guard render(Double(capture.nextFrame) / 60) != nil else { return nil }
+                capture.nextFrame += 1
+            }
+            capture.nextFrame = frame + 1
+        }
+        guard let merge = render(intro?.time) else { return nil }
+        var bytes = Data(count: width * height * 4)
+        bytes.withUnsafeMutableBytes { p in
+            texture.getBytes(p.baseAddress!, bytesPerRow: width * 4,
+                             from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        }
+        guard let provider = CGDataProvider(data: bytes as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        return (image, merge)
+    }
+
+    private func encodeFrame(_ cmd: MTLCommandBuffer, _ pipeline: MTLRenderPipelineState, _ target: MTLTexture,
+                             _ u: Uniforms, _ intro: IntroFrame?) -> Float {
+        if let intro, intro.time < BootLaunchLogo.end {
+            let opacity = Float(1 - BootLaunchLogo.ease((intro.time - BootLaunchLogo.duration) / BootLaunchLogo.crossfadeDuration))
+            if opacity < 1 { encode(cmd, pipeline, target, u) }
+            return intro.session.encode(cmd, target, geometry: intro.geometry, time: intro.time, opacity: opacity)
+        }
+        encode(cmd, pipeline, target, u)
+        return 1
     }
 
     private func encode(_ cmd: MTLCommandBuffer, _ pipeline: MTLRenderPipelineState, _ texture: MTLTexture, _ u: Uniforms) {
@@ -112,6 +181,7 @@ final class BootBackdrop {
         pass.colorAttachments[0].storeAction = .store
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
         var u = u
+        u.res = SIMD2(Float(texture.width), Float(texture.height))
         enc.setRenderPipelineState(pipeline)
         enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -126,13 +196,9 @@ final class BootBackdrop {
         float2 res;
         float2 center;
         float time;
-        float travel;
-        float warp;
-        float flash;
-        float ring;
         float core;
         float progress;
-        float reveal;
+        float padding;
     };
 
     vertex float4 backdrop_vertex(uint vid [[vertex_id]]) {
@@ -159,82 +225,45 @@ final class BootBackdrop {
         return v;
     }
 
-    // Stars on four depth layers flying out of the logo; while warping each one stretches into a
-    // streak that trails back toward the centre.
-    static float3 stars(float2 uv, constant U& u) {
-        float2 q = uv - u.center;
-        float r = length(q);
-        float2 dir = r > 1e-4 ? q / r : float2(0.0, 1.0);
-        float2 side = float2(-dir.y, dir.x);
-        float3 acc = 0.0;
-        for (int l = 0; l < 4; l++) {
-            float fl = float(l);
-            float depth = fract(u.travel + fl * 0.25);
-            float scale = mix(30.0, 1.4, depth);
-            float fade = smoothstep(0.0, 0.3, depth) * smoothstep(1.0, 0.82, depth);
-            float2 p = q * scale + float2(fl * 37.0, fl * 11.0);
-            float2 cell = floor(p);
-            float h = hash21(cell + fl * 17.3);
-            if (h < 0.9) continue;
-            float2 off = float2(hash21(cell + 3.1), hash21(cell + 7.7)) * 0.7 + 0.15;
-            float2 f = p - cell - off;
-            float along = dot(f, dir), across = dot(f, side);
-            float stretch = 1.0 + u.warp * 30.0 * depth;
-            along = along < 0.0 ? along / stretch : along * (1.0 + u.warp);
-            float d = length(float2(along, across));
-            float size = mix(0.02, 0.06, (h - 0.9) / 0.1) * (0.5 + depth);
-            float b = smoothstep(size, 0.0, d) * fade;
-            float3 tint = mix(float3(0.55, 0.78, 1.0), float3(1.0), (h - 0.9) / 0.1);
-            acc += tint * b * (0.2 + 0.9 * depth) * (1.0 + u.warp * 2.5);
-        }
-        return acc;
-    }
+    // A low horizon of light: three soft ribbons drifting sideways, each at its own pace so they
+    // slide past one another.
+    constant float ribbonSpeed[3] = {0.035, 0.150, 0.080};
+    constant float ribbonDrift[3] = {0.008, 0.055, 0.025};
 
-    // A horizon of light under the logo: four ribbons, cyan to violet, flowing sideways.
     static float3 ribbons(float2 uv, constant U& u) {
         float3 acc = 0.0;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 3; i++) {
             float fi = float(i);
-            float speed = 0.16 + 0.06 * fi;
-            float y = -0.47 + 0.05 * fi
-                + 0.10 * sin(uv.x * (1.2 + 0.3 * fi) + u.time * speed + fi * 1.9)
-                + 0.08 * (fbm(float2(uv.x * 0.9 - u.time * 0.05 * (fi + 1.0), fi * 3.7)) - 0.5);
+            float speed = ribbonSpeed[i];
+            float y = -0.50 + 0.06 * fi
+                + 0.07 * sin(uv.x * (1.0 + 0.25 * fi) + u.time * speed + fi * 1.9)
+                + 0.05 * (fbm(float2(uv.x * 0.8 - u.time * ribbonDrift[i], fi * 3.7)) - 0.5);
             float d = uv.y - y;
-            float w = 0.03 + 0.022 * fi;
-            float line = exp(-d * d / (w * w * 0.06));
-            float halo = exp(-d * d / (w * w * 3.0));
-            float grain = 0.45 + 1.0 * fbm(float2(uv.x * 2.4 - u.time * 0.4 * speed, d * 10.0 + fi * 5.0));
-            float3 tint = mix(float3(0.08, 0.62, 1.0), float3(0.36, 0.40, 1.0), fi / 3.0);
-            acc += tint * (line * 0.32 + halo * 0.045) * grain;
+            float w = 0.04 + 0.03 * fi;
+            float line = exp(-d * d / (w * w * 0.08));
+            float halo = exp(-d * d / (w * w * 4.0));
+            float grain = 0.75 + 0.5 * fbm(float2(uv.x * 1.6 - u.time * 0.15 * speed, d * 6.0 + fi * 5.0));
+            float3 tint = mix(float3(0.10, 0.46, 0.86), float3(0.30, 0.32, 0.78), fi / 2.0);
+            acc += tint * (line * 0.125 + halo * 0.033) * grain;
         }
-        return acc * u.reveal * (0.7 + 0.6 * u.progress) * smoothstep(1.4, 0.1, abs(uv.x - u.center.x));
+        return acc * (0.8 + 0.3 * u.progress) * smoothstep(1.5, 0.2, abs(uv.x - u.center.x));
     }
 
     fragment float4 backdrop_fragment(float4 pos [[position]], constant U& u [[buffer(0)]]) {
         float2 uv = (pos.xy - 0.5 * u.res) / u.res.y;
         uv.y = -uv.y;
-        float3 col = mix(float3(0.003, 0.004, 0.008), float3(0.010, 0.015, 0.026), smoothstep(-0.55, 0.55, uv.y));
+        float3 col = mix(float3(0.004, 0.005, 0.009), float3(0.012, 0.016, 0.026), smoothstep(-0.55, 0.55, uv.y));
         float2 q = uv - u.center;
-        float r = length(q);
-        // Core: a hot centre and a wide bloom behind the logo.
-        col += u.core * (float3(0.60, 0.82, 1.0) * 0.0007 / (r * r + 0.003)
-                         + float3(0.03, 0.17, 0.48) * exp(-r * 4.5) * 0.55
-                         + float3(0.10, 0.08, 0.32) * exp(-r * 1.6) * 0.035);
+        float r = length(q * float2(0.85, 1.0));
+        // A wide, soft glow behind the logo; no hot centre.
+        col += u.core * (float3(0.03, 0.12, 0.34) * exp(-r * 3.0) * 0.46
+                         + float3(0.07, 0.06, 0.22) * exp(-r * 1.2) * 0.07);
         col += ribbons(uv, u);
-        col += stars(uv, u);
-        if (u.ring > 0.0 && u.ring < 1.0) {
-            float rr = u.ring * 1.6;
-            float fade = pow(1.0 - u.ring, 1.5);
-            float ring = exp(-pow((r - rr) * 55.0, 2.0)) * fade;
-            float inner = exp(-pow((r - rr * 0.9) * 14.0, 2.0)) * fade * 0.12;
-            col += float3(0.50, 0.78, 1.0) * (ring * 1.6 + inner);
-        }
-        col += u.flash * float3(0.85, 0.93, 1.0) * (1.0 + 2.0 * exp(-r * 3.0));
-        col *= 1.0 - 0.62 * dot(uv * float2(0.72, 1.0), uv * float2(0.72, 1.0));
-        col *= 1.7;
+        col *= 1.0 - 0.55 * dot(uv * float2(0.72, 1.0), uv * float2(0.72, 1.0));
+        col *= 1.25;
         col = col * (2.51 * col + 0.03) / (col * (2.43 * col + 0.59) + 0.14);
-        // Grain, stronger in the flash, so smooth light does not band.
-        col += (hash21(pos.xy + fract(u.time * 7.0) * 91.0) - 0.5) * (0.012 + 0.03 * u.flash);
+        // Fine static grain, so the smooth gradients do not band.
+        col += (hash21(pos.xy) - 0.5) * 0.008;
         return float4(saturate(col), 1.0);
     }
     """
