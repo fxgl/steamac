@@ -32,6 +32,7 @@ final class BootBackdrop {
     private let device: MTLDevice?
     private let queue: MTLCommandQueue?
     private let pipeline: MTLRenderPipelineState?
+    private var hudSuppressed = false
 
     init() {
         let device = MTLCreateSystemDefaultDevice()
@@ -57,9 +58,6 @@ final class BootBackdrop {
         layer.isOpaque = true
         layer.magnificationFilter = .linear
         layer.isHidden = pipeline == nil
-        // The Metal performance HUD attaches to every CAMetalLayer once injected; Presenter.applyHUD
-        // shows it on the guest picture only, so the boot backdrop never gets its own.
-        if MetalHUD.loaded { layer.developerHUDProperties = ["mode": "off"] }
     }
 
     var available: Bool { pipeline != nil }
@@ -67,6 +65,18 @@ final class BootBackdrop {
     func draw(_ u: Uniforms) {
         guard let pipeline, let queue, let drawable = layer.nextDrawable(),
               let cmd = queue.makeCommandBuffer() else { return }
+        if MetalHUD.loaded && !hudSuppressed {
+            drawable.addPresentedHandler { [weak self] drawable in
+                guard drawable.presentedTime > 0 else { return }
+                DispatchQueue.main.async {
+                    guard let self, !self.hudSuppressed else { return }
+                    self.hudSuppressed = true
+                    // Like the guest layer, wait for libMTLHud to attach and make "off" a change.
+                    self.layer.developerHUDProperties = ["mode": "default"]
+                    self.layer.developerHUDProperties = ["mode": "off"]
+                }
+            }
+        }
         var u = u
         u.res = SIMD2(Float(layer.drawableSize.width), Float(layer.drawableSize.height))
         encode(cmd, pipeline, drawable.texture, u)

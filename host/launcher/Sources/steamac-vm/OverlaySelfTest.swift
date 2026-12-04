@@ -13,6 +13,7 @@ enum OverlaySelfTest {
         let console: String
         let guest: String
         let wait: Double
+        var startsShrink = false
         let check: (BootProgress, OverlayView) -> String?
     }
 
@@ -32,7 +33,7 @@ enum OverlaySelfTest {
         let outDir = o.selftestOut ?? FileManager.default.currentDirectoryPath
         try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
 
-        let progress = BootProgress()
+        var progress = BootProgress()
         var rebootIntents = 0
         progress.onRebootIntent = { rebootIntents += 1 }
         wc.attach(progress: progress)
@@ -56,6 +57,7 @@ enum OverlaySelfTest {
         let startedLines = (1...40).map { "\(ok)Started Example Service \($0).\r\n" }.joined()
         let stoppedLines = (1...30).map { "\(ok)Stopped Example Service \($0).\r\n" }.joined()
         func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.005 }
+        let shrinkFailure = "resize2fs could not shrink the SteamOS home filesystem; e2fsck reported errors that could not be repaired."
         let steps: [Step] = [
             Step(name: "01-vm", console: "", guest: "", wait: 0.8) { p, ov in
                 p.state.stageId == "vm" && ov.shown ? nil : "expected vm stage, overlay shown" },
@@ -88,6 +90,11 @@ enum OverlaySelfTest {
                     ? nil : "expected Restarting… + one reboot intent, got \(p.state) intents=\(rebootIntents)" },
             Step(name: "10-power-down", console: "[  123.456789] reboot: Restarting system\r\n", guest: "", wait: 0.6) { p, _ in
                 near(p.state.fraction, 1) ? nil : "expected 100%, got \(p.state)" },
+            Step(name: "11-shrink-boot", console: "", guest: "", wait: 0.6, startsShrink: true) { p, ov in
+                p.state.stageId == "shrink" && p.state.indeterminate && ov.shown
+                    ? nil : "expected shrink warning with an indeterminate bar, got \(p.state)" },
+            Step(name: "12-shrink-failure", console: "", guest: "shrink failed needs-repair: \(shrinkFailure)\n", wait: 0.6) { p, _ in
+                p.state.detail == shrinkFailure ? nil : "expected the full shrink failure reason, got \(p.state)" },
         ]
 
         let driver = Thread {
@@ -107,6 +114,11 @@ enum OverlaySelfTest {
             var failures: [String] = []
             for step in steps {
                 DispatchQueue.main.sync {
+                    if step.startsShrink {
+                        progress = BootProgress(shrinking: true)
+                        wc.attach(progress: progress)
+                        wc.overlay.show(animated: false)
+                    }
                     if !step.console.isEmpty { console(step.console) }
                     if !step.guest.isEmpty { guest(step.guest) }
                 }
