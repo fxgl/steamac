@@ -496,6 +496,12 @@
 #              submission lock (report ebc67619: Boltgun froze for 2.6-28 s with empty caches).
 #              MESA_KK_ASYNC_DRAWS=0 waits as before. Exports steamac_kk_compile_activity
 #              (programs queued/compiling and compiled) for the launcher's "Compiling shaders…".
+#   0107       steamac: dispatches of one-time-submit command buffers take the same budget and
+#              are left out while their program compiles; DXVK's compute programs (UE4's: 0.6-3 s
+#              each) were still compiling at their first dispatch, which held the ring 0.7 s a
+#              time (Boltgun cold minute: 17 s; with this: worst stall 0.35 s, 3,759 of ~3,900
+#              frames). MESA_KK_ASYNC_DISPATCHES=0 waits as before. MESA_KK_DEBUG=compiles logs
+#              slow pipeline creations and program waits on the ring thread.
 #
 # Two meson builds: (1) the host compiler tools mesa_clc + vtn_bindgen2 against Homebrew LLVM
 # (shared) and SPIRV-LLVM-Translator, installed into work/build/host-kosmickrisp/clc; (2) the driver
@@ -739,6 +745,7 @@ mv -f "$lib.tmp.$$" "$lib"
 	echo "  0104 = steamac: Metal command buffers split every 4096 encoders; one with ~37k+ render passes ran nothing (STEAMAC-G/CT)"
 	echo "  0105 = steamac: unsupported query pool types report zero counters; BeginQuery faulted on them since 0103 (STEAMAC-DN/DP)"
 	echo "  0106 = steamac: draws left out while their program compiles (2 ms budget per command buffer); compile counters for the launcher"
+	echo "  0107 = steamac: dispatches left out too while their program compiles (MESA_KK_ASYNC_DISPATCHES=0 waits)"
 	echo
 	echo "Known gaps (host/moltenvk/repro/run.sh): transform feedback with strip geometry shaders and"
 	echo "the overflow counter (draft !44928)."
