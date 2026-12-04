@@ -1,0 +1,354 @@
+#!/usr/bin/python3
+"""Build thin DXMT compatibility tools over installed Protons.
+
+Run before Steam starts (steam-gfx-path). Each tool is a directory of symlinks into a stock Proton
+plus DXMT's own files; the stock Proton is never written, so a game on it keeps DXVK.
+
+- arm64ec: SteamMac DXMT (ARM64EC) over Proton 11.0 (ARM64): upstream DXMT's ARM64X DLLs and an
+  AArch64 winemetal.so, so Wine and DXMT stay native and FEX translates only the game.
+- x86_64: SteamMac DXMT (x86-64) over Proton 10.0: DXMT's x86-64 DLLs and winemetal.so, all
+  under FEX; steam-compat-default's fallback when the ARM64EC tool is not available.
+
+- proton takes its directory from argv[0] without resolving symlinks and copies its DXVK set from
+  <directory>/files/lib/wine/dxvk/<arch>-windows into the prefix on every launch: DXMT's
+  d3d11/dxgi/d3d10core at that path in the tool reach the prefix, and a game set back to the
+  stock tool gets DXVK again at its next launch.
+- Wine finds its own files through realpath, so it stays the stock build; winemetal comes from
+  WINEDLLPATH. Proton 11.0 appends the environment's WINEDLLPATH to its own, so `run` points it at
+  tool/dxmt. Proton 10.0 sets it to <directory>/files/lib/vkd3d:<directory>/files/lib/wine, so
+  winemetal goes into the tool's own files/lib/wine/x86_64-{windows,unix} (real directories
+  linking every stock entry). Outside prefix creation Wine loads a builtin only through a
+  system32 entry, so `run` keeps a winemetal.dll entry in the prefix.
+- files/lib/wine/.steamac-dxmt marks the tool's lib directory, which Proton records in the
+  prefix's config_info: the game statistics report the run's graphics path from it.
+- The nested tool/ directory keeps the tools out of steam-gfx-path's scan for Protons that an
+  older layer changed in place.
+
+Usage: steam-dxmt-tool                  build or update each tool whose payload the layer carries
+       steam-dxmt-tool --check VARIANT  exit 0 when that tool matches its Proton and payload
+Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_DXMT_DIR.
+"""
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import sys
+import tempfile
+
+DXVK = ("d3d11", "dxgi", "d3d10core")
+DLLS = DXVK + ("winemetal",)
+RECEIPT = ".steamac-dxmt-tool.json"
+RECEIPT_VERSION = 4
+# what steam-dxmt-arm64ec, this builder's predecessor, left in the ARM64EC tool it built
+OLD_RECEIPT = ".steamac-arm64ec.json"
+MARK = "files/lib/wine/.steamac-dxmt"
+# Not linked: fixups are applied to private entries at build time; proton truncates dist.lock.
+# Omitting user_settings.py also suppresses Proton's existence guard: Python imports would otherwise
+# resolve from the stock script's directory (sys.path[0] follows the proton symlink).
+SKIP = {"toolmanifest.vdf", "steampipe_fixups.json", "user_settings.py", "dist.lock", "__pycache__"}
+# What the tools rely on in the stock proton script and manifest.
+ARGV0_BASE = "Proton(os.path.dirname(sys.argv[0]))"
+COMMANDLINE = '"/proton %verb%"'
+RUN = """#!/bin/sh
+# steamac DXMT entry point, written by steam-dxmt-tool. No realpath: proton takes its
+# directory from the path it is started as.
+here=${0%/*}
+@DLLPATH@if [ -n "${STEAM_COMPAT_DATA_PATH:-}" ]; then
+    s=$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32
+    # a new prefix: proton creates it first, then it gets the winemetal entry
+    [ -d "$s" ] || "$here/proton" getcompatpath / >/dev/null 2>&1
+    if [ -d "$s" ] && ! cmp -s "$here/@WINEMETAL@" "$s/winemetal.dll"; then
+        # never write through an old entry: it can link into another tool
+        rm -f "$s/winemetal.dll" && cp "$here/@WINEMETAL@" "$s/winemetal.dll"
+    fi
+fi
+exec "$here/proton" "$@"
+"""
+
+
+@dataclass(frozen=True)
+class Variant:
+    name: str           # Steam's compatibility tool name
+    directory: str      # under compatibilitytools.d
+    display: str
+    source: str         # the stock Proton, under steamapps/common
+    arch: str           # <arch>-windows / <arch>-unix in the payload and in Wine's tree
+    pe_machines: tuple  # accepted PE machine types of the payload's DLLs
+    pe_kind: str
+    elf_machine: int
+    required: tuple     # stock files the tool needs
+    winemetal: str      # tool directory holding <arch>-windows/winemetal.dll and <arch>-unix/winemetal.so
+    dllpath: bool       # `run` puts `winemetal` on WINEDLLPATH (Proton 11.0 keeps the environment's)
+
+    @property
+    def real(self):
+        """Real directories of the tool (parents first); every other entry is a symlink into stock."""
+        dirs = ("files", "files/lib", "files/lib/wine", "files/lib/wine/dxvk", "files/lib/wine/dxvk/" + self.arch + "-windows")
+        if self.winemetal == "files/lib/wine":
+            dirs += ("files/lib/wine/" + self.arch + "-windows", "files/lib/wine/" + self.arch + "-unix")
+        return dirs
+
+    def winemetal_files(self):
+        return (self.winemetal + "/" + self.arch + "-windows/winemetal.dll",
+                self.winemetal + "/" + self.arch + "-unix/winemetal.so")
+
+    def run_script(self):
+        dllpath = 'export WINEDLLPATH="$here/' + self.winemetal + '${WINEDLLPATH:+:$WINEDLLPATH}"\n' if self.dllpath else ""
+        return RUN.replace("@DLLPATH@", dllpath).replace("@WINEMETAL@", self.winemetal_files()[0])
+
+
+VARIANTS = {
+    "arm64ec": Variant(
+        name="steamac_dxmt_arm64ec", directory="steamac-dxmt-arm64ec", display="SteamMac DXMT (ARM64EC)",
+        source="Proton 11.0 (ARM64)", arch="aarch64", pe_machines=(0xaa64, 0xa641), pe_kind="ARM64X/ARM64EC",
+        elf_machine=183,
+        required=("proton", "version", "toolmanifest.vdf", "files/bin-arm64/wine",
+                  "files/lib/wine/aarch64-unix/ntdll.so", "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"),
+        winemetal="dxmt", dllpath=True),
+    "x86_64": Variant(
+        name="steamac_dxmt_x86_64", directory="steamac-dxmt-x86-64", display="SteamMac DXMT (x86-64)",
+        source="Proton 10.0", arch="x86_64", pe_machines=(0x8664,), pe_kind="x86-64", elf_machine=62,
+        required=("proton", "version", "toolmanifest.vdf",
+                  "files/lib/wine/x86_64-unix/ntdll.so", "files/lib/wine/dxvk/x86_64-windows/d3d11.dll"),
+        winemetal="files/lib/wine", dllpath=False),
+}
+
+
+def digest(path):
+    checksum = hashlib.sha256()
+    with path.open("rb") as src:
+        for chunk in iter(lambda: src.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
+
+def payload_files(variant, payload):
+    files = [payload / (variant.arch + "-windows") / (dll + ".dll") for dll in DLLS]
+    files.append(payload / (variant.arch + "-unix") / "winemetal.so")
+    for path in files:
+        if not path.is_file():
+            raise ValueError("missing DXMT payload: " + str(path))
+        with path.open("rb") as src:
+            header = src.read(64)
+            if path.suffix == ".so":
+                if len(header) < 20 or header[:6] != b"\x7fELF\x02\x01" \
+                        or struct.unpack_from("<H", header, 18)[0] != variant.elf_machine:
+                    raise ValueError("not an " + variant.arch + " ELF unixlib: " + str(path))
+            else:
+                if len(header) < 64 or header[:2] != b"MZ":
+                    raise ValueError("not a PE DLL: " + str(path))
+                src.seek(struct.unpack_from("<I", header, 60)[0])
+                pe = src.read(6)
+                if len(pe) != 6 or pe[:4] != b"PE\0\0" or struct.unpack_from("<H", pe, 4)[0] not in variant.pe_machines:
+                    raise ValueError("not an " + variant.pe_kind + " DLL: " + str(path))
+    return files
+
+
+def in_use(target):
+    needle = str(target).encode()
+    for process in Path("/proc").glob("[0-9]*"):
+        if process.name == str(os.getpid()):
+            continue
+        try:
+            if needle in (process / "maps").read_bytes():
+                return True
+        except (OSError, PermissionError):
+            pass
+    return False
+
+
+def source_receipt(variant, source):
+    for relative in variant.required:
+        if not (source / relative).is_file():
+            raise ValueError("incomplete " + variant.source + ": " + str(source / relative))
+    if ARGV0_BASE not in (source / "proton").read_text():
+        raise ValueError("this Proton does not take its directory from argv[0]: " + str(source))
+    if COMMANDLINE not in (source / "toolmanifest.vdf").read_text():
+        raise ValueError("unexpected toolmanifest.vdf commandline: " + str(source))
+    return {"source": str(source),
+            "proton": {name: digest(source / name) for name in ("version", "proton", "toolmanifest.vdf")},
+            "fixups": digest(source / "steampipe_fixups.json") if (source / "steampipe_fixups.json").is_file() else None,
+            "layout": {rel: sorted(p.name for p in (source / rel).iterdir()) for rel in ("",) + variant.real}}
+
+
+def available(variant, source, destination):
+    try:
+        receipt = json.loads((destination / RECEIPT).read_text())
+        if receipt.get("v") != RECEIPT_VERSION or receipt.get("variant") != variant.name \
+                or any(receipt.get(k) != v for k, v in source_receipt(variant, source.resolve()).items()):
+            return False
+        tool = destination / "tool"
+        paths = variant.required + ("run", MARK) + variant.winemetal_files()
+        paths += tuple("files/lib/wine/dxvk/" + variant.arch + "-windows/" + dll + ".dll" for dll in DXVK)
+        return (destination / "compatibilitytool.vdf").is_file() and all((tool / p).is_file() for p in paths)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def managed(destination):
+    # Never traverse a user-provided directory symlink or touch an unreceipted tool.
+    return not destination.is_symlink() and any((destination / r).is_file() for r in (RECEIPT, OLD_RECEIPT))
+
+
+def remove_managed(destination):
+    if managed(destination):
+        shutil.rmtree(destination)
+
+
+def apply_fixups(source, tool):
+    manifest = source / "steampipe_fixups.json"
+    if not manifest.is_file():
+        return
+    fixups = json.loads(manifest.read_text())
+
+    def private(relative, directory):
+        path = Path(relative)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError("invalid steampipe fixup path: " + relative)
+        current = tool
+        for part in path.parts:
+            current /= part
+            if current.is_symlink():
+                original = current.resolve()
+                current.unlink()
+                if original.is_dir():
+                    current.mkdir()
+                    for entry in original.iterdir():
+                        (current / entry.name).symlink_to(entry)
+                else:
+                    shutil.copy2(original, current)
+            elif not current.exists():
+                current.mkdir()
+        if directory and not current.is_dir():
+            raise ValueError("not a steampipe directory: " + relative)
+        return current
+
+    # Proton walks prefix templates without following directory links, and copies any links
+    # verbatim into the game prefix. Keep complete private template trees, not links to stock
+    # subdirectories that would make a game's writable windows/ point back into Proton.
+    for name in ("default_pfx", "default_pfx_arm64"):
+        original = source / "files/share" / name
+        if original.is_dir():
+            share = private("files/share", True)
+            target = share / name
+            target.unlink()
+            shutil.copytree(original, target, symlinks=True)
+
+    # Proton's steampipe_fixups.do_restore restores empty dirs and read-only file modes.
+    # Materialize only the affected paths, so a first launch never writes through stock links.
+    for relative in fixups["empty_dirs"]:
+        private(relative, True)
+    for relative in fixups["no_write_paths"]:
+        if (tool / relative).stat().st_mode & 0o222:
+            path = private(relative, False)
+            path.chmod(path.stat().st_mode & ~0o222)
+
+
+def install(variant, source, payload, destination):
+    source, payload, destination = source.resolve(), payload.resolve(), destination.absolute()
+    try:
+        stock = source_receipt(variant, source)
+    except (OSError, ValueError):
+        remove_managed(destination)
+        raise
+    manifest = (source / "toolmanifest.vdf").read_text()
+    files = payload_files(variant, payload)
+    receipt = {"v": RECEIPT_VERSION, "variant": variant.name, **stock,
+               "payload": {str(f.relative_to(payload)): digest(f) for f in files}}
+    existing = destination / RECEIPT
+    if destination.exists():
+        if not managed(destination):
+            raise ValueError("refusing to replace an unmanaged compatibility tool: " + str(destination))
+        if existing.is_file() and json.loads(existing.read_text()) == receipt and available(variant, source, destination):
+            return False
+        if in_use(destination):
+            raise ValueError("close games using " + variant.display + " before updating it")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=".dxmt-tool-", dir=destination.parent))
+    old = None
+    try:
+        tool = stage / "tool"
+        for rel in ("",) + variant.real:
+            (tool / rel).mkdir()
+            for entry in (source / rel).iterdir():
+                relative = (Path(rel) / entry.name).as_posix()
+                if relative not in variant.real and (rel or entry.name not in SKIP):
+                    (tool / relative).symlink_to(entry)
+        dxvk = tool / "files/lib/wine/dxvk" / (variant.arch + "-windows")
+        for dll in DXVK:
+            target = dxvk / (dll + ".dll")
+            target.unlink(missing_ok=True)
+            data = (payload / (variant.arch + "-windows") / (dll + ".dll")).read_bytes()
+            # proton loads its DXVK set native (d3d11=n): drop the "Wine builtin DLL" marker
+            target.write_bytes(data[:64] + bytes(16) + data[80:])
+        for kind, name in (("-windows", "winemetal.dll"), ("-unix", "winemetal.so")):
+            target = tool / variant.winemetal / (variant.arch + kind) / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)
+            shutil.copyfile(payload / (variant.arch + kind) / name, target)
+        # an older layer's mark in the stock tree is linked here: replace the link, never write through it
+        (tool / MARK).unlink(missing_ok=True)
+        (tool / MARK).write_text("")
+        apply_fixups(source, tool)
+        (tool / "run").write_text(variant.run_script())
+        (tool / "run").chmod(0o755)
+        (tool / "toolmanifest.vdf").write_text(manifest.replace(COMMANDLINE, '"/run %verb%"'))
+        (stage / "compatibilitytool.vdf").write_text(
+            '"compatibilitytools" { "compat_tools" { "' + variant.name + '" {\n'
+            '"install_path" "tool"\n"display_name" "' + variant.display + '"\n'
+            '"from_oslist" "windows"\n"to_oslist" "linux"\n} } }\n')
+        (stage / RECEIPT).write_text(json.dumps(receipt, sort_keys=True) + "\n")
+        if destination.exists():
+            old = stage / "previous"
+            destination.rename(old)
+        try:
+            stage.rename(destination)
+        except BaseException:
+            if old is not None:
+                old.rename(destination)
+            raise
+        if old is not None:
+            shutil.rmtree(destination / "previous")
+        return True
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage)
+
+
+def paths(variant):
+    steam = Path(os.environ.get("STEAMAC_STEAM_ROOT", str(Path.home() / ".local/share/Steam")))
+    return steam / "steamapps/common" / variant.source, steam / "compatibilitytools.d" / variant.directory
+
+
+def main():
+    payload = Path(os.environ.get("STEAMAC_DXMT_DIR", "/usr/lib/steamac/dxmt"))
+    if sys.argv[1:2] == ["--check"]:
+        if len(sys.argv) != 3 or sys.argv[2] not in VARIANTS:
+            raise ValueError("usage: steam-dxmt-tool [--check " + "|".join(VARIANTS) + "]")
+        variant = VARIANTS[sys.argv[2]]
+        sys.exit(0 if available(variant, *paths(variant)) else 1)
+    if len(sys.argv) != 1:
+        raise ValueError("usage: steam-dxmt-tool [--check " + "|".join(VARIANTS) + "]")
+    failed = False
+    for variant in VARIANTS.values():
+        if not (payload / (variant.arch + "-unix/winemetal.so")).is_file():
+            continue
+        source, destination = paths(variant)
+        try:
+            if install(variant, source, payload, destination):
+                print("steam-dxmt-tool: " + variant.display + " ready", file=sys.stderr)
+        except (OSError, ValueError) as error:
+            print("steam-dxmt-tool: " + variant.display + ": " + str(error), file=sys.stderr)
+            failed = True
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        print("steam-dxmt-tool: " + str(error), file=sys.stderr)
+        sys.exit(1)

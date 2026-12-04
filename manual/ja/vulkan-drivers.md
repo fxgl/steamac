@@ -135,30 +135,30 @@ the Mac's Metal)** はデフォルトでオフで、次回起動時に適用さ�
 Metal によってアサーションとなり、VM を終了させていました (STEAMAC-98)。上限付きのログ行にそれが記録され、レンダリングは
 次のドローアブルで続行されます。トグルがオンの場合、ランチャーは
 libkrun の wmtr virtio-gpu コンテキスト (パッチ 0013、capset 30) を提供し、`steamac.gfx=dxmt` で起動します。
-ゲストの `steam-gfx-path` は、`steam-compat-default` が DXMT プロファイルのゲームを **Proton 10.0** に割り当てている間 (下記のネイティブツールがない場合のフォールバック) だけ、その Proton に DXMT を組み込みます。
-ほかの x86-64 の Proton はそのままなので、Steam で Proton Experimental やカスタムの Proton を選んだゲームは DXVK を使い続けます。
-手動で Proton 10.0 を選んだゲームは、フォールバック中はその DXMT を共有します。Proton の
-インストールとアップデートを監視します。トグルをオフにすると `steamac.gfx=vulkan` で起動し、Proton の
-元のファイルを復元します。オプションの ARM64EC ペイロードがある場合、`steam-dxmt-arm64ec` は、インストール済みの **Proton 11.0 (ARM64)** から
-個別の **SteamMac DXMT (ARM64EC)** 互換ツールを用意します。これは
+Steam の起動前に、ゲストの `steam-dxmt-tool` はインストール済みの Proton の上に軽量な互換ツールを構築します。
+オプションの ARM64EC ペイロードがあれば **Proton 11.0 (ARM64)** から **SteamMac DXMT (ARM64EC)** を、
+x86-64 のペイロードがあれば **Proton 10.0** から **SteamMac DXMT (x86-64)** を用意します。ARM64EC のツールは
 アップストリームの DXMT の ARM64X DLL と AArch64 ELF の `winemetal.so` を使い、Wine と DXMT をネイティブのまま保ちつつ、
-FEX がゲームの x86-64 コードを変換します。この軽量なツールは、インストール済みの Proton へのシンボリックリンク、
-約 13 MB の DXMT のファイル、非公開のプレフィックス/修正エントリーで構成され、1.9 GB の完全なコピーではありません。元の
-Proton のファイルには手を加えず、アップデートはリンクに直接反映されます。Proton は起動時のパスから
+FEX がゲームの x86-64 コードを変換します。x86-64 のツールでは Wine と DXMT が FEX 上で動作します。各軽量ツールは、インストール済みの Proton へのシンボリックリンク、
+約 13 MB の DXMT のファイル、非公開のプレフィックス/修正エントリーで構成され、1.9 GB の完全なコピーではありません。
+標準の Proton のファイルには一切書き込まないため、Steam で標準の Proton (Proton 10.0 を含む) を選んだゲームは DXVK を使い続け、
+Proton のアップデートはリンクに直接反映されます。Proton は起動時のパスから
 自身のディレクトリを決め、起動のたびに DXVK のセットを
 プレフィックスにコピーするため、ツール内のそのパスにある DXMT の `d3d11`/`dxgi`/`d3d10core` が
 プレフィックスに届きます。また、Steam のデフォルトに戻したゲームは、次回の起動時に再び DXVK を使います。Wine 自体は
-標準のビルドのままです。`winemetal` は `WINEDLLPATH` を通じてツールから提供され、ツールの `run` エントリーポイントが
-ゲームのプレフィックスに `winemetal.dll` のエントリーを維持します。ツールは
-Proton またはペイロードが変わったときに Steam の起動前に再構築されます。ゲームがツールを使用している間、アップデートは延期されます。存在しない、または非対応の
+標準のビルドのままです。`winemetal` は `WINEDLLPATH` を通じて読み込まれます。Proton 11.0 は環境変数からツールの `dxmt/` を加え、
+Proton 10.0 は `WINEDLLPATH` をツール自身の `files/lib/wine` に設定するため、`winemetal` は標準の builtin へのリンクと並んでそこに置かれます。
+ツールの `run` エントリーポイントがゲームのプレフィックスに `winemetal.dll` のエントリーを維持し、
+`files/lib/wine/.steamac-dxmt` がゲーム統計のためにツールを示します。ツールは
+その Proton またはペイロードが変わったときに Steam の起動前に再構築されます。ゲームがツールを使用している間、アップデートは延期されます。存在しない、または非対応の
 Proton のソースは管理対象のツールを無効にします。マッピングは、壊れたリンクや
 食い違ったリンクをたどる代わりにフォールバックします。SteamPipe の空ディレクトリと読み取り専用の修正は、非公開のプレフィックスの
 テンプレートと該当するエントリーに適用されます (他のファイルは権限の修正が必要な場合にのみコピーします)。
-標準の Proton の初回起動前でも同様です。
-ネストされた `tool/` ディレクトリによって、レガシーな x86-64 のインストーラーはそこに触れません。
+標準の Proton の初回起動前でも同様です。トグルをオフにすると `steamac.gfx=vulkan` で起動します。
+以前のレイヤーは x86-64 の Proton に DXMT を直接組み込んでいました。`steam-gfx-path` は起動のたびにそれらの Proton の元のファイルを復元します。
 
 Steam の起動前に、`steam-compat-default` は **プロファイルで DXMT を選択したゲームにだけ**、
-利用可能であればネイティブのツールへのゲームごとのマッピングを、そうでなければ **Proton 10.0** へのマッピングを、優先度 250 で与えます。
+ゲームごとのマッピングを優先度 250 で与えます: ARM64EC のツールが利用可能であればそれへ、そうでなければ x86-64 のツールへ。
 これは DXMT が有効な起動時にのみ行われます。古い x86-64 専用のペイロードは、ARM64EC の Wine では winemetal を
 初期化できません。ネイティブの PE の DLL とネイティブの Unix ライブラリの両方が必要です。
 対象となるのは、インストール済みの Windows ゲーム (`libraryfolders.vdf` と `appcache/appinfo.vdf`:
@@ -169,8 +169,9 @@ Steam の起動前に、`steam-compat-default` は **プロファイルで DXMT 
 これは単なる DLL の選択ではありません: 一部のゲームは、使用する DLL にかかわらず x86-64 の Proton 10.0 + FEX で
 クラッシュします。たとえば Stellar Blade Demo (3564860) は、そこで SEH の再帰を
 `virtual_setup_exception stack overflow` で終えますが、Proton 11.0 ARM64 では動作します。
-フォールバックの経路では、最初の DXMT のゲームの起動時に Steam が Proton 10.0 (x86-64、Steam Linux Runtime 3.0 の FEX 上) を
-ダウンロードし、`steam-gfx-path --watch` がそこに DXMT を組み込みます。Proton Experimental と
+どちらのツールもなく Proton 10.0 もインストールされていない場合、ゲームは **Proton 10.0** 自体に割り当てられ、
+最初の DXMT のゲームの起動時に Steam がそれ (x86-64、Steam Linux Runtime 3.0 の FEX 上) をダウンロードします。この起動は DXVK を使い、
+次回の Steam の起動からゲームは x86-64 のツールで動作します。Proton 10.0 があっても使えるツールがない場合、DXMT のゲームは Steam のデフォルトのツールのままです。Proton Experimental と
 Proton 11.0 の **x86-64** ビルドには、x86-64 の Steam Linux Runtime 4.0 (`SteamLinuxRuntime_4`、アプリ 4183110) が必要です。
 これらを **Proton Experimental (ARM64)** や **Proton 11.0 (ARM64)** と混同しないでください: こちらは
 別の ARM64 ランタイム
@@ -244,7 +245,7 @@ host/launcher/build.sh                                     # bundle executor + r
 `build-arm64ec.txt` を使い、ネイティブの ARM64 コンテナーで Unix クライアントをビルド/テストし、
 x86-64 のペイロードと並べて `work/out/dxmt/{aarch64-windows,aarch64-unix}` を配置します。ホストのエグゼキューターは
 両方のアーキテクチャで共有されます。パッケージングとマッピングの確認:
-`python3 scripts/test/steam-dxmt-arm64ec.py`、`python3 scripts/test/steam-compat-default.py`、
+`python3 scripts/test/steam-dxmt-tool.py`、`python3 scripts/test/steam-compat-default.py`、
 `bash scripts/test/steam-gfx-path.sh`。デバイス/リードバックのスモークテストは
 `wmtr/tests/d3d11_device_test.c` です。wmtr のエグゼキューターを有効にした起動で、その x86-64 の実行ファイルを
 ネイティブの DXMT のツールの下で実行してください。

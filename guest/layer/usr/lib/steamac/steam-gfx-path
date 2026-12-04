@@ -1,35 +1,26 @@
 #!/bin/bash
-# steamac: the launcher's Settings > Advanced Allow DXMT setting (kernel command line steamac.gfx=dxmt|vulkan)
-# for Direct3D 10/11 games in Proton, legacy x86-64 payload.
-#   dxmt    only while steam-compat-default maps DXMT-profile games to its fallback tool, Proton 10.0 (proton_10,
-#           appid 3658110; $STATE/compat-default.json): that Proton's DXVK set (files/lib/wine/dxvk/x86_64-windows:
-#           d3d11, dxgi, d3d10core) becomes DXMT, and so does its vkd3d-proton d3d12.dll
-#           (files/lib/wine/vkd3d-proton/x86_64-windows) when the payload has one (DXMT's dxgi is in place then, so
-#           vkd3d-proton's d3d12 would lack its DXVK dxgi), and winemetal (the unixlib that remotes Metal to the Mac
-#           over the wmtr virtio-gpu context) is added next to Wine's builtins and linked into Proton's prefix
-#           template. Proton copies its DXVK set into each game's prefix on every start, so the mapped games get
-#           DXMT without launch options; their prefixes get the winemetal.dll placeholder. The replaced files are
-#           kept in $STATE and Proton updates are followed (--watch re-applies). Every other Proton stays (or goes
-#           back to) stock, so a game on a Proton the user chose in Steam keeps DXVK; one the user put on
-#           Proton 10.0 itself shares its DXMT set while the fallback is in use.
-#   vulkan  (or no steamac.gfx=) restores Proton's own files byte for byte and removes everything added,
-#           also the winemetal.dll placeholder in prefixes; Proton puts its DXVK back into each prefix.
-# The layer can ship both x86-64 and ARM64EC payloads. Native DXMT uses a separate
-# nested Proton tool prepared by steam-dxmt-arm64ec; this script manages only the
-# legacy x86-64 payload in place. steam-compat-default selects the native tool
-# for DXMT profiles when available, falling back to Proton 10.0 otherwise.
-# Idempotent; run as an ExecStartPre of steam.service (Steam is not running then) and, with --watch, while
-# the session runs (Steam downloading Proton 10.0 is followed there).
-# Usage: steam-gfx-path [--watch]
+# steamac: graphics path for Proton games before Steam starts (ExecStartPre of steam.service: Steam is not running,
+# it rewrites config.vdf only when it exits). Kernel command line steamac.gfx=dxmt|vulkan, the launcher's Settings >
+# Advanced Allow DXMT.
+#   dxmt    steam-dxmt-tool builds the thin DXMT compatibility tools (symlinks into a stock Proton plus DXMT's
+#           files, no stock file written) whose payload the layer carries, then steam-compat-default maps the games
+#           whose profile selects DXMT to the best available one.
+#   vulkan  (or no steamac.gfx=, or no DXMT files) steam-compat-default removes its mappings.
+# Both: layers before the thin tools swapped DXMT into x86-64 Protons in place (DXVK's d3d11, dxgi, d3d10core, and
+# vkd3d-proton's d3d12, kept in $STATE/orig; winemetal next to Wine's builtins and in the prefix template; a
+# winemetal.dll placeholder in prefixes). That is undone here: Proton's own files go back byte for byte (from the
+# kept originals, else from the stock copies in $STATE/stock), the added files and placeholders go, and Proton
+# puts its DXVK back into each prefix. Idempotent.
+# Usage: steam-gfx-path
 # Test overrides: STEAMAC_CMDLINE, STEAMAC_STEAM_ROOT, STEAMAC_DXMT_DIR, STEAMAC_GFX_STATE,
-# STEAMAC_COMPAT_DEFAULT (the steam-compat-default to run).
+# STEAMAC_DXMT_TOOL and STEAMAC_COMPAT_DEFAULT (the helpers to run).
 set -uo pipefail
 
 CMDLINE=${STEAMAC_CMDLINE:-/proc/cmdline}
 STEAM=${STEAMAC_STEAM_ROOT:-$HOME/.local/share/Steam}
 PAYLOAD=${STEAMAC_DXMT_DIR:-/usr/lib/steamac/dxmt}
 STATE=${STEAMAC_GFX_STATE:-${XDG_DATA_HOME:-$HOME/.local/share}/steamac/gfx-path}
-# <directory under files/lib/wine>/<dll>: Proton's copy that DXMT's replaces
+# <directory under files/lib/wine>/<dll>: Proton's copy that DXMT's replaced
 DLLS="dxvk/d3d11 dxvk/dxgi dxvk/d3d10core vkd3d-proton/d3d12"
 MARK=.steamac-dxmt
 log() { echo "steam-gfx-path: $*" >&2; }
@@ -41,7 +32,8 @@ if [[ $mode == dxmt && ! -f $PAYLOAD/x86_64-unix/winemetal.so && ! -f $PAYLOAD/a
     log "no DXMT files in $PAYLOAD; using Vulkan"; mode=vulkan
 fi
 
-# Proton installs: Steam's (steamapps/common/Proton*) and custom ones (compatibilitytools.d).
+# Proton installs: Steam's (steamapps/common/Proton*) and custom ones (compatibilitytools.d; the thin DXMT tools
+# keep their Proton tree in a nested tool/ directory, out of this scan).
 protons() {
     local d
     for d in "$STEAM"/steamapps/common/Proton* "$STEAM"/compatibilitytools.d/*; do
@@ -52,39 +44,16 @@ prefixes() {
     local d
     for d in "$STEAM"/steamapps/compatdata/*/pfx; do [[ -d $d/drive_c/windows/system32 ]] && printf '%s\n' "$d"; done
 }
-# The Proton that gets the legacy payload: Proton 10.0 (Steam's installdir from its appmanifest), only while
-# steam-compat-default's marker says it maps games to proton_10 (it writes the marker only with mapped games)
-legacy_target() {
-    grep -q '"tool": "proton_10"' "$STATE/compat-default.json" 2>/dev/null || return 0
-    local d
-    d=$(sed -n 's/^[[:space:]]*"installdir"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' \
-        "$STEAM/steamapps/appmanifest_3658110.acf" 2>/dev/null)
-    [[ -n $d && -d $STEAM/steamapps/common/$d ]] && printf '%s' "$STEAM/steamapps/common/$d"
-}
-# appids steam-compat-default mapped, one per line
-legacy_apps() { sed -n 's/.*"mapped": \[\([^]]*\)\].*/\1/p' "$STATE/compat-default.json" 2>/dev/null | tr -d '" ' | tr , '\n'; }
-# a prefix of a mapped game, or one whose last run was on the target Proton
-legacy_prefix() { # prefix, target, apps
-    [[ -n $2 ]] || return 1
-    local a=${1%/pfx}; a=${a##*/}
-    grep -qxF "$a" <<<"$3" || grep -qF "$2/" "$1/../config_info" 2>/dev/null
-}
 key() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 vkey() { [[ -f $1/version ]] && cksum < "$1/version" | cut -d' ' -f1; }   # Proton's version file: changes with each update
 
-# DXMT's PE files are Wine builtins; Proton loads its DXVK set native-only (d3d11=n), so those copies drop
-# the "Wine builtin DLL" marker (16 bytes at 0x40). winemetal.dll keeps it (a unixlib).
-native_copy() { # src dst
-    cp -f "$1" "$2.steamac-tmp" && dd if=/dev/zero of="$2.steamac-tmp" bs=1 seek=64 count=16 conv=notrunc status=none \
-        && mv -f "$2.steamac-tmp" "$2"
-}
+# DXMT's PE files are Wine builtins; Proton loads its DXVK set native-only (d3d11=n), so the copies in Proton's tree
+# had the "Wine builtin DLL" marker (16 bytes at 0x40) cleared.
 same_as_native() { # payload file, candidate
     local t; t=$(mktemp); cp "$1" "$t"; dd if=/dev/zero of="$t" bs=1 seek=64 count=16 conv=notrunc status=none
     cmp -s "$t" "$2"; local rc=$?; rm -f "$t"; return $rc
 }
-install_file() { cmp -s "$1" "$2" || { cp -f "$1" "$2.steamac-tmp" && mv -f "$2.steamac-tmp" "$2"; }; }
-# A DXMT file this script installed, from this or an earlier DXMT payload (a layer update changes the payload):
-# their checksums are kept in $STATE/orig/*/installed.
+# A DXMT file installed in place, from any earlier DXMT payload: their checksums are kept in $STATE/orig/*/installed.
 ours() { # file
     local c; c=$(cksum < "$1" 2>/dev/null | cut -d' ' -f1) || return 1
     [[ -n $c ]] && cat "$STATE"/orig/*/installed 2>/dev/null | grep -qx "$c"
@@ -116,69 +85,6 @@ original() { # proton, dll name
     if [[ -f $B/$2.dll ]] && ! is_dxmt "$B/$2.dll"; then printf '%s' "$B/$2.dll"; return 0; fi
     [[ -f $S/$2.dll && $(cat "$S/version" 2>/dev/null) == "$(vkey "$1")" ]] && ! is_dxmt "$S/$2.dll" \
         && printf '%s' "$S/$2.dll"
-}
-
-apply_dxmt() {
-    local p=$1 W=$1/files/lib/wine B; B=$STATE/orig/$(key "$p")
-    local D f d changed=0
-    [[ -f $PAYLOAD/x86_64-unix/winemetal.so ]] || return 0
-    # a Proton without an x86-64 Wine (an ARM64 build) cannot load DXMT: leave it stock (undo an earlier
-    # partial setup) instead of replacing files and failing halfway
-    if [[ ! -d $W/x86_64-unix || ! -d $W/x86_64-windows ]]; then
-        [[ -d $B ]] && restore "$p"
-        return 0
-    fi
-    mkdir -p "$B"
-    for d in $DLLS; do
-        f=${d#*/}; D=$W/${d%/*}/x86_64-windows
-        # optional parts: a Proton without the directory, or a payload without the file, leave it to Proton
-        [[ -f $D/$f.dll ]] || continue
-        if [[ ! -f $PAYLOAD/x86_64-windows/$f.dll ]]; then
-            # an earlier payload had it: Proton's kept original goes back where DXMT's file is still there (also a
-            # file installed before checksums were kept: Proton's version is still the one the original was kept from)
-            local o; o=$(original "$p" "$f")
-            if [[ -n $o ]] && { ours "$D/$f.dll" || is_dxmt "$D/$f.dll" \
-                || { [[ $o == "$B/$f.dll" && $(vkey "$p") == "$(cat "$B/version" 2>/dev/null)" ]] && ! cmp -s "$o" "$D/$f.dll"; }; }; then
-                if ! { cp -f "$o" "$D/$f.dll.steamac-tmp" && mv -f "$D/$f.dll.steamac-tmp" "$D/$f.dll"; }; then
-                    log "cannot put Proton's $f.dll back in $p"; continue
-                fi
-                changed=1
-            elif [[ -z $o ]] && is_dxmt "$D/$f.dll"; then
-                log "WARNING: no original of $f.dll kept for $p; DXMT's file stays. Repair: in Steam, $(basename "$p") > Properties > Installed Files > Verify integrity of tool files"
-            fi
-            rm -f "$B/$f.dll"
-            continue
-        fi
-        # a kept original that is DXMT's (kept by an older version of this script) is not Proton's: drop it
-        [[ -f $B/$f.dll ]] && is_dxmt "$B/$f.dll" && rm -f "$B/$f.dll"
-        # keep Proton's file unless it is DXMT's: this payload's (a re-run), or an earlier payload's (a layer
-        # update: replace it, the kept original stays); anything else is Proton's (first run, a Proton update)
-        if ! same_as_native "$PAYLOAD/x86_64-windows/$f.dll" "$D/$f.dll"; then
-            # a kept original stays valid while Proton's version is the one it was kept from (also covers
-            # files installed before the checksums were recorded)
-            if ! ours "$D/$f.dll" && ! is_dxmt "$D/$f.dll" && ! [[ -f $B/$f.dll && $(vkey "$p") == "$(cat "$B/version" 2>/dev/null)" ]]; then
-                cp -f "$D/$f.dll" "$B/$f.dll" || return 1
-            elif [[ ! -f $B/$f.dll ]]; then
-                # DXMT's file of another layer whose original that layer dropped: the stock copy is Proton's
-                local o; o=$(original "$p" "$f"); [[ -n $o ]] && cp -f "$o" "$B/$f.dll"
-            fi
-            [[ -f $B/$f.dll ]] && stock_keep "$p" "$f" "$B/$f.dll"
-            native_copy "$PAYLOAD/x86_64-windows/$f.dll" "$D/$f.dll" || return 1
-            cksum < "$D/$f.dll" | cut -d' ' -f1 >> "$B/installed"
-            changed=1
-        fi
-    done
-    install_file "$PAYLOAD/x86_64-windows/winemetal.dll" "$W/x86_64-windows/winemetal.dll" || return 1
-    install_file "$PAYLOAD/x86_64-unix/winemetal.so" "$W/x86_64-unix/winemetal.so" || return 1
-    # Wine finds the winemetal builtin only through a system32 entry: like Proton's own builtins, the prefix
-    # template gets a link to it, which Proton puts into every prefix it creates or updates
-    local T=$1/files/share/default_pfx/drive_c/windows/system32
-    [[ -d $T && ! -L $T/winemetal.dll ]] && ln -sfn ../../../../../lib/wine/x86_64-windows/winemetal.dll "$T/winemetal.dll"
-    printf '%s\n' "$p" > "$B/path"
-    vkey "$p" > "$B/version"
-    touch "$W/$MARK"
-    (( changed )) && log "DXMT in $p"
-    return 0
 }
 
 # DXMT's file in Proton's tree: this payload's native copy, one this script installed, or any other DXMT build
@@ -236,13 +142,12 @@ stock_all() { # proton
 }
 
 reconcile() {
-    local p x t="" apps=""
-    if [[ $mode == dxmt ]]; then t=$(legacy_target); apps=$(legacy_apps); fi
+    local p x
     # prefixes first: their DXMT copies are recognised through the kept checksums, which restore() removes
     while read -r x; do
-        [[ -e $x/$MARK ]] && ! legacy_prefix "$x" "$t" "$apps" || continue
-        # a prefix that moved to the native tool: its `run` owns winemetal.dll and Proton its ARM64 DXVK set
-        if grep -qF '/steamac-dxmt-arm64ec/tool/' "$x/../config_info" 2>/dev/null; then rm -f "$x/$MARK"; continue; fi
+        [[ -e $x/$MARK ]] || continue
+        # a prefix that moved to a thin DXMT tool: its `run` owns winemetal.dll and Proton the tool's DXVK set
+        if grep -qE '/steamac-dxmt-[^/]+/tool/' "$x/../config_info" 2>/dev/null; then rm -f "$x/$MARK"; continue; fi
         rm -f "$x/drive_c/windows/system32/winemetal.dll" "$x/$MARK"
         # the prefix's DXMT copies go back to its Proton's DXVK now (Proton would do it at the next start)
         local s=$x/drive_c/windows/system32 src f
@@ -250,7 +155,7 @@ reconcile() {
         local d
         for d in $DLLS; do
             f=${d#*/}
-            # a prefix this script marked holds Proton's set as Proton last copied it: DXMT's (of any payload)
+            # a prefix that was marked holds Proton's set as Proton last copied it: DXMT's (of any payload)
             if [[ -f $s/$f.dll && -n $src ]]; then
                 local o; o=$(original "$src" "$f")
                 [[ -n $o ]] || o=$src/files/lib/wine/${d%/*}/x86_64-windows/$f.dll
@@ -260,44 +165,14 @@ reconcile() {
         done
     done < <(prefixes)
     while read -r p; do
-        if [[ -n $t && $p == "$t" ]]; then apply_dxmt "$p" || log "cannot set up DXMT in $p"
-        elif [[ -e $p/files/lib/wine/$MARK || -d $STATE/orig/$(key "$p") ]] || has_dxmt "$p"; then restore "$p"
+        if [[ -e $p/files/lib/wine/$MARK || -d $STATE/orig/$(key "$p") ]] || has_dxmt "$p"; then restore "$p"
         else stock_all "$p"; fi
     done < <(protons)
-    [[ -n $t && -f $PAYLOAD/x86_64-windows/winemetal.dll ]] || return 0
-    # winemetal is not in Proton's prefix template: Wine finds that builtin only through system32
-    while read -r x; do
-        legacy_prefix "$x" "$t" "$apps" || continue
-        # The native tool's `run` keeps its own winemetal entry in its prefixes. A
-        # legacy watcher must never replace it with the x86-only payload.
-        grep -qF '/steamac-dxmt-arm64ec/tool/' "$x/../config_info" 2>/dev/null && continue
-        install_file "$PAYLOAD/x86_64-windows/winemetal.dll" "$x/drive_c/windows/system32/winemetal.dll"
-        touch "$x/$MARK"
-    done < <(prefixes)
 }
 
-# Steam's default tool only while Steam is stopped (ExecStartPre): it rewrites config.vdf when it exits.
-if [[ ${1:-} != --watch ]]; then
-    if [[ $mode == dxmt && -f $PAYLOAD/aarch64-unix/winemetal.so ]]; then
-        "${STEAMAC_DXMT_ARM64EC:-$(dirname "$0")/steam-dxmt-arm64ec}" || log "native DXMT tool update deferred"
-        if [[ ! -f $PAYLOAD/x86_64-unix/winemetal.so ]] && ! "${STEAMAC_DXMT_ARM64EC:-$(dirname "$0")/steam-dxmt-arm64ec}" --check; then
-            log "native DXMT tool not ready; keeping Steam's default until the next start"
-            mode=vulkan
-        fi
-    fi
-    "${STEAMAC_COMPAT_DEFAULT:-$(dirname "$0")/steam-compat-default}" "$mode" || log "default compatibility tool left as it is"
-fi
+# Stock Protons first: the tools' receipts record the stock layout they link.
 reconcile
-[[ ${1:-} == --watch && $mode == dxmt ]] || exit 0
-# Steam updates Proton while it runs: re-apply when a Proton's DXVK set or the tool list changes. A Proton
-# Steam downloads (Proton 10.0, see steam-compat-default) appears in common/ before its files are there;
-# Steam rewrites its steamapps/appmanifest_<appid>.acf when the install finishes, so steamapps/ is watched
-# too.
-command -v inotifywait >/dev/null || { log "no inotifywait; --watch disabled"; exit 0; }
-while :; do
-    mapfile -t dirs < <(protons | sed 's|$|/files/lib/wine/dxvk/x86_64-windows|')
-    inotifywait -qq -t 600 -e close_write,moved_to,create,delete "$STEAM/steamapps" "$STEAM/steamapps/common" \
-        "$STEAM/steamapps/compatdata" ${dirs[@]+"${dirs[@]}"} 2>/dev/null
-    sleep 1
-    reconcile
-done
+if [[ $mode == dxmt ]]; then
+    "${STEAMAC_DXMT_TOOL:-$(dirname "$0")/steam-dxmt-tool}" || log "a DXMT tool update is deferred"
+fi
+"${STEAMAC_COMPAT_DEFAULT:-$(dirname "$0")/steam-compat-default}" "$mode" || log "compatibility tools left as they are"

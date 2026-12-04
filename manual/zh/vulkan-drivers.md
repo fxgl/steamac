@@ -44,10 +44,10 @@ Metal 初始化前，启动器检查运行时编译器的模块缓存是否可�
 应用捆绑 `libwmtr_host.dylib`；客户机层包含 DXMT 的
 `{d3d11,dxgi,d3d10core,winemetal}.dll` 与 `winemetal.so`。若 macOS 无法提供 Metal drawable（例如图层尺寸为零或 drawable 超时），DXMT 会跳过该帧，而不是提交 `nil`（Metal 会因此断言并终止虚拟机，STEAMAC-98）；日志中有限次记录此事，渲染从下一个 drawable 继续。开启时，启动器提供 libkrun 的
 wmtr virtio-gpu 上下文（补丁 0013，capset 30），并以 `steamac.gfx=dxmt` 启动虚拟机。
-客户机的 `steam-gfx-path` 仅在 `steam-compat-default` 把选择 DXMT 的游戏映射到 **Proton 10.0** 时（即下文原生工具不可用时的回退）才原地将其库替换为 DXMT；其他 x86-64 Proton 保持原样，因此在 Steam 中设为 Proton Experimental 或自定义 Proton 的游戏仍使用 DXVK，而手动设为 Proton 10.0 的游戏在回退期间也会使用 DXMT。它还监视 Proton
-的安装与更新；关闭后以 `steamac.gfx=vulkan` 启动并恢复 Proton 原始文件。启用可选的 ARM64EC 载荷后，`steam-dxmt-arm64ec` 会从已安装的 **Proton 11.0 (ARM64)** 准备一个单独的兼容工具 **SteamMac DXMT (ARM64EC)**。它使用 DXMT 上游的 ARM64X DLL 与 AArch64 ELF 格式的 `winemetal.so`，让 Wine 与 DXMT 原生运行，FEX 只转换游戏的 x86-64 代码。这个轻量工具包含指向已安装 Proton 的符号链接、约 13 MB 的 DXMT 文件，以及私有前缀模板和需修复的条目，而不是完整的 1.9 GB 副本。原 Proton 文件保持不变，其更新直接通过链接生效。Proton 根据启动它时的路径确定自身目录，并在每次启动时把其 DXVK 组件复制到前缀中：工具中该位置上 DXMT 的 `d3d11`/`dxgi`/`d3d10core` 由此进入前缀；游戏改回 Steam 默认工具后，下次启动又会得到 DXVK。Wine 本身仍是原版；`winemetal` 通过 `WINEDLLPATH` 取自该工具，工具的 `run` 入口在游戏前缀中保留 `winemetal.dll` 条目。Proton 或载荷变化时，工具于 Steam 启动前重建；有游戏正在使用时推迟更新。源 Proton 被删除或不受支持时，托管工具不可用，映射会回退，而不会继续使用失效或不匹配的链接。即使原版 Proton 尚未首次运行，也会在私有前缀模板及需修复的条目中应用 SteamPipe 的空目录和只读权限修复（其他文件仅在需要修复权限时复制）。嵌套的 `tool/` 目录使旧的 x86-64 安装程序不会处理它。
+客户机的 `steam-dxmt-tool` 会在 Steam 启动前基于已安装的 Proton 构建轻量兼容工具：有可选 ARM64EC 载荷时，从 **Proton 11.0 (ARM64)** 构建 **SteamMac DXMT (ARM64EC)**；有 x86-64 载荷时，从 **Proton 10.0** 构建 **SteamMac DXMT (x86-64)**。ARM64EC 工具使用 DXMT 上游的 ARM64X DLL 与 AArch64 ELF 格式的 `winemetal.so`，让 Wine 与 DXMT 原生运行，FEX 只转换游戏的 x86-64 代码；x86-64 工具中 Wine 与 DXMT 均经 FEX 运行。每个轻量工具包含指向已安装 Proton 的符号链接、约 13 MB 的 DXMT 文件，以及私有前缀模板和需修复的条目，而不是完整的 1.9 GB 副本。不会写入任何原版 Proton 文件，因此在 Steam 中设为任意原版 Proton（包括 Proton 10.0）的游戏仍使用 DXVK，Proton 更新也直接通过链接生效。
+Proton 根据启动它时的路径确定自身目录，并在每次启动时把其 DXVK 组件复制到前缀中：工具中该位置上 DXMT 的 `d3d11`/`dxgi`/`d3d10core` 由此进入前缀；游戏改回 Steam 默认工具后，下次启动又会得到 DXVK。Wine 本身仍是原版；`winemetal` 通过 `WINEDLLPATH` 加载：Proton 11.0 从环境变量加入工具的 `dxmt/` 目录，而 Proton 10.0 自行把 `WINEDLLPATH` 设为工具自己的 `files/lib/wine`，因此 `winemetal` 放在那里，与指向原版内置库的链接并列。工具的 `run` 入口在游戏前缀中保留 `winemetal.dll` 条目，`files/lib/wine/.steamac-dxmt` 为游戏统计标记该工具。工具的 Proton 或载荷变化时，工具于 Steam 启动前重建；有游戏正在使用时推迟更新。源 Proton 被删除或不受支持时，托管工具不可用，映射会回退，而不会继续使用失效或不匹配的链接。即使原版 Proton 尚未首次运行，也会在私有前缀模板及需修复的条目中应用 SteamPipe 的空目录和只读权限修复（其他文件仅在需要修复权限时复制）。关闭后以 `steamac.gfx=vulkan` 启动。早期版本的层曾直接在 x86-64 Proton 中替换 DXMT；`steam-gfx-path` 会在每次启动时恢复这些 Proton 的原始文件。
 
-Steam 启动前，`steam-compat-default` **仅为配置中选择 DXMT 的游戏**写入单独的映射：有原生工具时指向它，否则指向 **Proton 10.0**，优先级 250，且仅限启用 DXMT 的启动。旧的仅 x86-64 载荷无法在 ARM64EC Wine 下初始化 winemetal；原生 PE DLL 与原生 Unix 库缺一不可。
+Steam 启动前，`steam-compat-default` **仅为配置中选择 DXMT 的游戏**写入单独的映射，优先级 250，且仅限启用 DXMT 的启动：有 ARM64EC 工具时指向它，否则指向 x86-64 工具。旧的仅 x86-64 载荷无法在 ARM64EC Wine 下初始化 winemetal；原生 PE DLL 与原生 Unix 库缺一不可。
 适用对象为未被用户指定兼容工具的已安装 Windows
 游戏（依据 `libraryfolders.vdf` 与 `appcache/appinfo.vdf`：类型为 game/demo/application，oslist 含 windows
 不含 linux）。其余游戏保持 Steam 默认工具 **Proton 11.0 ARM64**，使用 Venus 上的 DXVK/vkd3d-proton。
@@ -55,8 +55,8 @@ Steam 启动前，`steam-compat-default` **仅为配置中选择 DXMT 的游戏*
 Steam 启动时应用，用户在 Steam 中的修改保持不变。这不只是 DLL 的选择：某些游戏在 x86-64 Proton 10.0 + FEX
 下无论使用什么 DLL 都会崩溃。例如 Stellar Blade Demo（3564860）的 SEH 递归最终导致
 `virtual_setup_exception stack overflow`，但它能在 Proton 11.0 ARM64 上运行。
-走回退路径时，Steam 在首次启动 DXMT 游戏时下载 Proton 10.0（x86-64，在 Steam Linux Runtime 3.0 中经 FEX 运行），
-`steam-gfx-path --watch` 随后放入 DXMT。**x86-64** 版 Proton Experimental 与 Proton 11.0 需要
+两个工具都没有且未安装 Proton 10.0 时，游戏会被映射到 **Proton 10.0** 本身，Steam 在首次启动 DXMT 游戏时下载它（x86-64，在 Steam Linux Runtime 3.0 中经 FEX 运行）。这次运行使用 DXVK；从下次 Steam 启动起，游戏在 x86-64 工具上运行。已安装 Proton 10.0 但没有可用工具时，DXMT 游戏保持 Steam 默认工具。
+**x86-64** 版 Proton Experimental 与 Proton 11.0 需要
 x86-64 Steam Linux Runtime 4.0（`SteamLinuxRuntime_4`，应用 4183110）。不要将它们与
 **Proton Experimental (ARM64)** 或 **Proton 11.0 (ARM64)** 混淆：后两者使用单独的 ARM64
 运行时（`SteamLinuxRuntime_4-arm64`，应用 4185400），Steam 可在 ARM64 上安装。
@@ -111,7 +111,7 @@ host/launcher/build.sh                                     # 捆绑执行器与�
 `client` 在 Docker 内构建/测试 `wmtr/build/x86_64-linux/winemetal.so`；
 `payload` 将两者放到 `work/out/dxmt/{x86_64-windows,x86_64-unix}`，
 供客户机层的 `/usr/lib/steamac/dxmt/` 使用。各步骤可单独重跑；无参数的
-`host/dxmt/build.sh` 会执行默认的 x86-64 步骤。三个可选的 ARM64EC 步骤使用锁定的 Wine 11.2 构建工具与 DXMT 上游的 `build-arm64ec.txt`，在原生 ARM64 容器中构建/测试 Unix 客户端，并把 `work/out/dxmt/{aarch64-windows,aarch64-unix}` 与 x86-64 载荷并列放置。主机执行器由两种架构共用。打包与映射检查：`python3 scripts/test/steam-dxmt-arm64ec.py`、`python3 scripts/test/steam-compat-default.py` 与 `bash scripts/test/steam-gfx-path.sh`。设备创建与缓冲区回读冒烟测试为 `wmtr/tests/d3d11_device_test.c`；在启用 wmtr 执行器的启动中，用原生 DXMT 工具运行其 x86-64 可执行文件。
+`host/dxmt/build.sh` 会执行默认的 x86-64 步骤。三个可选的 ARM64EC 步骤使用锁定的 Wine 11.2 构建工具与 DXMT 上游的 `build-arm64ec.txt`，在原生 ARM64 容器中构建/测试 Unix 客户端，并把 `work/out/dxmt/{aarch64-windows,aarch64-unix}` 与 x86-64 载荷并列放置。主机执行器由两种架构共用。打包与映射检查：`python3 scripts/test/steam-dxmt-tool.py`、`python3 scripts/test/steam-compat-default.py` 与 `bash scripts/test/steam-gfx-path.sh`。设备创建与缓冲区回读冒烟测试为 `wmtr/tests/d3d11_device_test.c`；在启用 wmtr 执行器的启动中，用原生 DXMT 工具运行其 x86-64 可执行文件。
 
 致谢：[StonkGuy](https://github.com/StonkGuy/steamac) 提供 wmtr 远程调用路径及集成；
 [3Shain（Feifan He）的 DXMT](https://github.com/3Shain/dxmt) 提供 Metal 上的 D3D11/D3D10。

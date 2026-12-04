@@ -1,15 +1,19 @@
 #!/usr/bin/python3
 """steamac: select a DXMT tool only for installed Windows games whose profiles request it.
 
-Prefer the separate native ARM64EC tool prepared by steam-dxmt-arm64ec. Without
-that payload/tool, fall back to Proton 10.0 (x86-64 under FEX, appid 3658110).
+Prefer the thin ARM64EC tool built by steam-dxmt-tool over Proton 11.0 (ARM64), then its thin
+x86-64 tool over Proton 10.0 (x86-64 under FEX). Neither changes a stock Proton, so a game the
+user sets to any stock Proton keeps DXVK. Without either tool and without Proton 10.0, games go
+to Proton 10.0 (proton_10, appid 3658110) itself so that Steam downloads it: that run has DXVK,
+and the next Steam start builds the x86-64 tool and moves the games to it. With Proton 10.0 in
+place but no tool (one rejected or in use), DXMT games stay on Steam's default tool.
 Stock Proton 11 ARM64 stays on DXVK/Venus for all other games. Selection runs
 before Steam starts, only on a steamac.gfx=dxmt boot, using priority 250 (the
 priority of a tool chosen in Steam's Properties). Eligible appinfo entries are
 game/demo/application with Windows but not Linux in oslist. Installed games are
 read from libraryfolders.vdf. A game installed while Steam runs is mapped at the
-next Steam start. Existing managed Proton 10 mappings migrate to native DXMT
-when it becomes available; a user's explicit tool choice is preserved.
+next Steam start. Our mappings move to the best available tool at each start;
+a user's explicit tool choice is preserved.
 
 Never the wildcard ("0"): Steam applies a high-priority wildcard to its tools too, mapped the FEX
 tool (3127680) to Proton, "updated" it to zero depots and emptied it, after which every x86-64 Proton
@@ -20,7 +24,7 @@ The games it mapped are remembered in $STATE/compat-default.json; a game whose e
 from then on. Steam is not running when this runs (ExecStartPre of steam.service); it rewrites
 config.vdf only when it exits. The shared VDF helpers keep every byte outside the edited entries.
 Usage: steam-compat-default dxmt|vulkan
-Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_GFX_STATE.
+Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_GFX_STATE, STEAMAC_DXMT_DIR.
 """
 import json
 import os
@@ -31,10 +35,13 @@ import sys
 
 from steam_vdf import atomic_write, vdf_entries, vdf_quote
 
-TOOL = "proton_10"
-NATIVE_TOOL = "steamac_dxmt_arm64ec"
+# Thin DXMT tools (steam-dxmt-tool variant, Steam tool name), best first.
+TOOLS = (("arm64ec", "steamac_dxmt_arm64ec"), ("x86_64", "steamac_dxmt_x86_64"))
+# Proton 10.0: mapped only for Steam to download the x86-64 tool's source.
+BOOTSTRAP = "proton_10"
+BOOTSTRAP_DIR = "Proton 10.0"
 # What Steam writes for a game set to a tool in its Properties (above its own mapping's 85).
-OURS = {"name": TOOL, "config": "", "priority": "250"}
+OURS = {"name": BOOTSTRAP, "config": "", "priority": "250"}
 MAPPING = ("InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping")
 GAME_TYPES = {"game", "demo", "application"}
 
@@ -189,6 +196,18 @@ def profile_dxmt():
     return {appid for appid, profile in profiles["games"].items() if profile.get("gfx") == "dxmt"}
 
 
+def dxmt_tool(steam):
+    """The tool DXMT games go to now, or None (they stay on Steam's default tool)."""
+    builder = Path(__file__).with_name("steam-dxmt-tool")
+    for variant, name in TOOLS:
+        if subprocess.run([sys.executable, str(builder), "--check", variant]).returncode == 0:
+            return name
+    payload = Path(os.environ.get("STEAMAC_DXMT_DIR") or "/usr/lib/steamac/dxmt")
+    if (payload / "x86_64-unix/winemetal.so").is_file() and not (steam / "steamapps/common" / BOOTSTRAP_DIR / "proton").is_file():
+        return BOOTSTRAP
+    return None
+
+
 def main(mode):
     steam = Path(os.environ.get("STEAMAC_STEAM_ROOT") or Path.home() / ".local/share/Steam")
     state_dir = Path(os.environ.get("STEAMAC_GFX_STATE")
@@ -197,9 +216,8 @@ def main(mode):
     marker = state_dir / "compat-default.json"
     previous = json.loads(marker.read_text()) if marker.exists() else {}
     mapped = set(previous.get("mapped", []))
-    previous_mapping = {**OURS, "name": previous.get("tool", TOOL)}
-    native_check = subprocess.run([sys.executable, str(Path(__file__).with_name("steam-dxmt-arm64ec")), "--check"]) if mode == "dxmt" else None
-    tool = NATIVE_TOOL if native_check is not None and native_check.returncode == 0 else TOOL
+    previous_mapping = {**OURS, "name": previous.get("tool", BOOTSTRAP)}
+    tool = dxmt_tool(steam) if mode == "dxmt" else None
     desired = {**OURS, "name": tool}
     if not config.exists():
         if mode == "dxmt":
@@ -213,7 +231,9 @@ def main(mode):
             log("compatibility tool of " + appid + " changed in Steam; leaving it")
             mapped.discard(appid)
 
-    wanted = windows_games(steam) & profile_dxmt() if mode == "dxmt" else set()
+    if mode == "dxmt" and tool is None:
+        log("no DXMT compatibility tool available; DXMT games stay on Steam's default tool")
+    wanted = windows_games(steam) & profile_dxmt() if tool else set()
     removed = sorted(mapped - wanted)
     for appid in removed:
         text = set_mapping(text, appid, None)

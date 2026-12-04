@@ -119,11 +119,11 @@ for f in usr/bin/splctl usr/lib/rauc/post-install.sh usr/lib/steamac/kernelsetup
 done
 [[ -x $ST/usr/lib/steamac/steam-native-resolution && -x $ST/usr/lib/steamac/steam-idle-screensaver ]] \
     || { echo "[layer] Steam display defaults helpers missing or not executable" >&2; exit 1; }
-# steam-gfx-path's Python helper (Proton Experimental as Steam's default tool while DXMT is on).
+# steam-gfx-path's helpers: DXMT games' compatibility tool and the thin DXMT tools.
 [[ -x $ST/usr/lib/steamac/steam-compat-default ]] \
     || { echo "[layer] usr/lib/steamac/steam-compat-default missing or not executable" >&2; exit 1; }
-[[ -x $ST/usr/lib/steamac/steam-dxmt-arm64ec ]] \
-    || { echo "[layer] usr/lib/steamac/steam-dxmt-arm64ec missing or not executable" >&2; exit 1; }
+[[ -x $ST/usr/lib/steamac/steam-dxmt-tool ]] \
+    || { echo "[layer] usr/lib/steamac/steam-dxmt-tool missing or not executable" >&2; exit 1; }
 [[ -f $ST/usr/lib/systemd/user/steam.service.d/50-steamac.conf ]] \
     || { echo "[layer] steam.service drop-in missing" >&2; exit 1; }
 [[ ! -e $ST/usr/lib/systemd/user/steam.service && ! -e $ST/usr/share/deckard/RUNSTEAM.sh ]] \
@@ -133,10 +133,7 @@ grep -q 'ExecStartPre=/usr/lib/steamac/steam-client' "$ST/usr/lib/systemd/user/s
     || { echo "[layer] steam.service client setup or watcher missing" >&2; exit 1; }
 ls "$ST"/usr/lib/steamac/masks.d/*.list >/dev/null
 grep -q 'ExecStartPre=-/usr/lib/steamac/steam-gfx-path' "$ST/usr/lib/systemd/user/steam.service.d/50-steamac.conf" \
-    && grep -q '^ExecStart=/usr/lib/steamac/steam-gfx-path --watch$' "$ST/usr/lib/systemd/user/steamac-gfx-path.service" \
-    && [[ -L $ST/usr/lib/systemd/user/gamescope-session.target.wants/steamac-gfx-path.service \
-          && -L $ST/usr/lib/systemd/user/plasma-session.target.wants/steamac-gfx-path.service ]] \
-    || { echo "[layer] steam-gfx-path (steam.service ExecStartPre, steamac-gfx-path.service) missing" >&2; exit 1; }
+    || { echo "[layer] steam-gfx-path (steam.service ExecStartPre) missing" >&2; exit 1; }
 
 # Manager drop-ins must survive staging (including the Venus merge). The
 # initramfs mounts this /usr before starting PID 1; no /etc modification needed.
