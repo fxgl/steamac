@@ -294,6 +294,11 @@ kosmickrisp)
 		"$kk" > "$work/kosmickrisp_icd.json"
 	export VK_DRIVER_FILES="$work/kosmickrisp_icd.json"
 	unset VK_ICD_FILENAMES
+	# These tests read pixels back right after creating a pipeline. Since 0106/0107 a draw or
+	# dispatch whose Metal program is still compiling after MESA_KK_COMPILE_WAIT_MS (2 ms) is left
+	# out of a one-time-submit command buffer, so the readback is zeros whenever the compile is
+	# slower than that (every run on an M4). Wait for the program here, as before those patches.
+	export MESA_KK_ASYNC_DRAWS=0
 	;;
 *)
 	echo "REPRO_DRIVER must be moltenvk or kosmickrisp" >&2
