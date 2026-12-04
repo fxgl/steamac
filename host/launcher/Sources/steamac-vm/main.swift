@@ -542,12 +542,15 @@ do {
     let stall = StallMonitor(view: wc.stallView, sample: gpuCounters)
     stall.onNotResponding = { CrashReporting.stallNotResponding($0) }
     wc.attach(stall: stall)
+    // "Compiling shaders…" while the Vulkan driver compiles Metal programs (KosmicKrisp).
+    let compiles = ShaderCompileMonitor(view: wc.compileView)
+    wc.attach(compiles: compiles)
     // After `ready`: "Waiting for SteamOS to draw…" when the window shows no / a black picture.
     let noPicture = NoPictureGuard { presenter.scanout.probe(sampleIfNewerThan: $0) }
     wc.attach(noPicture: noPicture)
     // Settings > General "Pause the game" in the background; no GPU-idle card while frozen.
     let gamePause = GamePause(settings: settings, progress: progress) { progressPort.send($0) }
-    gamePause.onChange = { stall.paused = $0 }
+    gamePause.onChange = { stall.paused = $0; compiles.gamePaused = $0 }
     // Game statistics (Settings > Games): one report per game run, frames counted while it has focus.
     let gameStats = GameSessionTracker(options: options, progress: progress) { [weak wc] in wc?.window }
     DebugControl.gameStats = gameStats
@@ -583,6 +586,7 @@ do {
     // Suspended or asleep: the Mac may sleep.
     suspender.onPausedChange = { paused in
         noPicture.vmPaused = paused
+        compiles.vmPaused = paused
         gamepad?.vmPaused(paused)
         clipboard?.vmPaused = paused
         gameStats.vmPaused = paused

@@ -392,17 +392,21 @@ final class StallMonitor {
     }
 }
 
-/// The indicator: a translucent card in the lower third with a spinner and two lines of text,
-/// over the last guest frame (FX overlay colors). Never takes mouse events, except on its
-/// "Report…" link while it says SteamOS is not responding; when hidden it is `isHidden` with
-/// every animation removed.
+/// The indicator: a translucent card with a spinner and two lines of text over the last guest
+/// frame (FX overlay colors), in the lower third (GPU idle) or the upper left corner (shader
+/// compiles, ShaderCompileMonitor). Never takes mouse events, except on its "Report…" link while
+/// it says SteamOS is not responding; when hidden it is `isHidden` with every animation removed.
 final class StallIndicatorView: NSView {
+    enum Placement { case lowerThird, topLeft }
+    let placement: Placement
     private let card = CALayer()
     private let track = CAShapeLayer()
     private let arc = CAShapeLayer()
     private let titleLayer = CATextLayer()
     private let detailLayer = CATextLayer()
     private let linkLayer = CATextLayer()
+    private let barTrack = CALayer()
+    private let barFill = CALayer()
     private var title = ""
     private var detail = ""
     private(set) var shown = false
@@ -434,8 +438,16 @@ final class StallIndicatorView: NSView {
     }
     /// layout() places the link, then onVisibilityChange re-decides the cursor over it.
     private var reportLinkChanged = false
+    /// A progress bar under the text (0...1), nil for none (the GPU-idle card).
+    var progress: Double? {
+        didSet {
+            guard progress != oldValue else { return }
+            if (progress == nil) != (oldValue == nil) { needsLayout = true } else { placeBarFill() }
+        }
+    }
 
-    override init(frame: NSRect) {
+    init(frame: NSRect, placement: Placement = .lowerThird) {
+        self.placement = placement
         super.init(frame: frame)
         wantsLayer = true
         layer = CALayer()
@@ -458,6 +470,12 @@ final class StallIndicatorView: NSView {
             t.isWrapped = false
             card.addSublayer(t)
         }
+        barTrack.backgroundColor = OverlayView.color(0xffffff, 0.1)
+        barFill.backgroundColor = OverlayView.color(0x66c0f4)
+        barTrack.isHidden = true
+        barFill.isHidden = true
+        card.addSublayer(barTrack)
+        card.addSublayer(barFill)
         card.addSublayer(track)
         card.addSublayer(arc)
         layer!.addSublayer(card)
@@ -596,11 +614,16 @@ final class StallIndicatorView: NSView {
         let linkWidth = link.map { ceil($0.size().width) + 2 } ?? 0
         let linkSpace = link == nil ? 0 : gap + linkWidth
         let width = min(b.width - 32, pad + spin + gap + textWidth + linkSpace + pad + 4 * k)
-        let height = 62 * k
+        // A progress bar adds a row under the text.
+        let bar = progress != nil
+        let height = (bar ? 72 : 62) * k
+        let lift = bar ? 5 * k : 0
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for l in [layer!, card, track, arc, titleLayer, detailLayer, linkLayer] { l.contentsScale = scale }
-        card.frame = CGRect(x: (b.width - width) / 2, y: (b.height * 0.26 - height / 2).rounded(), width: width, height: height).integral
+        let x = placement == .topLeft ? 16 * k : (b.width - width) / 2
+        let y = placement == .topLeft ? b.height - height - 16 * k : (b.height * 0.26 - height / 2).rounded()
+        card.frame = CGRect(x: x, y: y, width: width, height: height).integral
         card.cornerRadius = 14 * k
         card.shadowRadius = 18 * k
         card.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: card.cornerRadius, cornerHeight: card.cornerRadius, transform: nil)
@@ -614,8 +637,14 @@ final class StallIndicatorView: NSView {
         }
         let textX = pad + spin + gap
         let textW = max(0, width - textX - pad - linkSpace)
-        titleLayer.frame = CGRect(x: textX, y: height / 2 + 1 * k, width: textW, height: 20 * k)
-        detailLayer.frame = CGRect(x: textX, y: height / 2 - 18 * k, width: textW, height: 16 * k)
+        titleLayer.frame = CGRect(x: textX, y: height / 2 + 1 * k + lift, width: textW, height: 20 * k)
+        detailLayer.frame = CGRect(x: textX, y: height / 2 - 18 * k + lift, width: textW, height: 16 * k)
+        barTrack.frame = CGRect(x: textX, y: 11 * k, width: textW, height: 4 * k)
+        barTrack.cornerRadius = 2 * k
+        barFill.cornerRadius = 2 * k
+        barTrack.isHidden = !bar
+        barFill.isHidden = !bar
+        placeBarFill()
         linkLayer.frame = link == nil ? .zero : CGRect(x: width - pad - linkWidth, y: (height - 18 * k) / 2, width: linkWidth, height: 18 * k)
         titleLayer.string = t
         detailLayer.string = d
@@ -627,6 +656,16 @@ final class StallIndicatorView: NSView {
             reportLinkChanged = false
             onVisibilityChange?()
         }
+    }
+
+    private func placeBarFill() {
+        guard let progress else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        var fill = barTrack.frame
+        fill.size.width *= CGFloat(min(max(progress, 0), 1))
+        barFill.frame = fill
+        CATransaction.commit()
     }
 
     /// Render the indicator (model values) over `background` at `scale` pixels per point.

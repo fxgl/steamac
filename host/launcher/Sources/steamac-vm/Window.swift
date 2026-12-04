@@ -35,6 +35,9 @@ final class WindowController: NSObject, NSWindowDelegate {
     /// "Still working" card shown when the guest GPU goes idle (StallMonitor), above the overlay.
     let stallView: StallIndicatorView
     private var stall: StallMonitor?
+    /// "Compiling shaders…" card in the upper left (ShaderCompileMonitor), above the GPU-idle card.
+    let compileView: StallIndicatorView
+    private var compiles: ShaderCompileMonitor?
     /// Compact boot / shutdown progress while the full overlay is not up before `ready`, and the
     /// no-picture guard's report after it (bottom centre, above the GPU-idle card).
     let pill: ProgressPillView
@@ -124,6 +127,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         view = VMView(frame: rect, renderer: renderer, contentPixelSize: CGSize(width: guest.0, height: guest.1))
         overlay = OverlayView(frame: rect)
         stallView = StallIndicatorView(frame: rect)
+        compileView = StallIndicatorView(frame: rect, placement: .topLeft)
         pill = ProgressPillView(frame: rect)
         pauseView = PauseOverlayView(frame: rect)
         sleepView = PauseOverlayView(frame: rect, style: .sleeping)
@@ -145,6 +149,8 @@ final class WindowController: NSObject, NSWindowDelegate {
         view.addSubview(overlay)
         stallView.frame = view.bounds
         view.addSubview(stallView)
+        compileView.frame = view.bounds
+        view.addSubview(compileView)
         pill.frame = view.bounds
         view.addSubview(pill)
         pill.onClick = { [weak self] in self?.expandPill() }
@@ -557,9 +563,23 @@ final class WindowController: NSObject, NSWindowDelegate {
         stall.start()
     }
 
+    /// The shader-compile card follows `ready` and the overlay like the GPU-idle card, and
+    /// Settings > General; the owner sets the game / VM pauses.
+    func attach(compiles: ShaderCompileMonitor) {
+        self.compiles = compiles
+        compiles.enabled = settings.showShaderCompiles
+        subscriptions.append(settings.$showShaderCompiles.dropFirst().receive(on: DispatchQueue.main).sink { [weak compiles] on in
+            log("shaders: indicator \(on ? "on" : "off")")
+            compiles?.enabled = on
+        })
+        updateStallGate()
+        compiles.start()
+    }
+
     private func updateStallGate() {
-        guard let stall else { return }
-        stall.suppressed = overlay.shown || bootOrShutdown
+        let suppressed = overlay.shown || bootOrShutdown
+        stall?.suppressed = suppressed
+        compiles?.suppressed = suppressed
     }
 
     /// "Waiting for SteamOS to draw…" in the pill after `ready` (never during game focus, sleep,
@@ -612,6 +632,7 @@ final class WindowController: NSObject, NSWindowDelegate {
                 guard let self else { return done(drawable, nil) }
                 var composite = self.overlay.renderImage(scale: 2, under: drawable)
                 composite = self.stallView.renderImage(scale: 2, under: composite)
+                composite = self.compileView.renderImage(scale: 2, under: composite)
                 composite = self.pill.renderLayerImage(scale: 2, under: composite)
                 for v in [self.pauseView, self.sleepView, self.resumeChip] as [NSView] {
                     composite = v.renderLayerImage(scale: 2, under: composite)

@@ -503,6 +503,11 @@ private struct GeneralTab: View {
                            detail: String(localized: "\"Still working\" card over the picture after 2 s without GPU work from SteamOS (loading, shader compiles)."),
                            now: true)
                 }
+                Toggle(isOn: $settings.showShaderCompiles) {
+                    Label2(title: "Show indicator while shaders compile",
+                           detail: String(localized: "\"Compiling shaders…\" card in the upper left with its progress (compiled/total, %), while the KosmicKrisp driver compiles new shaders (first runs, new areas)."),
+                           now: true)
+                }
                 Toggle(isOn: $settings.openFullscreen) {
                     Label2(title: "Open in full screen", now: false, key: .openFullscreen)
                 }

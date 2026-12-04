@@ -4,6 +4,22 @@
     "" : {
 
     },
+    "\"Compiling shaders…\" card in the upper left with its progress (compiled/total, %), while the KosmicKrisp driver compiles new shaders (first runs, new areas)." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Карточка «Компиляция шейдеров…» в левом верхнем углу с прогрессом (скомпилировано/всего, %), пока драйвер KosmicKrisp компилирует новые шейдеры (первый запуск, новые локации)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驱动 KosmicKrisp 编译新着色器（首次运行、新区域）时，在左上角显示“正在编译着色器…”卡片及其进度（已编译/总数、%）。"
+          }
+        }
+      }
+    },
     "\"Still working\" card over the picture after 2 s without GPU work from SteamOS (loading, shader compiles)." : {
       "localizations" : {
         "ru" : {
@@ -544,6 +560,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此 Mac 配备 %4$lld GB 内存：虚拟机内存 %1$lld MiB + GPU 预算 %2$lld MiB + macOS 预留内存 %3$lld MiB。剩余 GPU 内存不足：请减少虚拟机内存或降低图形设置，以免发生内存交换、内存不足错误或虚拟机被终止。"
+          }
+        }
+      }
+    },
+    "%lld/%lld · %lld%%" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld/%lld · %lld%%"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld/%lld · %lld%%"
           }
         }
       }
@@ -1722,6 +1754,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "命令"
+          }
+        }
+      }
+    },
+    "Compiling shaders…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Компиляция шейдеров…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在编译着色器…"
           }
         }
       }
@@ -6609,6 +6657,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "GPU 空闲时显示提示"
+          }
+        }
+      }
+    },
+    "Show indicator while shaders compile" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывать индикатор компиляции шейдеров"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编译着色器时显示提示"
           }
         }
       }
