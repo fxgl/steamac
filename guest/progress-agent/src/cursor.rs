@@ -8,6 +8,8 @@
 //!
 //! Messages: `cursor 0|1`, `cursor-image <w> <h> <xhot> <yhot> <base64 BGRA>`,
 //! `cursor-pos <x> <y> <win_w> <win_h>`. Image and position precede `cursor 1`.
+//! `cursor-report <appid> <x> <y> <win_w> <win_h>` also reports a known position
+//! when the cursor is blank. A bare `cursor 0` invalidates the previous report.
 
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
@@ -62,6 +64,7 @@ impl Image {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 struct Pos {
+    appid: Option<u32>,
     x: i16,
     y: i16,
     width: u16,
@@ -72,6 +75,7 @@ struct Pos {
 struct Target {
     conn: usize,
     window: Window,
+    appid: Option<u32>,
     width: u16,
     height: u16,
 }
@@ -85,7 +89,7 @@ struct Sent {
 
 impl Sent {
     fn hide(&mut self, mut send: impl FnMut(&str)) {
-        if self.visible != Some(false) {
+        if self.visible != Some(false) || self.pos.is_some() {
             send("cursor 0");
         }
         self.visible = Some(false);
@@ -96,10 +100,8 @@ impl Sent {
     fn publish(&mut self, image: Option<Image>, pos: Pos, mut send: impl FnMut(&str)) {
         if let Some(image) = image {
             if !image.visible() {
-                self.hide(send);
-                return;
-            }
-            if self.image.as_ref() != Some(&image) {
+                self.image = None;
+            } else if self.image.as_ref() != Some(&image) {
                 // XFixes ARGB pixels are premultiplied BGRA bytes on the little-endian guest.
                 let mut bytes = Vec::with_capacity(image.pixels.len() * 4);
                 for pixel in &image.pixels {
@@ -109,18 +111,26 @@ impl Sent {
                     image.width, image.height, image.xhot, image.yhot, codec::base64(&bytes)));
                 self.image = Some(image);
             }
-        }
-        if self.image.is_none() {
+        } else if self.pos.is_none() {
             return;
         }
-        if self.pos != Some(pos) {
-            send(&format!("cursor-pos {} {} {} {}", pos.x, pos.y, pos.width, pos.height));
+        let visible = self.image.is_some();
+        if !visible && self.visible != Some(false) {
+            send("cursor 0");
+        }
+        if self.pos != Some(pos) || self.visible != Some(visible) {
+            if visible {
+                send(&format!("cursor-pos {} {} {} {}", pos.x, pos.y, pos.width, pos.height));
+            }
+            if let Some(appid) = pos.appid {
+                send(&format!("cursor-report {appid} {} {} {} {}", pos.x, pos.y, pos.width, pos.height));
+            }
             self.pos = Some(pos);
         }
-        if self.visible != Some(true) {
+        if visible && self.visible != Some(true) {
             send("cursor 1");
-            self.visible = Some(true);
         }
+        self.visible = Some(visible);
     }
 }
 
@@ -231,14 +241,13 @@ impl Cursor {
             let window = active.value32()?.next().filter(|&w| w != 0)?;
             let class = c.conn.get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 1024)
                 .ok()?.reply().ok()?;
-            if !game_class(&class.value) {
-                return None;
-            }
+            let class_id = game_class_id(&class.value)?;
+            let appid = std::str::from_utf8(class_id).ok().and_then(|id| id.parse().ok());
             let geometry = c.conn.get_geometry(window).ok()?.reply().ok()?;
             if geometry.width == 0 || geometry.height == 0 {
                 return None;
             }
-            Some(Target { conn: i, window, width: geometry.width, height: geometry.height })
+            Some(Target { conn: i, window, appid, width: geometry.width, height: geometry.height })
         })
     }
 
@@ -307,7 +316,7 @@ impl Cursor {
             self.conns[target.conn].image_dirty = true;
             return;
         }
-        let pos = Pos { x: reply.win_x, y: reply.win_y, width: target.width, height: target.height };
+        let pos = Pos { appid: target.appid, x: reply.win_x, y: reply.win_y, width: target.width, height: target.height };
         let image = if dirty {
             let img = c.conn.xfixes_get_cursor_image().ok().and_then(|cookie| cookie.reply().ok());
             let Some(img) = img else {
@@ -323,8 +332,8 @@ impl Cursor {
     }
 }
 
-fn game_class(class: &[u8]) -> bool {
-    class.split(|&b| b == 0).any(|name| name.starts_with(b"steam_app_"))
+fn game_class_id(class: &[u8]) -> Option<&[u8]> {
+    class.split(|&b| b == 0).find_map(|name| name.strip_prefix(b"steam_app_"))
 }
 
 fn connect(display: &str) -> Result<Conn, Fail> {
@@ -360,7 +369,7 @@ mod tests {
         Image { width: 2, height: 2, xhot: 1, yhot: 0, pixels: vec![pixel; 4] }
     }
 
-    fn pos() -> Pos { Pos { x: -3, y: 12, width: 1280, height: 720 } }
+    fn pos() -> Pos { Pos { appid: Some(4242), x: -3, y: 12, width: 1280, height: 720 } }
 
     #[test]
     fn tracking_defaults_off_and_toggles_clear_cached_state() {
@@ -393,34 +402,39 @@ mod tests {
         sent.publish(Some(image(0xff112233)), pos(), |l| lines.push(l.to_owned()));
         assert_eq!(lines[0], "cursor-image 2 2 1 0 MyIR/zMiEf8zIhH/MyIR/w==");
         assert_eq!(lines[1], "cursor-pos -3 12 1280 720");
-        assert_eq!(lines[2], "cursor 1");
+        assert_eq!(lines[2], "cursor-report 4242 -3 12 1280 720");
+        assert_eq!(lines[3], "cursor 1");
         lines.clear();
         sent.publish(Some(image(0xff112233)), pos(), |l| lines.push(l.to_owned()));
         sent.publish(None, pos(), |l| lines.push(l.to_owned()));
         assert!(lines.is_empty());
         sent.publish(None, Pos { x: 8, ..pos() }, |l| lines.push(l.to_owned()));
-        assert_eq!(lines, ["cursor-pos 8 12 1280 720"]);
+        assert_eq!(lines, ["cursor-pos 8 12 1280 720", "cursor-report 4242 8 12 1280 720"]);
     }
 
     #[test]
-    fn blank_cursor_hides_immediately_and_next_show_resynchronizes() {
+    fn blank_cursor_reports_position_without_showing_an_overlay() {
         let mut sent = Sent::default();
         let mut lines = Vec::new();
         sent.publish(Some(image(0xff112233)), pos(), |_| {});
         sent.publish(Some(image(0)), pos(), |l| lines.push(l.to_owned()));
         sent.publish(None, pos(), |l| lines.push(l.to_owned()));
-        assert_eq!(lines, ["cursor 0"]);
+        assert_eq!(lines, ["cursor 0", "cursor-report 4242 -3 12 1280 720"]);
+        lines.clear();
+        sent.publish(None, Pos { x: 8, ..pos() }, |l| lines.push(l.to_owned()));
+        assert_eq!(lines, ["cursor-report 4242 8 12 1280 720"]);
         lines.clear();
         sent.publish(Some(image(0xff112233)), pos(), |l| lines.push(l.to_owned()));
         assert!(lines[0].starts_with("cursor-image "));
         assert!(lines[1].starts_with("cursor-pos "));
-        assert_eq!(lines[2], "cursor 1");
+        assert_eq!(lines[2], "cursor-report 4242 -3 12 1280 720");
+        assert_eq!(lines[3], "cursor 1");
     }
 
     #[test]
     fn losing_the_game_target_hides_once_and_forgets_the_old_snapshot() {
         let mut sent = Sent::default();
-        sent.publish(Some(image(0xff112233)), pos(), |_| {});
+        sent.publish(Some(image(0)), pos(), |_| {});
         let mut lines = Vec::new();
         sent.hide(|l| lines.push(l.to_owned()));
         sent.hide(|l| lines.push(l.to_owned()));
@@ -448,10 +462,10 @@ mod tests {
         img = image(0xffffffff);
         img.pixels.pop();
         assert!(!img.visible());
-        assert!(game_class(b"wine\0steam_app_221100\0"));
-        assert!(game_class(b"steam_app_570\0steam_app_570\0"));
-        assert!(!game_class(b"Steam\0steam\0"));
-        assert!(!game_class(b"not_steam_app_570\0"));
-        assert!(!game_class(b""));
+        assert_eq!(game_class_id(b"wine\0steam_app_221100\0"), Some(&b"221100"[..]));
+        assert_eq!(game_class_id(b"steam_app_570\0steam_app_570\0"), Some(&b"570"[..]));
+        assert_eq!(game_class_id(b"Steam\0steam\0"), None);
+        assert_eq!(game_class_id(b"not_steam_app_570\0"), None);
+        assert_eq!(game_class_id(b""), None);
     }
 }

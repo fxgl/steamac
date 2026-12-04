@@ -44,6 +44,11 @@ enum GuestGameEvent: Equatable {
     }
 }
 
+struct GuestCursorReport {
+    let appid: Int
+    let x, y, width, height: Int
+}
+
 /// Boot / shutdown progress model (local://overlay-contract.md). Fed with hvc0 console lines
 /// (host-side stages, shutdown detection) and with fx.progress lines from the guest agent.
 /// All methods run on the main thread.
@@ -120,6 +125,8 @@ final class BootProgress {
     /// `cursor-pos <x> <y> <win_w> <win_h>`: cursor position and size in the focused game's X
     /// window pixels.
     var onCursorPosition: ((_ x: Int, _ y: Int, _ windowWidth: Int, _ windowHeight: Int) -> Void)?
+    /// `cursor-report <appid> <x> <y> <win_w> <win_h>`; nil when the agent has no position.
+    var onCursorReport: ((GuestCursorReport?) -> Void)?
     var onProfilesOK: ((_ hash: String, _ pending: Bool) -> Void)?
 
     private var sawConsole = false
@@ -279,9 +286,11 @@ final class BootProgress {
             guard parts.count >= 3, let ms = Int(parts[1]), let load = Double(parts[2]) else { return }
             onAlive?(ms, load)
         case "cursor-ready":
+            onCursorReport?(nil)
             onCursorReady?()
         case "cursor":
             guard parts.count == 2, ["0", "1"].contains(parts[1]) else { return }
+            if parts[1] == "0" { onCursorReport?(nil) }
             onCursorVisible?(parts[1] == "1")
         case "cursor-image":
             let f = line.split(separator: " ", omittingEmptySubsequences: true)
@@ -297,6 +306,11 @@ final class BootProgress {
             guard f.count == 5, let x = Int(f[1]), let y = Int(f[2]),
                   let w = Int(f[3]), let h = Int(f[4]), w > 0, h > 0 else { return }
             onCursorPosition?(x, y, w, h)
+        case "cursor-report":
+            let f = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard f.count == 6, let appid = Int(f[1]), appid > 0, let x = Int16(f[2]), let y = Int16(f[3]),
+                  let w = UInt16(f[4]), let h = UInt16(f[5]), w > 0, h > 0 else { return }
+            onCursorReport?(GuestCursorReport(appid: appid, x: Int(x), y: Int(y), width: Int(w), height: Int(h)))
         case "profiles-ok":
             guard parts.count == 3, parts[1].count == 64,
                   parts[1].allSatisfy({ $0.isHexDigit }), ["applied", "pending"].contains(parts[2]) else { return }

@@ -147,25 +147,42 @@ enum PointerSelfTest {
             check("cursor policy mode=\(mode.rawValue), captured=\(captured)",
                   WindowController.hostCursorShouldBeHidden(mouseMode: mode, captured: captured) == want)
         }
-        // The anchoring jump (nil) only where the guest does not report the game's cursor.
+        // Feed real port messages into the controller. A nil start sends the anchoring jump.
         do {
-            let start = WindowController.guestCursorStart
-            check("untracked, unknown cursor: anchoring jump",
-                  start(false, nil, 0, (300, 200), false, nil) == nil)
-            check("untracked game, idle, cursor reported earlier: anchoring jump",
-                  start(false, (10, 10), 2, (300, 200), true, (290, 205)) == nil)
-            expect("untracked, moving: estimate kept",
-                   start(false, (120, 80), 0.01, (300, 200), false, nil) ?? (-1, -1), (120, 80))
-            expect("tracked, stale, cursor shown: reported position",
-                   start(true, (10, 10), 2, (300, 200), true, (290, 205)) ?? (-1, -1), (290, 205))
-            expect("tracked, unknown, cursor shown: reported position",
-                   start(true, nil, 0, (300, 200), true, (290, 205)) ?? (-1, -1), (290, 205))
-            expect("tracked, stale, mouse-look (hidden): estimate kept, no jump",
-                   start(true, (10, 10), 2, (300, 200), false, (290, 205)) ?? (-1, -1), (10, 10))
-            expect("tracked, unknown, no position: under the pointer, no jump",
-                   start(true, nil, 2, (300, 200), true, nil) ?? (-1, -1), (300, 200))
-            expect("tracked, moving: estimate kept",
-                   start(true, (120, 80), 0.01, (300, 200), true, (290, 205)) ?? (-1, -1), (120, 80))
+            let (wc, progress) = controller(points: CGSize(width: 1200, height: 750), scale: 1)
+            let game = CAMetalLayer()
+            game.frame = wc.view.bounds
+            wc.view.metalLayer.addSublayer(game)
+            progress.guestLine("focus game 4242")
+            func start(_ current: (Int, Int)? = nil, idle: TimeInterval = 0) -> (Int, Int)? {
+                wc.guestCursorStart(current: current, idle: idle)
+            }
+            progress.guestLine("cursor 0")
+            check("tracking acknowledgement without a position: anchoring jump", start() == nil)
+            progress.guestLine("cursor-pos 250 160 1000 600")
+            progress.guestLine("cursor 1")
+            check("legacy visible cursor: anchoring jump", start((10, 10), idle: 2) == nil)
+            expect("legacy cursor, recent motion: estimate kept", start((120, 80), idle: 0.1) ?? (-1, -1), (120, 80))
+            progress.guestLine("cursor 0")
+            progress.guestLine("cursor-report 570 250 160 1000 600")
+            check("cursor report from another app: anchoring jump", start() == nil)
+            progress.guestLine("cursor-report 4242 250 160 1000 600")
+            expect("blank cursor on re-entry: use the reported position, no jump", start() ?? (-1, -1), (300, 200))
+            expect("tracked cursor after a short pause: estimate kept", start((120, 80), idle: 0.1) ?? (-1, -1), (120, 80))
+            wc.scanoutResized(width: 1600, height: 900)
+            expect("stale estimate: rescale raw position to the current scanout",
+                   start((10, 10), idle: 2) ?? (-1, -1), (400, 240))
+            progress.guestLine("focus game 4242 1280x720")
+            check("surface change without a new report: anchoring jump", start() == nil)
+            progress.guestLine("cursor-report 4242 -3 610 1000 600")
+            expect("new report is clamped to the surface", start() ?? (-1, -1), (0, 719))
+            progress.guestLine("cursor 0")
+            check("losing the target invalidates a blank cursor report", start() == nil)
+            progress.guestLine("cursor-report 4242 250 160 1000 600")
+            progress.guestLine("focus steam 1280x720")
+            progress.guestLine("focus game 4242 1280x720")
+            check("returning to the same game needs a new report", start() == nil)
+            wc.window.close()
         }
         do {
             let picture = CAMetalLayer(), game = CAMetalLayer(), ordinary = CALayer()
