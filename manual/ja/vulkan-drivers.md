@@ -135,7 +135,9 @@ the Mac's Metal)** はデフォルトでオフで、次回起動時に適用さ�
 Metal によってアサーションとなり、VM を終了させていました (STEAMAC-98)。上限付きのログ行にそれが記録され、レンダリングは
 次のドローアブルで続行されます。トグルがオンの場合、ランチャーは
 libkrun の wmtr virtio-gpu コンテキスト (パッチ 0013、capset 30) を提供し、`steamac.gfx=dxmt` で起動します。
-ゲストの `steam-gfx-path` は、インストール済みのすべての x86-64 の Proton に DXMT を組み込み、Proton の
+ゲストの `steam-gfx-path` は、`steam-compat-default` が DXMT プロファイルのゲームを **Proton 10.0** に割り当てている間 (下記のネイティブツールがない場合のフォールバック) だけ、その Proton に DXMT を組み込みます。
+ほかの x86-64 の Proton はそのままなので、Steam で Proton Experimental やカスタムの Proton を選んだゲームは DXVK を使い続けます。
+手動で Proton 10.0 を選んだゲームは、フォールバック中はその DXMT を共有します。Proton の
 インストールとアップデートを監視します。トグルをオフにすると `steamac.gfx=vulkan` で起動し、Proton の
 元のファイルを復元します。オプションの ARM64EC ペイロードがある場合、`steam-dxmt-arm64ec` は、インストール済みの **Proton 11.0 (ARM64)** から
 個別の **SteamMac DXMT (ARM64EC)** 互換ツールを用意します。これは

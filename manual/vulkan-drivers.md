@@ -156,9 +156,12 @@ example a zero-size layer or a drawable timeout), DXMT skips that frame instead 
 Metal turns into an assertion that ended the VM (STEAMAC-98); a bounded log line records it and rendering
 continues with the next drawable. With the toggle on, the launcher offers
 libkrun's wmtr virtio-gpu context (patch 0013, capset 30) and boots with `steamac.gfx=dxmt`.
-The guest's `steam-gfx-path` swaps DXMT into every installed x86-64 Proton and watches for Proton
-installs and updates; turning the toggle off boots with `steamac.gfx=vulkan` and restores Proton's
-original files. With the optional ARM64EC payload, `steam-dxmt-arm64ec` prepares a separate
+The guest's `steam-gfx-path` swaps DXMT in place only into **Proton 10.0**, and only while
+`steam-compat-default` maps DXMT-profile games to it (the fallback without the native tool below).
+Every other x86-64 Proton stays stock, so a game set to Proton Experimental or a custom Proton in
+Steam keeps DXVK; a game set to Proton 10.0 by hand shares its DXMT set while the fallback is in use.
+It watches for Proton installs and updates; turning the toggle off boots with `steamac.gfx=vulkan`
+and restores Proton's original files. With the optional ARM64EC payload, `steam-dxmt-arm64ec` prepares a separate
 **SteamMac DXMT (ARM64EC)** compatibility tool from installed **Proton 11.0 (ARM64)**. It uses
 upstream DXMT's ARM64X DLLs and an AArch64 ELF `winemetal.so`, keeping Wine and DXMT native while
 FEX translates the game's x86-64 code. The thin tool uses symlinks into the installed Proton,

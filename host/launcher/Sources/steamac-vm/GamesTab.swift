@@ -134,6 +134,8 @@ private struct GameProfileRow: View {
                 Button("Apply") {
                     settings.setProfile(row.profile, for: appid)
                     env = row.profile.env
+                    // a DXMT recommendation does nothing while Allow DXMT is off: ask for it right away
+                    if row.profile.gfx == "dxmt" && !settings.wmtr { showSecurity = true }
                 }.disabled(!row.usable)
             }
         case .loading: Text("Recommended: loading…").font(.caption).foregroundStyle(.secondary)
