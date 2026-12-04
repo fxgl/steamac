@@ -39,6 +39,7 @@
 //!   cursor 0|1                    the focused game's cursor visible (cursor.rs; DXMT path overlay)
 //!   cursor-image <w> <h> <xhot> <yhot> <base64>   the X cursor bitmap (BGRA), on change
 //!   cursor-pos <x> <y> <win_w> <win_h>           its position in the focused game's X window
+//!   cursor-report <appid> <x> <y> <win_w> <win_h>  known position, including blank cursors
 //!
 //! Host -> guest (same port): `collect-logs <id>`, served at any point of the
 //! lifecycle below (worker thread; the bundle goes out from the main loop);
@@ -339,7 +340,7 @@ fn serve_host(port: &mut Port, collector: &mut collect::Collector, freezer: &mut
         let line = line.trim();
         if let Some(enabled) = port::cursor_tracking(line) {
             cursor.set_tracking(enabled);
-            // Hide old state until the new snapshot (also when a host reconnects).
+            // Invalidate any previous cursor report until the new snapshot (also on reconnect).
             port.send_quiet("cursor 0");
             continue;
         }
