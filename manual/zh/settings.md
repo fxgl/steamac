@@ -53,7 +53,7 @@ KosmicKrisp 和 MoltenVK 都通过 Venus 的 device-local 堆以及启用后的 
 **SteamOS 释放的内存会还给 macOS。** SteamOS 通过 free page reporting 报告它释放的内存
 （例如游戏关闭之后），启动器把这些 2 MiB 的块换成全新的内存，因此活动监视器中启动器的占用会下降，
 而不是停留在峰值、被 macOS 压缩或换出。`--no-free-page-replace` 保留 libkrun 的默认行为：
-释放的页面只被标记为可重用，仍计在启动器名下。游戏启动时如果 Mac 内存不足，
+使用 `madvise(MADV_FREE)`，释放的页面仍计入启动器的内存占用。游戏启动时如果 Mac 内存不足，
 会出现“你的 Mac 内存不足”卡片，建议退出其他应用。
 
 **装更多游戏：** Mac 上的空闲空间不会自动变成 SteamOS 内的空闲空间。

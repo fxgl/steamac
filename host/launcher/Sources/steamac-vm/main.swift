@@ -651,7 +651,7 @@ do {
                            detail: String(localized: "Did it close by itself? Report it with the logs of this session."),
                            link: String(localized: "Report…"), duration: 12) {
             openReport("game", on: wc.window,
-                       text: String(localized: "\(title) (Steam app \(id)) closed by itself after \(minutes) min of play."))
+                       text: String(localized: "\(title) (Steam app \(String(id))) closed by itself after \(minutes) min of play."))
         }
     }
     // A game starting while macOS is under memory pressure: the VM's RAM gets compressed and

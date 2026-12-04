@@ -62,7 +62,7 @@ Venus leaves it disabled by default). Never run the allocation test on the devel
 closes, for example) through free page reporting, and the launcher swaps those 2 MiB blocks for
 fresh memory, so the launcher's footprint in Activity Monitor drops instead of staying at its peak
 and being compressed or swapped by macOS. `--no-free-page-replace` keeps libkrun's default, which
-only marks the freed pages as reusable and leaves them charged to the launcher. When a game starts
+uses `madvise(MADV_FREE)`, leaving the freed pages charged to the launcher. When a game starts
 while macOS is short of memory, a “Your Mac is low on memory” card suggests quitting other apps.
 
 **More room for games:** free space on the Mac is not automatically free space inside SteamOS.
