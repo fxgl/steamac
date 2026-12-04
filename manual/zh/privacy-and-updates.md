@@ -120,12 +120,16 @@ download|skip|later|ok|releases|cancel|hide|install|quit`（`install` / `quit`�
 `game-gfx <appid> dxmt|vulkan`（实际图形路径），以及 `game-exit <appid>`；每次启动后，某 app id 首次 `game-start` 或获得焦点后会跟随
 `game <appid> <name>`。启动器（`GameStats.swift`）为每次游戏运行生成一份报告：
 运行时长与持有焦点的时长（未暂停且虚拟机未挂起），是否曾出现窗口以及等待时间（无窗口的运行视为启动失败），
-游戏持有焦点时由客户机 scanout-0 刷新间隔得出的帧率（平均值、中位数、1% low、
-每分钟超过 50 毫秒的卡顿次数；排除超过 1 秒的间隔；来自 libkrun 的 `present_frame`，
-与 `--perf-stats` 报告的刷新相同），游戏 / 客户机内存峰值、Mac 上虚拟机进程的
+游戏持有焦点时的帧率（平均值、中位数、1% low、每分钟超过 50 毫秒的卡顿次数；
+排除超过 1 秒的间隔）、游戏 / 客户机内存峰值、Mac 上虚拟机进程的
 `phys_footprint` 峰值、分辨率、Proton 版本及结束原因（`exit`、`shutdown`、`session`）。
 每份报告附带 Mac 信息（型号、芯片、性能核心数与总核心数、GPU 核心数、内存、macOS）、
 虚拟机信息（vCPU、内存、Vulkan 驱动、wmtr、刷新率、SteamOS 构建版本）及启动器版本。
+
+如果一次游戏运行在持有焦点的各个时段内累计有至少 100 个由 wmtr 记录的 DXMT 帧呈现间隔，
+帧率就只根据这些间隔计算；否则使用客户机的 scanout-0 刷新间隔（来自 libkrun 的
+`present_frame`，与 `--perf-stats` 报告的刷新相同）。
+
 新的会话与评价报告使用 `v:2`，可选字段为 `gfx`（`vulkan` 或 `dxmt`）和 `env`（“单独配置游戏”中
 允许的启动选项，不超过 256 个字符）。实际图形路径取自 `game-gfx`；评价使用上次会话的图形路径和启动选项。
 服务仍接受 v1（包括之前保存的会话），将其 `gfx`/`env` 存为 NULL。

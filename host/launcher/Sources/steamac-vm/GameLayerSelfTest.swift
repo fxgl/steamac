@@ -4,6 +4,7 @@ import QuartzCore
 
 /// --selftest-game-layers: game layers cover the guest picture only while a game has focus.
 /// The picture and non-Metal sublayers are untouched; the HUD follows the game/picture policy.
+/// DXMT frame reporting and live log limits are checked without booting a guest.
 enum GameLayerSelfTest {
     static func run() -> Never {
         let parent = CAMetalLayer()
