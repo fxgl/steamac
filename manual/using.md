@@ -100,8 +100,8 @@ also open the catalogs directly. To check a language without changing the system
 
 ## Steam client
 
-Which Steam client SteamOS launches is selected in the launcher: the first-launch window, the
-**Create SteamOS Disk** window, and **Settings → Advanced → Steam client** (applies on next start,
+Choose which Steam client SteamOS launches in the setup assistant when installing SteamOS, or in
+**Settings → Advanced → Steam client** (applies on next start,
 “Restart VM to apply”); for a single launch, use `--steam-client frame|deck|deckbeta`. The launcher
 passes the selection on every boot in the kernel cmdline as `steamac.steam_client=…`;
 `/usr/lib/steamac/steam-client` in the layer reads it each time Steam starts. The Steam service

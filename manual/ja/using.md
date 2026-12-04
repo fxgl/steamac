@@ -96,8 +96,8 @@ todo.json` で不足しているものを一覧し、`host/launcher/l10n.py impo
 
 ## Steam クライアント
 
-SteamOS がどの Steam クライアントを起動するかはランチャーで選択します: 初回起動ウィンドウ、
-**Create SteamOS Disk** ウィンドウ、**Settings → Advanced → Steam client** で選べます (次回起動時に適用、
+SteamOS が起動する Steam クライアントは、SteamOS のインストール時にセットアップアシスタントで、
+または **Settings → Advanced → Steam client** で選べます (次回起動時に適用、
 「Restart VM to apply」)。1 回の起動だけなら `--steam-client frame|deck|deckbeta` を使います。ランチャーは
 起動のたびにカーネルの cmdline で `steamac.steam_client=…` として選択内容を渡し、
 レイヤー内の `/usr/lib/steamac/steam-client` が Steam の起動のたびにそれを読み取ります。Steam のサービスは
