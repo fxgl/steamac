@@ -427,9 +427,6 @@ final class GameSessionTracker {
         onGameStart?(id)
     }
 
-    /// --selftest-settings: onGameStart fires once per session whether the focus or `game-start`
-    /// comes first, and not again for either of them later in the session. No session ends, so
-    /// nothing is recorded.
     /// From the Mac a crash and a quit look the same, so the "did it close by itself?" card is
     /// offered only when a crash is likely: a short session (under 10 minutes of play) or an exit
     /// while macOS is under memory pressure. A normal evening of play ends without it.
@@ -437,6 +434,9 @@ final class GameSessionTracker {
         playS < 600 || hostPressure == "warning" || hostPressure == "critical"
     }
 
+    /// --selftest-settings: onGameStart fires once per session whether the focus or `game-start`
+    /// comes first, and not again for either of them later in the session. No session ends, so
+    /// nothing is recorded.
     static func selfCheck() -> [String] {
         var failures: [String] = []
         if !offersReportAfterExit(playS: 120, hostPressure: "normal")
