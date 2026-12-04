@@ -101,6 +101,7 @@ final class MemoryReclaim {
             games.insert(id)
             afterGameWork?.cancel()
             retryWork?.cancel()
+            retryWork = nil
         case .exit(let id):
             games.remove(id)
             guard games.isEmpty else { return }
@@ -157,8 +158,9 @@ final class MemoryReclaim {
     /// Control FIFO `reclaim-memory`: ask now (no cooldown).
     func control() { request("control", force: true) }
 
-    /// A game exit at normal pressure sends nothing; under pressure it does; a request inside the
-    /// cooldown is retried when it ends, unless the pressure went back to normal.
+    /// A game exit at normal pressure sends nothing; under pressure it does. A request inside the
+    /// cooldown is retried when it ends if the Mac is still under pressure, even if a game starts
+    /// and quits in the meantime.
     private static func timingCheck() -> [String] {
         var failures: [String] = []
         var clock: CFTimeInterval = 1000
@@ -188,13 +190,20 @@ final class MemoryReclaim {
         level = "warning"
         r.gameEvent(.start(appid: 570))
         r.gameEvent(.exit(appid: 570))
-        advance(to: clock + afterGame + 1)
+        let reclaimAt = clock + afterGame
+        advance(to: reclaimAt)
         if sent.count != 1 { failures.append("memory reclaim: game exit under pressure sent \(sent)") }
         answer()
         r.hostPressure("critical")
+        // Starting a game cancels the queued retry. The next pressured game exit falls within
+        // the same cooldown and must be able to schedule a new retry for its end.
+        r.gameEvent(.start(appid: 570))
+        advance(to: clock + 5)
+        r.gameEvent(.exit(appid: 570))
+        advance(to: reclaimAt + cooldown - 1)
         if sent.count != 1 { failures.append("memory reclaim: sent within the cooldown: \(sent)") }
-        advance(to: clock + cooldown)
-        if sent.count != 2 { failures.append("memory reclaim: request inside the cooldown not retried: \(sent)") }
+        advance(to: reclaimAt + cooldown)
+        if sent.count != 2 { failures.append("memory reclaim: request after a game canceled the first retry was not retried: \(sent)") }
         answer()
         r.hostPressure("warning")
         level = "normal"

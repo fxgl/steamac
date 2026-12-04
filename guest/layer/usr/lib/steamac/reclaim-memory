@@ -5,8 +5,8 @@
 # page cache (a game's assets stay cached after it quits) and compact, so whole 2 MiB blocks
 # are free; free page reporting (virtio-balloon, the launcher's Replace mode) then hands them
 # to macOS. Invoked as root by fx-reclaim-memory.service when the session agent drops
-# reclaim-request (the launcher's `reclaim-memory <id>`: after the last game quits, or under
-# host memory pressure with no game running).
+# reclaim-request. The launcher can ask automatically under host memory pressure while no
+# game runs (including after the last game quits), or manually via the control FIFO.
 set -euo pipefail
 DIR=/home/steamos/.local/share/steamac
 REQ=$DIR/reclaim-request
@@ -39,20 +39,33 @@ if [[ -z $ID ]]; then
 	exit 1
 fi
 # A game started after the launcher asked (the request can wait behind a disk trim): keep its
-# assets cached. Same scopes as the agent's games.rs: app-steam-app<appid>-*.scope with
-# processes, not app 0 or Steam's UI (769).
-game_running() {
-	local scope id procs
-	for scope in "${CGROUP:-/sys/fs/cgroup}"/user.slice/user-*.slice/user@*.service/app.slice/app-steam-app*.scope; do
-		# cgroupfs files always report size 0: read the contents, -s would never match.
-		procs=$(cat "$scope/cgroup.procs" 2>/dev/null) || continue
-		[[ -n $procs ]] || continue
-		id=${scope##*/app-steam-app}
-		id=${id%%-*}
-		[[ $id =~ ^[0-9]+$ && $id != 0 && $id != 769 ]] && return 0
+# assets cached. Match freeze.rs's game_scopes traversal from user@<uid>.service: descend
+# through .slice/.service up to depth 4. Only count live games, not app 0 or Steam's UI (769).
+game_running_in() {
+	local dir name id procs depth=$2
+	for dir in "$1"/*; do
+		[[ -d $dir && ! -L $dir ]] || continue
+		name=${dir##*/}
+		if [[ $name =~ ^app-steam-app0*([1-9][0-9]*)-.+\.scope$ ]]; then
+			id=${BASH_REMATCH[1]}
+			[[ $id == 769 || ${#id} -gt 10 || $id -gt 4294967295 ]] && continue
+			# cgroupfs files always report size 0: read the contents, -s would never match.
+			procs=$(cat "$dir/cgroup.procs" 2>/dev/null) || continue
+			[[ -n $procs ]] && return 0
+		elif (( depth < 4 )) && [[ $name == *.slice || $name == *.service ]]; then
+			game_running_in "$dir" "$((depth + 1))" && return 0
+		fi
 	done
 	return 1
 }
+game_running() (
+	shopt -s dotglob
+	local manager
+	for manager in "${CGROUP:-/sys/fs/cgroup}"/user.slice/user-*.slice/user@*.service; do
+		game_running_in "$manager" 0 && return 0
+	done
+	return 1
+)
 if game_running; then
 	write_result failed game-running
 	exit 0
