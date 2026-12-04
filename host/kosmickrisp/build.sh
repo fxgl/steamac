@@ -489,6 +489,13 @@
 #              counters, available at vkCmdEndQuery; vkCmdBeginQuery took the occlusion path for
 #              them and, since 0103, faulted on a NULL oq_indices (STEAMAC-DN/DP, 1.9.16).
 #              Repro: REPRO_CASE=sentry-dn-statistics (sentry_ag statistics).
+#   0106       steamac: draws of one-time-submit command buffers wait at most
+#              MESA_KK_COMPILE_WAIT_MS (2 ms) per command buffer for a program still compiling,
+#              then are left out while it compiles at the head of the queue; the ring thread no
+#              longer waits out cold Metal compiles (50-750 ms each) under virglrenderer's
+#              submission lock (report ebc67619: Boltgun froze for 2.6-28 s with empty caches).
+#              MESA_KK_ASYNC_DRAWS=0 waits as before. Exports steamac_kk_compile_activity
+#              (programs queued/compiling and compiled) for the launcher's "Compiling shaders…".
 #
 # Two meson builds: (1) the host compiler tools mesa_clc + vtn_bindgen2 against Homebrew LLVM
 # (shared) and SPIRV-LLVM-Translator, installed into work/build/host-kosmickrisp/clc; (2) the driver
@@ -731,6 +738,7 @@ mv -f "$lib.tmp.$$" "$lib"
 	echo "  0103 = steamac: occlusion query indices from a host copy; overwritten GPU-visible entries logged and restored (STEAMAC-7C/7D)"
 	echo "  0104 = steamac: Metal command buffers split every 4096 encoders; one with ~37k+ render passes ran nothing (STEAMAC-G/CT)"
 	echo "  0105 = steamac: unsupported query pool types report zero counters; BeginQuery faulted on them since 0103 (STEAMAC-DN/DP)"
+	echo "  0106 = steamac: draws left out while their program compiles (2 ms budget per command buffer); compile counters for the launcher"
 	echo
 	echo "Known gaps (host/moltenvk/repro/run.sh): transform feedback with strip geometry shaders and"
 	echo "the overflow counter (draft !44928)."

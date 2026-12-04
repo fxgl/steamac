@@ -1,0 +1,293 @@
+From: steamac <steamac@fxgam.es>
+Date: Fri, 4 Dec 2026 18:45:00 +0300
+Subject: [PATCH] kk: leave draws out while their program compiles; count
+ compiles for the launcher
+
+Report ebc67619 (1.9.17, M4 Max, Boltgun on DXVK): "constantly stutters",
+21-29 hitches over 50 ms a minute at a 60 fps median. A guest bot on the
+same save, measured with --perf-stats and MESA_KK_DEBUG=compiles,commits:
+with Metal's caches warm, 0 hitches in 60 s; with them empty, 376 programs
+compiled in 66.5 s of compile time (MSL library 289 ms on average, up to
+750 ms; render pipeline 50 ms) and frames stopped for 2.6 s, then 28 s.
+GPU execution stayed under 3 ms per command buffer.
+
+DXVK without VK_EXT_graphics_pipeline_library creates each pipeline right
+before its first draw. The pool (0051) queued the program, but the draw
+waited for it (or compiled it itself) on the ring thread, under
+virglrenderer's submission lock: every guest context froze with the game,
+gamescope included, for as long as the compile took.
+
+Draws of one-time-submit command buffers (DXVK, vkd3d-proton, zink and
+gamescope record each frame anew) now wait at most
+MESA_KK_COMPILE_WAIT_MS (2 ms) per command buffer for a program that is
+not compiled yet: long enough for one found in Metal's caches. Past that
+the draw is not encoded and its program moves to the head of the queue;
+it appears from the frame after its compile. Reusable command buffers,
+replays and dispatches (later work depends on their results) still wait.
+A render pass whose draws were all left out still loads and clears
+(vkCmdEndRendering starts it). MESA_KK_ASYNC_DRAWS=0 restores waiting.
+
+steamac_kk_compile_activity() reports the programs queued or compiling and
+the programs compiled, over every device of the process; the launcher
+shows them while shaders compile ("Compiling shaders…").
+
+Same bot, empty caches: 2,300 frames in 60 s instead of 1,595, the longest
+stop 4.0 s instead of 28 s. The rest is still the ring thread: SPIR-V to
+MSL for new pipelines and compute programs compiled at their first
+dispatch (sample of vkr-ring: 31% and 35% of 25 s).
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 0fa3747..d2e45a6 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -341,6 +341,7 @@ kk_BeginCommandBuffer(VkCommandBuffer commandBuffer,
+    vk_command_buffer_begin(&cmd->vk, pBeginInfo);
+    cmd->one_time_submit =
+       pBeginInfo->flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
++   cmd->compile_budget_ns = kk_cmd_buffer_device(cmd)->draw_compile_budget_ns;
+    cmd->replay = false;
+    memset(&cmd->record, 0, sizeof(cmd->record));
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 99a2d22..d646519 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -341,6 +341,9 @@ struct kk_cmd_buffer {
+    /* Set at vkBeginCommandBuffer. One-time-submit buffers skip command
+     * enqueueing in the trampolines since they can never be replayed. */
+    bool one_time_submit;
++   /* What this command buffer's draws may still wait for programs that are
++    * compiling (kk_device::draw_compile_budget_ns) */
++   int64_t compile_budget_ns;
+    /* Metal command buffers are single-shot: a resubmission must re-record
+     * by replaying the enqueued commands (see rerecord_cmd_buffer). */
+    bool submitted;
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index 64f2813..a5f4231 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -165,6 +165,12 @@ struct kk_device {
+    bool compile_shutdown;
+    uint32_t compile_thread_count;
+    thrd_t *compile_threads;
++   /* How long the draws of one one-time-submit command buffer may wait in all
++    * for programs still compiling (kk_cmd_shader_pipeline): past it a draw is
++    * not encoded and its program compiles at the head of the queue. 0 waits
++    * as long as each compile takes. MESA_KK_COMPILE_WAIT_MS (default 2),
++    * MESA_KK_ASYNC_DRAWS=0 for 0. */
++   int64_t draw_compile_budget_ns;
+ 
+    /* os_time_get_nano() at creation (command queue error diagnostics) */
+    int64_t created_ns;
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 227392a..29f0008 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -2613,6 +2613,38 @@ kk_compile_program(struct kk_device *dev, struct kk_shader *s,
+  * for the worker compiling it; its destruction leaves it to that worker.
+  * The pool shares the Metal compiler (safe to use concurrently) and the
+  * device's tables of compiled Metal objects (kk_metal_caches_init). */
++/* Programs queued or compiling, and programs compiled, in every device of the
++ * process: the launcher shows them while shaders compile. */
++static uint32_t kk_process_compiles_pending;
++static uint64_t kk_process_compiles_done;
++
++/* For the launcher (dlsym in the VM process, which loaded this driver):
++ * programs waiting for or in their Metal compile, and programs compiled since
++ * the process started, over all of its Vulkan devices. */
++__attribute__((visibility("default"))) void
++steamac_kk_compile_activity(uint32_t *pending, uint64_t *done)
++{
++   *pending = p_atomic_read(&kk_process_compiles_pending);
++   *done = p_atomic_read(&kk_process_compiles_done);
++}
++
++static inline void
++kk_compile_counted_queued(struct kk_device *dev)
++{
++   dev->compile_pending++;
++   p_atomic_inc(&kk_process_compiles_pending);
++}
++
++static inline void
++kk_compile_counted_done(struct kk_device *dev, bool was_queued)
++{
++   if (was_queued) {
++      dev->compile_pending--;
++      p_atomic_dec(&kk_process_compiles_pending);
++   }
++   p_atomic_inc(&kk_process_compiles_done);
++}
++
+ static int
+ kk_compile_worker(void *data)
+ {
+@@ -2644,7 +2676,7 @@ kk_compile_worker(void *data)
+       mtx_lock(&dev->compile_mtx);
+       s->compile_result = result;
+       s->compile_done = true;
+-      dev->compile_pending--;
++      kk_compile_counted_done(dev, true);
+       cnd_broadcast(&dev->compile_cnd);
+       if (s->compile_orphaned) {
+          /* Destroyed while it was queued or compiling (kk_shader_destroy) */
+@@ -2689,6 +2721,27 @@ kk_compile_pool_init(struct kk_device *dev)
+    if (KK_DEBUG(COMPILES) && dev->compile_thread_count != 0)
+       mesa_logi("kk: compiling programs on %u thread(s)",
+                 dev->compile_thread_count);
++
++   /* A title without VK_EXT_graphics_pipeline_library (DXVK on this driver)
++    * creates each pipeline right before its first draw, and a program that is
++    * not in Metal's caches compiles for 50-750 ms (M4 Max; mostly the MSL
++    * front end). Waiting for it at the draw stalls the ring thread under
++    * virglrenderer's submission lock, so every guest context freezes with
++    * the game, a frame per new program. Draws wait a little in case it comes
++    * from the caches (well under a millisecond), then are left out while it
++    * compiles. Needs the pool: without workers nothing would compile it. */
++   if (dev->compile_thread_count != 0) {
++      const char *async = getenv("MESA_KK_ASYNC_DRAWS");
++      const char *wait = getenv("MESA_KK_COMPILE_WAIT_MS");
++      const int64_t ms = wait != NULL ? MAX2(atoi(wait), 0) : 2;
++      dev->draw_compile_budget_ns =
++         async != NULL && strcmp(async, "0") == 0 ? 0 : ms * 1000000ll;
++      if (KK_DEBUG(COMPILES))
++         mesa_logi("kk: draws wait for compiling programs %s",
++                   dev->draw_compile_budget_ns != 0
++                      ? "up to the command buffer's budget, then skip"
++                      : "until they are compiled");
++   }
+ }
+ 
+ void
+@@ -2722,12 +2775,68 @@ kk_compile_enqueue(struct kk_device *dev, struct kk_shader *s)
+       else
+          dev->compile_head = s;
+       dev->compile_tail = s;
+-      dev->compile_pending++;
++      kk_compile_counted_queued(dev);
+       cnd_signal(&dev->compile_cnd);
+    }
+    mtx_unlock(&dev->compile_mtx);
+ }
+ 
++/* Puts a program that is neither compiling nor compiled at the head of the
++ * queue (compile_mtx held): a draw needs it now, unlike the programs ahead of
++ * it that were only created. Queues it if it never was (lazy programs). */
++static void
++kk_compile_push_front_locked(struct kk_device *dev, struct kk_shader *s)
++{
++   assert(!s->compile_running && !s->compile_done);
++   if (s->compile_queued) {
++      if (dev->compile_head == s)
++         return;
++      struct kk_shader *prev = dev->compile_head;
++      while (prev->compile_next != s)
++         prev = prev->compile_next;
++      prev->compile_next = s->compile_next;
++      if (dev->compile_tail == s)
++         dev->compile_tail = prev;
++   } else {
++      s->compile_queued = true;
++      kk_compile_counted_queued(dev);
++   }
++   s->compile_next = dev->compile_head;
++   dev->compile_head = s;
++   if (dev->compile_tail == NULL)
++      dev->compile_tail = s;
++   cnd_broadcast(&dev->compile_cnd);
++}
++
++VkResult
++kk_compile_wait_budget(struct kk_device *dev, struct kk_shader *s,
++                       int64_t *budget_ns)
++{
++   if (p_atomic_read(&s->pipeline_ready))
++      return VK_SUCCESS;
++
++   mtx_lock(&dev->compile_mtx);
++   if (!s->compile_running && !s->compile_done)
++      kk_compile_push_front_locked(dev, s);
++
++   const int64_t start = os_time_get_nano();
++   const int64_t deadline = start + MAX2(*budget_ns, 0);
++   for (int64_t now = start; !s->compile_done && now < deadline;
++        now = os_time_get_nano()) {
++      struct timespec until;
++      timespec_get(&until, TIME_UTC);
++      const int64_t nsec = until.tv_nsec + (deadline - now);
++      until.tv_sec += nsec / 1000000000ll;
++      until.tv_nsec = nsec % 1000000000ll;
++      cnd_timedwait(&dev->compile_cnd, &dev->compile_mtx, &until);
++   }
++   *budget_ns = MAX2(*budget_ns - (os_time_get_nano() - start), 0);
++
++   const VkResult result = s->compile_done ? s->compile_result : VK_NOT_READY;
++   mtx_unlock(&dev->compile_mtx);
++   return result;
++}
++
+ VkResult
+ kk_compile_wait(struct kk_device *dev, struct kk_shader *s)
+ {
+@@ -2760,7 +2869,7 @@ kk_compile_wait(struct kk_device *dev, struct kk_shader *s)
+       mtx_lock(&dev->compile_mtx);
+       s->compile_result = result;
+       s->compile_done = true;
+-      dev->compile_pending--;
++      kk_compile_counted_done(dev, true);
+       cnd_broadcast(&dev->compile_cnd);
+       const bool orphaned = s->compile_orphaned;
+       mtx_unlock(&dev->compile_mtx);
+@@ -2786,6 +2895,7 @@ kk_compile_wait(struct kk_device *dev, struct kk_shader *s)
+    mtx_lock(&dev->compile_mtx);
+    s->compile_result = result;
+    s->compile_done = true;
++   kk_compile_counted_done(dev, false);
+    cnd_broadcast(&dev->compile_cnd);
+    const bool orphaned = s->compile_orphaned;
+    mtx_unlock(&dev->compile_mtx);
+@@ -3263,7 +3373,21 @@ kk_cmd_shader_pipeline(struct kk_cmd_buffer *cmd, struct kk_shader *shader,
+       if (KK_DEBUG(MINMAX) && !program->compile_queued)
+          mesa_logi("kk: %s program of a pipeline compiled on first use",
+                    program != shader ? "min/max emulating" : "plain");
+-      VkResult result = kk_compile_wait(dev, program);
++      VkResult result;
++      /* One-time-submit command buffers are never replayed, so a draw left
++       * out stays out of one frame only; other command buffers and dispatches
++       * (whose results later work depends on) still wait. */
++      if (dev->draw_compile_budget_ns != 0 && cmd->one_time_submit &&
++          !cmd->replay && shader->info.stage != MESA_SHADER_COMPUTE) {
++         result = kk_compile_wait_budget(dev, program, &cmd->compile_budget_ns);
++         if (result == VK_NOT_READY) {
++            if (KK_DEBUG(COMPILES))
++               mesa_logi("kk: draw skipped: its program is still compiling");
++            return NULL;
++         }
++      } else {
++         result = kk_compile_wait(dev, program);
++      }
+       if (result != VK_SUCCESS) {
+          /* The pipeline's other program may still be ready */
+          struct kk_shader *other = program == shader ? shader->minmax : shader;
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 6200509..65f1a66 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -201,6 +201,15 @@ void kk_compile_pool_finish(struct kk_device *dev);
+  * program that was never queued compiles it right there. */
+ void kk_compile_enqueue(struct kk_device *dev, struct kk_shader *s);
+ VkResult kk_compile_wait(struct kk_device *dev, struct kk_shader *s);
++/* A draw's bounded wait for its program (kk_cmd_shader_pipeline): moves it to
++ * the head of the queue and waits at most *budget_ns, which is reduced by the
++ * time waited. VK_SUCCESS once compiled, the compile's error if it failed,
++ * VK_NOT_READY if it is still compiling. */
++VkResult kk_compile_wait_budget(struct kk_device *dev, struct kk_shader *s,
++                                int64_t *budget_ns);
++/* Exported for the launcher, which shows shader compiles: programs queued or
++ * compiling, and programs compiled, over every device of the process. */
++void steamac_kk_compile_activity(uint32_t *pending, uint64_t *done);
+ 
+ static inline nir_address_format
+ kk_buffer_addr_format(VkPipelineRobustnessBufferBehaviorEXT robustness)
