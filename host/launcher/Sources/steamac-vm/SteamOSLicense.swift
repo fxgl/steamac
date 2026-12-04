@@ -3,7 +3,7 @@ import Foundation
 /// Valve's terms for the SteamOS image DiskCreator downloads: the "End User License Agreement for
 /// SteamOS and Steam Client Back-Up Image" (the text Valve shows on its Steam Frame image download
 /// page) and the Steam Subscriber Agreement it incorporates. The user accepts both before the
-/// first download: the checkbox in the Create SteamOS Disk window or `--create-disk ...
+/// first download: the checkbox in the setup assistant's License step or `--create-disk ...
 /// --accept-eula`. The acceptance (date + EULA URL) is kept in the settings domain; it counts only
 /// for the EULA URL below, so pointing `eulaURL` at a new agreement asks again.
 enum SteamOSLicense {

@@ -8,7 +8,7 @@
 
 ランチャーは、クラッシュレポートといくつかのエラーを開発者自身の Sentry サーバー
 (`sentry.fxgam.es`、SwiftPM 経由の sentry-cocoa 9.30.0 SDK) に送信します。デフォルトで有効です。無効にするには、
-Settings → General、初回起動時のウィンドウ、または Create SteamOS Disk ウィンドウにある **Send crash reports and diagnostics** チェックボックスを
+Settings → General、または SteamOS のインストール時にセットアップアシスタントに表示される **Send crash reports and diagnostics** チェックボックスを
 使います (“What is sent” リンクで下の一覧が表示されます)。無効にすると、
 SDK はまったく起動せず、ネットワーク接続も一切行いません (すでにディスクに保存されたレポートは
 そのまま残り、送信されません)。1 回の起動だけ無効にする場合: `--no-crash-reports` または `STEAMAC_SENTRY=0`。

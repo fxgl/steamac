@@ -55,7 +55,7 @@ desync 与 Valve 磁盘创建 CA（许可证在 `Resources/licenses`）；图标
 
 ## Steam 客户端
 
-SteamOS 启动哪个 Steam 客户端由启动器选择：首次启动窗口、**创建 SteamOS 磁盘**窗口与**设置 → 高级 → Steam 客户端**（下次启动时生效，
+可以在安装 SteamOS 时通过设置助理选择要启动的 Steam 客户端，也可以在**设置 → 高级 → Steam 客户端**中更改（下次启动时生效，
 “重启虚拟机以应用”）；单次启动用 `--steam-client frame|deck|deckbeta`。启动器
 每次启动经内核命令行传递所选 `steamac.steam_client=…`；
 层中 `/usr/lib/steamac/steam-client` 在每次 Steam 启动时读取。Steam 服务仍是原生 SteamOS 服务（`steam.service`）；层只给它加

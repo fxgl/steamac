@@ -8,8 +8,8 @@ import Security
 import SystemConfiguration
 
 /// Crash and error reporting through Sentry (self-hosted, sentry.fxgam.es). Opt-out: Settings >
-/// General "Send crash reports and diagnostics" (`sendCrashReports`, on by default, also shown by
-/// the first-run alert and the Create SteamOS Disk sheet); `--no-crash-reports` or
+/// General "Send crash reports and diagnostics" (`sendCrashReports`, on by default, also shown
+/// in the setup assistant's Set Up step); `--no-crash-reports` or
 /// `STEAMAC_SENTRY=0` turn it off for one run. Off = the SDK is never started (no network).
 ///
 /// Both processes report: the supervisor (launcher role) and every VM process (vm role; native
