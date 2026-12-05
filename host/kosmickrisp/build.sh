@@ -513,6 +513,11 @@
 #              devices that submitted within 1 s, then the rest; cheapest first by MSL size, aged
 #              by 0.5 s units. Device teardown drops its queue. test/compile_queue.c tests the
 #              order; MESA_KK_DEBUG=compiles logs MSL size, compile, queue and need times.
+#   0110       steamac: the translated MSL goes to the launcher's shader store (host/shader-store,
+#              namespace kk-msl) when the process opened it: one budget, eviction by last use,
+#              usage per game. Mesa's directory cache evicted by atime, which macOS does not update
+#              on reads. util/disk_cache: disk_cache_create_with_callbacks() (no directory) and
+#              values over 64 KB read again at their size. Without the store: Mesa's cache.
 #
 # Two meson builds: (1) the host compiler tools mesa_clc + vtn_bindgen2 against Homebrew LLVM
 # (shared) and SPIRV-LLVM-Translator, installed into work/build/host-kosmickrisp/clc; (2) the driver
@@ -765,6 +770,7 @@ mv -f "$lib.tmp.$$" "$lib"
 	echo "  0107 = steamac: dispatches of frame command buffers left out too while their program compiles (MESA_KK_ASYNC_DISPATCHES=0 waits)"
 	echo "  0108 = steamac: trim finished MSL source buffers to release unused capacity"
 	echo "  0109 = steamac: one compile pool for the process; urgent, on-screen devices, then idle ones; cheapest MSL first"
+	echo "  0110 = steamac: translated shaders in the launcher's shader store (one budget, last-use eviction); Mesa's cache without it"
 	echo
 	echo "Known gaps (host/moltenvk/repro/run.sh): transform feedback with strip geometry shaders and"
 	echo "the overflow counter (draft !44928)."

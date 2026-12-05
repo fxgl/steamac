@@ -1,0 +1,358 @@
+From: steamac <steamac@fxgam.es>
+Date: Sat, 5 Dec 2026 19:00:00 +0300
+Subject: [PATCH] kk: translated shaders in the launcher's shader store
+
+The translated MSL of every shader went to Mesa's own disk cache under
+~/.cache/mesa_shader_cache, 1 GB, evicted by file access time. macOS does
+not update atime on reads, so the shaders Steam and gamescope load on
+every start were evicted first as soon as the cache was full, and a full
+cache was the normal state (1.1 GB on a dev machine).
+
+When the process that loaded the driver opened the launcher's shader store
+(libsteamac_shader_store.dylib, its C functions found with dlsym), the
+pipeline cache keeps the MSL there instead, namespace "kk-msl": one budget
+the user sets, eviction by last use, and the entries counted per game
+with every other graphics path's. Without the store (tests, other hosts)
+the driver uses Mesa's cache as before; MESA_SHADER_CACHE_DISABLE turns
+both off.
+
+Mesa's blob-cache callbacks are kept for it, with two changes to
+util/disk_cache: disk_cache_create_with_callbacks() makes a cache with no
+directory of its own, and a value larger than the Android EGL limit of
+64 KB is read again into a buffer of the size the get callback returned
+(EGL_ANDROID_blob_cache semantics), as compute programs of UE titles
+translate to ~1 MB of MSL.
+
+Generated-by: LLM
+---
+ src/kosmickrisp/vulkan/kk_physical_device.c |   9 +-
+ src/kosmickrisp/vulkan/kk_shader_store.c    | 120 ++++++++++++++++++++
+ src/kosmickrisp/vulkan/kk_shader_store.h    |  27 +++++
+ src/kosmickrisp/vulkan/meson.build          |   2 +
+ src/util/disk_cache.c                       |  46 +++++++-
+ src/util/disk_cache.h                       |  19 ++++
+ 6 files changed, 217 insertions(+), 6 deletions(-)
+ create mode 100644 src/kosmickrisp/vulkan/kk_shader_store.c
+ create mode 100644 src/kosmickrisp/vulkan/kk_shader_store.h
+
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index f1992a6..9e20559 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -12,6 +12,7 @@
+ #include "kk_image.h"
+ #include "kk_instance.h"
+ #include "kk_nir_lower_vbo.h"
++#include "kk_shader_store.h"
+ #include "kk_sync.h"
+ #include "kk_wsi.h"
+ 
+@@ -1057,7 +1058,8 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
+ #ifdef ENABLE_SHADER_CACHE
+    /* The translated MSL of every shader, so a title's second run does not
+     * translate its whole shader set again (Metal keeps the compiled libraries
+-    * in its own cache, keyed by the MSL) */
++    * in its own cache, keyed by the MSL). In the launcher's shader store when
++    * the process has one (kk_shader_store.h), else in Mesa's directory. */
+    char renderer[16];
+    snprintf(renderer, sizeof(renderer), "kk_apple%u",
+             pdev->info.gpu_apple_family);
+@@ -1065,7 +1067,10 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
+    char timestamp[BLAKE3_HEX_LEN];
+    _mesa_blake3_format(timestamp, blake3);
+ 
+-   pdev->vk.disk_cache = disk_cache_create(renderer, timestamp, compiler_flags);
++   pdev->vk.disk_cache =
++      kk_shader_store_disk_cache(renderer, timestamp, compiler_flags);
++   if (pdev->vk.disk_cache == NULL)
++      pdev->vk.disk_cache = disk_cache_create(renderer, timestamp, compiler_flags);
+ #endif
+ }
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_shader_store.c b/src/kosmickrisp/vulkan/kk_shader_store.c
+new file mode 100644
+index 0000000..3bf17ab
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_shader_store.c
+@@ -0,0 +1,120 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "kk_shader_store.h"
++
++#include <dlfcn.h>
++#include <string.h>
++
++#include "c11/threads.h"
++#include "util/disk_cache.h"
++#include "util/log.h"
++
++#define KK_STORE_MSL_NAMESPACE "kk-msl"
++
++static struct {
++   int32_t (*available)(void);
++   int32_t (*get)(const char *ns, const uint8_t *key, size_t key_len, uint8_t **value,
++                  size_t *value_len);
++   void (*free)(uint8_t *value, size_t len);
++   int32_t (*put)(const char *ns, const uint8_t *key, size_t key_len, const uint8_t *value,
++                  size_t value_len);
++} store;
++static once_flag store_once = ONCE_FLAG_INIT;
++
++static void
++store_resolve(void)
++{
++   store.available = dlsym(RTLD_DEFAULT, "steamac_store_available");
++   store.get = dlsym(RTLD_DEFAULT, "steamac_store_get");
++   store.free = dlsym(RTLD_DEFAULT, "steamac_store_free");
++   store.put = dlsym(RTLD_DEFAULT, "steamac_store_put");
++   if (!store.available || !store.get || !store.free || !store.put)
++      memset(&store, 0, sizeof(store));
++}
++
++bool
++kk_shader_store_available(void)
++{
++   call_once(&store_once, store_resolve);
++   return store.available != NULL && store.available() == 1;
++}
++
++/* A value too large for Mesa's buffer is fetched twice (its size, then into a buffer of that
++ * size): the first fetch is kept for the second, on the thread that asked */
++static _Thread_local struct {
++   uint8_t key[64];
++   size_t key_len;
++   uint8_t *value;
++   size_t len;
++} pending;
++
++static void
++pending_drop(void)
++{
++   if (pending.value)
++      store.free(pending.value, pending.len);
++   pending.value = NULL;
++   pending.len = 0;
++   pending.key_len = 0;
++}
++
++static signed long
++msl_get(const void *key, signed long key_size, void *value, signed long value_size)
++{
++   if (key_size <= 0 || value_size < 0)
++      return 0;
++   uint8_t *v = NULL;
++   size_t len = 0;
++   if (pending.value && pending.key_len == (size_t)key_size &&
++       memcmp(pending.key, key, key_size) == 0) {
++      v = pending.value;
++      len = pending.len;
++      pending.value = NULL;
++      pending_drop();
++   } else {
++      pending_drop();
++      if (store.get(KK_STORE_MSL_NAMESPACE, key, key_size, &v, &len) != 1)
++         return 0;
++   }
++   if (len > (size_t)value_size) {
++      if ((size_t)key_size <= sizeof(pending.key)) {
++         memcpy(pending.key, key, key_size);
++         pending.key_len = key_size;
++         pending.value = v;
++         pending.len = len;
++      } else {
++         store.free(v, len);
++      }
++      return (signed long)len;
++   }
++   memcpy(value, v, len);
++   store.free(v, len);
++   return (signed long)len;
++}
++
++static void
++msl_put(const void *key, signed long key_size, const void *value, signed long value_size)
++{
++   if (key_size <= 0 || value_size < 0)
++      return;
++   /* Mesa's disk_cache_put_key() stores 4-byte markers under an entry's own key; the Vulkan
++    * runtime never calls it, and a marker must not replace a translated shader */
++   if (value_size == sizeof(uint32_t))
++      return;
++   store.put(KK_STORE_MSL_NAMESPACE, key, key_size, value, value_size);
++}
++
++struct disk_cache *
++kk_shader_store_disk_cache(const char *gpu_name, const char *driver_id, uint64_t driver_flags)
++{
++   if (!kk_shader_store_available())
++      return NULL;
++   struct disk_cache *cache =
++      disk_cache_create_with_callbacks(gpu_name, driver_id, driver_flags, msl_put, msl_get);
++   if (cache != NULL)
++      mesa_logi("kk: translated shaders go to the launcher's shader store");
++   return cache;
++}
+diff --git a/src/kosmickrisp/vulkan/kk_shader_store.h b/src/kosmickrisp/vulkan/kk_shader_store.h
+new file mode 100644
+index 0000000..89c4f9f
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_shader_store.h
+@@ -0,0 +1,27 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef KK_SHADER_STORE_H
++#define KK_SHADER_STORE_H 1
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++struct disk_cache;
++
++/* The launcher's shader store (steamac host/shader-store, libsteamac_shader_store.dylib): the
++ * process that loaded this driver opened it, and its C functions are found with
++ * dlsym(RTLD_DEFAULT, ...). Without it (tests, other hosts) the driver keeps Mesa's own disk
++ * cache. */
++bool kk_shader_store_available(void);
++
++/* Mesa's disk cache of the translated MSL ("kk-msl"), stored in the shader store: one budget and
++ * eviction by last use for every graphics path of the launcher, instead of Mesa's directory
++ * (whose eviction goes by atime, which macOS does not update on reads). NULL without the store. */
++struct disk_cache *kk_shader_store_disk_cache(const char *gpu_name, const char *driver_id,
++                                              uint64_t driver_flags);
++
++#endif
+diff --git a/src/kosmickrisp/vulkan/meson.build b/src/kosmickrisp/vulkan/meson.build
+index e043ac3..066748b 100644
+--- a/src/kosmickrisp/vulkan/meson.build
++++ b/src/kosmickrisp/vulkan/meson.build
+@@ -113,6 +113,8 @@ kk_files = files(
+   'kk_sampler.c',
+   'kk_shader.h',
+   'kk_shader.c',
++  'kk_shader_store.h',
++  'kk_shader_store.c',
+   'kk_sparse.h',
+   'kk_sparse.c',
+   'kk_sync.h',
+diff --git a/src/util/disk_cache.c b/src/util/disk_cache.c
+index 1f43388..53f04bc 100644
+--- a/src/util/disk_cache.c
++++ b/src/util/disk_cache.c
+@@ -123,6 +123,11 @@ disk_cache_type_create(const char *gpu_name,
+    if (!disk_cache_enabled())
+       goto path_fail;
+ 
++   /* disk_cache_create_with_callbacks: the callbacks store everything, nothing
++    * goes to a directory of our own */
++   if (cache_type == DISK_CACHE_NONE)
++      goto path_fail;
++
+    const char *path =
+       disk_cache_generate_cache_dir(local, gpu_name, driver_id, cache_dir_name, cache_type, true);
+    if (!path)
+@@ -518,9 +523,10 @@ blob_get_compressed(struct disk_cache *cache, const cache_key key,
+    MESA_TRACE_FUNC();
+ 
+    /* This is what Android EGL defines as the maxValueSize in egl_cache_t
+-    * class implementation.
+-    */
+-   const signed long max_blob_size = 64 * 1024;
++    * class implementation. A larger value is read again into a buffer of its
++    * size: a get callback returns the value's size even when it does not fit
++    * (EGL_ANDROID_blob_cache), which a store without that limit relies on. */
++   signed long max_blob_size = 64 * 1024;
+    struct blob_cache_entry *entry = malloc(max_blob_size);
+    if (!entry)
+       return NULL;
+@@ -530,9 +536,21 @@ blob_get_compressed(struct disk_cache *cache, const cache_key key,
+    {
+       MESA_TRACE_SCOPE("blob_get");
+       entry_size = cache->blob_get_cb(key, CACHE_KEY_SIZE, entry, max_blob_size);
++      if (entry_size > max_blob_size) {
++         struct blob_cache_entry *larger = realloc(entry, entry_size);
++         if (!larger) {
++            free(entry);
++            return NULL;
++         }
++         entry = larger;
++         max_blob_size = entry_size;
++         entry_size = cache->blob_get_cb(key, CACHE_KEY_SIZE, entry, max_blob_size);
++         if (entry_size > max_blob_size)
++            entry_size = 0;
++      }
+    }
+ 
+-   if (!entry_size) {
++   if (entry_size < (signed long)sizeof(*entry)) {
+       free(entry);
+       return NULL;
+    }
+@@ -702,4 +720,24 @@ disk_cache_set_callbacks(struct disk_cache *cache, disk_cache_put_cb put,
+    disk_cache_init_queue(cache);
+ }
+ 
++struct disk_cache *
++disk_cache_create_with_callbacks(const char *gpu_name, const char *driver_id,
++                                 uint64_t driver_flags, disk_cache_put_cb put,
++                                 disk_cache_get_cb get)
++{
++   if (!disk_cache_enabled())
++      return NULL;
++   struct disk_cache *cache =
++      disk_cache_type_create(gpu_name, driver_id, NULL, driver_flags,
++                             DISK_CACHE_NONE, 0);
++   if (cache == NULL)
++      return NULL;
++   disk_cache_set_callbacks(cache, put, get);
++   if (!util_queue_is_initialized(&cache->cache_queue)) {
++      disk_cache_destroy(cache);
++      return NULL;
++   }
++   return cache;
++}
++
+ #endif /* ENABLE_SHADER_CACHE */
+diff --git a/src/util/disk_cache.h b/src/util/disk_cache.h
+index 94681b7..1b81031 100644
+--- a/src/util/disk_cache.h
++++ b/src/util/disk_cache.h
+@@ -270,6 +270,17 @@ void
+ disk_cache_set_callbacks(struct disk_cache *cache, disk_cache_put_cb put,
+                          disk_cache_get_cb get);
+ 
++/**
++ * A cache that only the callbacks store: no directory, no size limit of its
++ * own (the store has one), values of any size (a get callback that returns a
++ * size larger than the buffer is called again with a buffer of that size).
++ * NULL when shader caching is disabled (MESA_SHADER_CACHE_DISABLE).
++ */
++struct disk_cache *
++disk_cache_create_with_callbacks(const char *gpu_name, const char *driver_id,
++                                 uint64_t driver_flags, disk_cache_put_cb put,
++                                 disk_cache_get_cb get);
++
+ #else
+ 
+ static inline struct disk_cache *
+@@ -340,6 +351,14 @@ disk_cache_set_callbacks(struct disk_cache *cache, disk_cache_put_cb put,
+ {
+ }
+ 
++static inline struct disk_cache *
++disk_cache_create_with_callbacks(const char *gpu_name, const char *driver_id,
++                                 uint64_t driver_flags, disk_cache_put_cb put,
++                                 disk_cache_get_cb get)
++{
++   return NULL;
++}
++
+ #endif /* ENABLE_SHADER_CACHE */
+ 
+ #ifdef __cplusplus
