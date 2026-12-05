@@ -35,11 +35,11 @@ sha256 が検証されます。
 作業ツリーの入力と出力バイトを結び付けています。関係する未コミットの編集があると無効になりますが、無関係なコミットでは
 無効になりません。`host/launcher/bundle.sh` は、アプリを変更する前に、欠落した/古いレシートを拒否します。
 `dist.sh` も、パッケージングの前に、既存のアプリ内のレシートとリソースを検証します。
-エラーには再実行すべき手順が示されます。既存の SteamOS ディスクに触れずにゲストの成果物を更新するには:
-`guest/kernel/build.sh` (入力が変わった場合か、レシートがない場合のみ)、
-`scripts/build-image.sh builder rootfs`、`guest/mesa/build.sh`、`guest/fossilize/build.sh` (シェーダー事前コンパイル用リプレイヤー)、次に
-`scripts/build-image.sh initramfs layer`、最後に `host/launcher/build.sh` を実行します。スタンプのない成果物は
-通常のビルドを一度行う必要があります。カーネルのビルドは `clean` なしでビルドボリュームを再利用します。
+エラーには再実行すべき手順が示されます。パッケージング用のゲスト成果物を更新するには、
+`./build.sh guest-artifacts` を実行してから `host/launcher/build.sh` を実行します。
+最初のコマンドはカーネル、initramfs、ゲストレイヤーを構築し、検証済みの Mesa ライブラリがあれば再利用します。
+SteamOS ディスクの組み立ては省略します。カーネルのビルドは `clean` なしでビルドボリュームを再利用します。
+シェーダーの事前コンパイルを使うには、ゲスト成果物の構築前に `guest/fossilize/build.sh` でリプレイヤーを構築します。
 `ALLOW_NO_VENUS=1` のレイヤーはテスト専用で、リリースできません。
 
 VM のオプション: `./run.sh --display 1920x1080 --cpus 10 --mem 24576` (全一覧:

@@ -35,11 +35,12 @@ Guest release artifacts have adjacent `.inputs.json` build receipts binding thei
 working-tree inputs to their output bytes. Relevant dirty edits invalidate them; unrelated commits
 do not. `host/launcher/bundle.sh` refuses missing/stale receipts before modifying the app;
 `dist.sh` also validates the receipts and resources inside an existing app before packaging it.
-The error names the step to rerun. To refresh guest artifacts without touching an existing SteamOS
-disk: `guest/kernel/build.sh` (only when its inputs changed or its receipt is missing),
-`scripts/build-image.sh builder rootfs`, `guest/mesa/build.sh`, `guest/fossilize/build.sh` (shader pre-compilation replayer), then
-`scripts/build-image.sh initramfs layer`; finally `host/launcher/build.sh`. An unstamped artifact
-needs its normal build once; kernel builds reuse the build volume without `clean`.
+The error names the step to rerun. To refresh the guest artifacts for packaging, run
+`./build.sh guest-artifacts` and then `host/launcher/build.sh`. The first command builds the kernel,
+initramfs and guest layer, reuses verified Mesa libraries when available, and skips SteamOS disk
+assembly. Kernel builds reuse the build volume without `clean`.
+For shader precompilation, build the optional replayer with `guest/fossilize/build.sh`
+before building the guest artifacts.
 `ALLOW_NO_VENUS=1` layers are test-only and cannot be released.
 
 VM options: `./run.sh --display 1920x1080 --cpus 10 --mem 24576` (full list:
