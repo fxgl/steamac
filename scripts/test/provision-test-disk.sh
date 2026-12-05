@@ -51,6 +51,7 @@ in_builder() { # in_builder <cmd...>: builder container, /work = scratch, rootfs
     # compare: any other provisioned disk (e.g. one made by the launcher) in place of test.img
     [[ -n ${TEST_IMG:-} ]] && extra=(-v "$(cd "$(dirname "$TEST_IMG")" && pwd)/$(basename "$TEST_IMG"):/work/test.img:ro")
     docker run --rm --privileged --platform linux/arm64 \
+        -e STEAMAC_WORK=/work \
         -e HOME_SIZE_GIB -e STEAMOS_PASSWORD -e NO_PASSWORD -e FORCE_DISK=1 \
         -v "$REPO:/src:ro" -v "$S:/work" -v "$WORK/cache/rootfs:/work/cache/rootfs:ro" ${extra[@]+"${extra[@]}"} \
         "$BUILDER_IMAGE" "$@"

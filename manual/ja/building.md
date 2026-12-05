@@ -42,6 +42,12 @@ sha256 が検証されます。
 通常のビルドを一度行う必要があります。カーネルのビルドは `clean` なしでビルドボリュームを再利用します。
 `ALLOW_NO_VENUS=1` のレイヤーはテスト専用で、リリースできません。
 
+ARM64 Debian Linux でイメージビルダーの依存関係をインストール済みの場合は、
+`STEAMAC_GUEST_MODE=native` を設定して `scripts/build-image.sh` を実行できます。
+レイヤーの構築には `aarch64-unknown-linux-musl` ターゲットを備えた Rust ツールチェーンと
+検証済みのゲスト Mesa 成果物も必要です。initramfs とディスクの処理にはデバイスやマウントの権限が必要です。
+リリースビルドには Docker ファイルで固定された Debian スナップショットを使用してください。
+
 VM のオプション: `./run.sh --display 1920x1080 --cpus 10 --mem 24576` (全一覧:
 `work/out/steamac-vm --help`)。
 

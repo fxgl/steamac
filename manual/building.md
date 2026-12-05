@@ -42,6 +42,12 @@ disk: `guest/kernel/build.sh` (only when its inputs changed or its receipt is mi
 needs its normal build once; kernel builds reuse the build volume without `clean`.
 `ALLOW_NO_VENUS=1` layers are test-only and cannot be released.
 
+On ARM64 Debian Linux, set `STEAMAC_GUEST_MODE=native` when running
+`scripts/build-image.sh` with the image builder's dependencies installed locally.
+The layer step also needs a Rust toolchain with the `aarch64-unknown-linux-musl`
+target and verified guest Mesa outputs. Initramfs and disk work require device
+or mount privileges. Use the Docker recipe's pinned Debian snapshot for release builds.
+
 VM options: `./run.sh --display 1920x1080 --cpus 10 --mem 24576` (full list:
 `work/out/steamac-vm --help`).
 

@@ -7,14 +7,16 @@
 # guest/mesa; required unless ALLOW_NO_VENUS=1) + the fx-progress-agent binary
 # built by step 25 from guest/progress-agent.
 set -euo pipefail
-. /src/scripts/config.env
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+WORK=${STEAMAC_WORK:-$REPO/work}
+. "$REPO/scripts/config.env"
 
-OUT=/work/out/steamac-layer.img
-VENUS=/work/out/mesa-venus
+OUT=$WORK/out/steamac-layer.img
+VENUS=$WORK/out/mesa-venus
 ST=$(mktemp -d)
 trap 'rm -rf "$ST"' EXIT
 
-cp -a /src/guest/layer/usr "$ST/usr"
+cp -a "$REPO/guest/layer/usr" "$ST/usr"
 
 if [[ -d $VENUS/usr ]]; then
     cp -a "$VENUS/usr/." "$ST/usr/"
@@ -33,7 +35,7 @@ fi
 # DXMT for the launcher's D3D11 on Metal setting (steam-gfx-path): DXMT's PE dlls (Wine builtins:
 # d3d11, dxgi, d3d10core, winemetal) and the wmtr guest client winemetal.so, staged in /work/out/dxmt by
 # host/dxmt/build.sh. Optional: without it the layer offers only the Vulkan path.
-DXMT=/work/out/dxmt
+DXMT=$WORK/out/dxmt
 dxmt_info=ABSENT
 for arch in x86_64 aarch64; do
     if [[ -f $DXMT/$arch-unix/winemetal.so ]]; then
@@ -50,9 +52,9 @@ if [[ -d $ST/usr/lib/steamac/dxmt ]]; then
 fi
 
 # Fossilize's replayer for steam-shader-precache (pipelines compiled into the Mac's caches while no
-# game runs), staged in /work/out/fossilize by guest/fossilize/build.sh. Optional: without it the
+# game runs), staged in $WORK/out/fossilize by guest/fossilize/build.sh. Optional: without it the
 # service exits at once.
-FOSSILIZE=/work/out/fossilize
+FOSSILIZE=$WORK/out/fossilize
 fossilize_info=ABSENT
 if [[ -x $FOSSILIZE/usr/lib/steamac/fossilize-replay ]]; then
     install -m 0755 "$FOSSILIZE/usr/lib/steamac/fossilize-replay" "$ST/usr/lib/steamac/fossilize-replay"
@@ -64,7 +66,7 @@ fi
     && [[ -L $ST/usr/lib/systemd/user/gamescope-session.target.wants/steamac-shader-precache.service ]] \
     || { echo "[layer] steam-shader-precache (script, steamac-shader-precache.service, gamescope wants) missing" >&2; exit 1; }
 
-AGENT=/work/cache/progress-agent/fx-progress-agent
+AGENT=$WORK/cache/progress-agent/fx-progress-agent
 [[ -x $AGENT ]] || { echo "[layer] $AGENT missing: run step 25 (scripts/build-image.sh layer does)" >&2; exit 1; }
 install -m 0755 "$AGENT" "$ST/usr/lib/steamac/fx-progress-agent"
 for target in gamescope-session.target plasma-session.target; do
@@ -148,7 +150,7 @@ grep -q 'ExecStartPre=-/usr/lib/steamac/steam-gfx-path' "$ST/usr/lib/systemd/use
 # initramfs mounts this /usr before starting PID 1; no /etc modification needed.
 for manager in system user; do
     conf=usr/lib/systemd/$manager.conf.d/99-steamac-vcpu-affinity.conf
-    cmp "/src/guest/layer/$conf" "$ST/$conf" \
+    cmp "$REPO/guest/layer/$conf" "$ST/$conf" \
         || { echo "[layer] $conf missing or overwritten" >&2; exit 1; }
 done
 
