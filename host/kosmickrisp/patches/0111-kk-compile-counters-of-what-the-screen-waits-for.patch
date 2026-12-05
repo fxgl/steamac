@@ -1,0 +1,146 @@
+From: steamac <steamac@fxgam.es>
+Date: Sat, 5 Dec 2026 20:00:00 +0300
+Subject: [PATCH] kk: compile counters of what the screen waits for
+
+The launcher's "Compiling shaders" card reads steamac_kk_compile_activity:
+every program queued, compiling or compiled in the process. On a warm
+start nearly all of it is new programs of Steam's shader pre-cache, which
+replays the pipelines of installed games on a device that never submits:
+the card showed on every start although neither Steam nor a game waited.
+
+steamac_kk_compile_activity_on_screen counts only what the screen waits
+for: queued programs of devices that submitted within the last second
+(gamescope, Steam, a game in front; the compile pool's own notion of on
+screen, now kk_compile_source_on_screen) and urgent programs of the
+others; compiled programs that a frame needed or whose device was on
+screen when they finished. The launcher chooses between the two.
+
+Generated-by: LLM
+---
+ src/kosmickrisp/vulkan/kk_compile_queue.c | 12 ++++++--
+ src/kosmickrisp/vulkan/kk_compile_queue.h |  4 +++
+ src/kosmickrisp/vulkan/kk_shader.c        | 35 ++++++++++++++++++++++-
+ src/kosmickrisp/vulkan/kk_shader.h        |  3 ++
+ 4 files changed, 50 insertions(+), 4 deletions(-)
+
+diff --git a/src/kosmickrisp/vulkan/kk_compile_queue.c b/src/kosmickrisp/vulkan/kk_compile_queue.c
+index 0e7f5f3..0beadc2 100644
+--- a/src/kosmickrisp/vulkan/kk_compile_queue.c
++++ b/src/kosmickrisp/vulkan/kk_compile_queue.c
+@@ -229,6 +229,14 @@ kk_compile_sched_remove(struct kk_compile_source *src,
+    item->queued = false;
+ }
+ 
++bool
++kk_compile_source_on_screen(const struct kk_compile_sched *sched,
++                            const struct kk_compile_source *src, int64_t now)
++{
++   const int64_t submit = p_atomic_read((int64_t *)&src->last_submit_ns);
++   return submit != 0 && now - submit <= sched->active_ns;
++}
++
+ /* 0 urgent, 1 normal of an active source, 2 normal of the others */
+ static unsigned
+ source_rank(const struct kk_compile_sched *sched,
+@@ -241,9 +249,7 @@ source_rank(const struct kk_compile_sched *sched,
+    }
+    if (src->heap[KK_COMPILE_NORMAL].count != 0) {
+       *top = src->heap[KK_COMPILE_NORMAL].items[0];
+-      const int64_t submit =
+-         p_atomic_read((int64_t *)&src->last_submit_ns);
+-      return submit != 0 && now - submit <= sched->active_ns ? 1 : 2;
++      return kk_compile_source_on_screen(sched, src, now) ? 1 : 2;
+    }
+    *top = NULL;
+    return 3;
+diff --git a/src/kosmickrisp/vulkan/kk_compile_queue.h b/src/kosmickrisp/vulkan/kk_compile_queue.h
+index f1aeada..e2294c8 100644
+--- a/src/kosmickrisp/vulkan/kk_compile_queue.h
++++ b/src/kosmickrisp/vulkan/kk_compile_queue.h
+@@ -90,6 +90,10 @@ void kk_compile_source_remove(struct kk_compile_source *src);
+ /* Frees the heaps' arrays */
+ void kk_compile_source_finish(struct kk_compile_source *src);
+ uint32_t kk_compile_source_count(const struct kk_compile_source *src);
++/* The source submitted work within active_ns: what it draws is on screen */
++bool kk_compile_source_on_screen(const struct kk_compile_sched *sched,
++                                 const struct kk_compile_source *src,
++                                 int64_t now);
+ /* Takes any queued program off the source's heaps (device teardown), NULL
+  * when there are none */
+ struct kk_compile_item *kk_compile_source_pop(struct kk_compile_source *src);
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 21f7ddb..304604c 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -2636,9 +2636,12 @@ static struct {
+ static once_flag kk_pool_once = ONCE_FLAG_INIT;
+ 
+ /* Programs queued or compiling, and programs compiled, in every device of the
+- * process: the launcher shows them while shaders compile. */
++ * process: the launcher shows them while shaders compile. The compiled ones
++ * that were on screen (steamac_kk_compile_activity_on_screen) are counted
++ * apart. */
+ static uint32_t kk_process_compiles_pending;
+ static uint64_t kk_process_compiles_done;
++static uint64_t kk_process_compiles_done_on_screen;
+ 
+ /* For the launcher (dlsym in the VM process, which loaded this driver):
+  * programs waiting for or in their Metal compile, and programs compiled since
+@@ -2702,6 +2705,11 @@ kk_compile_finished_locked(struct kk_device *dev, struct kk_shader *s,
+    if (was_queued)
+       kk_compile_counted_dropped(dev);
+    p_atomic_inc(&kk_process_compiles_done);
++   /* On screen: a frame needed it (it waited at a draw, or was compiled by the
++    * thread that needed it), or its device is drawing */
++   if (!was_queued || s->compile_item.needed_ns != 0 ||
++       kk_compile_source_on_screen(&kk_pool.sched, &dev->compile_source, end_ns))
++      p_atomic_inc(&kk_process_compiles_done_on_screen);
+    cnd_broadcast(&kk_pool.done);
+ 
+    if (KK_DEBUG(COMPILES)) {
+@@ -2771,6 +2779,31 @@ kk_compile_pool_once(void)
+                          KK_COMPILE_ACTIVE_NS);
+ }
+ 
++/* For the launcher, as steamac_kk_compile_activity, but only what the screen
++ * waits for: the programs of devices that submitted within
++ * KK_COMPILE_ACTIVE_NS (gamescope, Steam, a game in front) and the urgent
++ * ones of the others. Not the shader pre-cache replaying Steam's archives in
++ * the background, nor Steam behind a game. */
++__attribute__((visibility("default"))) void
++steamac_kk_compile_activity_on_screen(uint32_t *pending, uint64_t *done)
++{
++   call_once(&kk_pool_once, kk_compile_pool_once);
++   uint32_t n = 0;
++   mtx_lock(&kk_pool.mtx);
++   const int64_t now = os_time_get_nano();
++   list_for_each_entry(struct kk_compile_source, src, &kk_pool.sched.sources,
++                       link) {
++      if (kk_compile_source_on_screen(&kk_pool.sched, src, now))
++         n += container_of(src, struct kk_device, compile_source)
++                 ->compile_pending;
++      else
++         n += src->heap[KK_COMPILE_URGENT].count;
++   }
++   mtx_unlock(&kk_pool.mtx);
++   *pending = n;
++   *done = p_atomic_read(&kk_process_compiles_done_on_screen);
++}
++
+ void
+ kk_compile_pool_init(struct kk_device *dev)
+ {
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 0f86ba7..7891127 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -218,6 +218,9 @@ void kk_compile_device_submitted(struct kk_device *dev);
+ /* Exported for the launcher, which shows shader compiles: programs queued or
+  * compiling, and programs compiled, over every device of the process. */
+ void steamac_kk_compile_activity(uint32_t *pending, uint64_t *done);
++/* The same, for what the screen waits for only: programs of devices that
++ * submitted within the last second, and urgent programs of the others */
++void steamac_kk_compile_activity_on_screen(uint32_t *pending, uint64_t *done);
+ 
+ static inline nir_address_format
+ kk_buffer_addr_format(VkPipelineRobustnessBufferBehaviorEXT robustness)

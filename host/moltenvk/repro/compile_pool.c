@@ -11,9 +11,14 @@
  *   restart      a device created after the last one went (the pool stopped and starts again)
  *   two-devices  two devices of one process on two threads; one is destroyed with its programs queued
  *                while the other's compile and run
+ *   background   a device that never submits (the shader pre-cache) compiles 120 programs: the launcher's
+ *                counters of what the screen waits for (steamac_kk_compile_activity_on_screen) never see
+ *                them, the process-wide ones (steamac_kk_compile_activity) see all of them
  * Order is tested by host/kosmickrisp/test/compile_queue.c; run.sh runs this with the default thread count
  * and with MESA_KK_COMPILE_THREADS=1, and with the Mesa disk cache off so every program compiles.
  * Usage: compile_pool <compile_pool.spv> */
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -299,6 +304,74 @@ churn_and_destroy(uint32_t base, uint32_t count)
 	ctx_finish(&c);
 }
 
+/* The launcher's counters, from the loaded driver (the loader opens it RTLD_LOCAL) */
+typedef void (*activity_fn)(uint32_t *pending, uint64_t *done);
+static activity_fn activity, activity_on_screen;
+
+static void
+find_counters(void)
+{
+	for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+		/* By file name: this program's own path has "host-kosmickrisp" in it */
+		const char *name = _dyld_get_image_name(i);
+		const char *base = strrchr(name, '/');
+		void *h = strstr(base ? base + 1 : name, "libvulkan_kosmickrisp") ? dlopen(name, RTLD_NOLOAD | RTLD_LAZY) : NULL;
+		if (!h)
+			continue;
+		activity = (activity_fn)dlsym(h, "steamac_kk_compile_activity");
+		activity_on_screen = (activity_fn)dlsym(h, "steamac_kk_compile_activity_on_screen");
+		return;
+	}
+}
+
+/* Programs of a device that never submits: compiled, counted process-wide, never on screen */
+static int
+case_background(uint32_t base, uint32_t count)
+{
+	if (!activity || !activity_on_screen) {
+		printf("     background: the driver's counters were not found\n");
+		return 1;
+	}
+	struct ctx c;
+	ctx_init(&c, 4);
+	uint32_t pending, screen_pending;
+	uint64_t done0, done, screen_done0, screen_done;
+	activity(&pending, &done0);
+	activity_on_screen(&screen_pending, &screen_done0);
+	VkPipeline *pipes = malloc(count * sizeof(*pipes));
+	for (uint32_t i = 0; i < count; i++)
+		pipes[i] = create_pipeline(&c, prog_n(base, i) + 40, prog_seed(base, i));
+	int failed = 0;
+	uint32_t peak = 0;
+	const double deadline = now_s() + 60;
+	for (;;) {
+		activity(&pending, &done);
+		activity_on_screen(&screen_pending, &screen_done);
+		peak = pending > peak ? pending : peak;
+		if (screen_pending != 0 || screen_done != screen_done0) {
+			printf("     background: on screen %u queued, %llu compiled\n", screen_pending,
+			       (unsigned long long)(screen_done - screen_done0));
+			failed = 1;
+			break;
+		}
+		if (done - done0 >= count)
+			break;
+		if (now_s() > deadline) {
+			printf("     background: %llu of %u compiled in 60 s\n", (unsigned long long)(done - done0), count);
+			failed = 1;
+			break;
+		}
+		usleep(2000);
+	}
+	if (!failed)
+		printf("     background: %u programs compiled, up to %u queued at once, none counted on screen\n", count, peak);
+	for (uint32_t i = 0; i < count; i++)
+		vkDestroyPipeline(c.dev, pipes[i], NULL);
+	free(pipes);
+	ctx_finish(&c);
+	return failed;
+}
+
 static void *
 thread_reusable(void *arg)
 {
@@ -380,6 +453,10 @@ main(int argc, char **argv)
 	report("two devices, one destroyed while the other compiles", thread_failed);
 	report("first device still works after the others", case_reusable(&c, 6, 40));
 	ctx_finish(&c);
+
+	/* Alone in the process (the pool restarts for it): nothing else compiles meanwhile */
+	find_counters();
+	report("a device that never submits is not on screen", case_background(8, 120));
 
 	vkDestroyInstance(inst, NULL);
 	return failures != 0;

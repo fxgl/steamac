@@ -518,6 +518,10 @@
 #              usage per game. Mesa's directory cache evicted by atime, which macOS does not update
 #              on reads. util/disk_cache: disk_cache_create_with_callbacks() (no directory) and
 #              values over 64 KB read again at their size. Without the store: Mesa's cache.
+#   0111       steamac: steamac_kk_compile_activity_on_screen for the launcher's "Compiling shaders"
+#              card: queued programs of devices that submitted within 1 s and urgent ones of the
+#              others, compiled ones a frame needed or of a device on screen; not Steam's shader
+#              pre-cache, which never submits (repro compile_pool.c: background).
 #
 # Two meson builds: (1) the host compiler tools mesa_clc + vtn_bindgen2 against Homebrew LLVM
 # (shared) and SPIRV-LLVM-Translator, installed into work/build/host-kosmickrisp/clc; (2) the driver
@@ -771,6 +775,7 @@ mv -f "$lib.tmp.$$" "$lib"
 	echo "  0108 = steamac: trim finished MSL source buffers to release unused capacity"
 	echo "  0109 = steamac: one compile pool for the process; urgent, on-screen devices, then idle ones; cheapest MSL first"
 	echo "  0110 = steamac: translated shaders in the launcher's shader store (one budget, last-use eviction); Mesa's cache without it"
+	echo "  0111 = steamac: compile counters of what the screen waits for (not Steam's background pre-cache), for the launcher"
 	echo
 	echo "Known gaps (host/moltenvk/repro/run.sh): transform feedback with strip geometry shaders and"
 	echo "the overflow counter (draft !44928)."
