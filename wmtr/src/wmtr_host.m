@@ -22,6 +22,7 @@
 #define WINEMETAL_API
 #include "winemetal_thunks.h"
 #include "airconv_thunks.h"
+#include "wmtr_store.h"
 #include "wmtr_wire.h"
 #include "wmtr_host.h"
 #include "wmtr_vr.h"
@@ -1094,6 +1095,9 @@ host_call(struct wmtr_host *h, uint16_t call, uint8_t *params, const struct wmtr
   }
   case 146: /* WMTVRSubmit: the executor's VR exporter (not DXMT's unix side, which has no VR host) */
     return wmtr_vr_submit(atomic_load(&h->vr), &((struct unixcall_wmtvr_submit *)params)->info);
+  case 115: case 116: case 117: case 118: /* DXMT's shader cache: the launcher's shader store, when open */
+    if (wmtr_store_cache_call(call, params)) return STATUS_SUCCESS;
+    break;
   default:
     break;
   }

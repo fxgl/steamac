@@ -6,7 +6,7 @@
  * Build (Homebrew LLVM; Apple clang has no libFuzzer), from wmtr/:
  *   clang -g -O1 -fsanitize=fuzzer,address,undefined -ObjC -Iinclude -Isrc -I../host/vrhost/include \
  *     -I../guest/vr/include -I$DXMT/src/winemetal -I$DXMT/src/airconv tests/fuzz_wmtr_host.m src/wmtr_host.m \
- *     src/wmtr_vr.m -framework Foundation -framework Metal -framework Cocoa -framework QuartzCore \
+ *     src/wmtr_vr.m src/wmtr_store.m -framework Foundation -framework Metal -framework Cocoa -framework QuartzCore \
  *     -framework IOSurface -o fuzz_wmtr_host
  * (Homebrew LLVM 23 with lld: add -fno-objc-msgsend-class-selector-stubs.)
  * Run with ASAN_OPTIONS=allow_user_segv_handler=0 (the executor's fault containment would hide ASan's reports). */
