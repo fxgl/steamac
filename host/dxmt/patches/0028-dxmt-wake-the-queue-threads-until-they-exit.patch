@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@fxgam.es>
+Date: Sat, 5 Dec 2026 22:00:00 +0300
+Subject: [PATCH 28/28] dxmt: wake the queue threads until they exit
+
+A game on the x86-64 DXMT tool (Death's Door, Proton 10.0 under FEX) did
+not exit about half the times it was quit: its main thread waited in
+~CommandQueue for the encode thread, and both the encode and the finish
+thread were still asleep in std::atomic::wait (winedbg: ThreadFn::join
+from ~CommandQueue; EncodingThread and WaitForFinishThread in
+__atomic_wait_global_table, RtlWaitOnAddress). Their single notify_one
+was lost. While the queue runs, the next chunk's notify makes up for a
+lost wakeup; at destruction nothing else wakes them, so the process hung
+until the VM was restarted.
+
+The destructor now notifies both atomics (notify_all) every millisecond
+until both threads have left their loops, then joins them.
+---
+ src/dxmt/dxmt_command_queue.cpp | 14 ++++++++++++--
+ src/dxmt/dxmt_command_queue.hpp |  3 +++
+ 2 files changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/src/dxmt/dxmt_command_queue.cpp b/src/dxmt/dxmt_command_queue.cpp
+index 3c668a6..8ab0ff7 100644
+--- a/src/dxmt/dxmt_command_queue.cpp
++++ b/src/dxmt/dxmt_command_queue.cpp
+@@ -90,10 +90,18 @@ CommandQueue::~CommandQueue() {
+   TRACE("Destructing command queue");
+   stopped.store(true);
+   ready_for_encode++;
+-  ready_for_encode.notify_one();
+   ready_for_commit++;
+-  ready_for_commit.notify_one();
+   SharedEventListener_destroy(shared_event_listener);
++  /* Wake both threads until they have left their loops, not once: a wakeup can be lost (Death's Door on
++     x86-64 Proton under FEX: both threads still asleep in atomic::wait after the single notify_one, and
++     the game never exited). While the queue runs, the next chunk's notify makes up for a lost one; at
++     destruction nothing else would wake them. */
++  while (!encode_exited.load() || !finish_exited.load()) {
++    ready_for_encode.notify_all();
++    ready_for_commit.notify_all();
++    if (!encode_exited.load() || !finish_exited.load())
++      Sleep(1);
++  }
+   encodeThread.join();
+   finishThread.join();
+   for (unsigned i = 0; i < kCommandChunkCount; i++) {
+@@ -208,6 +216,7 @@ CommandQueue::EncodingThread() {
+   }
+   TRACE("encoder thread gracefully terminates");
+ #endif
++  encode_exited.store(true);
+   return 0;
+ }
+ 
+@@ -248,6 +257,7 @@ CommandQueue::WaitForFinishThread() {
+     internal_seq++;
+   }
+   TRACE("finishing thread gracefully terminates");
++  finish_exited.store(true);
+   return 0;
+ }
+ 
+diff --git a/src/dxmt/dxmt_command_queue.hpp b/src/dxmt/dxmt_command_queue.hpp
+index 222ddf6..9fbf4bc 100644
+--- a/src/dxmt/dxmt_command_queue.hpp
++++ b/src/dxmt/dxmt_command_queue.hpp
+@@ -167,6 +167,9 @@ private:
+   CpuFence cpu_coherent;
+   CpuFence frame_latency_fence_;
+   std::atomic_bool stopped;
++  /* The threads left their loops (~CommandQueue wakes them until then) */
++  std::atomic_bool encode_exited = false;
++  std::atomic_bool finish_exited = false;
+ 
+   std::array<CommandChunk, kCommandChunkCount> chunks;
+   uint64_t encoder_seq = 1;
