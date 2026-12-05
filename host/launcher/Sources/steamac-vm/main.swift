@@ -34,10 +34,18 @@ MetalHUD.configure(isChild: Supervisor.isChild, headless: options.headless, requ
 if options.selftestMetalCache { MetalCompilerCache.selfTest() }
 // Before CrashReporting's GPU tags, the window or either Vulkan driver can initialise Metal.
 MetalCompilerCache.prepare()
+// The VM process: before virglrenderer loads a Vulkan driver, which looks the store up (ShaderStore)
+if Supervisor.isChild { ShaderStore.open(settings: settings) }
 
 // MoltenVK (loaded by virglrenderer in this process) logs every instance/device creation at info
 // level, which buries the guest console. Errors only, unless the user asks for more.
 setenv("MVK_CONFIG_LOG_LEVEL", "1", 0)
+// Settings > Shaders "Compile shaders without stopping the game" off: KosmicKrisp's draws and
+// dispatches wait for their program (read when a device is created, so per boot)
+if Supervisor.isChild && !settings.asyncShaderCompile {
+    setenv("MESA_KK_ASYNC_DRAWS", "0", 1)
+    log("shaders: draws and dispatches wait for their program (asynchronous compilation off)")
+}
 
 // Crash reporting (Settings > General; both the supervisor and each VM process).
 CrashReporting.setUp(options: options, settings: settings)
@@ -406,7 +414,10 @@ do {
     }
     progress.onGameName = { id, name in settings.setGameName(name, for: id) }
     // `appid` tag of crash/error reports (the window and GamePause chain their handlers after this).
-    progress.onFocus = { CrashReporting.focusedGame($0) }
+    progress.onFocus = { focus in
+        CrashReporting.focusedGame(focus)
+        if case .game(let appid) = focus { ShaderStore.setApp(appid) } else { ShaderStore.setApp(nil) }
+    }
     lifecycle.gameProfiles = GameProfileController(settings: settings, progress: progress, port: progressPort,
         options: options, window: { lifecycle.window?.window }, restart: { lifecycle.requestRestart() })
     progress.onProvision = { ok, reason in Provision.finished(ok: ok, reason: reason, payload: options.provisionPayload) }
@@ -436,7 +447,8 @@ do {
     memoryReclaim.start()
     DebugControl.memoryReclaim = memoryReclaim
     let gamepad = padPorts.isEmpty ? nil : GamepadBridge(ports: padPorts, settings: settings, typeOverride: options.padType)
-    progress.onShutdown = { [weak gamepad] _ in gamepad?.guestStopping() }
+    // The store commits within a second anyway; libkrun ends this process with _exit (no atexit)
+    progress.onShutdown = { [weak gamepad] _ in gamepad?.guestStopping(); ShaderStore.flush() }
     let sound = SoundControl()
     if vm.hasSound {
         sound.attach(ctx: vm.ctx, settings: settings)

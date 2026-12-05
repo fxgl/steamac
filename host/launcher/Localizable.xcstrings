@@ -299,6 +299,28 @@
         }
       }
     },
+    "%@ of %@ used by %llu shaders" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ of %2$@ used by %3$llu shaders"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Занято %1$@ из %2$@, шейдеров: %3$llu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用 %1$@ / %2$@，共 %3$llu 个着色器"
+          }
+        }
+      }
+    },
     "%@ of memory in use" : {
       "localizations" : {
         "ru" : {
@@ -762,6 +784,22 @@
         }
       }
     },
+    "A shader belongs to the game that used it last." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Шейдер относится к игре, которая использовала его последней."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "着色器归属于最后使用它的游戏。"
+          }
+        }
+      }
+    },
     "About %lld min left" : {
       "localizations" : {
         "ru" : {
@@ -957,6 +995,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "应用 %@"
+          }
+        }
+      }
+    },
+    "App %lld" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приложение %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用 %lld"
           }
         }
       }
@@ -1325,6 +1379,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Steam 中的按键图标和布局。自动：与控制它的控制器类型一致（DualSense、DualShock 4，其他类型为 Xbox 360）；Steam Controller 以其本身直通到 SteamOS。Steam Controller：仅直通 Steam Controller（蓝牙或其 Puck 接收器），支持触控板、陀螺仪和背键；其他控制器显示为 Xbox 360。支持按键、摇杆、扳机和振动（除非直通 DualSense，否则不支持触摸板、陀螺仪或光条）。自动模式还会将 macOS 不支持的通用 HID 操纵杆和手柄按其本身直通给支持 HID 的空闲玩家。它们会让位给 GameController 控制器；不匹配多轴设备。关闭“虚拟控制器”可停用此功能；请在 SteamOS 中设置布局和校准。"
+          }
+        }
+      }
+    },
+    "By game" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "По играм"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按游戏"
+          }
+        }
+      }
+    },
+    "By graphics path" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "По графическим движкам"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按图形路径"
+          }
+        }
+      }
+    },
+    "Cache" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кеш"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缓存"
           }
         }
       }
@@ -1757,6 +1859,70 @@
         }
       }
     },
+    "Clear" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Очистить"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除"
+          }
+        }
+      }
+    },
+    "Clear Shader Cache…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Очистить кеш шейдеров…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除着色器缓存…"
+          }
+        }
+      }
+    },
+    "Clear the shader cache?" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Очистить кеш шейдеров?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除着色器缓存？"
+          }
+        }
+      }
+    },
+    "Clear the shaders of %@?" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Очистить шейдеры «%@»?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除“%@”的着色器？"
+          }
+        }
+      }
+    },
     "Click or press a key or controller button to wake it" : {
       "localizations" : {
         "ru" : {
@@ -1850,6 +2016,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "命令"
+          }
+        }
+      }
+    },
+    "Compile shaders without stopping the game" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Компилировать шейдеры, не останавливая игру"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编译着色器时不暂停游戏"
           }
         }
       }
@@ -3413,6 +3595,22 @@
         }
       }
     },
+    "Games compile their shaders again when they need them." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игры скомпилируют шейдеры заново, когда они понадобятся."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏会在需要时重新编译着色器。"
+          }
+        }
+      }
+    },
     "Games currently have %@ GiB of capacity. Enter a smaller home size in GiB (at least 8). Shrink refuses when the data already on /home would not fit. This rewrites the disk image; keep a backup if the games matter." : {
       "localizations" : {
         "ru" : {
@@ -4024,6 +4222,22 @@
         }
       }
     },
+    "It compiles them again when it needs them." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игра скомпилирует их заново, когда они понадобятся."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该游戏会在需要时重新编译它们。"
+          }
+        }
+      }
+    },
     "It was saved in %@. Try again later, or send that folder to the developers by email." : {
       "localizations" : {
         "ru" : {
@@ -4068,6 +4282,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "钥匙串：%@"
+          }
+        }
+      }
+    },
+    "KosmicKrisp: compiled Metal pipelines" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KosmicKrisp: скомпилированные пайплайны Metal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KosmicKrisp：已编译的 Metal 管线"
+          }
+        }
+      }
+    },
+    "KosmicKrisp: translated shaders (MSL)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KosmicKrisp: переведённые шейдеры (MSL)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KosmicKrisp：已转换的着色器（MSL）"
           }
         }
       }
@@ -6692,6 +6938,55 @@
         }
       }
     },
+    "Shader cache size" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Размер кеша шейдеров"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "着色器缓存大小"
+          }
+        }
+      }
+    },
+    "Shaders" : {
+      "comment" : "Settings tab: shader compilation and cache",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Шейдеры"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "着色器"
+          }
+        }
+      }
+    },
+    "Shaders every game and graphics path compiled, kept between starts so a game does not compile them again. When it is full, the ones used least recently go first." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Шейдеры, скомпилированные играми и графическими движками, сохраняются между запусками, чтобы игре не пришлось компилировать их снова. Когда кеш заполнен, первыми удаляются те, что давно не использовались."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存各游戏和图形路径编译的着色器，下次启动时无需重新编译。缓存已满时，最久未使用的会先被移除。"
+          }
+        }
+      }
+    },
     "Share" : {
       "localizations" : {
         "ru" : {
@@ -7464,6 +7759,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Steam 界面和桌面"
+          }
+        }
+      }
+    },
+    "Steam and SteamOS" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam и SteamOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 和 SteamOS"
           }
         }
       }
@@ -8765,6 +9076,22 @@
         }
       }
     },
+    "The shader cache opens with SteamOS." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кеш шейдеров открывается вместе с SteamOS."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "着色器缓存随 SteamOS 一起打开。"
+          }
+        }
+      }
+    },
     "The shrink boot finished without fitting the filesystem to the chosen size. Check the log, free space inside SteamOS, or try again." : {
       "localizations" : {
         "ru" : {
@@ -8969,6 +9296,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本次会话的启动器、libkrun、virglrenderer 和 MoltenVK 消息及 perf/stall 行（最近约 2 MB；个人文件夹路径缩写为 ~，移除你的用户名和电脑名称）。"
+          }
+        }
+      }
+    },
+    "This session: %llu found in the cache, %llu not, %llu removed to make room" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This session: %1$llu found in the cache, %2$llu not, %3$llu removed to make room"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этом сеансе: найдено в кеше %1$llu, не найдено %2$llu, удалено ради места %3$llu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次会话：缓存命中 %1$llu 次，未命中 %2$llu 次，为腾出空间移除 %3$llu 个"
           }
         }
       }
@@ -9775,6 +10124,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "窗口"
+          }
+        }
+      }
+    },
+    "With KosmicKrisp, a draw whose shader is still compiling is left out of that frame instead of SteamOS waiting for it: no freezes, but an object or effect can be missing for a moment. Off: every draw waits, and a game's first run freezes while it compiles." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "С KosmicKrisp отрисовка, шейдер которой ещё компилируется, пропускается в этом кадре, а не ждёт его: игра не замирает, но объект или эффект может ненадолго пропасть. Если выключить, каждая отрисовка ждёт свой шейдер, и при первом запуске игра замирает на время компиляции."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 KosmicKrisp 时，着色器仍在编译的绘制会在该帧中跳过，SteamOS 不会等待它：画面不会卡住，但物体或效果可能短暂缺失。关闭后，每次绘制都会等待，游戏首次运行时会在编译期间卡住。"
           }
         }
       }

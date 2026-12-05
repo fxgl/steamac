@@ -36,13 +36,16 @@ final class LauncherSettings: ObservableObject {
         // Advanced
         case cpus, memMiB, sshEnabled, sshPort, network, lanRemotePlay, diskImage, sharedFolder, sharedMount, sharedLibrary,
              steamosBranch, steamClient, vulkanDriver, wmtr, wmtrLibrary
+        // Shaders
+        case shaderCacheGiB, asyncShaderCompile
 
         var nextStart: Bool {
             switch self {
             case .openFullscreen, .dpiSource, .fixedDPI, .fixedWidthMM, .fixedHeightMM, .refreshRate,
                  .windowWidth, .windowHeight, .windowSizePreset, .retinaResolution, .metalHUD, .soundEnabled, .cpus, .memMiB, .sshEnabled,
                  .sshPort, .network, .lanRemotePlay,
-                 .diskImage, .sharedFolder, .sharedMount, .sharedLibrary, .steamClient, .followMacTime, .vulkanDriver, .wmtr, .wmtrLibrary:
+                 .diskImage, .sharedFolder, .sharedMount, .sharedLibrary, .steamClient, .followMacTime, .vulkanDriver, .wmtr, .wmtrLibrary,
+                 .asyncShaderCompile:
                 return true
             default:
                 return false
@@ -405,6 +408,11 @@ final class LauncherSettings: ObservableObject {
     /// ("" = the bundled libwmtr_host.dylib).
     @Published var wmtr = false { didSet { save(.wmtr, wmtr) } }
     @Published var wmtrLibrary = "" { didSet { save(.wmtrLibrary, wmtrLibrary) } }
+    /// The shader store's budget (ShaderStore, Settings > Shaders); applies now.
+    @Published var shaderCacheGiB = ShaderStore.defaultBudgetGiB { didSet { save(.shaderCacheGiB, shaderCacheGiB) } }
+    /// KosmicKrisp leaves a draw or dispatch out of its frame while its program compiles instead
+    /// of waiting for it (off: MESA_KK_ASYNC_DRAWS=0 in the VM process); next start.
+    @Published var asyncShaderCompile = true { didSet { save(.asyncShaderCompile, asyncShaderCompile) } }
 
     init() {
         let domain = LauncherSettings.domain
@@ -432,6 +440,7 @@ final class LauncherSettings: ObservableObject {
         bool(.showOverlay, &showOverlay)
         bool(.showStallIndicator, &showStallIndicator)
         bool(.showShaderCompiles, &showShaderCompiles)
+        bool(.asyncShaderCompile, &asyncShaderCompile)
         bool(.openFullscreen, &openFullscreen)
         bool(.perfStats, &perfStats)
         bool(.sendCrashReports, &sendCrashReports)
@@ -470,6 +479,7 @@ final class LauncherSettings: ObservableObject {
         bool(.additionalPads, &additionalPads)
         bool(.swapABXY, &swapABXY)
         int(.stickDeadzone, &stickDeadzone)
+        int(.shaderCacheGiB, &shaderCacheGiB)
         bool(.soundEnabled, &soundEnabled)
         string(.soundOutputUID, &soundOutputUID)
         if let v = d.object(forKey: Key.soundVolume.rawValue) as? Double { soundVolume = v }
@@ -521,6 +531,7 @@ final class LauncherSettings: ObservableObject {
         case .showOverlay: guard let b else { return false }; showOverlay = b
         case .showStallIndicator: guard let b else { return false }; showStallIndicator = b
         case .showShaderCompiles: guard let b else { return false }; showShaderCompiles = b
+        case .asyncShaderCompile: guard let b else { return false }; asyncShaderCompile = b
         case .openFullscreen: guard let b else { return false }; openFullscreen = b
         case .perfStats: guard let b else { return false }; perfStats = b
         case .sendCrashReports: guard let b else { return false }; sendCrashReports = b
@@ -557,6 +568,7 @@ final class LauncherSettings: ObservableObject {
         case .additionalPads: guard let b else { return false }; additionalPads = b
         case .swapABXY: guard let b else { return false }; swapABXY = b
         case .stickDeadzone: guard let i else { return false }; stickDeadzone = i
+        case .shaderCacheGiB: guard let i, ShaderStore.budgetChoices.contains(i) else { return false }; shaderCacheGiB = i
         case .soundEnabled: guard let b else { return false }; soundEnabled = b
         case .soundOutputUID: soundOutputUID = text == "default" ? "" : text
         case .soundVolume: guard let d else { return false }; soundVolume = d
@@ -591,7 +603,7 @@ final class LauncherSettings: ObservableObject {
         let fresh = LauncherSettings(blank: ())
         loading = true
         showOverlay = fresh.showOverlay; showStallIndicator = fresh.showStallIndicator
-        showShaderCompiles = fresh.showShaderCompiles
+        showShaderCompiles = fresh.showShaderCompiles; asyncShaderCompile = fresh.asyncShaderCompile
         openFullscreen = fresh.openFullscreen; perfStats = fresh.perfStats; sendCrashReports = fresh.sendCrashReports
         muteInBackground = fresh.muteInBackground; pauseInBackground = fresh.pauseInBackground
         shareClipboard = fresh.shareClipboard; shareConcealedClipboard = fresh.shareConcealedClipboard
@@ -606,6 +618,7 @@ final class LauncherSettings: ObservableObject {
         virtualPad = fresh.virtualPad; padType = fresh.padType; dualSensePassthrough = fresh.dualSensePassthrough
         controllerID = fresh.controllerID; additionalPads = fresh.additionalPads; swapABXY = fresh.swapABXY
         stickDeadzone = fresh.stickDeadzone; soundEnabled = fresh.soundEnabled; soundOutputUID = fresh.soundOutputUID
+        shaderCacheGiB = fresh.shaderCacheGiB
         soundVolume = fresh.soundVolume; soundMute = fresh.soundMute; soundLatency = fresh.soundLatency
         cpus = fresh.cpus; memMiB = fresh.memMiB; sshEnabled = fresh.sshEnabled; sshPort = fresh.sshPort; network = fresh.network
         lanRemotePlay = fresh.lanRemotePlay
@@ -648,6 +661,7 @@ final class LauncherSettings: ObservableObject {
             .diskImage: diskImage, .sharedFolder: sharedFolder, .sharedMount: sharedMount, .sharedLibrary: sharedLibrary,
             .steamClient: steamClient.rawValue, .followMacTime: followMacTime,
             .vulkanDriver: vulkanDriver.rawValue, .wmtr: wmtr, .wmtrLibrary: wmtrLibrary,
+            .asyncShaderCompile: asyncShaderCompile,
         ]
         var s: [Key: String] = [:]
         for (k, v) in values where k.nextStart && overrides[k] == nil { s[k] = "\(v)" }

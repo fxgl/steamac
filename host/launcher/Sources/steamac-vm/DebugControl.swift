@@ -19,7 +19,7 @@ import Foundation
 ///   guest LINE            handle LINE as if the guest had sent it on fx.progress
 ///   dump PATH             frame + window dump (as SIGUSR1, to PATH)
 ///   settings TAB|close    open the Settings window at TAB (general, display, mouse, controller,
-///                         sound, streaming, games, advanced) or close it
+///                         sound, streaming, games, shaders, advanced) or close it
 ///   settings-dump PATH    PNG of the Settings window
 ///   restart               Restart VM (as the menu / Settings button)
 ///   activate              bring the app to the front (tests of the background mute / pause)

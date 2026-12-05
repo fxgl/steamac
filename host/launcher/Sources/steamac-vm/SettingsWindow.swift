@@ -110,7 +110,7 @@ final class DiskCompactAlert: NSObject {
 /// App menu "FX Steam Launcher → Settings…" (Cmd+,): toolbar-style tabs, one SwiftUI form each.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     enum Tab: Int, CaseIterable {
-        case general, display, mouse, controller, sound, streaming, games, advanced
+        case general, display, mouse, controller, sound, streaming, games, shaders, advanced
 
         var name: String {
             switch self {
@@ -121,6 +121,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .sound: return "sound"
             case .streaming: return "streaming"
             case .games: return "games"
+            case .shaders: return "shaders"
             case .advanced: return "advanced"
             }
         }
@@ -134,6 +135,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .sound: return String(localized: "Sound")
             case .streaming: return String(localized: "Streaming")
             case .games: return String(localized: "Games", comment: "Settings tab: game statistics")
+            case .shaders: return String(localized: "Shaders", comment: "Settings tab: shader compilation and cache")
             case .advanced: return String(localized: "Advanced")
             }
         }
@@ -147,6 +149,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .sound: return "speaker.wave.2"
             case .streaming: return "antenna.radiowaves.left.and.right"
             case .games: return "chart.bar.xaxis"
+            case .shaders: return "square.stack.3d.up"
             case .advanced: return "slider.horizontal.3"
             }
         }
@@ -161,12 +164,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .sound: return 440
             case .streaming: return 560
             case .games: return 620
+            case .shaders: return 680
             case .advanced: return 720
             }
         }
     }
 
-    static let width: CGFloat = 600
+    /// Nine tabs with their Russian titles ("Дополнительно") fit the toolbar without its overflow menu
+    static let width: CGFloat = 690
     let window: NSWindow
     private let tabs: SettingsTabController
     let context: SettingsContext
@@ -274,6 +279,7 @@ private struct SettingsTabRoot: View {
                 case .sound: SoundTab()
                 case .streaming: StreamingTab()
                 case .games: GamesTab()
+                case .shaders: ShadersTab()
                 case .advanced: AdvancedTab()
                 }
             }
@@ -501,11 +507,6 @@ private struct GeneralTab: View {
                 Toggle(isOn: $settings.showStallIndicator) {
                     Label2(title: "Show indicator when the GPU goes idle",
                            detail: String(localized: "\"Still working\" card over the picture after 2 s without GPU work from SteamOS (loading, shader compiles)."),
-                           now: true)
-                }
-                Toggle(isOn: $settings.showShaderCompiles) {
-                    Label2(title: "Show indicator while shaders compile",
-                           detail: String(localized: "\"Compiling shaders…\" card in the upper left with its progress (compiled/total, %), while the KosmicKrisp driver compiles new shaders (first runs, new areas)."),
                            now: true)
                 }
                 Toggle(isOn: $settings.openFullscreen) {
@@ -1105,6 +1106,149 @@ private struct SoundTab: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+}
+
+// MARK: - Shaders
+
+/// Shader compilation (the card, asynchronous compiles) and the shader store: its size, what it
+/// holds by game and by graphics path, clearing all of it or one game's share.
+private struct ShadersTab: View {
+    @EnvironmentObject var settings: LauncherSettings
+    @State private var stats = ShaderStore.Stats()
+    @State private var apps: [(app: Int, usage: ShaderStore.Usage)] = []
+    @State private var paths: [(namespace: String, usage: ShaderStore.Usage)] = []
+    @State private var confirmClear = false
+    @State private var clearApp: Int?
+
+    private func refresh() {
+        let (s, a, p) = (ShaderStore.stats(), ShaderStore.usageByApp(), ShaderStore.usageByNamespace())
+        stats = s; apps = a; paths = p
+    }
+
+    private func gameTitle(_ app: Int) -> String {
+        app == 0 ? String(localized: "Steam and SteamOS")
+            : settings.gameName(app) ?? String(localized: "App \(app)")
+    }
+
+    private func pathTitle(_ namespace: String) -> String {
+        switch namespace {
+        case "kk-msl": return String(localized: "KosmicKrisp: translated shaders (MSL)")
+        case "kk-mtl4": return String(localized: "KosmicKrisp: compiled Metal pipelines")
+        case "dxmt": return "DXMT"
+        case "mvk-msl": return "MoltenVK"
+        default: return namespace
+        }
+    }
+
+    private func share(_ usage: ShaderStore.Usage) -> some View {
+        HStack(spacing: 8) {
+            ProgressView(value: Double(usage.bytes), total: Double(max(stats.bytes, 1)))
+                .frame(width: 90)
+            Text(verbatim: ShaderStore.displaySize(usage.bytes))
+                .monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 64, alignment: .trailing)
+        }
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: $settings.showShaderCompiles) {
+                    Label2(title: "Show indicator while shaders compile",
+                           detail: String(localized: "\"Compiling shaders…\" card in the upper left with its progress (compiled/total, %), while the KosmicKrisp driver compiles new shaders (first runs, new areas)."),
+                           now: true)
+                }
+                Toggle(isOn: $settings.asyncShaderCompile) {
+                    Label2(title: "Compile shaders without stopping the game",
+                           detail: String(localized: "With KosmicKrisp, a draw whose shader is still compiling is left out of that frame instead of SteamOS waiting for it: no freezes, but an object or effect can be missing for a moment. Off: every draw waits, and a game's first run freezes while it compiles."),
+                           now: false, key: .asyncShaderCompile)
+                }
+            }
+            Section {
+                Picker(selection: $settings.shaderCacheGiB) {
+                    ForEach(ShaderStore.budgetChoices, id: \.self) { gb in Text("\(gb) GB").tag(gb) }
+                } label: {
+                    Label2(title: "Shader cache size",
+                           detail: String(localized: "Shaders every game and graphics path compiled, kept between starts so a game does not compile them again. When it is full, the ones used least recently go first."),
+                           now: true, key: .shaderCacheGiB)
+                }
+                if ShaderStore.isOpen {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ProgressView(value: Double(min(stats.bytes, stats.budget)), total: Double(max(stats.budget, 1)))
+                        Text(verbatim: String(localized: "\(ShaderStore.displaySize(stats.bytes)) of \(ShaderStore.displaySize(stats.budget)) used by \(stats.entries) shaders"))
+                            .font(.callout).foregroundStyle(.secondary)
+                        Text(verbatim: String(localized: "This session: \(stats.hits) found in the cache, \(stats.misses) not, \(stats.evicted) removed to make room"))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("The shader cache opens with SteamOS.").font(.callout).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Cache")
+            }
+            if !apps.isEmpty {
+                Section {
+                    ForEach(apps, id: \.app) { row in
+                        HStack {
+                            Text(verbatim: gameTitle(row.app)).lineLimit(1).truncationMode(.tail)
+                            Spacer()
+                            share(row.usage)
+                            Button("Clear") { clearApp = row.app }
+                        }
+                    }
+                } header: {
+                    Text("By game")
+                } footer: {
+                    Text("A shader belongs to the game that used it last.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            if !paths.isEmpty {
+                Section {
+                    ForEach(paths, id: \.namespace) { row in
+                        HStack {
+                            Text(verbatim: pathTitle(row.namespace))
+                            Spacer()
+                            share(row.usage)
+                        }
+                    }
+                } header: {
+                    Text("By graphics path")
+                }
+            }
+            Section {
+                HStack {
+                    Spacer()
+                    Button("Clear Shader Cache…", role: .destructive) { confirmClear = true }
+                        .disabled(!ShaderStore.isOpen || stats.entries == 0)
+                }
+            }
+        }
+        .task {
+            // While the tab is open: a game compiling and the store evicting change it
+            while !Task.isCancelled {
+                refresh()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+        .onChange(of: settings.shaderCacheGiB) {
+            ShaderStore.setBudget(gib: settings.shaderCacheGiB)
+            refresh()
+        }
+        .confirmationDialog("Clear the shader cache?", isPresented: $confirmClear) {
+            Button("Clear", role: .destructive) { ShaderStore.clear(); refresh() }
+        } message: {
+            Text("Games compile their shaders again when they need them.")
+        }
+        .confirmationDialog(Text(verbatim: String(localized: "Clear the shaders of \(clearApp.map(gameTitle) ?? "")?")),
+                            isPresented: Binding(get: { clearApp != nil }, set: { if !$0 { clearApp = nil } })) {
+            Button("Clear", role: .destructive) {
+                if let app = clearApp { ShaderStore.clear(app: app) }
+                clearApp = nil
+                refresh()
+            }
+        } message: {
+            Text("It compiles them again when it needs them.")
         }
     }
 }
