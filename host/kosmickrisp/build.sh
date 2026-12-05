@@ -500,8 +500,10 @@
 #              are left out while their program compiles; DXVK's compute programs (UE4's: 0.6-3 s
 #              each) were still compiling at their first dispatch, which held the ring 0.7 s a
 #              time (Boltgun cold minute: 17 s; with this: worst stall 0.35 s, 3,759 of ~3,900
-#              frames). MESA_KK_ASYNC_DISPATCHES=0 waits as before. MESA_KK_DEBUG=compiles logs
-#              slow pipeline creations and program waits on the ring thread.
+#              frames). Only in command buffers that began a render pass: compute-only ones
+#              (readbacks, gamescope's composite) still wait. MESA_KK_ASYNC_DISPATCHES=0 waits
+#              as before. MESA_KK_DEBUG=compiles logs slow pipeline creations and program waits
+#              on the ring thread.
 #   0108       steamac: trim completed MSL buffers to the source length plus the terminator.
 #              Keep geometric growth during generation and the original allocation on failure.
 #
@@ -747,7 +749,7 @@ mv -f "$lib.tmp.$$" "$lib"
 	echo "  0104 = steamac: Metal command buffers split every 4096 encoders; one with ~37k+ render passes ran nothing (STEAMAC-G/CT)"
 	echo "  0105 = steamac: unsupported query pool types report zero counters; BeginQuery faulted on them since 0103 (STEAMAC-DN/DP)"
 	echo "  0106 = steamac: draws left out while their program compiles (2 ms budget per command buffer); compile counters for the launcher"
-	echo "  0107 = steamac: dispatches left out too while their program compiles (MESA_KK_ASYNC_DISPATCHES=0 waits)"
+	echo "  0107 = steamac: dispatches of frame command buffers left out too while their program compiles (MESA_KK_ASYNC_DISPATCHES=0 waits)"
 	echo "  0108 = steamac: trim finished MSL source buffers to release unused capacity"
 	echo
 	echo "Known gaps (host/moltenvk/repro/run.sh): transform feedback with strip geometry shaders and"

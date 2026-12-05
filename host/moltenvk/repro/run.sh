@@ -18,7 +18,9 @@
 #    variant; cs_composite_blit must write the expected pixels from s_samplers[0] and from
 #    the Y'CbCr (NV12) array s_ycbcr_samplers[0]. Metal argument buffers stay on (default). Run twice:
 #    as gamescope creates its device, and with robustBufferAccess + robustBufferAccess2 (bounds-checked
-#    MSL; the packed mat3x4 u_ctm[] select of the composite shaders failed to compile).
+#    MSL; the packed mat3x4 u_ctm[] select of the composite shaders failed to compile). KosmicKrisp:
+#    with draws and dispatches left out while their program compiles (0106/0107, the default), as in
+#    the guest: a compute-only one-time-submit command buffer must still wait (0107 left it black).
 # 2. geometry.c: shaders/ (zink-style passthrough geometry shader with gl_PrimitiveIDIn,
 #    list and strip draws, an array output varying: one mesh vertex member per element; DXVK-style
 #    value-returning helpers, also nested helpers emitting vertices; vertex shaders with inactive or
@@ -294,6 +296,10 @@ kosmickrisp)
 		"$kk" > "$work/kosmickrisp_icd.json"
 	export VK_DRIVER_FILES="$work/kosmickrisp_icd.json"
 	unset VK_ICD_FILENAMES
+	# Every case reads back exact results, so draws and dispatches wait for their programs instead of
+	# being left out of a "frame" while they compile (0106/0107; with a cold Metal cache after a fresh
+	# build that blanked random draw cases). Cases that cover the async path set it back on.
+	export MESA_KK_ASYNC_DRAWS=0
 	;;
 *)
 	echo "REPRO_DRIVER must be moltenvk or kosmickrisp" >&2
@@ -489,8 +495,8 @@ for s in "$src"/src/shaders/cs_*.comp; do
 done
 
 build gamescope_cs
-"$work/gamescope_cs" "$spv"
-"$work/gamescope_cs" "$spv" robust2
+MESA_KK_ASYNC_DRAWS= "$work/gamescope_cs" "$spv"
+MESA_KK_ASYNC_DRAWS= "$work/gamescope_cs" "$spv" robust2
 
 gspv=$work/geometry-spv
 rm -rf "$gspv"
