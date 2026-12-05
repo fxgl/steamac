@@ -3,8 +3,10 @@
 #   Contents/MacOS/steamac-vm           launcher, rpath @executable_path/../Frameworks only
 #   Contents/Frameworks/*.dylib         libkrun, libvirglrenderer, libMoltenVK, libvulkan_kosmickrisp
 #                                       (when built: host/kosmickrisp, macOS 26+), libwmtr_host
-#                                       (when built: host/dxmt) + their non-system dependencies
-#                                       (libepoxy), install names @rpath/<name>
+#                                       (when built: host/dxmt), libsteamac_shader_store (the
+#                                       shader store, host/shader-store; dlopened by the launcher)
+#                                       + their non-system dependencies (libepoxy), install names
+#                                       @rpath/<name>
 #   Contents/Frameworks/Sparkle.framework  in-app updates (SparkleUpdates), build.sh's copy of
 #                                       SwiftPM's; without the XPC services (sandboxed apps only)
 #                                       and headers
@@ -93,6 +95,7 @@ copy_lib() {
 libs=(libkrun.1.dylib libvirglrenderer.1.dylib libMoltenVK.dylib)
 [[ -f "$KRUN_PREFIX/lib/libvulkan_kosmickrisp.dylib" ]] && libs+=(libvulkan_kosmickrisp.dylib)
 [[ -f "$KRUN_PREFIX/lib/libwmtr_host.dylib" ]] && libs+=(libwmtr_host.dylib)
+[[ -f "$KRUN_PREFIX/lib/libsteamac_shader_store.dylib" ]] && libs+=(libsteamac_shader_store.dylib)
 for lib in "${libs[@]}"; do
     copy_lib "$KRUN_PREFIX/lib/$lib"
 done

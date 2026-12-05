@@ -182,13 +182,25 @@ source('nanors', nanors_commit[:10], 'MIT', launcher,
        'https://github.com/sleepybishop/nanors/tree/' + nanors_commit, nanors)
 
 # Only resolved target-specific packages count; build dependencies and proc macros are
-# included since their license conditions may apply to generated/embedded code.
-def rust_graph(manifest, features, target, prefix, location):
+# included since their license conditions may apply to generated/embedded code. runtime_only
+# leaves out what only the crate's own tests use (dev-dependencies are in the resolve of a
+# workspace member).
+def rust_graph(manifest, features, target, prefix, location, runtime_only=False):
     env = dict(os.environ, CARGO_HOME=str(root / 'work/cache/cargo-home')) if prefix == 'progress-agent-crate-' else None
     metadata = json.loads(run('cargo', 'metadata', '--locked', '--offline', '--format-version', '1',
                               '--manifest-path', str(manifest), '--filter-platform', target,
                               *(['--features', features] if features else []), env=env))
     resolved = {node['id'] for node in metadata['resolve']['nodes']}
+    if runtime_only:
+        nodes = {node['id']: node for node in metadata['resolve']['nodes']}
+        resolved, pending = set(), [metadata['resolve']['root']]
+        while pending:
+            node = nodes[pending.pop()]
+            if node['id'] in resolved:
+                continue
+            resolved.add(node['id'])
+            pending += [d['pkg'] for d in node['deps']
+                        if any(k['kind'] in (None, 'build') for k in d['dep_kinds'])]
     packages = [p for p in metadata['packages'] if p['id'] in resolved and (p.get('source') or '').startswith('registry+')]
     for pkg in sorted(packages, key=lambda p: (p['name'], p['version'])):
         path = Path(pkg['manifest_path']).parent
@@ -200,6 +212,8 @@ def rust_graph(manifest, features, target, prefix, location):
 rust_graph(krun / 'Cargo.toml', 'blk,net,gpu,input,snd', 'aarch64-apple-darwin', 'libkrun-crate-', host + '/libkrun.1.dylib')
 rust_graph(root / 'guest/progress-agent/Cargo.toml', '', 'aarch64-unknown-linux-musl',
            'progress-agent-crate-', res + '/steamac-layer.img:/usr/bin/fx-progress-agent')
+rust_graph(root / 'host/shader-store/Cargo.toml', '', 'aarch64-apple-darwin', 'shader-store-crate-',
+           host + '/libsteamac_shader_store.dylib', runtime_only=True)
 
 # go version -m describes the exact binary (including versions other than the current
 # module graph). Download each module to an isolated, persistent cache, never a guess.

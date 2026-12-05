@@ -1,0 +1,23 @@
+[package]
+name = "steamac-shader-store"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+license = "MIT"
+description = "The launcher's shader store: compiled and translated shaders of every graphics path, one budget, evicted by last use"
+publish = false
+
+[lib]
+name = "steamac_shader_store"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The system libsqlite3 (macOS SDK), not a bundled copy
+rusqlite = { version = "0.37", default-features = false }
+crc32fast = "1.4"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+debug = "line-tables-only"

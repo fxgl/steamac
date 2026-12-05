@@ -22,6 +22,7 @@ host() {
     host/libepoxy/build.sh
     host/virglrenderer/build.sh
     host/libkrun/build.sh
+    host/shader-store/build.sh
     host/launcher/build.sh
 }
 
