@@ -18,6 +18,12 @@ namespace
 {
 constexpr int MaxBlastsPerPass = 8;
 constexpr int Group = 16;
+// Буфер замера: энергия клеток (float), затем пулы (float4). Смещение float4-массива в буфере
+// Metal должно быть кратно 16 (валидация Metal падала на 294980 при нечётном числе клеток).
+size_t PooledOffset(int nx, int ny)
+{
+    return ((size_t)nx * ny * sizeof(float) + 15) & ~(size_t)15;
+}
 
 const char* const KernelSource = R"METAL(
 
@@ -352,7 +358,7 @@ void FxLogoGpuSimMetal::Attach(int nx, int ny, const uint8_t* letter, const floa
     depositTex_ = FieldTexture(device, MTLPixelFormatRG32Float, nx, ny, nullptr, 8);
     for (int s = 0; s < Slots; s++)
     {
-        pooled_[s] = [device newBufferWithLength:(NSUInteger)((size_t)nx * ny * sizeof(float) + (size_t)poolX_ * poolY_ * 4 * sizeof(float))
+        pooled_[s] = [device newBufferWithLength:(NSUInteger)(PooledOffset(nx, ny) + (size_t)poolX_ * poolY_ * 4 * sizeof(float))
                                           options:MTLResourceStorageModeShared];
         (*ready_)[s] = false;
     }
@@ -468,7 +474,7 @@ void FxLogoGpuSimMetal::Encode(id<MTLCommandBuffer> commands, const FxLogoGpuWor
             [encoder setTexture:dispTex_[dispIndex_] atIndex:1];
             [encoder setTexture:static_ atIndex:2];
             [encoder setBuffer:pooled_[slot] offset:0 atIndex:0];
-            [encoder setBuffer:pooled_[slot] offset:(NSUInteger)nx_ * ny_ * sizeof(float) atIndex:1];
+            [encoder setBuffer:pooled_[slot] offset:(NSUInteger)PooledOffset(nx_, ny_) atIndex:1];
             [encoder setBytes:grid length:sizeof(grid) atIndex:2];
             [encoder setBytes:poolSize length:sizeof(poolSize) atIndex:3];
             Dispatch(encoder, pipelines_.pool_, poolX_, poolY_);
@@ -495,7 +501,7 @@ bool FxLogoGpuSimMetal::PollFeedback(FxLogoGpuFeedback& feedback)
     // Слот снова пишется лишь кодированием следующего кадра, после того как ядро забрало замер.
     const float* energy = (const float*)pooled_[slot].contents;
     const size_t cells = (size_t)nx_ * ny_;
-    const float* pooled = energy + cells;
+    const float* pooled = (const float*)((const char*)pooled_[slot].contents + PooledOffset(nx_, ny_));
     float lit = 0, litX = 0, gas = 0;
     for (size_t i = 0; i < (size_t)poolX_ * poolY_; i++)
     {
