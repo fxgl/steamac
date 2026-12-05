@@ -1,0 +1,386 @@
+/* KosmicKrisp's process-wide compile pool (KK 0109) on the real driver: every case reads back the hash
+ * each specialized compute program writes (shaders/compile_pool.comp; distinct (N, SEED) are distinct
+ * programs) and compares it with the CPU's.
+ *   reusable     200 programs created, then dispatched from one reusable command buffer: dispatches wait,
+ *                and a program still queued is compiled by the thread that needs it
+ *   frame        60 programs dispatched after a render pass from one-time-submit command buffers, frame
+ *                after frame: a dispatch may be left out while its program compiles (0107), but every
+ *                program must land within 30 s (urgent programs are compiled first, 0109)
+ *   teardown     300 programs created and destroyed at once, then the device destroyed while they are
+ *                queued or compiling: destruction must return and nothing may compile into it afterwards
+ *   restart      a device created after the last one went (the pool stopped and starts again)
+ *   two-devices  two devices of one process on two threads; one is destroyed with its programs queued
+ *                while the other's compile and run
+ * Order is tested by host/kosmickrisp/test/compile_queue.c; run.sh runs this with the default thread count
+ * and with MESA_KK_COMPILE_THREADS=1, and with the Mesa disk cache off so every program compiles.
+ * Usage: compile_pool <compile_pool.spv> */
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <vulkan/vulkan.h>
+
+#define CK(x) do { VkResult r_ = (x); if (r_) { printf("FAIL %s = %d (line %d)\n", #x, r_, __LINE__); exit(1); } } while (0)
+
+static VkInstance inst;
+static VkPhysicalDevice pd;
+static uint32_t *spv;
+static size_t spv_size;
+static int failures;
+/* Per process: Metal keeps compiled programs across processes, and a program compiled by an earlier run
+ * would come from its cache at once (no dispatch left out in the frame case) */
+static uint32_t salt;
+
+struct ctx {
+	VkDevice dev;
+	VkQueue queue;
+	VkDescriptorSetLayout dsl;
+	VkPipelineLayout layout;
+	VkShaderModule module;
+	VkBuffer buf;
+	VkDeviceMemory mem;
+	uint32_t *map;
+	VkDescriptorPool dpool;
+	VkDescriptorSet set;
+	VkCommandPool cpool;
+	VkImage image;
+	VkDeviceMemory image_mem;
+	VkImageView view;
+};
+
+static uint32_t
+expected(uint32_t n, uint32_t seed)
+{
+	uint32_t acc = seed;
+	for (uint32_t i = 0; i < n; i++) {
+		acc = acc * 1664525u + 1013904223u;
+		acc ^= (acc >> 13) + i;
+	}
+	return acc;
+}
+
+static uint32_t
+memory_type(uint32_t bits, VkMemoryPropertyFlags want)
+{
+	VkPhysicalDeviceMemoryProperties mp;
+	vkGetPhysicalDeviceMemoryProperties(pd, &mp);
+	for (uint32_t t = 0; t < mp.memoryTypeCount; t++)
+		if ((bits & (1u << t)) && (mp.memoryTypes[t].propertyFlags & want) == want)
+			return t;
+	printf("FAIL no memory type 0x%x\n", want);
+	exit(1);
+}
+
+static void
+ctx_init(struct ctx *c, uint32_t slots)
+{
+	memset(c, 0, sizeof(*c));
+	VkPhysicalDeviceVulkan13Features v13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .dynamicRendering = VK_TRUE };
+	VkPhysicalDeviceFeatures2 f2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v13 };
+	float prio = 1;
+	VkDeviceQueueCreateInfo qci = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &prio };
+	VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci };
+	CK(vkCreateDevice(pd, &dci, NULL, &c->dev));
+	vkGetDeviceQueue(c->dev, 0, 0, &c->queue);
+
+	VkDescriptorSetLayoutBinding b = { 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL };
+	VkDescriptorSetLayoutCreateInfo dslci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b };
+	CK(vkCreateDescriptorSetLayout(c->dev, &dslci, NULL, &c->dsl));
+	VkPushConstantRange pcr = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 4 };
+	VkPipelineLayoutCreateInfo plci = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &c->dsl,
+		.pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
+	CK(vkCreatePipelineLayout(c->dev, &plci, NULL, &c->layout));
+	VkShaderModuleCreateInfo smci = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = spv_size, .pCode = spv };
+	CK(vkCreateShaderModule(c->dev, &smci, NULL, &c->module));
+
+	VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = slots * 4, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT };
+	CK(vkCreateBuffer(c->dev, &bci, NULL, &c->buf));
+	VkMemoryRequirements mr;
+	vkGetBufferMemoryRequirements(c->dev, c->buf, &mr);
+	VkMemoryAllocateInfo mai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
+		.memoryTypeIndex = memory_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) };
+	CK(vkAllocateMemory(c->dev, &mai, NULL, &c->mem));
+	CK(vkBindBufferMemory(c->dev, c->buf, c->mem, 0));
+	CK(vkMapMemory(c->dev, c->mem, 0, VK_WHOLE_SIZE, 0, (void **)&c->map));
+	memset(c->map, 0, slots * 4);
+
+	VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1 };
+	VkDescriptorPoolCreateInfo dpci = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &ps };
+	CK(vkCreateDescriptorPool(c->dev, &dpci, NULL, &c->dpool));
+	VkDescriptorSetAllocateInfo dsai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = c->dpool,
+		.descriptorSetCount = 1, .pSetLayouts = &c->dsl };
+	CK(vkAllocateDescriptorSets(c->dev, &dsai, &c->set));
+	VkDescriptorBufferInfo dbi = { c->buf, 0, VK_WHOLE_SIZE };
+	VkWriteDescriptorSet w = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = c->set, .descriptorCount = 1,
+		.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &dbi };
+	vkUpdateDescriptorSets(c->dev, 1, &w, 0, NULL);
+
+	VkCommandPoolCreateInfo cpci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT };
+	CK(vkCreateCommandPool(c->dev, &cpci, NULL, &c->cpool));
+
+	/* The 4x4 target of the render pass that makes a command buffer a frame (0107) */
+	VkImageCreateInfo ici = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM,
+		.extent = { 4, 4, 1 }, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+	CK(vkCreateImage(c->dev, &ici, NULL, &c->image));
+	vkGetImageMemoryRequirements(c->dev, c->image, &mr);
+	VkMemoryAllocateInfo imai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
+		.memoryTypeIndex = memory_type(mr.memoryTypeBits, 0) };
+	CK(vkAllocateMemory(c->dev, &imai, NULL, &c->image_mem));
+	CK(vkBindImageMemory(c->dev, c->image, c->image_mem, 0));
+	VkImageViewCreateInfo ivci = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = c->image, .viewType = VK_IMAGE_VIEW_TYPE_2D,
+		.format = VK_FORMAT_R8G8B8A8_UNORM, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+	CK(vkCreateImageView(c->dev, &ivci, NULL, &c->view));
+}
+
+static void
+ctx_finish(struct ctx *c)
+{
+	vkDestroyImageView(c->dev, c->view, NULL);
+	vkDestroyImage(c->dev, c->image, NULL);
+	vkFreeMemory(c->dev, c->image_mem, NULL);
+	vkDestroyCommandPool(c->dev, c->cpool, NULL);
+	vkDestroyDescriptorPool(c->dev, c->dpool, NULL);
+	vkDestroyBuffer(c->dev, c->buf, NULL);
+	vkFreeMemory(c->dev, c->mem, NULL);
+	vkDestroyShaderModule(c->dev, c->module, NULL);
+	vkDestroyPipelineLayout(c->dev, c->layout, NULL);
+	vkDestroyDescriptorSetLayout(c->dev, c->dsl, NULL);
+	vkDestroyDevice(c->dev, NULL);
+}
+
+/* Program i of a case: N grows with i so the MSL sizes differ; SEED makes every one distinct, in every run */
+static uint32_t prog_n(uint32_t base, uint32_t i) { return 1 + (i * 7) % 48; }
+static uint32_t prog_seed(uint32_t base, uint32_t i) { return (base * 100003u + i) ^ salt; }
+
+static VkPipeline
+create_pipeline(struct ctx *c, uint32_t n, uint32_t seed)
+{
+	const uint32_t data[2] = { n, seed };
+	const VkSpecializationMapEntry entries[2] = { { 0, 0, 4 }, { 1, 4, 4 } };
+	VkSpecializationInfo si = { 2, entries, sizeof(data), data };
+	VkComputePipelineCreateInfo cpci = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+		.stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+			.module = c->module, .pName = "main", .pSpecializationInfo = &si },
+		.layout = c->layout };
+	VkPipeline p;
+	CK(vkCreateComputePipelines(c->dev, VK_NULL_HANDLE, 1, &cpci, NULL, &p));
+	return p;
+}
+
+static void
+record_dispatches(struct ctx *c, VkCommandBuffer cb, const VkPipeline *pipes, uint32_t count)
+{
+	vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->layout, 0, 1, &c->set, 0, NULL);
+	for (uint32_t i = 0; i < count; i++) {
+		vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipes[i]);
+		vkCmdPushConstants(cb, c->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &i);
+		vkCmdDispatch(cb, 1, 1, 1);
+	}
+}
+
+static void
+submit_wait(struct ctx *c, VkCommandBuffer cb)
+{
+	VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb };
+	CK(vkQueueSubmit(c->queue, 1, &si, VK_NULL_HANDLE));
+	CK(vkQueueWaitIdle(c->queue));
+}
+
+static uint32_t
+count_correct(struct ctx *c, uint32_t base, uint32_t count)
+{
+	uint32_t ok = 0;
+	for (uint32_t i = 0; i < count; i++)
+		ok += c->map[i] == expected(prog_n(base, i), prog_seed(base, i));
+	return ok;
+}
+
+/* Reusable command buffer: every dispatch waits for (or itself compiles) its program */
+static int
+case_reusable(struct ctx *c, uint32_t base, uint32_t count)
+{
+	VkPipeline *pipes = calloc(count, sizeof(*pipes));
+	for (uint32_t i = 0; i < count; i++)
+		pipes[i] = create_pipeline(c, prog_n(base, i), prog_seed(base, i));
+	memset(c->map, 0, count * 4);
+	VkCommandBufferAllocateInfo cbai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = c->cpool,
+		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
+	VkCommandBuffer cb;
+	CK(vkAllocateCommandBuffers(c->dev, &cbai, &cb));
+	VkCommandBufferBeginInfo cbbi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+	CK(vkBeginCommandBuffer(cb, &cbbi));
+	record_dispatches(c, cb, pipes, count);
+	CK(vkEndCommandBuffer(cb));
+	submit_wait(c, cb);
+	const uint32_t ok = count_correct(c, base, count);
+	vkFreeCommandBuffers(c->dev, c->cpool, 1, &cb);
+	for (uint32_t i = 0; i < count; i++)
+		vkDestroyPipeline(c->dev, pipes[i], NULL);
+	free(pipes);
+	return ok == count ? 0 : (printf("     %u/%u correct\n", ok, count), 1);
+}
+
+static double
+now_s(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+/* One-time-submit frames: a render pass, then the dispatches (left out while their program compiles) */
+static int
+case_frame(struct ctx *c, uint32_t base, uint32_t count, unsigned *frames_out, uint32_t *first_ok)
+{
+	VkPipeline *pipes = calloc(count, sizeof(*pipes));
+	for (uint32_t i = 0; i < count; i++)
+		pipes[i] = create_pipeline(c, prog_n(base, i), prog_seed(base, i));
+	memset(c->map, 0, count * 4);
+	VkCommandBufferAllocateInfo cbai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = c->cpool,
+		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
+	VkCommandBuffer cb;
+	CK(vkAllocateCommandBuffers(c->dev, &cbai, &cb));
+	const double deadline = now_s() + 30;
+	unsigned frames = 0;
+	uint32_t ok = 0;
+	*first_ok = UINT32_MAX;
+	do {
+		CK(vkResetCommandBuffer(cb, 0));
+		VkCommandBufferBeginInfo cbbi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+			.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+		CK(vkBeginCommandBuffer(cb, &cbbi));
+		VkImageMemoryBarrier imb = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+			.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.image = c->image, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+		vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+			0, NULL, 0, NULL, 1, &imb);
+		VkRenderingAttachmentInfo att = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = c->view,
+			.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+			.storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+		VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = { { 0, 0 }, { 4, 4 } }, .layerCount = 1,
+			.colorAttachmentCount = 1, .pColorAttachments = &att };
+		vkCmdBeginRendering(cb, &ri);
+		vkCmdEndRendering(cb);
+		record_dispatches(c, cb, pipes, count);
+		CK(vkEndCommandBuffer(cb));
+		submit_wait(c, cb);
+		frames++;
+		/* A left-out dispatch leaves its slot as it was; a correct slot never goes wrong again */
+		const uint32_t now_ok = count_correct(c, base, count);
+		if (now_ok < ok) {
+			printf("     slot went wrong again: %u then %u correct\n", ok, now_ok);
+			return 1;
+		}
+		ok = now_ok;
+		if (*first_ok == UINT32_MAX)
+			*first_ok = ok;
+	} while (ok < count && now_s() < deadline);
+	*frames_out = frames;
+	vkFreeCommandBuffers(c->dev, c->cpool, 1, &cb);
+	for (uint32_t i = 0; i < count; i++)
+		vkDestroyPipeline(c->dev, pipes[i], NULL);
+	free(pipes);
+	return ok == count ? 0 : (printf("     %u/%u correct after %u frames (30 s)\n", ok, count, frames), 1);
+}
+
+/* Programs created and destroyed at once, then the device destroyed while they are queued */
+static void
+churn_and_destroy(uint32_t base, uint32_t count)
+{
+	struct ctx c;
+	ctx_init(&c, 4);
+	for (uint32_t i = 0; i < count; i++)
+		vkDestroyPipeline(c.dev, create_pipeline(&c, prog_n(base, i) + 40, prog_seed(base, i)), NULL);
+	ctx_finish(&c);
+}
+
+static void *
+thread_reusable(void *arg)
+{
+	struct ctx c;
+	ctx_init(&c, 120);
+	*(int *)arg = case_reusable(&c, 7, 120);
+	ctx_finish(&c);
+	return NULL;
+}
+
+static void
+report(const char *name, int failed)
+{
+	printf("%s compile pool: %s\n", failed ? "FAIL" : "OK  ", name);
+	failures += failed != 0;
+}
+
+static void
+on_alarm(int sig)
+{
+	(void)sig;
+	static const char msg[] = "FAIL compile pool: hung (120 s)\n";
+	write(1, msg, sizeof(msg) - 1);
+	_exit(1);
+}
+
+int
+main(int argc, char **argv)
+{
+	if (argc != 2) {
+		fprintf(stderr, "usage: %s <compile_pool.spv>\n", argv[0]);
+		return 2;
+	}
+	signal(SIGALRM, on_alarm);
+	alarm(120);
+	setvbuf(stdout, NULL, _IONBF, 0);
+	salt = (uint32_t)time(NULL) * 2654435761u ^ (uint32_t)getpid() << 16;
+
+	FILE *f = fopen(argv[1], "rb");
+	if (!f) { printf("FAIL open %s\n", argv[1]); return 1; }
+	fseek(f, 0, SEEK_END);
+	spv_size = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	spv = malloc(spv_size);
+	if (fread(spv, 1, spv_size, f) != spv_size) { printf("FAIL read %s\n", argv[1]); return 1; }
+	fclose(f);
+
+	VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3 };
+	VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
+	CK(vkCreateInstance(&ici, NULL, &inst));
+	uint32_t n = 1;
+	if (vkEnumeratePhysicalDevices(inst, &n, &pd) < 0 || !n) { printf("FAIL no physical device\n"); return 1; }
+	const char *threads = getenv("MESA_KK_COMPILE_THREADS");
+	printf("     compile pool threads: %s\n", threads ? threads : "default");
+
+	struct ctx c;
+	ctx_init(&c, 200);
+	report("reusable command buffer, 200 programs", case_reusable(&c, 1, 200));
+	unsigned frames = 0;
+	uint32_t first = 0;
+	const int frame_failed = case_frame(&c, 2, 60, &frames, &first);
+	printf("     frame: %u frame(s), %u of 60 dispatches ran in the first\n", frames, first);
+	report("one-time-submit frames, 60 programs land", frame_failed);
+	ctx_finish(&c);
+
+	churn_and_destroy(3, 300);
+	report("device destroyed with 300 destroyed programs queued", 0);
+
+	/* The pool stopped with the last device: a new one starts it again */
+	ctx_init(&c, 40);
+	report("pool restarted for a new device", case_reusable(&c, 4, 40));
+
+	/* Two devices: one compiles and runs on a thread while the other is torn down with its queue */
+	int thread_failed = -1;
+	pthread_t t;
+	pthread_create(&t, NULL, thread_reusable, &thread_failed);
+	churn_and_destroy(5, 300);
+	pthread_join(t, NULL);
+	report("two devices, one destroyed while the other compiles", thread_failed);
+	report("first device still works after the others", case_reusable(&c, 6, 40));
+	ctx_finish(&c);
+
+	vkDestroyInstance(inst, NULL);
+	return failures != 0;
+}

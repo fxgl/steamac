@@ -506,6 +506,13 @@
 #              on the ring thread.
 #   0108       steamac: trim completed MSL buffers to the source length plus the terminator.
 #              Keep geometric growth during generation and the original allocation on failure.
+#   0109       steamac: one compile pool for the process instead of one per VkDevice (gamescope,
+#              Steam, a game and the pre-cache each ran a worker per core: 2-3x the cores in
+#              Metal compiles). Programs wait in per-device min-heaps (kk_compile_queue.c); a free
+#              worker takes what a frame needs first (by first need, not last), then programs of
+#              devices that submitted within 1 s, then the rest; cheapest first by MSL size, aged
+#              by 0.5 s units. Device teardown drops its queue. test/compile_queue.c tests the
+#              order; MESA_KK_DEBUG=compiles logs MSL size, compile, queue and need times.
 #
 # Two meson builds: (1) the host compiler tools mesa_clc + vtn_bindgen2 against Homebrew LLVM
 # (shared) and SPIRV-LLVM-Translator, installed into work/build/host-kosmickrisp/clc; (2) the driver
@@ -625,6 +632,12 @@ eval xcrun clang $("$work/venv/bin/python3" "$here/test/util-cflags.py" "$work/b
 	"$work/build/src/util/libmesa_util.a" "$work/build/src/util/blake3/libblake3.a" \
 	"$work/build/src/c11/impl/libmesa_util_c11.a" -lz -lpthread -framework CoreFoundation -o "$noi"
 "$noi"
+
+# --- compile pool order (0109): the scheduler alone, against a brute-force model
+cq=$work/compile_queue
+eval xcrun clang $("$work/venv/bin/python3" "$here/test/util-cflags.py" "$work/build" src/kosmickrisp/vulkan/kk_compile_queue.c) \
+	-I"$src/src/kosmickrisp/vulkan" "$src/src/kosmickrisp/vulkan/kk_compile_queue.c" "$here/test/compile_queue.c" -o "$cq"
+"$cq"
 
 # --- stage
 stage=$work/stage
@@ -751,6 +764,7 @@ mv -f "$lib.tmp.$$" "$lib"
 	echo "  0106 = steamac: draws left out while their program compiles (2 ms budget per command buffer); compile counters for the launcher"
 	echo "  0107 = steamac: dispatches of frame command buffers left out too while their program compiles (MESA_KK_ASYNC_DISPATCHES=0 waits)"
 	echo "  0108 = steamac: trim finished MSL source buffers to release unused capacity"
+	echo "  0109 = steamac: one compile pool for the process; urgent, on-screen devices, then idle ones; cheapest MSL first"
 	echo
 	echo "Known gaps (host/moltenvk/repro/run.sh): transform feedback with strip geometry shaders and"
 	echo "the overflow counter (draft !44928)."

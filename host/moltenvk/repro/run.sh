@@ -226,6 +226,11 @@
 # sentry-ah-no-vertex.c (KosmicKrisp only; STEAMAC-AH): a graphics pipeline without a vertex shader (fragment
 # shader only) must fail creation instead of faulting the process (the bind dereferenced the missing vertex
 # shader); a vertex + fragment control draws every pixel green.
+# compile_pool.c (KosmicKrisp only; KK 0109): the process-wide compile pool on the real driver, with the Mesa
+# disk cache off so every program compiles: 200 programs from a reusable command buffer; 60 dispatched after a
+# render pass from one-time-submit frames (async on: left out while compiling, all must land within 30 s);
+# a device destroyed with 300 destroyed programs queued; the pool restarting for a new device; two devices on
+# two threads, one destroyed while the other compiles. Default thread count and MESA_KK_COMPILE_THREADS=1.
 # sentry-bj-destroyed-view.c (KosmicKrisp only, REPRO_CASE=sentry-bj; STEAMAC-BJ/BK): a render pass with a live
 # view clears to green without a log line; one whose framebuffer view was destroyed must be named ("not alive")
 # before Mesa's common vkCmdBeginRenderPass dereferences it (the fault itself remains: invalid application use).
@@ -781,6 +786,12 @@ if [ "$driver" = kosmickrisp ]; then
 	glslangValidator -V --quiet -x "$here/shaders/sentry_ah.frag" -o "$work/sentry_ah.frag.inc"
 	build sentry-ah-no-vertex -I"$work"
 	"$work/sentry-ah-no-vertex"
+
+	# KK 0109: the process-wide compile pool (the order alone: host/kosmickrisp/test/compile_queue.c)
+	glslangValidator -V --quiet "$here/shaders/compile_pool.comp" -o "$work/compile_pool.spv"
+	build compile_pool -lpthread
+	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= "$work/compile_pool" "$work/compile_pool.spv"
+	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= MESA_KK_COMPILE_THREADS=1 "$work/compile_pool" "$work/compile_pool.spv"
 
 	# STEAMAC-6H/6G: unused NULL sets and missing descriptor declarations.
 	build sentry_descriptors

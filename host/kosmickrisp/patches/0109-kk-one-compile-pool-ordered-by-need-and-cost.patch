@@ -1,0 +1,1144 @@
+From: steamac <steamac@fxgam.es>
+Date: Fri, 5 Dec 2026 18:00:00 +0300
+Subject: [PATCH] kk: one compile pool for the process, ordered by need and cost
+
+Each VkDevice had a pool of its own of a worker per core (minus two) that
+took programs strictly in creation order, and a frame that needed a
+program put it at the head of the queue: the last one needed went first,
+by a walk of the whole queue under the lock. A session has three or four
+devices (gamescope, Steam, a game, the shader pre-cache), so two to three
+times as many Metal compiles ran as there are cores, and a frame's
+program competed on equal terms with Steam's and the pre-cache's.
+
+One pool now serves every device of the process (MESA_KK_COMPILE_THREADS
+as before, for the process), started by the first device and stopped with
+the last. Programs wait in two min-heaps per device (kk_compile_queue.c,
+free of Vulkan and Metal), and a free worker takes the best of all:
+
+1. urgent: a draw or dispatch of a frame needed it; it stays urgent until
+   it is compiled, and urgent programs go by first need, not last;
+2. programs of devices that submitted within the last second;
+3. the others (Steam behind a game, the pre-cache, which never submits).
+
+Within one, the cheapest first: compiling is mostly Metal's MSL front end,
+so the MSL size estimates it (UE4 compute programs of ~1 MB took 0.6-3 s,
+most programs of a few KB 50 ms or less). The key is log2(MSL bytes) plus
+the queue (or first need) time in units of 0.5 s, so a large program is
+overtaken for a bounded time only. Queueing, promoting and taking a
+program are O(log n); the heap position is kept in the program.
+
+A destroyed device drops its queued programs and waits for the ones being
+compiled. MESA_KK_DEBUG=compiles logs every compile with its MSL size,
+compile time, time queued and time since a frame first needed it.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_compile_queue.c b/src/kosmickrisp/vulkan/kk_compile_queue.c
+new file mode 100644
+index 0000000..0e7f5f3
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_compile_queue.c
+@@ -0,0 +1,278 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "kk_compile_queue.h"
++
++#include <assert.h>
++#include <math.h>
++#include <stdlib.h>
++
++#include "util/u_atomic.h"
++
++void *(*kk_compile_queue_realloc)(void *ptr, size_t size) = realloc;
++
++static inline bool
++item_before(const struct kk_compile_item *a, const struct kk_compile_item *b)
++{
++   return a->key < b->key || (a->key == b->key && a->seq < b->seq);
++}
++
++static inline void
++heap_place(struct kk_compile_heap *h, uint32_t i, struct kk_compile_item *item)
++{
++   h->items[i] = item;
++   item->index = i;
++}
++
++static void
++heap_up(struct kk_compile_heap *h, uint32_t i)
++{
++   struct kk_compile_item *item = h->items[i];
++   while (i > 0) {
++      const uint32_t parent = (i - 1) / 2;
++      if (!item_before(item, h->items[parent]))
++         break;
++      heap_place(h, i, h->items[parent]);
++      i = parent;
++   }
++   heap_place(h, i, item);
++}
++
++static void
++heap_down(struct kk_compile_heap *h, uint32_t i)
++{
++   struct kk_compile_item *item = h->items[i];
++   for (;;) {
++      uint32_t child = 2 * i + 1;
++      if (child >= h->count)
++         break;
++      if (child + 1 < h->count && item_before(h->items[child + 1], h->items[child]))
++         child++;
++      if (!item_before(h->items[child], item))
++         break;
++      heap_place(h, i, h->items[child]);
++      i = child;
++   }
++   heap_place(h, i, item);
++}
++
++static bool
++heap_reserve(struct kk_compile_heap *h)
++{
++   if (h->count < h->capacity)
++      return true;
++   const uint32_t capacity = h->capacity != 0 ? h->capacity * 2 : 64;
++   if (capacity <= h->capacity)
++      return false;
++   struct kk_compile_item **items =
++      kk_compile_queue_realloc(h->items, (size_t)capacity * sizeof(*items));
++   if (items == NULL)
++      return false;
++   h->items = items;
++   h->capacity = capacity;
++   return true;
++}
++
++/* heap_reserve succeeded */
++static void
++heap_push(struct kk_compile_heap *h, struct kk_compile_item *item)
++{
++   assert(h->count < h->capacity);
++   heap_place(h, h->count++, item);
++   heap_up(h, item->index);
++}
++
++static void
++heap_remove(struct kk_compile_heap *h, uint32_t i)
++{
++   assert(i < h->count);
++   struct kk_compile_item *last = h->items[--h->count];
++   if (i == h->count)
++      return;
++   heap_place(h, i, last);
++   heap_up(h, i);
++   heap_down(h, last->index);
++}
++
++void
++kk_compile_sched_init(struct kk_compile_sched *sched, int64_t epoch_ns,
++                      int64_t age_ns, int64_t active_ns)
++{
++   list_inithead(&sched->sources);
++   sched->epoch_ns = epoch_ns;
++   sched->age_ns = age_ns > 0 ? age_ns : 1;
++   sched->active_ns = active_ns;
++   sched->next_seq = 0;
++}
++
++void
++kk_compile_source_init(struct kk_compile_source *src)
++{
++   for (unsigned l = 0; l < KK_COMPILE_LEVELS; l++)
++      src->heap[l] = (struct kk_compile_heap){0};
++   src->last_submit_ns = 0;
++   list_inithead(&src->link);
++}
++
++void
++kk_compile_source_add(struct kk_compile_sched *sched,
++                      struct kk_compile_source *src)
++{
++   list_addtail(&src->link, &sched->sources);
++}
++
++void
++kk_compile_source_remove(struct kk_compile_source *src)
++{
++   assert(kk_compile_source_count(src) == 0);
++   list_delinit(&src->link);
++}
++
++void
++kk_compile_source_finish(struct kk_compile_source *src)
++{
++   for (unsigned l = 0; l < KK_COMPILE_LEVELS; l++) {
++      free(src->heap[l].items);
++      src->heap[l] = (struct kk_compile_heap){0};
++   }
++}
++
++uint32_t
++kk_compile_source_count(const struct kk_compile_source *src)
++{
++   uint32_t count = 0;
++   for (unsigned l = 0; l < KK_COMPILE_LEVELS; l++)
++      count += src->heap[l].count;
++   return count;
++}
++
++struct kk_compile_item *
++kk_compile_source_pop(struct kk_compile_source *src)
++{
++   for (unsigned l = 0; l < KK_COMPILE_LEVELS; l++) {
++      struct kk_compile_heap *h = &src->heap[l];
++      if (h->count != 0) {
++         /* The last element: no reordering needed */
++         struct kk_compile_item *item = h->items[--h->count];
++         item->queued = false;
++         return item;
++      }
++   }
++   return NULL;
++}
++
++double
++kk_compile_key(const struct kk_compile_sched *sched, uint32_t msl_bytes,
++               int64_t t_ns)
++{
++   return log2((double)(msl_bytes != 0 ? msl_bytes : 1)) +
++          (double)(t_ns - sched->epoch_ns) / (double)sched->age_ns;
++}
++
++bool
++kk_compile_sched_queue(struct kk_compile_sched *sched,
++                       struct kk_compile_source *src,
++                       struct kk_compile_item *item, uint32_t msl_bytes,
++                       int64_t now)
++{
++   assert(!item->queued);
++   struct kk_compile_heap *h = &src->heap[KK_COMPILE_NORMAL];
++   if (!heap_reserve(h))
++      return false;
++   item->msl_bytes = msl_bytes;
++   item->queued_ns = now;
++   item->needed_ns = 0;
++   item->level = KK_COMPILE_NORMAL;
++   item->key = kk_compile_key(sched, msl_bytes, now);
++   item->seq = sched->next_seq++;
++   item->queued = true;
++   heap_push(h, item);
++   return true;
++}
++
++bool
++kk_compile_sched_urgent(struct kk_compile_sched *sched,
++                        struct kk_compile_source *src,
++                        struct kk_compile_item *item, uint32_t msl_bytes,
++                        int64_t now)
++{
++   if (item->queued && item->level == KK_COMPILE_URGENT)
++      return true;
++
++   struct kk_compile_heap *h = &src->heap[KK_COMPILE_URGENT];
++   if (!heap_reserve(h))
++      return false;
++   if (item->queued) {
++      heap_remove(&src->heap[item->level], item->index);
++   } else {
++      item->msl_bytes = msl_bytes;
++      item->queued_ns = now;
++   }
++   if (item->needed_ns == 0)
++      item->needed_ns = now;
++   item->level = KK_COMPILE_URGENT;
++   item->key = kk_compile_key(sched, item->msl_bytes, item->needed_ns);
++   item->seq = sched->next_seq++;
++   item->queued = true;
++   heap_push(h, item);
++   return true;
++}
++
++void
++kk_compile_sched_remove(struct kk_compile_source *src,
++                        struct kk_compile_item *item)
++{
++   assert(item->queued);
++   heap_remove(&src->heap[item->level], item->index);
++   item->queued = false;
++}
++
++/* 0 urgent, 1 normal of an active source, 2 normal of the others */
++static unsigned
++source_rank(const struct kk_compile_sched *sched,
++            const struct kk_compile_source *src, int64_t now,
++            struct kk_compile_item **top)
++{
++   if (src->heap[KK_COMPILE_URGENT].count != 0) {
++      *top = src->heap[KK_COMPILE_URGENT].items[0];
++      return 0;
++   }
++   if (src->heap[KK_COMPILE_NORMAL].count != 0) {
++      *top = src->heap[KK_COMPILE_NORMAL].items[0];
++      const int64_t submit =
++         p_atomic_read((int64_t *)&src->last_submit_ns);
++      return submit != 0 && now - submit <= sched->active_ns ? 1 : 2;
++   }
++   *top = NULL;
++   return 3;
++}
++
++struct kk_compile_item *
++kk_compile_sched_pick(struct kk_compile_sched *sched, int64_t now,
++                      struct kk_compile_source **src_out)
++{
++   struct kk_compile_source *best_src = NULL;
++   struct kk_compile_item *best = NULL;
++   unsigned best_rank = 3;
++
++   list_for_each_entry(struct kk_compile_source, src, &sched->sources, link) {
++      struct kk_compile_item *top;
++      const unsigned rank = source_rank(sched, src, now, &top);
++      if (top == NULL)
++         continue;
++      if (best == NULL || rank < best_rank ||
++          (rank == best_rank && item_before(top, best))) {
++         best = top;
++         best_rank = rank;
++         best_src = src;
++      }
++   }
++
++   if (best != NULL)
++      kk_compile_sched_remove(best_src, best);
++   if (src_out != NULL)
++      *src_out = best_src;
++   return best;
++}
+diff --git a/src/kosmickrisp/vulkan/kk_compile_queue.h b/src/kosmickrisp/vulkan/kk_compile_queue.h
+new file mode 100644
+index 0000000..f1aeada
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_compile_queue.h
+@@ -0,0 +1,127 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef KK_COMPILE_QUEUE_H
++#define KK_COMPILE_QUEUE_H 1
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++#include "util/list.h"
++
++/* The order in which the process' compile pool (kk_shader.c) takes programs.
++ *
++ * Every Vulkan device of the process (gamescope, Steam, a game, the shader
++ * pre-cache replaying Steam's archives) is a source with one min-heap per
++ * level; a free worker takes the best program of all of them:
++ *   1. URGENT: a draw or dispatch of a frame needed it and was left out (or
++ *      waits); it stays urgent until it is compiled;
++ *   2. NORMAL programs of a source that submitted work within active_ns (what
++ *      is on screen);
++ *   3. NORMAL programs of the other sources (Steam behind a game, the
++ *      pre-cache, which never submits).
++ * Within one, the cheapest first: compiling is mostly Metal's MSL front end, so
++ * the MSL size estimates its cost. The key is log2(MSL bytes) plus the time the
++ * program was queued (urgent ones: first needed) in units of age_ns: waiting
++ * age_ns halves a program's cost against the ones queued after it, so a large
++ * program is overtaken for a bounded time only (one of 1 MiB by ones of 4 KiB
++ * queued up to 8 age_ns after it). Both terms are fixed when a program enters a
++ * heap, so the heaps stay ordered; equal keys go in queue order.
++ *
++ * No locking here: the pool's mutex covers every call. Free of Vulkan and
++ * Metal so that host/kosmickrisp/test/compile_queue.c tests it alone. */
++
++enum kk_compile_level {
++   KK_COMPILE_URGENT = 0,
++   KK_COMPILE_NORMAL = 1,
++   KK_COMPILE_LEVELS = 2,
++};
++
++/* Embedded in a program (kk_shader::compile_item) */
++struct kk_compile_item {
++   double key;
++   /* Order of entering its heap: breaks ties of equal keys */
++   uint64_t seq;
++   /* When it was first queued, and first needed by a frame (0: never) */
++   int64_t queued_ns;
++   int64_t needed_ns;
++   uint32_t msl_bytes;
++   /* Position in heap[level] of its source while queued */
++   uint32_t index;
++   uint8_t level;
++   bool queued;
++};
++
++struct kk_compile_heap {
++   struct kk_compile_item **items;
++   uint32_t count;
++   uint32_t capacity;
++};
++
++/* Embedded in a device (kk_device::compile_source) */
++struct kk_compile_source {
++   struct kk_compile_heap heap[KK_COMPILE_LEVELS];
++   /* os_time_get_nano() of the device's last queue submission, 0 if none;
++    * written without the pool's mutex (kk_queue_submit) */
++   int64_t last_submit_ns;
++   struct list_head link;
++};
++
++struct kk_compile_sched {
++   struct list_head sources;
++   int64_t epoch_ns;
++   int64_t age_ns;
++   int64_t active_ns;
++   uint64_t next_seq;
++};
++
++void kk_compile_sched_init(struct kk_compile_sched *sched, int64_t epoch_ns,
++                           int64_t age_ns, int64_t active_ns);
++
++void kk_compile_source_init(struct kk_compile_source *src);
++void kk_compile_source_add(struct kk_compile_sched *sched,
++                           struct kk_compile_source *src);
++/* Takes a source out of the schedule; its heaps must be empty
++ * (kk_compile_source_pop) */
++void kk_compile_source_remove(struct kk_compile_source *src);
++/* Frees the heaps' arrays */
++void kk_compile_source_finish(struct kk_compile_source *src);
++uint32_t kk_compile_source_count(const struct kk_compile_source *src);
++/* Takes any queued program off the source's heaps (device teardown), NULL
++ * when there are none */
++struct kk_compile_item *kk_compile_source_pop(struct kk_compile_source *src);
++
++double kk_compile_key(const struct kk_compile_sched *sched, uint32_t msl_bytes,
++                      int64_t t_ns);
++
++/* Queues a program that is not queued at NORMAL. false without memory: it
++ * stays unqueued and is compiled at its first use. */
++bool kk_compile_sched_queue(struct kk_compile_sched *sched,
++                            struct kk_compile_source *src,
++                            struct kk_compile_item *item, uint32_t msl_bytes,
++                            int64_t now);
++/* A frame needs the program: it moves to URGENT, keyed by when it was first
++ * needed, or is queued there if it was not queued (msl_bytes is used then).
++ * An urgent program keeps its place. false without memory: it stays where it
++ * was. */
++bool kk_compile_sched_urgent(struct kk_compile_sched *sched,
++                             struct kk_compile_source *src,
++                             struct kk_compile_item *item, uint32_t msl_bytes,
++                             int64_t now);
++/* Takes a queued program off its heap (a thread compiles it itself) */
++void kk_compile_sched_remove(struct kk_compile_source *src,
++                             struct kk_compile_item *item);
++/* Takes the program to compile next off its heap and returns it with its
++ * source, or NULL when nothing is queued */
++struct kk_compile_item *kk_compile_sched_pick(struct kk_compile_sched *sched,
++                                              int64_t now,
++                                              struct kk_compile_source **src);
++
++/* Grows the heaps (realloc; the arrays are released with free): tests
++ * replace it to fail allocations */
++extern void *(*kk_compile_queue_realloc)(void *ptr, size_t size);
++
++#endif
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index af640d4..2c79d92 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -10,6 +10,8 @@
+ 
+ #include "kk_private.h"
+ 
++#include "kk_compile_queue.h"
++
+ #include "kk_query_table.h"
+ #include "kk_queue.h"
+ 
+@@ -152,19 +154,15 @@ struct kk_device {
+     * thread: a title's first run (Dragon's Dogma 2 asks for ~130,000 pipelines
+     * of ~1,100 programs) would otherwise compile them strictly one after
+     * another there — 62 minutes measured. Programs are queued here and compiled
+-    * by a pool of threads instead (kk_shader.c), and the first use of a program
+-    * waits for its compile. */
+-   mtx_t compile_mtx;
+-   cnd_t compile_cnd;
+-   /* Programs whose pipelines are not compiled yet, linked by
+-    * kk_shader::compile_next, oldest first */
+-   struct kk_shader *compile_head;
+-   struct kk_shader *compile_tail;
+-   /* Queued or being compiled; the pool is only torn down when it reaches 0 */
++    * by the process' pool of threads instead (kk_shader.c), in the order of
++    * kk_compile_queue.h over every device, and the first use of a program
++    * waits for its compile. All of it under the pool's mutex. */
++   struct kk_compile_source compile_source;
++   /* Queued or being compiled */
+    uint32_t compile_pending;
+-   bool compile_shutdown;
+-   uint32_t compile_thread_count;
+-   thrd_t *compile_threads;
++   /* Being compiled by the pool's workers: the device waits for them when it
++    * is destroyed */
++   uint32_t compile_running;
+    /* How long the draws of one one-time-submit command buffer may wait in all
+     * for programs still compiling (kk_cmd_shader_pipeline): past it a draw is
+     * not encoded and its program compiles at the head of the queue. 0 waits
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+index e0f5823..8aaa304 100644
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -605,6 +605,9 @@ kk_queue_submit(struct vk_queue *vk_queue, struct vk_queue_submit *submit)
+    if (vk_queue_is_lost(&queue->vk))
+       return VK_ERROR_DEVICE_LOST;
+ 
++   /* Its programs are on screen: they compile ahead of idle devices' */
++   kk_compile_device_submitted(dev);
++
+    if (KK_DEBUG(SYNCS)) {
+       char app[64];
+       kk_device_app_name(dev, app, sizeof(app));
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 66d89f7..21f7ddb 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -894,6 +894,7 @@ static const struct vk_shader_ops kk_shader_ops;
+ 
+ static void kk_shader_free(struct kk_device *dev, struct kk_shader *shader,
+                            const VkAllocationCallbacks *pAllocator);
++static bool kk_compile_orphan(struct kk_shader *s, bool orphan);
+ 
+ static void
+ kk_shader_destroy(struct vk_device *vk_dev, struct kk_shader *shader,
+@@ -912,15 +913,9 @@ kk_shader_destroy(struct vk_device *vk_dev, struct kk_shader *shader,
+     * application allocator may not outlive this call, so with one the destroy
+     * still waits. */
+    const bool device_alloc = pAllocator == NULL || pAllocator == &dev->vk.alloc;
+-   mtx_lock(&dev->compile_mtx);
+-   const bool compiling =
+-      (shader->compile_queued || shader->compile_running) && !shader->compile_done;
+-   if (compiling && device_alloc) {
+-      shader->compile_orphaned = true;
+-      mtx_unlock(&dev->compile_mtx);
++   const bool compiling = kk_compile_orphan(shader, device_alloc);
++   if (compiling && device_alloc)
+       return;
+-   }
+-   mtx_unlock(&dev->compile_mtx);
+    if (compiling)
+       (void) kk_compile_wait(dev, shader);
+ 
+@@ -2608,11 +2603,38 @@ kk_compile_program(struct kk_device *dev, struct kk_shader *s,
+  * thread: leaving the compiles to that thread serializes a title's whole shader
+  * compilation (Dragon's Dogma 2: ~1,100 programs and ~130,000 pipelines, which
+  * measured 62 minutes of first-run compilation). Programs are queued at
+- * creation and compiled here instead, on as many threads as the machine has
+- * cores. The first use of a program compiles it if it is still queued, or waits
+- * for the worker compiling it; its destruction leaves it to that worker.
+- * The pool shares the Metal compiler (safe to use concurrently) and the
+- * device's tables of compiled Metal objects (kk_metal_caches_init). */
++ * creation and compiled here instead. The first use of a program compiles it
++ * if it is still queued, or waits for the worker compiling it; its destruction
++ * leaves it to that worker. A worker uses the program's device's Metal
++ * compiler (safe to use concurrently) and tables of compiled Metal objects
++ * (kk_metal_caches_init).
++ *
++ * One pool serves every device of the process. Each device had a pool of its
++ * own of a worker per core (minus two) before, and a session has three or four
++ * devices (gamescope, Steam, a game, the shader pre-cache): two to three times
++ * as many Metal compiles as cores, and a frame's program competing on equal
++ * terms with Steam's and the pre-cache's. The order is kk_compile_queue.h's:
++ * what a frame needs first, then the devices on screen, cheapest first. */
++#define KK_COMPILE_AGE_NS 500000000ll
++#define KK_COMPILE_ACTIVE_NS 1000000000ll
++#define KK_COMPILE_MAX_THREADS 64
++
++static struct {
++   mtx_t mtx;
++   /* Workers: a program was queued, or the pool stops */
++   cnd_t work;
++   /* A program was compiled, a worker finished one, the pool stopped */
++   cnd_t done;
++   struct kk_compile_sched sched;
++   uint32_t devices;
++   thrd_t threads[KK_COMPILE_MAX_THREADS];
++   uint32_t thread_count;
++   bool shutdown;
++   /* The last device is joining the workers: a new device waits for it */
++   bool joining;
++} kk_pool;
++static once_flag kk_pool_once = ONCE_FLAG_INIT;
++
+ /* Programs queued or compiling, and programs compiled, in every device of the
+  * process: the launcher shows them while shaders compile. */
+ static uint32_t kk_process_compiles_pending;
+@@ -2636,91 +2658,155 @@ kk_compile_counted_queued(struct kk_device *dev)
+ }
+ 
+ static inline void
+-kk_compile_counted_done(struct kk_device *dev, bool was_queued)
++kk_compile_counted_dropped(struct kk_device *dev)
+ {
+-   if (was_queued) {
+-      dev->compile_pending--;
+-      p_atomic_dec(&kk_process_compiles_pending);
+-   }
++   dev->compile_pending--;
++   p_atomic_dec(&kk_process_compiles_pending);
++}
++
++/* The MSL of all of a program's stages: what its compile costs
++ * (kk_compile_queue.h). Computed once; the MSL does not change. */
++static uint32_t
++kk_program_msl_bytes(struct kk_shader *s)
++{
++   uint32_t cached = p_atomic_read(&s->msl_bytes);
++   if (cached != 0)
++      return cached;
++   size_t bytes = 0;
++   for (unsigned i = 0; i < MESA_SHADER_STAGES; i++) {
++      if (s->msl_data[i].code != NULL)
++         bytes += strlen(s->msl_data[i].code);
++   }
++   const struct msl_compile_data *extra[] = {&s->gs_main, &s->gs_count,
++                                             &s->pre_gs};
++   for (unsigned i = 0; i < ARRAY_SIZE(extra); i++) {
++      if (extra[i]->code != NULL)
++         bytes += strlen(extra[i]->code);
++   }
++   cached = (uint32_t)MIN2(MAX2(bytes, (size_t)1), (size_t)UINT32_MAX);
++   p_atomic_set(&s->msl_bytes, cached);
++   return cached;
++}
++
++/* A compile ended (kk_pool.mtx held). MESA_KK_DEBUG=compiles logs each one
++ * with what orders the queue, to check the cost estimate against the time it
++ * took: "kk: compile: ... msl=<bytes> compile_ms= queue_ms= need_ms=". */
++static void
++kk_compile_finished_locked(struct kk_device *dev, struct kk_shader *s,
++                           VkResult result, bool was_queued, int64_t start_ns,
++                           const char *by)
++{
++   const int64_t end_ns = os_time_get_nano();
++   s->compile_result = result;
++   s->compile_done = true;
++   if (was_queued)
++      kk_compile_counted_dropped(dev);
+    p_atomic_inc(&kk_process_compiles_done);
++   cnd_broadcast(&kk_pool.done);
++
++   if (KK_DEBUG(COMPILES)) {
++      const struct kk_compile_item *item = &s->compile_item;
++      const bool needed = was_queued && item->needed_ns != 0;
++      mesa_logi("kk: compile: %s by %s msl=%u compile_ms=%.1f queue_ms=%.1f "
++                "need_ms=%.1f%s",
++                s->info.stage == MESA_SHADER_COMPUTE ? "compute" : "graphics",
++                by, kk_program_msl_bytes(s), (end_ns - start_ns) / 1e6,
++                was_queued ? (start_ns - item->queued_ns) / 1e6 : 0.0,
++                needed ? (end_ns - item->needed_ns) / 1e6 : 0.0,
++                result == VK_SUCCESS ? "" : " (failed)");
++   }
+ }
+ 
+ static int
+ kk_compile_worker(void *data)
+ {
+-   struct kk_device *dev = data;
+-
+-   mtx_lock(&dev->compile_mtx);
++   (void)data;
++   mtx_lock(&kk_pool.mtx);
+    for (;;) {
+-      while (dev->compile_head == NULL && !dev->compile_shutdown)
+-         cnd_wait(&dev->compile_cnd, &dev->compile_mtx);
+-      if (dev->compile_head == NULL)
++      struct kk_compile_source *src = NULL;
++      struct kk_compile_item *item;
++      while ((item = kk_compile_sched_pick(&kk_pool.sched, os_time_get_nano(),
++                                           &src)) == NULL &&
++             !kk_pool.shutdown)
++         cnd_wait(&kk_pool.work, &kk_pool.mtx);
++      if (item == NULL)
+          break;
+ 
+-      struct kk_shader *s = dev->compile_head;
+-      dev->compile_head = s->compile_next;
+-      if (dev->compile_head == NULL)
+-         dev->compile_tail = NULL;
+-      s->compile_next = NULL;
++      struct kk_shader *s = container_of(item, struct kk_shader, compile_item);
++      struct kk_device *dev =
++         container_of(src, struct kk_device, compile_source);
+       s->compile_running = true;
+-      /* Nothing will use a destroyed program once the device goes away */
+-      const bool skip = s->compile_orphaned && dev->compile_shutdown;
+-      mtx_unlock(&dev->compile_mtx);
++      dev->compile_running++;
++      mtx_unlock(&kk_pool.mtx);
+ 
+       /* All workers share the device's compiler: Metal compiles concurrently
+        * on one MTL4Compiler as well as on several. */
+-      VkResult result = skip ? VK_INCOMPLETE
+-                             : kk_compile_program(dev, s,
+-                                                  dev->mtl_compiler_handle);
+-
+-      mtx_lock(&dev->compile_mtx);
+-      s->compile_result = result;
+-      s->compile_done = true;
+-      kk_compile_counted_done(dev, true);
+-      cnd_broadcast(&dev->compile_cnd);
++      const int64_t start = os_time_get_nano();
++      const VkResult result =
++         kk_compile_program(dev, s, dev->mtl_compiler_handle);
++
++      mtx_lock(&kk_pool.mtx);
++      kk_compile_finished_locked(dev, s, result, true, start, "a worker");
+       if (s->compile_orphaned) {
+          /* Destroyed while it was queued or compiling (kk_shader_destroy) */
+-         mtx_unlock(&dev->compile_mtx);
++         mtx_unlock(&kk_pool.mtx);
+          kk_shader_free(dev, s, &dev->vk.alloc);
+-         mtx_lock(&dev->compile_mtx);
++         mtx_lock(&kk_pool.mtx);
+       }
++      /* Last: the device may go away once none of its programs compiles */
++      dev->compile_running--;
++      cnd_broadcast(&kk_pool.done);
+    }
+-   mtx_unlock(&dev->compile_mtx);
++   mtx_unlock(&kk_pool.mtx);
+    return 0;
+ }
+ 
++static void
++kk_compile_pool_once(void)
++{
++   mtx_init(&kk_pool.mtx, mtx_plain);
++   cnd_init(&kk_pool.work);
++   cnd_init(&kk_pool.done);
++   kk_compile_sched_init(&kk_pool.sched, os_time_get_nano(), KK_COMPILE_AGE_NS,
++                         KK_COMPILE_ACTIVE_NS);
++}
++
+ void
+ kk_compile_pool_init(struct kk_device *dev)
+ {
+-   mtx_init(&dev->compile_mtx, mtx_plain);
+-   cnd_init(&dev->compile_cnd);
+-
+-   /* A worker per core, leaving room for the ring thread and the rest of the
+-    * system; every VkDevice has a pool of its own (gamescope, Steam and a game
+-    * make three in a session), so the default stays below the core count.
+-    * MESA_KK_COMPILE_THREADS overrides it (A/B, and machines where that many
+-    * Metal compiles at once is too much), capped at 64. */
+-   long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+-   uint32_t threads = cpus > 3 ? MIN2(16u, (uint32_t)(cpus - 2)) : 2u;
+-   const char *env = getenv("MESA_KK_COMPILE_THREADS");
+-   if (env != NULL)
+-      threads = CLAMP((uint32_t)MAX2(1, atoi(env)), 1u, 64u);
+-
+-   dev->compile_threads = vk_zalloc(&dev->vk.alloc, threads * sizeof(thrd_t),
+-                                    8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+-   if (dev->compile_threads == NULL)
+-      return;
+-
+-   for (uint32_t i = 0; i < threads; i++) {
+-      if (thrd_create(&dev->compile_threads[i], kk_compile_worker, dev) !=
+-          thrd_success)
+-         break;
+-      dev->compile_thread_count++;
++   call_once(&kk_pool_once, kk_compile_pool_once);
++   kk_compile_source_init(&dev->compile_source);
++   dev->compile_pending = 0;
++   dev->compile_running = 0;
++
++   mtx_lock(&kk_pool.mtx);
++   while (kk_pool.joining)
++      cnd_wait(&kk_pool.done, &kk_pool.mtx);
++   if (kk_pool.thread_count == 0) {
++      /* A worker per core, leaving room for the ring threads and the rest of
++       * the system. MESA_KK_COMPILE_THREADS overrides it (A/B, and machines
++       * where that many Metal compiles at once is too much), capped at 64. */
++      long cpus = sysconf(_SC_NPROCESSORS_ONLN);
++      uint32_t threads = cpus > 3 ? MIN2(16u, (uint32_t)(cpus - 2)) : 2u;
++      const char *env = getenv("MESA_KK_COMPILE_THREADS");
++      if (env != NULL)
++         threads = CLAMP((uint32_t)MAX2(1, atoi(env)), 1u,
++                         (uint32_t)KK_COMPILE_MAX_THREADS);
++      kk_pool.shutdown = false;
++      for (uint32_t i = 0; i < threads; i++) {
++         if (thrd_create(&kk_pool.threads[kk_pool.thread_count],
++                         kk_compile_worker, NULL) != thrd_success)
++            break;
++         kk_pool.thread_count++;
++      }
++      if (KK_DEBUG(COMPILES) && kk_pool.thread_count != 0)
++         mesa_logi("kk: compiling programs on %u thread(s) for every device "
++                   "of the process", kk_pool.thread_count);
+    }
+-
+-   if (KK_DEBUG(COMPILES) && dev->compile_thread_count != 0)
+-      mesa_logi("kk: compiling programs on %u thread(s)",
+-                dev->compile_thread_count);
++   kk_compile_source_add(&kk_pool.sched, &dev->compile_source);
++   kk_pool.devices++;
++   const bool workers = kk_pool.thread_count != 0;
++   mtx_unlock(&kk_pool.mtx);
+ 
+    /* A title without VK_EXT_graphics_pipeline_library (DXVK on this driver)
+     * creates each pipeline right before its first draw, and a program that is
+@@ -2741,7 +2827,7 @@ kk_compile_pool_init(struct kk_device *dev)
+     * that frame. Only in command buffers that rendered: compute-only
+     * submissions (readbacks, uploads, gamescope's composite) are consumed
+     * whole, and still wait. MESA_KK_ASYNC_DISPATCHES=0 makes them wait again. */
+-   if (dev->compile_thread_count != 0) {
++   if (workers) {
+       const char *async = getenv("MESA_KK_ASYNC_DRAWS");
+       const char *wait = getenv("MESA_KK_COMPILE_WAIT_MS");
+       const int64_t ms = wait != NULL ? MAX2(atoi(wait), 0) : 2;
+@@ -2763,65 +2849,85 @@ kk_compile_pool_init(struct kk_device *dev)
+ void
+ kk_compile_pool_finish(struct kk_device *dev)
+ {
+-   /* Workers drain the queue before exiting, so no compile is running for a
+-    * shader that is being destroyed. */
+-   mtx_lock(&dev->compile_mtx);
+-   dev->compile_shutdown = true;
+-   cnd_broadcast(&dev->compile_cnd);
+-   mtx_unlock(&dev->compile_mtx);
++   mtx_lock(&kk_pool.mtx);
++   /* Nothing may compile into the device's tables once it goes: its queued
++    * programs are dropped (destroyed ones freed; the others would compile at a
++    * first use, which cannot come any more) and its running compiles waited
++    * for. */
++   struct kk_compile_item *item;
++   while ((item = kk_compile_source_pop(&dev->compile_source)) != NULL) {
++      struct kk_shader *s = container_of(item, struct kk_shader, compile_item);
++      s->compile_queued = false;
++      kk_compile_counted_dropped(dev);
++      if (s->compile_orphaned) {
++         mtx_unlock(&kk_pool.mtx);
++         kk_shader_free(dev, s, &dev->vk.alloc);
++         mtx_lock(&kk_pool.mtx);
++      }
++   }
++   while (dev->compile_running != 0)
++      cnd_wait(&kk_pool.done, &kk_pool.mtx);
++   kk_compile_source_remove(&dev->compile_source);
++   kk_compile_source_finish(&dev->compile_source);
+ 
+-   for (uint32_t i = 0; i < dev->compile_thread_count; i++)
+-      thrd_join(dev->compile_threads[i], NULL);
+-   if (dev->compile_threads != NULL)
+-      vk_free(&dev->vk.alloc, dev->compile_threads);
++   /* The last device stops the workers: the driver may be unloaded next */
++   const bool join = --kk_pool.devices == 0 && kk_pool.thread_count != 0;
++   thrd_t threads[KK_COMPILE_MAX_THREADS];
++   const uint32_t thread_count = kk_pool.thread_count;
++   if (join) {
++      memcpy(threads, kk_pool.threads, thread_count * sizeof(thrd_t));
++      kk_pool.shutdown = true;
++      kk_pool.joining = true;
++      cnd_broadcast(&kk_pool.work);
++   }
++   mtx_unlock(&kk_pool.mtx);
+ 
+-   mtx_destroy(&dev->compile_mtx);
+-   cnd_destroy(&dev->compile_cnd);
++   if (join) {
++      for (uint32_t i = 0; i < thread_count; i++)
++         thrd_join(threads[i], NULL);
++      mtx_lock(&kk_pool.mtx);
++      kk_pool.thread_count = 0;
++      kk_pool.shutdown = false;
++      kk_pool.joining = false;
++      cnd_broadcast(&kk_pool.done);
++      mtx_unlock(&kk_pool.mtx);
++   }
+ }
+ 
+ void
+-kk_compile_enqueue(struct kk_device *dev, struct kk_shader *s)
++kk_compile_device_submitted(struct kk_device *dev)
+ {
+-   mtx_lock(&dev->compile_mtx);
+-   if (!s->compile_queued && !s->compile_running && !s->compile_done) {
+-      s->compile_queued = true;
+-      s->compile_next = NULL;
+-      if (dev->compile_tail != NULL)
+-         dev->compile_tail->compile_next = s;
+-      else
+-         dev->compile_head = s;
+-      dev->compile_tail = s;
+-      kk_compile_counted_queued(dev);
+-      cnd_signal(&dev->compile_cnd);
+-   }
+-   mtx_unlock(&dev->compile_mtx);
++   p_atomic_set(&dev->compile_source.last_submit_ns, os_time_get_nano());
+ }
+ 
+-/* Puts a program that is neither compiling nor compiled at the head of the
+- * queue (compile_mtx held): a draw needs it now, unlike the programs ahead of
+- * it that were only created. Queues it if it never was (lazy programs). */
+-static void
+-kk_compile_push_front_locked(struct kk_device *dev, struct kk_shader *s)
+-{
+-   assert(!s->compile_running && !s->compile_done);
+-   if (s->compile_queued) {
+-      if (dev->compile_head == s)
+-         return;
+-      struct kk_shader *prev = dev->compile_head;
+-      while (prev->compile_next != s)
+-         prev = prev->compile_next;
+-      prev->compile_next = s->compile_next;
+-      if (dev->compile_tail == s)
+-         dev->compile_tail = prev;
+-   } else {
++/* Whether a program is queued or compiling. If it is and orphan is set, the
++ * thread that compiles it frees it (kk_shader_destroy). */
++static bool
++kk_compile_orphan(struct kk_shader *s, bool orphan)
++{
++   mtx_lock(&kk_pool.mtx);
++   const bool compiling =
++      (s->compile_queued || s->compile_running) && !s->compile_done;
++   if (compiling && orphan)
++      s->compile_orphaned = true;
++   mtx_unlock(&kk_pool.mtx);
++   return compiling;
++}
++
++void
++kk_compile_enqueue(struct kk_device *dev, struct kk_shader *s)
++{
++   const uint32_t bytes = kk_program_msl_bytes(s);
++   mtx_lock(&kk_pool.mtx);
++   if (kk_pool.thread_count != 0 && !s->compile_queued &&
++       !s->compile_running && !s->compile_done &&
++       kk_compile_sched_queue(&kk_pool.sched, &dev->compile_source,
++                              &s->compile_item, bytes, os_time_get_nano())) {
+       s->compile_queued = true;
+       kk_compile_counted_queued(dev);
++      cnd_signal(&kk_pool.work);
+    }
+-   s->compile_next = dev->compile_head;
+-   dev->compile_head = s;
+-   if (dev->compile_tail == NULL)
+-      dev->compile_tail = s;
+-   cnd_broadcast(&dev->compile_cnd);
++   mtx_unlock(&kk_pool.mtx);
+ }
+ 
+ VkResult
+@@ -2831,11 +2937,27 @@ kk_compile_wait_budget(struct kk_device *dev, struct kk_shader *s,
+    if (p_atomic_read(&s->pipeline_ready))
+       return VK_SUCCESS;
+ 
+-   mtx_lock(&dev->compile_mtx);
+-   if (!s->compile_running && !s->compile_done)
+-      kk_compile_push_front_locked(dev, s);
+-
++   const uint32_t bytes = kk_program_msl_bytes(s);
++   mtx_lock(&kk_pool.mtx);
+    const int64_t start = os_time_get_nano();
++   if (!s->compile_running && !s->compile_done) {
++      /* A frame needs it now, unlike programs that were only created */
++      if (kk_pool.thread_count != 0 &&
++          kk_compile_sched_urgent(&kk_pool.sched, &dev->compile_source,
++                                  &s->compile_item, bytes, start)) {
++         if (!s->compile_queued) {
++            s->compile_queued = true;
++            kk_compile_counted_queued(dev);
++         }
++         cnd_signal(&kk_pool.work);
++      }
++      if (!s->compile_item.queued) {
++         /* No worker will take it (no memory to queue it): compile it here */
++         mtx_unlock(&kk_pool.mtx);
++         return kk_compile_wait(dev, s);
++      }
++   }
++
+    const int64_t deadline = start + MAX2(*budget_ns, 0);
+    for (int64_t now = start; !s->compile_done && now < deadline;
+         now = os_time_get_nano()) {
+@@ -2844,12 +2966,12 @@ kk_compile_wait_budget(struct kk_device *dev, struct kk_shader *s,
+       const int64_t nsec = until.tv_nsec + (deadline - now);
+       until.tv_sec += nsec / 1000000000ll;
+       until.tv_nsec = nsec % 1000000000ll;
+-      cnd_timedwait(&dev->compile_cnd, &dev->compile_mtx, &until);
++      cnd_timedwait(&kk_pool.done, &kk_pool.mtx, &until);
+    }
+    *budget_ns = MAX2(*budget_ns - (os_time_get_nano() - start), 0);
+ 
+    const VkResult result = s->compile_done ? s->compile_result : VK_NOT_READY;
+-   mtx_unlock(&dev->compile_mtx);
++   mtx_unlock(&kk_pool.mtx);
+    return result;
+ }
+ 
+@@ -2859,62 +2981,52 @@ kk_compile_wait(struct kk_device *dev, struct kk_shader *s)
+    if (p_atomic_read(&s->pipeline_ready))
+       return VK_SUCCESS;
+ 
+-   mtx_lock(&dev->compile_mtx);
+-   if (s->compile_queued && !s->compile_running && !s->compile_done) {
+-      /* First use of a program that is still in the queue: a title's whole
++   mtx_lock(&kk_pool.mtx);
++   if (s->compile_item.queued) {
++      /* First use of a program that is still queued: a title's whole
+        * pipeline set can be queued ahead of it, and the thread waiting here
+        * (a bind or draw on the ring thread, under virglrenderer's submission
+        * lock that every guest context shares) would wait for all of it -
+        * Dragon's Dogma 2's desktop froze for minutes after its compile screen.
+-       * Take it out of the queue and compile it now. */
+-      struct kk_shader **link = &dev->compile_head, *prev = NULL;
+-      while (*link != s) {
+-         prev = *link;
+-         link = &(*link)->compile_next;
+-      }
+-      *link = s->compile_next;
+-      if (dev->compile_tail == s)
+-         dev->compile_tail = prev;
+-      s->compile_next = NULL;
++       * Take it off the queue and compile it now. */
++      kk_compile_sched_remove(&dev->compile_source, &s->compile_item);
+       s->compile_running = true;
+-      mtx_unlock(&dev->compile_mtx);
++      mtx_unlock(&kk_pool.mtx);
+ 
++      const int64_t start = os_time_get_nano();
+       const VkResult result =
+          kk_compile_program(dev, s, dev->mtl_compiler_handle);
+ 
+-      mtx_lock(&dev->compile_mtx);
+-      s->compile_result = result;
+-      s->compile_done = true;
+-      kk_compile_counted_done(dev, true);
+-      cnd_broadcast(&dev->compile_cnd);
++      mtx_lock(&kk_pool.mtx);
++      kk_compile_finished_locked(dev, s, result, true, start,
++                                 "the thread that needed it");
+       const bool orphaned = s->compile_orphaned;
+-      mtx_unlock(&dev->compile_mtx);
++      mtx_unlock(&kk_pool.mtx);
+       /* Destroyed while this thread compiled it (kk_shader_destroy): the
+        * thread that compiles a program frees it, as the worker does */
+       if (orphaned)
+          kk_shader_free(dev, s, &dev->vk.alloc);
+       return result;
+    }
+-   while (!s->compile_done && (s->compile_queued || s->compile_running))
+-      cnd_wait(&dev->compile_cnd, &dev->compile_mtx);
++   while (!s->compile_done && s->compile_running)
++      cnd_wait(&kk_pool.done, &kk_pool.mtx);
+    if (s->compile_done) {
+       const VkResult result = s->compile_result;
+-      mtx_unlock(&dev->compile_mtx);
++      mtx_unlock(&kk_pool.mtx);
+       return result;
+    }
+ 
+    /* Never queued: claim it before unlocking so another first use waits and
+     * destruction knows that this thread still owns the program's handles. */
+    s->compile_running = true;
+-   mtx_unlock(&dev->compile_mtx);
++   mtx_unlock(&kk_pool.mtx);
++   const int64_t start = os_time_get_nano();
+    const VkResult result = kk_compile_program(dev, s, dev->mtl_compiler_handle);
+-   mtx_lock(&dev->compile_mtx);
+-   s->compile_result = result;
+-   s->compile_done = true;
+-   kk_compile_counted_done(dev, false);
+-   cnd_broadcast(&dev->compile_cnd);
++   mtx_lock(&kk_pool.mtx);
++   kk_compile_finished_locked(dev, s, result, false, start,
++                              "the thread that needed it");
+    const bool orphaned = s->compile_orphaned;
+-   mtx_unlock(&dev->compile_mtx);
++   mtx_unlock(&kk_pool.mtx);
+    if (orphaned)
+       kk_shader_free(dev, s, &dev->vk.alloc);
+    return result;
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 65f1a66..0f86ba7 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -10,6 +10,7 @@
+ 
+ #include "kk_cb_record.h"
+ #include "kk_device_memory.h"
++#include "kk_compile_queue.h"
+ #include "kk_private.h"
+ 
+ #include "kosmickrisp/bridge/mtl_format.h"
+@@ -173,12 +174,15 @@ struct kk_shader {
+     * programs is compiled on first use) */
+    bool pipeline_ready;
+ 
+-   /* Background compilation (kk_device::compile_*): the program is queued at
+-    * creation and the pool compiles it, so the ring thread does not spend a
++   /* Background compilation (kk_device::compile_source): the program is queued
++    * at creation and the pool compiles it, so the ring thread does not spend a
+     * title's whole shader compilation one pipeline at a time. First use waits
+     * for compile_done; destruction does not (compile_orphaned). */
+-   struct kk_shader *compile_next;
++   struct kk_compile_item compile_item;
++   /* It was queued (stays set while it compiles and once compiled) */
+    bool compile_queued;
++   /* MSL bytes of all stages (kk_compile_queue.h's cost), 0 until counted */
++   uint32_t msl_bytes;
+    /* A worker (or a thread that needed it first) is compiling it */
+    bool compile_running;
+    bool compile_done;
+@@ -193,20 +197,24 @@ VK_DEFINE_NONDISP_HANDLE_CASTS(kk_shader, vk.base, VkShaderEXT,
+ 
+ extern const struct vk_device_shader_ops kk_device_shader_ops;
+ 
+-/* Sets up and tears down the pool that compiles queued programs. */
++/* Registers a device with the process' compile pool (started by the first
++ * device, stopped with the last) and unregisters it: its queued programs are
++ * dropped and the ones being compiled waited for. */
+ void kk_compile_pool_init(struct kk_device *dev);
+ void kk_compile_pool_finish(struct kk_device *dev);
+ 
+ /* Queues a program's compilation (idempotent) and waits for it. Waiting on a
+- * program that was never queued compiles it right there. */
++ * program that is queued or was never queued compiles it right there. */
+ void kk_compile_enqueue(struct kk_device *dev, struct kk_shader *s);
+ VkResult kk_compile_wait(struct kk_device *dev, struct kk_shader *s);
+-/* A draw's bounded wait for its program (kk_cmd_shader_pipeline): moves it to
+- * the head of the queue and waits at most *budget_ns, which is reduced by the
+- * time waited. VK_SUCCESS once compiled, the compile's error if it failed,
+- * VK_NOT_READY if it is still compiling. */
++/* A draw's bounded wait for its program (kk_cmd_shader_pipeline): makes it
++ * urgent (kk_compile_queue.h) and waits at most *budget_ns, which is reduced
++ * by the time waited. VK_SUCCESS once compiled, the compile's error if it
++ * failed, VK_NOT_READY if it is still compiling. */
+ VkResult kk_compile_wait_budget(struct kk_device *dev, struct kk_shader *s,
+                                 int64_t *budget_ns);
++/* The device submitted work (kk_queue_submit): its programs are on screen */
++void kk_compile_device_submitted(struct kk_device *dev);
+ /* Exported for the launcher, which shows shader compiles: programs queued or
+  * compiling, and programs compiled, over every device of the process. */
+ void steamac_kk_compile_activity(uint32_t *pending, uint64_t *done);
+diff --git a/src/kosmickrisp/vulkan/meson.build b/src/kosmickrisp/vulkan/meson.build
+index 3f33fa2..e043ac3 100644
+--- a/src/kosmickrisp/vulkan/meson.build
++++ b/src/kosmickrisp/vulkan/meson.build
+@@ -67,6 +67,8 @@ kk_files = files(
+   'kk_cmd_meta.c',
+   'kk_cmd_pool.h',
+   'kk_cmd_pool.c',
++  'kk_compile_queue.h',
++  'kk_compile_queue.c',
+   'kk_debug.h',
+   'kk_debug.c',
+   'kk_descriptor_set_layout.h',
