@@ -23,11 +23,18 @@ sys.dont_write_bytecode = True
 loader.exec_module(tool_builder)
 VARIANTS = tool_builder.VARIANTS
 
-# Stands in for proton: records how it was started; getcompatpath creates the prefix like proton does.
+# Stands in for proton: records how it was started; like proton it creates the prefix, and rebuilds one of
+# another prefix version (removing the files it did not track: winemetal.dll), for every verb.
 PROTON = """#!/bin/sh
 # g_proton = Proton(os.path.dirname(sys.argv[0]))
+CURRENT_PREFIX_VERSION="10.1000-105"
 printf '%s|%s|%s\\n' "$0" "$WINEDLLPATH" "$*" >> "$PROTON_CALLS"
-[ "$1" = getcompatpath ] && mkdir -p "$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32"
+p=$STEAM_COMPAT_DATA_PATH
+if [ "$(cat "$p/version" 2>/dev/null)" != "$CURRENT_PREFIX_VERSION" ]; then
+    rm -f "$p/pfx/drive_c/windows/system32/winemetal.dll"
+    mkdir -p "$p/pfx/drive_c/windows/system32"
+    echo "$CURRENT_PREFIX_VERSION" > "$p/version"
+fi
 exit 0
 """
 # the other DXVK set each stock Proton carries next to its own
@@ -155,6 +162,7 @@ class ToolTests:
         compatdata = self.root / "compatdata/894020"
         system32 = compatdata / "pfx/drive_c/windows/system32"
         system32.mkdir(parents=True)
+        (compatdata / "version").write_text("10.1000-105\n")
         other = self.root / "another tool's winemetal.dll"
         other.write_bytes(b"other winemetal")
         (system32 / "winemetal.dll").symlink_to(other)
@@ -172,6 +180,22 @@ class ToolTests:
         calls = self.run_tool(compatdata, "waitforexitandrun", "game.exe")
         self.assertEqual([call[2] for call in calls], ["getcompatpath /", "waitforexitandrun game.exe"])
         self.assertEqual((compatdata / "pfx/drive_c/windows/system32/winemetal.dll").read_bytes(), payload_pe(self.variant))
+
+    def test_run_lets_proton_rebuild_a_prefix_of_another_version_first(self):
+        # A prefix the ARM64EC tool (Proton 11.0) made, with its winemetal entry: Proton 10.0 rebuilds
+        # it, and the entry must be put in after that
+        self.install()
+        compatdata = self.root / "compatdata/894020"
+        system32 = compatdata / "pfx/drive_c/windows/system32"
+        system32.mkdir(parents=True)
+        (system32 / "winemetal.dll").write_bytes(b"ARM64EC winemetal")
+        (compatdata / "version").write_text("11.0-100\n")
+        calls = self.run_tool(compatdata, "waitforexitandrun", "game.exe")
+        self.assertEqual([call[2] for call in calls], ["getcompatpath /", "waitforexitandrun game.exe"])
+        self.assertEqual((system32 / "winemetal.dll").read_bytes(), payload_pe(self.variant))
+        # the next launch finds it current: proton is started once
+        calls = self.run_tool(compatdata, "waitforexitandrun", "game.exe")
+        self.assertEqual([call[2] for call in calls], ["waitforexitandrun game.exe"])
 
     def test_refuses_a_proton_that_resolves_its_directory(self):
         (self.source / "proton").write_text(PROTON.replace("os.path.dirname(sys.argv[0])", "os.path.dirname(os.path.realpath(sys.argv[0]))"))

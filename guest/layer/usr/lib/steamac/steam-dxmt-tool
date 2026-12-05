@@ -18,7 +18,11 @@ plus DXMT's own files; the stock Proton is never written, so a game on it keeps 
   tool/dxmt. Proton 10.0 sets it to <directory>/files/lib/vkd3d:<directory>/files/lib/wine, so
   winemetal goes into the tool's own files/lib/wine/x86_64-{windows,unix} (real directories
   linking every stock entry). Outside prefix creation Wine loads a builtin only through a
-  system32 entry, so `run` keeps a winemetal.dll entry in the prefix.
+  system32 entry, so `run` keeps a winemetal.dll entry in the prefix. It lets proton create the
+  prefix, or rebuild or upgrade one another Proton version made, first: Proton 10.0 removes every
+  file it did not track from a prefix of Proton 11.0 (the ARM64EC tool's) and rebuilds it, so an
+  entry put in before went with it and the game's d3d11/dxgi found no winemetal.dll ("Failed to
+  initialize graphics" in Death's Door, which had run on the ARM64EC tool).
 - files/lib/wine/.steamac-dxmt marks the tool's lib directory, which Proton records in the
   prefix's config_info: the game statistics report the run's graphics path from it.
 - The nested tool/ directory keeps the tools out of steam-gfx-path's scan for Protons that an
@@ -41,7 +45,7 @@ import tempfile
 DXVK = ("d3d11", "dxgi", "d3d10core")
 DLLS = DXVK + ("winemetal",)
 RECEIPT = ".steamac-dxmt-tool.json"
-RECEIPT_VERSION = 4
+RECEIPT_VERSION = 5
 # what steam-dxmt-arm64ec, this builder's predecessor, left in the ARM64EC tool it built
 OLD_RECEIPT = ".steamac-arm64ec.json"
 MARK = "files/lib/wine/.steamac-dxmt"
@@ -58,8 +62,13 @@ RUN = """#!/bin/sh
 here=${0%/*}
 @DLLPATH@if [ -n "${STEAM_COMPAT_DATA_PATH:-}" ]; then
     s=$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32
-    # a new prefix: proton creates it first, then it gets the winemetal entry
-    [ -d "$s" ] || "$here/proton" getcompatpath / >/dev/null 2>&1
+    # proton creates a new prefix and rebuilds or upgrades one of another Proton version, removing
+    # the files it did not put there (winemetal.dll too): let it do that before the entry goes in
+    want=$(grep -m1 '^CURRENT_PREFIX_VERSION=' "$here/proton" | cut -d'"' -f2)
+    have=$(cat "$STEAM_COMPAT_DATA_PATH/version" 2>/dev/null)
+    if [ ! -d "$s" ] || [ -z "$want" ] || [ "$have" != "$want" ]; then
+        "$here/proton" getcompatpath / >/dev/null 2>&1
+    fi
     if [ -d "$s" ] && ! cmp -s "$here/@WINEMETAL@" "$s/winemetal.dll"; then
         # never write through an old entry: it can link into another tool
         rm -f "$s/winemetal.dll" && cp "$here/@WINEMETAL@" "$s/winemetal.dll"
