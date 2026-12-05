@@ -113,5 +113,7 @@ epoch=${SOURCE_DATE_EPOCH:-1767225600}   # 2026-01-01
 find "$ST" -exec touch -h -d "@$epoch" {} +
 (cd "$ST" && find . -mindepth 1 | LC_ALL=C sort | cpio --quiet -o -H newc -R 0:0 --reproducible) \
     | gzip -9 -n > "$OUT.tmp"
+dpkg-query -W -f='${Version}\n' busybox-static > "$OUT.busybox-version"
+cp /usr/share/doc/busybox-static/copyright "$OUT.busybox-copyright"
 mv "$OUT.tmp" "$OUT"
 echo "[initramfs] $OUT: $(stat -c %s "$OUT") bytes, $("$ST/bin/busybox" | head -1)"

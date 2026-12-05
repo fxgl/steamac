@@ -199,7 +199,7 @@ def rust_graph(manifest, features, target, prefix, location):
 
 rust_graph(krun / 'Cargo.toml', 'blk,net,gpu,input,snd', 'aarch64-apple-darwin', 'libkrun-crate-', host + '/libkrun.1.dylib')
 rust_graph(root / 'guest/progress-agent/Cargo.toml', '', 'aarch64-unknown-linux-musl',
-           'progress-agent-crate-', res + '/steamac-layer.img:/usr/bin/fx-progress-agent')
+           'progress-agent-crate-', res + '/steamac-layer.img:/usr/lib/steamac/fx-progress-agent')
 
 # go version -m describes the exact binary (including versions other than the current
 # module graph). Download each module to an isolated, persistent cache, never a guess.
@@ -244,11 +244,12 @@ host_rust = re.search(r'^RUST_TOOLCHAIN=\$\{RUST_TOOLCHAIN:-([0-9.]+)\}',
                       (root / 'host/libkrun/build.sh').read_text(), re.M)
 if not host_rust:
     raise RuntimeError('missing pinned host libkrun Rust toolchain')
-guest_rust = run('docker', 'run', '--rm', '--platform', 'linux/arm64',
-                 config['RUST_IMAGE'], 'rustc', '--version').split()[1]
+guest_rust = require(out.parent / 'steamac-layer.img.rustc-version').read_text().strip()
+if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', guest_rust):
+    raise RuntimeError(f'invalid guest Rust toolchain version: {guest_rust}')
 for kind, version, location in (
     ('host', host_rust.group(1), host + '/libkrun.1.dylib'),
-    ('guest', guest_rust, res + '/steamac-layer.img:/usr/bin/fx-progress-agent')):
+    ('guest', guest_rust, res + '/steamac-layer.img:/usr/lib/steamac/fx-progress-agent')):
     url = 'https://github.com/rust-lang/rust/tree/' + version
     add('rust-runtime-' + kind, version, 'Apache-2.0 OR MIT', location, url,
         [(license, pinned_text('rust-' + version + '-' + license,
@@ -261,21 +262,14 @@ kernel_version = '7.2.9'
 archive('linux-kernel', kernel_version, 'GPL-2.0-only WITH Linux-syscall-note', image,
         'https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-' + kernel_version + '.tar.xz',
         root / f'work/cache/kernel/linux-{kernel_version}.tar.xz', ('COPYING', 'LICENSES/exceptions/Linux-syscall-note', 'LICENSES/preferred/GPL-2.0'))
-# busybox is the Debian snapshot's busybox-static; retrieve the matching installed
-# package copyright instead of pretending a GPL text from another release is sufficient.
-builder = config['BUILDER_IMAGE']
-builder_hash = run('docker', 'image', 'inspect', '-f', '{{.Id}}', builder).split(':')[-1][:16]
-busybox_version = run('docker', 'run', '--rm', '--platform', 'linux/arm64', builder,
-                      'dpkg-query', '-W', '-f=${Version}', 'busybox-static')
-busybox_copyright = root / 'work/cache/licenses' / ('busybox-' + builder_hash + '-copyright')
-if not busybox_copyright.is_file():
-    data = subprocess.check_output(['docker', 'run', '--rm', '--platform', 'linux/arm64',
-                                    builder, 'cat', '/usr/share/doc/busybox-static/copyright'])
-    busybox_copyright.parent.mkdir(parents=True, exist_ok=True)
-    busybox_copyright.write_bytes(data)
+# Use the package metadata recorded when the BusyBox binary was copied into the initramfs.
+busybox_version = require(out.parent / 'initramfs.cpio.gz.busybox-version').read_text().strip()
+if not busybox_version:
+    raise RuntimeError('missing BusyBox package version in initramfs.cpio.gz.busybox-version')
+busybox_copyright = require(out.parent / 'initramfs.cpio.gz.busybox-copyright')
 add('busybox-static', busybox_version, 'GPL-2.0-only', init + ':/bin/busybox',
     'https://sources.debian.org/src/busybox/',
-    [('copyright', require(busybox_copyright).read_bytes()),
+    [('copyright', busybox_copyright.read_bytes()),
      ('GPL-2.0', require(stage / 'linux-kernel/LICENSES/preferred/GPL-2.0').read_bytes())])
 archive('dosfstools', config['DOSFSTOOLS_VERSION'], 'GPL-3.0-or-later', init + ':/bin/{fsck.fat,mkfs.fat}',
         config['DOSFSTOOLS_URL'], root / f"work/cache/dosfstools/{config['DOSFSTOOLS_VERSION']}/dosfstools-{config['DOSFSTOOLS_VERSION']}.tar.gz",
