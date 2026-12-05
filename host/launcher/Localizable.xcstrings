@@ -4030,6 +4030,22 @@
         }
       }
     },
+    "Include background pre-compilation" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Учитывать фоновую предкомпиляцию"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包括后台预编译"
+          }
+        }
+      }
+    },
     "Include concealed (password manager) items" : {
       "localizations" : {
         "ru" : {
@@ -8756,6 +8772,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "随附的 libwmtr_host.dylib 在 Mac 上执行 DXMT 的 Metal 调用。请仅在信任其他执行器库的情况下选择它。"
+          }
+        }
+      }
+    },
+    "The card also counts shaders compiled ahead of time: Steam's shader pre-caching for installed games, and windows not on screen. Off: only shaders the screen is waiting for." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Карточка учитывает и шейдеры, которые компилируются заранее: предкомпиляцию Steam для установленных игр и окна, которых нет на экране. Если выключить — только шейдеры, которых ждёт экран."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卡片也统计提前编译的着色器：Steam 为已安装游戏进行的着色器预缓存，以及不在屏幕上的窗口。关闭后：只统计屏幕正在等待的着色器。"
           }
         }
       }

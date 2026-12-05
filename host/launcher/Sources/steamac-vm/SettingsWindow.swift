@@ -164,7 +164,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .sound: return 440
             case .streaming: return 560
             case .games: return 620
-            case .shaders: return 680
+            case .shaders: return 780
             case .advanced: return 720
             }
         }
@@ -1159,6 +1159,12 @@ private struct ShadersTab: View {
                            detail: String(localized: "\"Compiling shaders…\" card in the upper left with its progress (compiled/total, %), while the KosmicKrisp driver compiles new shaders (first runs, new areas)."),
                            now: true)
                 }
+                Toggle(isOn: $settings.shaderCompilesBackground) {
+                    Label2(title: "Include background pre-compilation",
+                           detail: String(localized: "The card also counts shaders compiled ahead of time: Steam's shader pre-caching for installed games, and windows not on screen. Off: only shaders the screen is waiting for."),
+                           now: true)
+                }
+                .disabled(!settings.showShaderCompiles)
                 Toggle(isOn: $settings.asyncShaderCompile) {
                     Label2(title: "Compile shaders without stopping the game",
                            detail: String(localized: "With KosmicKrisp, a draw whose shader is still compiling is left out of that frame instead of SteamOS waiting for it: no freezes, but an object or effect can be missing for a moment. Off: every draw waits, and a game's first run freezes while it compiles."),

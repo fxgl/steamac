@@ -573,13 +573,18 @@ final class WindowController: NSObject, NSWindowDelegate {
     }
 
     /// The shader-compile card follows `ready` and the overlay like the GPU-idle card, and
-    /// Settings > General; the owner sets the game / VM pauses.
+    /// Settings > Shaders; the owner sets the game / VM pauses.
     func attach(compiles: ShaderCompileMonitor) {
         self.compiles = compiles
         compiles.enabled = settings.showShaderCompiles
+        compiles.includeBackground = settings.shaderCompilesBackground
         subscriptions.append(settings.$showShaderCompiles.dropFirst().receive(on: DispatchQueue.main).sink { [weak compiles] on in
             log("shaders: indicator \(on ? "on" : "off")")
             compiles?.enabled = on
+        })
+        subscriptions.append(settings.$shaderCompilesBackground.dropFirst().receive(on: DispatchQueue.main).sink { [weak compiles] on in
+            log("shaders: indicator counts \(on ? "every compile" : "what the screen waits for")")
+            compiles?.includeBackground = on
         })
         updateStallGate()
         compiles.start()
