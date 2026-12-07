@@ -1,0 +1,433 @@
+From: steamac <steamac@localhost>
+Subject: [PATCH] ntdll: pool anonymous semaphore handles that were closed unused
+
+Unity's player creates and closes thousands of anonymous semaphores a second
+from one call site and never touches most of them: in Schedule I about
+4,845 NtCreateSemaphore/NtClose pairs a second against 819 releases. Each create
+and each close is a wineserver round trip from the game's main thread, and
+they were 8,744 of the roughly 10,000 requests a second the server handled.
+
+A handle closed in the state it was created in cannot be told from a new
+one. NtClose() parks such a handle in one of 32 lock-free slots instead of
+closing it, and the next NtCreateSemaphore() with the same access, initial
+count and maximum hands it out again. A handle stops being a candidate the
+moment anything could change it or its object: every wait, release and
+query, and the calls that duplicate a handle or set its flags, security or
+permanence. A parked handle is closed as far as the application can tell;
+the same calls fail on it with STATUS_INVALID_HANDLE.
+
+Only with in-process synchronization (ntsync), where ntdll sees every wait.
+WINE_SEM_POOL=0 turns it off. Known limit: another process that duplicates
+a candidate out of this process without closing the source is not seen.
+
+Unused create+close in a test program: 19,300 ns -> 85 ns. In Schedule I
+the server then made 630-1,400 read syscalls a second (about one per
+request) and its CPU use fell from 10-20 % of a core to about 1 %.
+---
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -421,6 +421,10 @@
+ extern void dbg_init(void);
+ 
+ extern void close_inproc_sync( HANDLE handle );
++extern NTSTATUS sem_pool_close( HANDLE handle );
++extern NTSTATUS sem_pool_touch( HANDLE handle );
++extern NTSTATUS sem_pool_check( HANDLE handle );
++extern void sem_pool_discard( HANDLE handle );
+ 
+ extern NTSTATUS call_user_apc_dispatcher( CONTEXT *context_ptr, unsigned int flags, ULONG_PTR arg1, ULONG_PTR arg2,
+                                           ULONG_PTR arg3, PNTAPCFUNC func, NTSTATUS status );
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -687,8 +687,200 @@
+     SERVER_END_REQ;
+ 
+     return ret;
++}
++
++/* Pool of anonymous semaphore handles that were closed without ever having been used.
++ *
++ * Unity's player creates and closes thousands of anonymous semaphores a second from one
++ * call site and never touches most of them (measured in Schedule I: 4,845 pairs a second
++ * against 819 releases), and every create and every close is a server round trip. A handle
++ * closed in the state it was created in cannot be told from a new one, so NtClose() parks
++ * it here and the next NtCreateSemaphore() with the same parameters hands it out again.
++ *
++ * A handle is a candidate only until something could change it or its object: every wait,
++ * release and query, and the calls that duplicate a handle or set its flags, security or
++ * permanence, pass sem_pool_touch() first. Waits are only all seen with in-process
++ * synchronization, so the pool is off without it. WINE_SEM_POOL=0 turns it off altogether.
++ *
++ * A parked handle is closed as far as the application is concerned: the same calls fail
++ * on it with STATUS_INVALID_HANDLE as on any closed handle, and those that only read
++ * through a handle pass sem_pool_check(). Only a listing of the handles of the process
++ * still shows it.
++ *
++ * All of this relies on every close of a semaphore handle of this process coming through
++ * NtClose() or NtDuplicateObject(): a close done by the server alone would leave a mark
++ * behind for whatever is given the same handle value next.
++ *
++ * Known limit: another process that duplicates a candidate out of this process without
++ * closing it is not seen, and its duplicate would share the object with the next owner.
++ */
++#define SEM_POOL_SLOTS       32
++#define SEM_POOL_MAX_HANDLES 0x4000
++
++enum sem_pool_state
++{
++    SEM_POOL_NONE,    /* not a candidate */
++    SEM_POOL_LIVE,    /* open and still as created */
++    SEM_POOL_PARKED,  /* closed by the application, kept open on the server, in a slot */
++};
++
++struct sem_pool_entry
++{
++    LONG         state;    /* enum sem_pool_state */
++    unsigned int access;
++    LONG         initial;
++    LONG         max;
++};
++
++static struct sem_pool_entry sem_pool_entries[SEM_POOL_MAX_HANDLES];  /* by handle index */
++static LONG sem_pool_slots[SEM_POOL_SLOTS];                           /* parked handles, 0 if free */
++
++static BOOL sem_pool_enabled(void)
++{
++    static int wanted = -1;
++
++    if (wanted == -1)
++    {
++        const char *env = getenv( "WINE_SEM_POOL" );
++        wanted = !(env && !strcmp( env, "0" ));
++        TRACE( "semaphore handle pool %s\n", wanted ? "wanted" : "turned off" );
++    }
++    return wanted && inproc_device_fd >= 0 && !do_fsync();
+ }
+ 
++static struct sem_pool_entry *sem_pool_get_entry( HANDLE handle )
++{
++    unsigned int idx = (wine_server_obj_handle( handle ) >> 2) - 1;
++
++    return idx < SEM_POOL_MAX_HANDLES ? &sem_pool_entries[idx] : NULL;
++}
++
++/* an attribute block that gives the object no name, parent, security or inheritance */
++static BOOL sem_pool_plain_attributes( const OBJECT_ATTRIBUTES *attr )
++{
++    if (!attr) return TRUE;
++    return attr->Length == sizeof(*attr) && !attr->ObjectName && !attr->RootDirectory &&
++           !attr->SecurityDescriptor && !attr->SecurityQualityOfService &&
++           !(attr->Attributes & ~(OBJ_OPENIF | OBJ_CASE_INSENSITIVE));
++}
++
++static void sem_pool_remember( HANDLE handle, unsigned int access, LONG initial, LONG max )
++{
++    struct sem_pool_entry *entry = sem_pool_get_entry( handle );
++
++    if (!entry) return;
++    entry->access  = access;
++    entry->initial = initial;
++    entry->max     = max;
++    InterlockedExchange( &entry->state, SEM_POOL_LIVE );
++}
++
++/* To be called before the handle is used in any way that could change it or its object:
++ * it stops being a candidate. STATUS_INVALID_HANDLE if the application has closed it. */
++NTSTATUS sem_pool_touch( HANDLE handle )
++{
++    struct sem_pool_entry *entry = sem_pool_get_entry( handle );
++    LONG state;
++
++    if (!entry) return STATUS_SUCCESS;
++    while ((state = entry->state) != SEM_POOL_NONE)
++    {
++        if (state == SEM_POOL_PARKED) return STATUS_INVALID_HANDLE;
++        if (InterlockedCompareExchange( &entry->state, SEM_POOL_NONE, SEM_POOL_LIVE ) == SEM_POOL_LIVE) break;
++    }
++    return STATUS_SUCCESS;
++}
++
++/* For calls that only read through the handle, which leaves a candidate as it is:
++ * STATUS_INVALID_HANDLE if the application has closed it. */
++NTSTATUS sem_pool_check( HANDLE handle )
++{
++    struct sem_pool_entry *entry = sem_pool_get_entry( handle );
++
++    return entry && entry->state == SEM_POOL_PARKED ? STATUS_INVALID_HANDLE : STATUS_SUCCESS;
++}
++
++/* For a handle value that may or may not belong to this process (a duplication through a
++ * real process handle): a candidate stops being one, and a parked one is closed for real,
++ * so that the caller's request sees what it would see without the pool. */
++void sem_pool_discard( HANDLE handle )
++{
++    struct sem_pool_entry *entry = sem_pool_get_entry( handle );
++    LONG value = wine_server_obj_handle( handle ) & ~3;
++    unsigned int i;
++
++    if (!entry || !sem_pool_touch( handle )) return;
++    for (i = 0; i < SEM_POOL_SLOTS; i++)
++    {
++        if (InterlockedCompareExchange( &sem_pool_slots[i], 0, value ) != value) continue;
++        InterlockedExchange( &entry->state, SEM_POOL_NONE );
++        NtClose( wine_server_ptr_handle( value ) );
++        return;
++    }
++}
++
++/* a parked handle with these parameters, or 0 */
++static HANDLE sem_pool_take( unsigned int access, LONG initial, LONG max )
++{
++    unsigned int i;
++
++    for (i = 0; i < SEM_POOL_SLOTS; i++)
++    {
++        LONG parked = sem_pool_slots[i];
++        HANDLE handle = wine_server_ptr_handle( parked );
++        struct sem_pool_entry *entry;
++
++        if (!parked) continue;
++        entry = sem_pool_get_entry( handle );
++        if (entry->access != access || entry->initial != initial || entry->max != max) continue;
++        if (InterlockedCompareExchange( &sem_pool_slots[i], 0, parked ) != parked) continue;
++        /* whoever empties the slot owns the parked handle */
++        InterlockedExchange( &entry->state, SEM_POOL_LIVE );
++        if (entry->access == access && entry->initial == initial && entry->max == max) return handle;
++        /* Between the look above and the exchange another thread took this value, closed
++         * it, and parked a new semaphore that got the same value with other parameters:
++         * that one goes back. */
++        NtClose( handle );
++    }
++    return 0;
++}
++
++/* NtClose() for a handle the pool knows: STATUS_SUCCESS if it was parked instead of closed,
++ * STATUS_INVALID_HANDLE if it is parked already, STATUS_NOT_IMPLEMENTED to close it normally */
++NTSTATUS sem_pool_close( HANDLE handle )
++{
++    struct sem_pool_entry *entry = sem_pool_get_entry( handle );
++    LONG state, evicted, value = wine_server_obj_handle( handle ) & ~3;
++    unsigned int i;
++
++    if (!entry) return STATUS_NOT_IMPLEMENTED;
++    for (;;)
++    {
++        if ((state = entry->state) == SEM_POOL_NONE) return STATUS_NOT_IMPLEMENTED;
++        if (state == SEM_POOL_PARKED) return STATUS_INVALID_HANDLE;
++        if (InterlockedCompareExchange( &entry->state, SEM_POOL_PARKED, SEM_POOL_LIVE ) == SEM_POOL_LIVE) break;
++    }
++    if (sem_pool_enabled())
++    {
++        for (i = 0; i < SEM_POOL_SLOTS; i++)
++            if (!InterlockedCompareExchange( &sem_pool_slots[i], value, 0 )) return STATUS_SUCCESS;
++        /* Full. The parked handles may have parameters that are never asked for again, and
++         * would then keep everything that is created and closed from now on out of the
++         * pool for good: one of them makes room. */
++        i = (value >> 2) % SEM_POOL_SLOTS;
++        evicted = sem_pool_slots[i];
++        if (evicted && InterlockedCompareExchange( &sem_pool_slots[i], value, evicted ) == evicted)
++        {
++            /* whoever takes it out of the slot owns the parked handle */
++            InterlockedExchange( &sem_pool_get_entry( wine_server_ptr_handle( evicted ))->state, SEM_POOL_NONE );
++            NtClose( wine_server_ptr_handle( evicted ) );
++            return STATUS_SUCCESS;
++        }
++    }
++    InterlockedExchange( &entry->state, SEM_POOL_NONE );
++    return STATUS_NOT_IMPLEMENTED;
++}
++
+ /* returns a pointer to a cache entry; if the object could not be cached,
+  * returns "cache" instead, which should be allocated on stack */
+ static NTSTATUS get_inproc_sync( HANDLE handle, enum inproc_sync_type desired_type, ACCESS_MASK desired_access,
+@@ -697,6 +889,8 @@
+     struct inproc_sync *sync;
+     sigset_t sigset;
+     NTSTATUS ret;
++
++    if ((ret = sem_pool_touch( handle ))) return ret;
+ 
+     /* try to find it in the cache already */
+     if ((sync = get_cached_inproc_sync( handle ))) ret = STATUS_SUCCESS;
+@@ -999,12 +1193,15 @@
+     unsigned int ret;
+     data_size_t len;
+     struct object_attributes *objattr;
++    BOOL poolable;
+ 
+     TRACE( "access %#x, name %s, initial %d, max %d\n", access,
+            attr ? debugstr_us(attr->ObjectName) : "(null)", initial, max );
+ 
+     *handle = 0;
+     if (max <= 0 || initial < 0 || initial > max) return STATUS_INVALID_PARAMETER;
++    poolable = sem_pool_enabled() && sem_pool_plain_attributes( attr );
++    if (poolable && (*handle = sem_pool_take( access, initial, max ))) return STATUS_SUCCESS;
+     if ((ret = alloc_object_attributes( attr, &objattr, &len ))) return ret;
+ 
+     SERVER_START_REQ( create_semaphore )
+@@ -1019,6 +1216,7 @@
+     SERVER_END_REQ;
+ 
+     free( objattr );
++    if (!ret && poolable) sem_pool_remember( *handle, access, initial, max );
+     return ret;
+ }
+ 
+@@ -2141,6 +2339,8 @@
+ 
+     TRACE("%p\n", handle);
+ 
++    if ((ret = sem_pool_touch( handle ))) return ret;
++
+     SERVER_START_REQ( set_object_permanence )
+     {
+         req->handle = wine_server_obj_handle( handle );
+@@ -2161,6 +2361,8 @@
+ 
+     TRACE("%p\n", handle);
+ 
++    if ((ret = sem_pool_touch( handle ))) return ret;
++
+     SERVER_START_REQ( set_object_permanence )
+     {
+         req->handle = wine_server_obj_handle( handle );
+@@ -2353,6 +2555,13 @@
+     for (i = 0; i < count; i++)
+     {
+         if (is_pseudo_handle( handles[i] )) return STATUS_INVALID_HANDLE;
++    }
++
++    /* all of them, here: the in-process wait gives up at the first handle it cannot take and
++     * the server wait below then covers the others without their having been looked at */
++    for (i = 0; i < count; i++)
++    {
++        if ((ret = sem_pool_touch( handles[i] ))) return ret;
+     }
+ 
+     if ((ret = inproc_wait( count, handles, type, alertable, timeout )) != STATUS_NOT_IMPLEMENTED)
+@@ -2381,6 +2590,8 @@
+ 
+     TRACE( "handle %p, alertable %u, timeout %s\n", handle, alertable, debugstr_timeout(timeout) );
+ 
++    if ((ret = sem_pool_touch( handle ))) return ret;
++
+     if ((ret = inproc_wait( 1, &handle, WaitAny, alertable, timeout )) != STATUS_NOT_IMPLEMENTED)
+     {
+         TRACE( "-> %#x\n", ret );
+@@ -2410,6 +2621,8 @@
+ 
+     if (!signal) return STATUS_INVALID_HANDLE;
+ 
++    if ((ret = sem_pool_touch( signal )) || (ret = sem_pool_touch( wait ))) return ret;
++
+     if ((ret = inproc_signal_and_wait( signal, wait, alertable, timeout )) != STATUS_NOT_IMPLEMENTED)
+         return ret;
+ 
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1871,6 +1871,9 @@
+ 
+     if (dest) *dest = 0;
+ 
++    if (source_process != NtCurrentProcess()) sem_pool_discard( source );
++    else if ((ret = sem_pool_touch( source ))) return ret;
++
+     if ((options & DUPLICATE_CLOSE_SOURCE) && source_process != NtCurrentProcess())
+     {
+         union apc_call call;
+@@ -1932,6 +1935,8 @@
+ NTSTATUS WINAPI NtCompareObjects( HANDLE first, HANDLE second )
+ {
+     unsigned int status;
++
++    if ((status = sem_pool_check( first )) || (status = sem_pool_check( second ))) return status;
+ 
+     SERVER_START_REQ( compare_objects )
+     {
+@@ -1968,25 +1973,31 @@
+     if (HandleToLong( handle ) >= ~5 && HandleToLong( handle ) <= ~0)
+         return STATUS_SUCCESS;
+ 
+-    /* hold fd_cache_mutex to prevent the fd from being added again between the
+-     * call to remove_fd_from_cache and close_handle */
+-    server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++    /* a handle the semaphore pool keeps is closed for the application without a request;
++     * one it holds already takes the same way out as any other invalid handle below */
++    if (!(ret = sem_pool_close( handle ))) return ret;
++    if (ret == STATUS_NOT_IMPLEMENTED)
++    {
++        /* hold fd_cache_mutex to prevent the fd from being added again between the
++         * call to remove_fd_from_cache and close_handle */
++        server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
+ 
+-    /* always remove the cached fd; if the server request fails we'll just
+-     * retrieve it again */
+-    fd = remove_fd_from_cache( handle );
+-    close_inproc_sync( handle );
++        /* always remove the cached fd; if the server request fails we'll just
++         * retrieve it again */
++        fd = remove_fd_from_cache( handle );
++        close_inproc_sync( handle );
+ 
+-    SERVER_START_REQ( close_handle )
+-    {
+-        req->handle = wine_server_obj_handle( handle );
+-        ret = wine_server_call( req );
+-    }
+-    SERVER_END_REQ;
++        SERVER_START_REQ( close_handle )
++        {
++            req->handle = wine_server_obj_handle( handle );
++            ret = wine_server_call( req );
++        }
++        SERVER_END_REQ;
+ 
+-    server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++        server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+ 
+-    if (fd != -1) close( fd );
++        if (fd != -1) close( fd );
++    }
+ 
+     if (ret != STATUS_INVALID_HANDLE || !handle) return ret;
+     if (!peb->BeingDebugged) return ret;
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -8217,6 +8217,9 @@
+ 
+     if (used_len) *used_len = 0;
+ 
++    /* the list of object types is the one class that does not look at the handle */
++    if (info_class != ObjectTypesInformation && (status = sem_pool_check( handle ))) return status;
++
+     switch (info_class)
+     {
+     case ObjectBasicInformation:
+@@ -8387,6 +8390,8 @@
+ 
+     TRACE("(%p,0x%08x,%p,0x%08x)\n", handle, info_class, ptr, len);
+ 
++    if ((status = sem_pool_touch( handle ))) return status;
++
+     switch (info_class)
+     {
+     case ObjectHandleFlagInformation:
+--- a/dlls/ntdll/unix/security.c
++++ b/dlls/ntdll/unix/security.c
+@@ -1018,6 +1018,8 @@
+     unsigned int buffer_size = 512;
+ 
+     TRACE( "(%p,0x%08x,%p,0x%08x,%p)\n", handle, info, descr, length, retlen );
++
++    if ((status = sem_pool_check( handle ))) return status;
+ 
+     for (;;)
+     {
+@@ -1080,6 +1082,7 @@
+     TRACE( "%p 0x%08x %p\n", handle, info, descr );
+ 
+     if (!descr) return STATUS_ACCESS_VIOLATION;
++    if ((status = sem_pool_touch( handle ))) return status;
+ 
+     /* reuse the object attribute SD marshalling */
+     InitializeObjectAttributes( &attr, NULL, 0, 0, descr );
