@@ -54,6 +54,11 @@
 # Patch 0024 uses Hypervisor-backed guest RAM to avoid charging anonymous pages twice
 # on macOS (libkrun#938). Free-page reporting uses the same backing when replacing blocks.
 # Patch 0025 updates the macOS VMM test fixtures for the vCPU pause state and display API.
+# Patch 0026 turns a capture START the host cannot honor (microphone permission denied,
+# restricted or still pending, no input device) into a stream that records silence at its
+# rate, as macOS gives an app without microphone access. 0019's IO_ERR put PipeWire's node
+# into an error state, crashed WirePlumber and dropped the game's playback.
+# STEAMAC_SND_CAPTURE_SILENCE=0 restores IO_ERR.
 #
 # Output (work/out/host):
 #   lib/libkrun.1.dylib      install_name @rpath/libkrun.1.dylib, ad-hoc signed
@@ -145,6 +150,9 @@ done
 	# Blocked capture setup must time out; late starts stop, and errors complete promptly.
 	RUSTFLAGS="-L native=$out/lib -C link-args=-Wl,-rpath,$out/lib" \
 		cargo test -q --features snd --test macos_capture
+	# Silent capture is paced at the stream's rate, in whole frames.
+	RUSTFLAGS="-L native=$out/lib -C link-args=-Wl,-rpath,$out/lib" \
+		cargo test -q --features snd --test macos_capture_silence
 	# A blocked control request is reported once while blocked, with its own step.
 	RUSTFLAGS="-L native=$out/lib -C link-args=-Wl,-rpath,$out/lib" \
 		cargo test -q --features snd --test macos_control_watchdog
