@@ -1,8 +1,10 @@
 #!/bin/bash
 # Run INSIDE a fresh throwaway SteamOS VM with virtio-snd enabled.
 # First free hw:0,0: systemctl --user stop wireplumber pipewire-pulse pipewire
-# A working microphone records 3 s; an unavailable/denied/stuck host input must
-# return EIO, not a control timeout or broken queue. Playback must still work.
+# Every attempt records 3 s: the microphone, or silence when the host cannot record
+# (denied/pending permission, no input device; patch 0026). Never a control timeout or a
+# broken queue, and playback must still work. With STEAMAC_SND_CAPTURE_SILENCE=0 on the
+# host, run with ALLOW_EIO=1: an unavailable input then fails promptly with EIO instead.
 set -euo pipefail
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -15,10 +17,13 @@ for attempt in 1 2 3; do
     if ((rc == 0)); then
         # 3 seconds of 48 kHz, stereo S16 plus the WAV header.
         (( $(stat -c %s "$scratch/capture.wav") >= 576044 ))
-    elif ((rc == 1)); then
+        if tail -c +45 "$scratch/capture.wav" | cmp -s - <(head -c 576000 /dev/zero); then
+            echo "capture $attempt: silence (host input unavailable or quiet)"
+        fi
+    elif ((rc == 1)) && [[ ${ALLOW_EIO:-0} == 1 ]]; then
         grep -q 'Input/output error' "$scratch/capture.log"
     else
-        echo "FAIL: capture exited $rc (timeout/signal is not an error response)" >&2
+        echo "FAIL: capture exited $rc (EIO without ALLOW_EIO=1, or a timeout/signal)" >&2
         exit 1
     fi
     ((SECONDS - before <= 5))
