@@ -1,0 +1,322 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: lex <lex@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 23:24:10 +0200
+Subject: [PATCH] virtio-snd: record silence when the host cannot start capture
+
+With macOS microphone access denied, every capture START failed with
+IO_ERR (patch 0019), and so did a START that outlasted the 200 ms
+deadline while the first permission prompt was open. In SteamOS a
+failed START puts PipeWire's capture node into an error state, crashes
+WirePlumber and drops the game's playback streams. Halo: The Master
+Chief Collection, which opens the microphone at startup, then crashed
+in Wine's xaudio2_9.dll.
+
+macOS gives an app without microphone access silence, not an error. Do
+the same: a capture START the host cannot honor (permission denied,
+restricted or still pending, no input device, the worker still busy)
+succeeds, and the stream completes the guest's buffers with silence at
+its rate until the guest stops it. The pump thread paces the silence
+(capture_silence.rs) under a per-stream mutex, not the host lock, which
+the capture worker holds while a permission prompt is open. The worker,
+its deadline and the cancellation of late starts are unchanged.
+
+STEAMAC_SND_CAPTURE_SILENCE=0 restores the IO_ERR behavior.
+---
+ src/devices/src/virtio/snd/audio_backends.rs  |  2 +
+ .../snd/audio_backends/capture_silence.rs     | 98 +++++++++++++++++++
+ .../virtio/snd/audio_backends/coreaudio.rs    | 78 ++++++++++++++-
+ src/devices/tests/macos_capture_silence.rs    |  8 ++
+ 4 files changed, 181 insertions(+), 5 deletions(-)
+ create mode 100644 src/devices/src/virtio/snd/audio_backends/capture_silence.rs
+ create mode 100644 src/devices/tests/macos_capture_silence.rs
+
+diff --git a/src/devices/src/virtio/snd/audio_backends.rs b/src/devices/src/virtio/snd/audio_backends.rs
+index 58cc9fef..fd31418d 100644
+--- a/src/devices/src/virtio/snd/audio_backends.rs
++++ b/src/devices/src/virtio/snd/audio_backends.rs
+@@ -4,6 +4,8 @@
+ #[cfg(target_os = "macos")]
+ mod capture;
+ #[cfg(target_os = "macos")]
++mod capture_silence;
++#[cfg(target_os = "macos")]
+ mod channel_layout;
+ #[cfg(target_os = "macos")]
+ mod control_watchdog;
+diff --git a/src/devices/src/virtio/snd/audio_backends/capture_silence.rs b/src/devices/src/virtio/snd/audio_backends/capture_silence.rs
+new file mode 100644
+index 00000000..fd96d693
+--- /dev/null
++++ b/src/devices/src/virtio/snd/audio_backends/capture_silence.rs
+@@ -0,0 +1,98 @@
++// SPDX-License-Identifier: Apache-2.0 or BSD-3-Clause
++// Silent capture: a started capture stream the host cannot record into (microphone permission
++// denied or restricted, the permission prompt still open, no input device) completes the
++// guest's buffers with silence at the stream's rate, as macOS gives an app without microphone
++// access silence. Failing START instead puts the guest's capture node into an error state.
++use std::time::{Duration, Instant};
++
++pub(super) struct SilentClock {
++    since: Instant,
++    rate: u64,
++    frame_bytes: u64,
++    fill: u8,
++    /// Bytes handed to the guest since `since`.
++    delivered: u64,
++}
++
++impl SilentClock {
++    pub(super) fn new(since: Instant, rate: u32, frame_bytes: u32, fill: u8) -> Self {
++        Self {
++            since,
++            rate: u64::from(rate.max(1)),
++            frame_bytes: u64::from(frame_bytes.max(1)),
++            fill,
++            delivered: 0,
++        }
++    }
++
++    pub(super) fn fill(&self) -> u8 {
++        self.fill
++    }
++
++    /// Whole frames' worth of bytes due by `now`.
++    fn due(&self, now: Instant) -> u64 {
++        let nanos = now.saturating_duration_since(self.since).as_nanos();
++        let frames = nanos * u128::from(self.rate) / 1_000_000_000;
++        (frames as u64).saturating_mul(self.frame_bytes)
++    }
++
++    /// Takes up to `max` bytes (whole frames) of the silence due by `now`.
++    pub(super) fn take(&mut self, now: Instant, max: u64) -> u64 {
++        let available = self.due(now).saturating_sub(self.delivered);
++        let n = available.min(max) / self.frame_bytes * self.frame_bytes;
++        self.delivered += n;
++        n
++    }
++
++    /// Time from `now` until `bytes` more are due.
++    pub(super) fn until(&self, now: Instant, bytes: u64) -> Duration {
++        let target = self.delivered + bytes.div_ceil(self.frame_bytes) * self.frame_bytes;
++        let frames = u128::from(target / self.frame_bytes);
++        let at = Duration::from_nanos(
++            (frames * 1_000_000_000).div_ceil(u128::from(self.rate)) as u64,
++        );
++        (self.since + at).saturating_duration_since(now)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const MS: Duration = Duration::from_millis(1);
++
++    #[test]
++    fn silence_follows_the_stream_rate_in_whole_frames() {
++        let t0 = Instant::now();
++        // 48 kHz, S16 stereo: 192 bytes per millisecond.
++        let mut clock = SilentClock::new(t0, 48_000, 4, 0);
++        assert_eq!(clock.take(t0, 1 << 20), 0);
++        assert_eq!(clock.take(t0 + 10 * MS, 1 << 20), 1920);
++        // Nothing more is due until time passes; a limit is honored in whole frames.
++        assert_eq!(clock.take(t0 + 10 * MS, 1 << 20), 0);
++        assert_eq!(clock.take(t0 + 20 * MS, 1001), 1000);
++        assert_eq!(clock.take(t0 + 20 * MS, 1 << 20), 920);
++        // Over a long run nothing drifts: exactly rate x frame bytes per second.
++        assert_eq!(clock.take(t0 + Duration::from_secs(10), u64::MAX), 1_920_000 - 3840);
++    }
++
++    #[test]
++    fn until_names_when_the_rest_of_a_buffer_is_due() {
++        let t0 = Instant::now();
++        let mut clock = SilentClock::new(t0, 48_000, 4, 0);
++        // A 10 ms period of S16 stereo is due 10 ms after START.
++        assert_eq!(clock.until(t0, 1920), 10 * MS);
++        assert_eq!(clock.take(t0 + 4 * MS, 1920), 768);
++        assert_eq!(clock.until(t0 + 4 * MS, 1920 - 768), 6 * MS);
++        // A partial frame rounds up to the whole frame.
++        assert_eq!(clock.until(t0 + 4 * MS, 1), Duration::from_nanos(4_020_834) - 4 * MS);
++        // Overdue silence is due now.
++        assert_eq!(clock.until(t0 + 50 * MS, 1920), Duration::ZERO);
++    }
++
++    #[test]
++    fn unsigned_8_bit_silence_is_the_midpoint() {
++        let clock = SilentClock::new(Instant::now(), 8000, 1, 0x80);
++        assert_eq!(clock.fill(), 0x80);
++    }
++}
+diff --git a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
+index 212f0f69..6331259d 100644
+--- a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
++++ b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
+@@ -18,8 +18,11 @@
+ //
+ // Capture: a HAL input unit renders Float32 into a ring; the pump converts it into guest
+ // buffers. Device setup/start/stop and TCC interaction run on a separate capture worker.
+-// START waits at most 200 ms, returning IO_ERR if the device/permission is still pending.
+-// A timed-out start is canceled; PREPARE/RELEASE return queued buffers even if HAL is stuck.
++// START waits at most 200 ms for the device/permission. A START the host cannot honor
++// (permission denied or restricted, still pending, no input device) succeeds and records
++// silence at the stream's rate until the guest stops the stream (capture_silence.rs);
++// STEAMAC_SND_CAPTURE_SILENCE=0 returns IO_ERR instead. A timed-out start is canceled;
++// PREPARE/RELEASE return queued buffers even if HAL is stuck.
+ //
+ // Underruns: after START, and again after the ring ran dry, the callback plays silence until
+ // the ring holds a FIFO's worth (or a FIFO's time has passed), then plays on; each gap followed
+@@ -48,6 +51,7 @@ use super::super::{
+     Direction, Error, Result, SndControl, Stream,
+ };
+ use super::capture::{CaptureWorker, Operation};
++use super::capture_silence::SilentClock;
+ use super::channel_layout::{self, Mixer, MAX_CHANNELS, MAX_DEVICE_CHANNELS};
+ use super::{control_stage, AudioBackend};
+ 
+@@ -376,6 +380,11 @@ static TRACE: LazyLock<bool> = LazyLock::new(|| {
+     std::env::var_os("STEAMAC_SND_TRACE").is_some_and(|v| !v.is_empty() && v != "0")
+ });
+ static TRACE_EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
++/// STEAMAC_SND_CAPTURE_SILENCE=0: a capture START the host cannot honor fails with IO_ERR
++/// again instead of recording silence (capture_silence.rs).
++static CAPTURE_SILENCE: LazyLock<bool> = LazyLock::new(|| {
++    std::env::var_os("STEAMAC_SND_CAPTURE_SILENCE").is_none_or(|v| v != "0")
++});
+ 
+ macro_rules! trace {
+     ($($arg:tt)*) => {
+@@ -620,6 +629,9 @@ struct Shared {
+     silence_bytes: AtomicU64,
+     /// Capture: the unit to pull the input from.
+     unit: AtomicPtr<c_void>,
++    /// Capture: set while a started stream records silence because the host could not start
++    /// recording. Taken without the host lock, which the capture worker holds during TCC calls.
++    silent: Mutex<Option<SilentClock>>,
+     /// Capture: AudioUnitRender target, touched only by the IO thread.
+     scratch: UnsafeCell<Box<[u8]>>,
+     /// Changed only while the output unit is stopped/uninitialized.
+@@ -660,6 +672,7 @@ impl Shared {
+             last_callback: AtomicU64::new(0),
+             silence_bytes: AtomicU64::new(0),
+             unit: AtomicPtr::new(ptr::null_mut()),
++            silent: Mutex::new(None),
+             scratch: UnsafeCell::new(scratch),
+             mixer: UnsafeCell::new(Mixer::default()),
+             wake,
+@@ -2415,6 +2428,38 @@ extern "C" fn route_listener(
+     0
+ }
+ 
++/// Silent capture: complete the stream's queued guest buffers with the silence due by now.
++/// Returns how long until the front buffer is full, if one is waiting.
++fn pump_silence(inner: &Inner, id: usize) -> Option<Duration> {
++    let mut silent = inner.shared[id].silent.lock().unwrap();
++    let clock = silent.as_mut()?;
++    let mut streams = inner.streams.write().unwrap();
++    let guest = &mut streams[id];
++    let now = Instant::now();
++    let mut out = Vec::new();
++    while let Some(buf) = guest.buffers.front_mut() {
++        let space = (buf.desc_len() as usize).saturating_sub(buf.pos) as u64;
++        let n = clock.take(now, space) as usize;
++        if n > 0 {
++            out.clear();
++            out.resize(n, clock.fill());
++            if buf.write_input(&out).is_err() {
++                log::error!("snd: stream {id}: unwritable capture buffer");
++                buf.message.status.store(VIRTIO_SND_S_IO_ERR, Ordering::SeqCst);
++                buf.pos = buf.desc_len() as usize;
++            }
++        }
++        // take() handed over all the silence due: what is left of this buffer is not due yet.
++        let left = (buf.desc_len() as usize).saturating_sub(buf.pos) as u64;
++        if left > 0 {
++            return Some(clock.until(now, left).max(Duration::from_micros(500)));
++        }
++        let buf = guest.buffers.pop_front().unwrap();
++        buf.message.latency_bytes.store(0, Ordering::Relaxed);
++    }
++    None
++}
++
+ fn pump_thread(inner: Arc<Inner>) {
+     utils::macos::set_thread_qos_user_interactive();
+     let mut last = Instant::now();
+@@ -2425,6 +2470,13 @@ fn pump_thread(inner: Arc<Inner>) {
+         // Capture's worker may be inside a TCC/device call: never wait for it here.
+         let recheck =
+             inner.route_changed.swap(false, Ordering::AcqRel) || last.elapsed() >= HOUSEKEEPING;
++        for (id, capture) in inner.capture.iter().enumerate() {
++            if capture.is_some() {
++                if let Some(due) = pump_silence(&inner, id) {
++                    timeout = timeout.min(due);
++                }
++            }
++        }
+         for (id, lock) in inner.hosts.iter().enumerate() {
+             let Ok(mut host) = lock.try_lock() else { continue };
+             if inner.capture[id].is_none() {
+@@ -2663,6 +2715,7 @@ impl AudioBackend for CoreAudioBackend {
+         self.transition(stream_id, "prepare", PCMState::Prepare, PCMState::prepare)?;
+         if let Some(capture) = &self.inner.capture[stream_id as usize] {
+             self.inner.shared[stream_id as usize].running.store(false, Ordering::Release);
++            *self.inner.shared[stream_id as usize].silent.lock().unwrap() = None;
+             capture.stop();
+             self.inner.streams.write().unwrap()[stream_id as usize].buffers.clear();
+             return Ok(());
+@@ -2710,6 +2763,7 @@ impl AudioBackend for CoreAudioBackend {
+         self.transition(stream_id, "release", PCMState::Release, PCMState::release)?;
+         if let Some(capture) = &self.inner.capture[stream_id as usize] {
+             self.inner.shared[stream_id as usize].running.store(false, Ordering::Release);
++            *self.inner.shared[stream_id as usize].silent.lock().unwrap() = None;
+             capture.stop();
+             self.inner.streams.write().unwrap()[stream_id as usize].buffers.clear();
+             return Ok(());
+@@ -2732,9 +2786,22 @@ impl AudioBackend for CoreAudioBackend {
+             let fmt = Format::from_params(
+                 &self.inner.streams.read().unwrap()[stream_id as usize].params,
+             ).ok_or(Error::UnexpectedAudioBackendConfiguration)?;
+-            self.inner.shared[stream_id as usize].running.store(false, Ordering::Release);
+-            capture.start(fmt).map_err(Error::UnexpectedAudioBackendError)?;
+-            self.inner.shared[stream_id as usize].running.store(true, Ordering::Release);
++            let shared = &self.inner.shared[stream_id as usize];
++            shared.running.store(false, Ordering::Release);
++            *shared.silent.lock().unwrap() = None;
++            match capture.start(fmt) {
++                Ok(()) => shared.running.store(true, Ordering::Release),
++                Err(err) if *CAPTURE_SILENCE => {
++                    log::warn!(
++                        "snd: stream {stream_id}: cannot record ({err}); recording silence \
++                         until the guest stops the stream"
++                    );
++                    *shared.silent.lock().unwrap() = Some(SilentClock::new(
++                        Instant::now(), fmt.rate, fmt.frame_bytes(), fmt.silence(),
++                    ));
++                }
++                Err(err) => return Err(Error::UnexpectedAudioBackendError(err)),
++            }
+             self.inner.wake.signal();
+             return Ok(());
+         }
+@@ -2772,6 +2839,7 @@ impl AudioBackend for CoreAudioBackend {
+         self.transition(stream_id, "stop", PCMState::Stop, PCMState::stop)?;
+         if let Some(capture) = &self.inner.capture[stream_id as usize] {
+             self.inner.shared[stream_id as usize].running.store(false, Ordering::Release);
++            *self.inner.shared[stream_id as usize].silent.lock().unwrap() = None;
+             capture.stop();
+             return Ok(());
+         }
+diff --git a/src/devices/tests/macos_capture_silence.rs b/src/devices/tests/macos_capture_silence.rs
+new file mode 100644
+index 00000000..7f9aa574
+--- /dev/null
++++ b/src/devices/tests/macos_capture_silence.rs
+@@ -0,0 +1,8 @@
++#![cfg(all(target_os = "macos", feature = "snd"))]
++// The silent capture clock (paced silence for a capture START the host cannot honor),
++// without CoreAudio, TCC or a microphone.
++mod audio_backends {
++    mod capture_silence {
++        include!("../src/virtio/snd/audio_backends/capture_silence.rs");
++    }
++}
