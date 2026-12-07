@@ -1,0 +1,123 @@
+From: steamac <steamac@localhost>
+Subject: [PATCH] sched/idle, arm64: poll briefly before the idle CPU sleeps
+
+An idle arm64 CPU executes WFI at once. Under Hypervisor.framework (libkrun
+with the in-kernel GIC) WFI leaves the guest and the vCPU's host thread
+sleeps; the next wakeup aimed at that CPU costs a rescheduling IPI (an exit
+on the waker) and a host thread wakeup. A game whose main thread hands work to a job
+system thousands of times a second pays that on every handoff: with
+Schedule I (Unity) running, the 8-vCPU guest took about 44,000
+rescheduling IPIs a second, and perf bench sched pipe needed 16.0 us per
+round trip across two CPUs against 4.0 us on one.
+
+Define TIF_POLLING_NRFLAG for arm64 again (removed by 842514849a61 because
+arm64 never polled) so that the generic idle loop advertises a polling CPU
+and wakers set TIF_NEED_RESCHED without sending the IPI, and let do_idle()
+poll for idle_poll_us microseconds (default 200, as KVM's guest halt poll)
+before every sleep. cpuidle-haltpoll does the same for x86 KVM guests but
+depends on X86 && KVM_GUEST, and this guest has no cpuidle driver.
+
+idle_poll_us=0 on the kernel command line, or written to
+/sys/module/kernel/parameters/idle_poll_us, restores sleeping at once.
+"nohlt" still polls without limit and now also skips the IPI.
+---
+--- a/arch/arm64/include/asm/thread_info.h
++++ b/arch/arm64/include/asm/thread_info.h
+@@ -74,6 +74,7 @@
+ #define TIF_SECCOMP		11	/* syscall secure computing */
+ #define TIF_SYSCALL_EMU		12	/* syscall emulation active */
+ #define TIF_PATCH_PENDING	13	/* pending live patching update */
++#define TIF_POLLING_NRFLAG	14	/* idle is polling for TIF_NEED_RESCHED */
+ #define TIF_MEMDIE		18	/* is terminating due to OOM killer */
+ #define TIF_FREEZE		19
+ #define TIF_RESTORE_SIGMASK	20
+@@ -100,6 +101,7 @@
+ #define _TIF_SECCOMP		(1 << TIF_SECCOMP)
+ #define _TIF_SYSCALL_EMU	(1 << TIF_SYSCALL_EMU)
+ #define _TIF_PATCH_PENDING	(1 << TIF_PATCH_PENDING)
++#define _TIF_POLLING_NRFLAG	(1 << TIF_POLLING_NRFLAG)
+ #define _TIF_UPROBE		(1 << TIF_UPROBE)
+ #define _TIF_SINGLESTEP		(1 << TIF_SINGLESTEP)
+ #define _TIF_32BIT		(1 << TIF_32BIT)
+--- a/kernel/sched/idle.c
++++ b/kernel/sched/idle.c
+@@ -76,6 +76,52 @@
+ 	return 1;
+ }
+ 
++/*
++ * How long an idle CPU polls for TIF_NEED_RESCHED before it executes the
++ * sleeping instruction; 0 sleeps at once. Boot parameter idle_poll_us=, and
++ * /sys/module/kernel/parameters/idle_poll_us at run time.
++ *
++ * In a guest the sleeping instruction leaves the VM and parks the vCPU's host
++ * thread, and waking it takes an IPI (another exit) plus a host thread wakeup.
++ * A CPU that polls is woken by the TIF_NEED_RESCHED write alone.
++ */
++static unsigned int idle_poll_us __read_mostly = 200;
++core_param(idle_poll_us, idle_poll_us, uint, 0644);
++
++/* Clock reads are spaced out as in poll_idle() (drivers/cpuidle/poll_state.c). */
++#define IDLE_POLL_RELAX_COUNT	200
++
++/* Called with the polling bit set and interrupts off; returns with them on. */
++static noinline void __cpuidle cpu_idle_poll_bounded(u64 limit_ns)
++{
++	unsigned int loop_count = 0;
++	u64 time_start;
++
++	instrumentation_begin();
++	trace_cpu_idle(0, smp_processor_id());
++	stop_critical_timings();
++	ct_cpuidle_enter();
++
++	time_start = local_clock_noinstr();
++	raw_local_irq_enable();
++	while (!tif_need_resched()) {
++		cpu_relax();
++		if (loop_count++ < IDLE_POLL_RELAX_COUNT)
++			continue;
++
++		loop_count = 0;
++		if (local_clock_noinstr() - time_start > limit_ns)
++			break;
++	}
++	raw_local_irq_disable();
++
++	ct_cpuidle_exit();
++	start_critical_timings();
++	trace_cpu_idle(PWR_EVENT_EXIT, smp_processor_id());
++	local_irq_enable();
++	instrumentation_end();
++}
++
+ /* Weak implementations for optional arch specific functions */
+ void __weak arch_cpu_idle_prepare(void) { }
+ void __weak arch_cpu_idle_enter(void) { }
+@@ -279,6 +325,7 @@
+ {
+ 	int cpu = smp_processor_id();
+ 	bool got_tick = false;
++	bool polled = false;
+ 
+ 	if (cpu_is_offline(cpu)) {
+ 		local_irq_disable();
+@@ -351,8 +398,18 @@
+ 		if (cpu_idle_force_poll || tick_check_broadcast_expired()) {
+ 			tick_nohz_idle_restart_tick();
+ 			cpu_idle_poll();
++		} else if (!polled && READ_ONCE(idle_poll_us)) {
++			/*
++			 * Poll once before every sleep. The poll runs with
++			 * interrupts on, so the sleep is left to the next pass
++			 * of this loop, which turns them off again and lets the
++			 * tick code see timers queued meanwhile.
++			 */
++			cpu_idle_poll_bounded((u64)READ_ONCE(idle_poll_us) * NSEC_PER_USEC);
++			polled = true;
+ 		} else {
+ 			cpuidle_idle_call(got_tick);
++			polled = false;
+ 		}
+ 		got_tick = tick_nohz_idle_got_tick();
+ 		arch_cpu_idle_exit();

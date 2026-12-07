@@ -40,6 +40,11 @@
 #             when it arrives, at most once per refresh period (hrtimer), instead of on the
 #             fixed-rate vblank timer. gamescope then composites when the game presents
 #             (Steam: Quick Access > Performance > Enable VRR); without VRR nothing changes.
+#   0009      sched/idle, arm64: TIF_POLLING_NRFLAG for arm64 and a bounded poll before the
+#             idle CPU sleeps (idle_poll_us=, default 200; 0 = off). WFI leaves the guest
+#             and the vCPU's host thread sleeps, so a cross-CPU wakeup cost an IPI and a
+#             host thread wakeup (16 us against 4 us per pipe round trip on one CPU).
+#             Upstream's cpuidle-haltpoll is X86 && KVM_GUEST only.
 #   Not taken from libkrunfw: 0018 fence passing (claims feature bit 5 = BLOB_ALIGNMENT),
 #   0003-0012 vsock dgram/TSI (we use virtio-net), 0019 compat input (muvm-specific),
 #   0023 hard-coded 64K placement (superseded by 0001).
