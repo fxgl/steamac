@@ -47,6 +47,11 @@ LGPL-2.1-or-later (LICENSES/LGPL-2.1-only.txt) - patches to DXMT:
   Adopted commits retain their authors: David Grinberg, osy, Holly Hamilton, SteveTanSaMa,
   hanzpo, Mybono, NerRobDog, 时雨 and Jakey-Jakey; credits in the patched STEAMAC-README.md.
 
+LGPL-2.1-or-later (LICENSES/LGPL-2.1-only.txt) - patches to Wine (Valve's fork,
+github.com/ValveSoftware/wine), so they can go upstream:
+  guest/proton-fx/patches/
+  (the build scripts, the proton-fx tool and the test programs in guest/proton-fx/ are Apache-2.0)
+
 BSD-3-Clause (LICENSES/BSD-3-Clause.txt) - wmtr/, the DXMT remoting layer:
   Copyright 2026 StonkGuy and the eac-arm64-emulation-poc contributors.
   Linked into libwmtr_host.dylib and the guest layer's
