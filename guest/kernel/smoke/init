@@ -44,7 +44,7 @@ r test -d /sys/kernel/sched_ext
 r ip link show eth0
 # Idle polling (patch 0009): the default window; an idle CPU polls (cpu_idle state 0) before
 # it sleeps (state 1), and waking a polling CPU skips the IPI.
-r grep -qx 200 /sys/module/kernel/parameters/idle_poll_us
+r grep -qx 100 /sys/module/kernel/parameters/idle_poll_us
 idle_poll_skips_ipi() {
 	p=/sys/module/kernel/parameters/idle_poll_us t=/sys/kernel/tracing
 	polled() { grep -q 'cpu_idle: state=0 ' $t/trace && grep -q sched_wake_idle_without_ipi $t/trace; }
@@ -59,7 +59,7 @@ idle_poll_skips_ipi() {
 		echo | cat > /dev/null
 		i=$((i + 1))
 	done
-	echo 200 > $p
+	echo 100 > $p
 	echo 0 > $t/events/power/cpu_idle/enable
 	echo 0 > $t/events/sched/sched_wake_idle_without_ipi/enable
 	polled

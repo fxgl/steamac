@@ -269,23 +269,26 @@ was bound by its main thread; treat them as a starting point, not as general res
 
 **Idle polling (guest kernel patch 0009).** An idle vCPU that executes WFI leaves the guest and its
 host thread sleeps; waking it costs an IPI and a host thread wakeup. With the patch an idle CPU
-polls for `idle_poll_us` microseconds first (default 200), and a wakeup that arrives meanwhile
+polls for `idle_poll_us` microseconds first (default 100), and a wakeup that arrives meanwhile
 costs neither. In the game the rescheduling IPIs fell from about 44,000 to 4,700 a second and a
 `perf bench sched pipe` round trip across two CPUs from 16.0 to 6.7 µs. The price is host CPU
 time: vCPUs that are woken more often than the window is long hardly ever sleep.
 
 | `idle_poll_us` | Host CPU of the VM in the game | Main thread's time in the kernel |
 |---|---|---|
-| 200 (default) | 731–757 % | 5–6 % |
-| 100 | 649–672 % | 6 % |
+| 200 | 731–757 % | 5–6 % |
+| 100 (default) | 649–672 % | 6 % |
 | 50 | 542–615 % | 7–8 % |
 | 0 (sleep at once) | 458 % | 14 % |
 
 The guest itself was busy on 2.9–3.5 of its 8 CPUs in every row. The rows come from 7, 2, 5 and 1
 windows of 12–20 s in one session; 25 µs (one window) gave 527 % and 9 %. Set the window with
 `idle_poll_us=N` on the kernel command line, or at run time as root in
-`/sys/module/kernel/parameters/idle_poll_us`; `0` restores the previous behaviour. The cost with an
-idle guest and the effect on battery power have not been measured.
+`/sys/module/kernel/parameters/idle_poll_us`; `0` restores the previous behaviour. At 200 µs the
+vCPUs the guest counted as idle still used about 40 % of a host core each, and the M5 Ultra's
+performance cluster ran at about 4.24 GHz instead of its 4.61 GHz top state; whether 100 µs lifts
+that has not been measured. The cost with an idle guest and the effect on battery power have not
+been measured either.
 
 **The kernel's own scheduler instead of `scx_lavd`.** SteamOS starts a sched_ext scheduler
 (`scx.service`). `systemd.mask=scx.service` on the kernel command line keeps it from starting, and

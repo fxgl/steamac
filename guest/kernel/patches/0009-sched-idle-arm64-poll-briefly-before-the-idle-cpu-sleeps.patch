@@ -13,7 +13,7 @@ round trip across two CPUs against 4.0 us on one.
 Define TIF_POLLING_NRFLAG for arm64 again (removed by 842514849a61 because
 arm64 never polled) so that the generic idle loop advertises a polling CPU
 and wakers set TIF_NEED_RESCHED without sending the IPI, and let do_idle()
-poll for idle_poll_us microseconds (default 200, as KVM's guest halt poll)
+poll for idle_poll_us microseconds (default 100; KVM's guest halt poll uses 200)
 before every sleep. cpuidle-haltpoll does the same for x86 KVM guests but
 depends on X86 && KVM_GUEST, and this guest has no cpuidle driver.
 
@@ -54,7 +54,7 @@ idle_poll_us=0 on the kernel command line, or written to
 + * thread, and waking it takes an IPI (another exit) plus a host thread wakeup.
 + * A CPU that polls is woken by the TIF_NEED_RESCHED write alone.
 + */
-+static unsigned int idle_poll_us __read_mostly = 200;
++static unsigned int idle_poll_us __read_mostly = 100;
 +core_param(idle_poll_us, idle_poll_us, uint, 0644);
 +
 +/* Clock reads are spaced out as in poll_idle() (drivers/cpuidle/poll_state.c). */
