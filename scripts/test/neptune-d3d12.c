@@ -90,6 +90,41 @@ int main(void)
     puts("D3D12 resource allocation passed with optional details omitted");
     fflush(stdout);
 
+    D3D12_FEATURE_DATA_D3D12_OPTIONS options = {0};
+    operation = "CheckFeatureSupport";
+    hr = ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+    if (FAILED(hr))
+        goto done;
+    if (options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED) {
+        D3D12_RESOURCE_DESC desc = texture;
+        desc.Width = desc.Height = 512;
+        desc.MipLevels = 1;
+        desc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
+        ID3D12Resource *resource = NULL;
+        operation = "CreateReservedResource";
+        hr = ID3D12Device_CreateReservedResource(device, &desc, D3D12_RESOURCE_STATE_COMMON,
+                                                  NULL, &IID_ID3D12Resource, (void **)&resource);
+        if (FAILED(hr))
+            goto done;
+        D3D12_TILE_SHAPE full = {0}, shape = {0};
+        D3D12_PACKED_MIP_INFO packed = {0};
+        UINT tiles = 0, capacity = 2;
+        D3D12_SUBRESOURCE_TILING tilings[2] = {0};
+        ID3D12Device_GetResourceTiling(device, resource, &tiles, &packed, &full, NULL, 0, NULL);
+        ID3D12Device_GetResourceTiling(device, resource, NULL, NULL, &shape, NULL, 0, NULL);
+        ID3D12Device_GetResourceTiling(device, resource, NULL, NULL, NULL, &capacity, 0, tilings);
+        ID3D12Resource_Release(resource);
+        if (!full.WidthInTexels || shape.WidthInTexels != full.WidthInTexels ||
+            shape.HeightInTexels != full.HeightInTexels || shape.DepthInTexels != full.DepthInTexels ||
+            capacity != 1 || !tiles || tilings[0].WidthInTiles * tilings[0].HeightInTiles != tiles) {
+            printf("Tile query failed: %ux%u vs %ux%u, %u subresources, %u tiles\n",
+                   full.WidthInTexels, full.HeightInTexels, shape.WidthInTexels, shape.HeightInTexels,
+                   capacity, tiles);
+            goto done;
+        }
+        puts("D3D12 tiling passed with preceding outputs omitted");
+    }
+
     D3D12_COMMAND_QUEUE_DESC desc = { .Type = D3D12_COMMAND_LIST_TYPE_DIRECT };
     operation = "CreateCommandQueue";
     hr = ID3D12Device_CreateCommandQueue(device, &desc, &IID_ID3D12CommandQueue,
