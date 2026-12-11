@@ -1,0 +1,143 @@
+Subject: [PATCH] virtio-gpu: route opted-in Neptune contexts
+
+Use the same Neptune check for the advertised capset count and context routing. Only offer capset 7 on the macOS VirglRenderer path with an unmasked capset list, where Gfxstream Magma is absent.
+
+diff --git a/src/devices/src/virtio/gpu/device.rs b/src/devices/src/virtio/gpu/device.rs
+--- a/src/devices/src/virtio/gpu/device.rs
++++ b/src/devices/src/virtio/gpu/device.rs
+@@ -181,9 +181,9 @@
+             },
+             events_clear: 0,
+             num_scanouts: self.displays.len() as u32,
+-            // virgl, virgl2, venus, drm, cross-domain, plus wmtr when it is enabled: the driver
+-            // only asks for capset indices below this count.
+-            num_capsets: 5 + u32::from(rutabaga_gfx::wmtr_enabled()),
++            // The guest asks only for capset indices below this count.
++            num_capsets: 5 + u32::from(rutabaga_gfx::wmtr_enabled())
++                + u32::from(rutabaga_gfx::neptune_enabled()),
+             blob_alignment: self.blob_alignment,
+         };
+
+diff --git a/src/rutabaga_gfx/src/lib.rs b/src/rutabaga_gfx/src/lib.rs
+--- a/src/rutabaga_gfx/src/lib.rs
++++ b/src/rutabaga_gfx/src/lib.rs
+@@ -38,6 +38,13 @@
+ pub use crate::rutabaga_os::MappedRegion as RutabagaMappedRegion;
+ pub use crate::rutabaga_os::SafeDescriptor as RutabagaDescriptor;
+ pub use crate::rutabaga_utils::*;
++#[cfg(all(target_os = "macos", feature = "virgl_renderer", feature = "virgl_renderer_next"))]
++pub use crate::virgl_renderer::neptune_enabled;
++/// Neptune is only integrated with the macOS VirglRenderer configuration.
++#[cfg(not(all(target_os = "macos", feature = "virgl_renderer", feature = "virgl_renderer_next")))]
++pub fn neptune_enabled() -> bool {
++    false
++}
+ #[cfg(target_os = "macos")]
+ pub use crate::wmtr::enabled as wmtr_enabled;
+ /// The wmtr context type exists only on macOS.
+diff --git a/src/rutabaga_gfx/src/rutabaga_core.rs b/src/rutabaga_gfx/src/rutabaga_core.rs
+--- a/src/rutabaga_gfx/src/rutabaga_core.rs
++++ b/src/rutabaga_gfx/src/rutabaga_core.rs
+@@ -1211,6 +1211,15 @@
+         #[allow(unused_mut)]
+         let mut rutabaga_capsets: Vec<RutabagaCapsetInfo> = Default::default();
+
++        #[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
++        let neptune = self.default_component == RutabagaComponentType::VirglRenderer
++            && self.capset_mask == 0
++            && crate::neptune_enabled();
++        #[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
++        if neptune {
++            self.virglrenderer_flags = self.virglrenderer_flags.use_neptune();
++        }
++
+         let capset_enabled =
+             |capset_id: u32| -> bool { (self.capset_mask & (1 << capset_id)) != 0 };
+
+@@ -1335,6 +1344,17 @@
+                 rutabaga_components.insert(RutabagaComponentType::Wmtr, wmtr);
+                 push_capset(RUTABAGA_CAPSET_WMTR);
+             }
++        }
++
++        // Capset 7 is also assigned to Gfxstream Magma. Only opt in for the Mac
++        // VirglRenderer configuration with no explicit capset mask.
++        #[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
++        if neptune {
++            rutabaga_capsets.push(RutabagaCapsetInfo {
++                capset_id: RUTABAGA_CAPSET_NEPTUNE,
++                component: RutabagaComponentType::VirglRenderer,
++                name: "neptune",
++            });
+         }
+
+         Ok(Rutabaga {
+diff --git a/src/rutabaga_gfx/src/rutabaga_utils.rs b/src/rutabaga_gfx/src/rutabaga_utils.rs
+--- a/src/rutabaga_gfx/src/rutabaga_utils.rs
++++ b/src/rutabaga_gfx/src/rutabaga_utils.rs
+@@ -172,6 +172,8 @@
+ pub const RUTABAGA_CAPSET_CROSS_DOMAIN: u32 = 5;
+ pub const RUTABAGA_CAPSET_DRM: u32 = 6;
+ pub const RUTABAGA_CAPSET_GFXSTREAM_MAGMA: u32 = 7;
++#[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
++pub const RUTABAGA_CAPSET_NEPTUNE: u32 = 7;
+ pub const RUTABAGA_CAPSET_GFXSTREAM_GLES: u32 = 8;
+ pub const RUTABAGA_CAPSET_GFXSTREAM_COMPOSER: u32 = 9;
+ /// steamac: remoted DXMT winemetal calls executed against Metal (see wmtr.rs).
+@@ -361,6 +363,8 @@
+ const VIRGLRENDERER_USE_ASYNC_FENCE_CB: u32 = 1 << 8;
+ const VIRGLRENDERER_RENDER_SERVER: u32 = 1 << 9;
+ const VIRGLRENDERER_DRM: u32 = 1 << 10;
++#[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
++const VIRGLRENDERER_NEPTUNE: u32 = 1 << 15;
+
+ /// virglrenderer flag struct.
+ #[derive(Copy, Clone)]
+@@ -417,6 +421,11 @@
+     /// Enable venus support
+     pub fn use_venus(self, v: bool) -> VirglRendererFlags {
+         self.set_flag(VIRGLRENDERER_VENUS, v)
++    }
++
++    #[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
++    pub(crate) fn use_neptune(self) -> VirglRendererFlags {
++        self.set_flag(VIRGLRENDERER_NEPTUNE, true)
+     }
+
+     /// Enable drm native context support
+diff --git a/src/rutabaga_gfx/src/virgl_renderer.rs b/src/rutabaga_gfx/src/virgl_renderer.rs
+--- a/src/rutabaga_gfx/src/virgl_renderer.rs
++++ b/src/rutabaga_gfx/src/virgl_renderer.rs
+@@ -421,16 +421,24 @@
+     }
+ }
+
++fn capset_info(capset_id: u32) -> (u32, u32) {
++    let mut version = 0;
++    let mut size = 0;
++    // This query works before renderer initialization. Both output pointers refer to u32s.
++    unsafe { virgl_renderer_get_cap_set(capset_id, &mut version, &mut size) };
++    (version, size)
++}
++
++/// Whether the opted-in renderer provides the Neptune capset.
++#[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
++pub fn neptune_enabled() -> bool {
++    std::env::var("STEAMAC_NEPTUNE").as_deref() == Ok("1")
++        && capset_info(RUTABAGA_CAPSET_NEPTUNE).1 != 0
++}
++
+ impl RutabagaComponent for VirglRenderer {
+     fn get_capset_info(&self, capset_id: u32) -> (u32, u32) {
+-        let mut version = 0;
+-        let mut size = 0;
+-        // Safe because virglrenderer is initialized by now and properly size stack variables are
+-        // used for the pointers.
+-        unsafe {
+-            virgl_renderer_get_cap_set(capset_id, &mut version, &mut size);
+-        }
+-        (version, size)
++        capset_info(capset_id)
+     }
+
+     fn get_capset(&self, capset_id: u32, version: u32) -> Vec<u8> {

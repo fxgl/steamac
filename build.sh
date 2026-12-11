@@ -9,6 +9,7 @@
 #   ./build.sh guest      only the guest side (kernel, rootfs, Mesa, initramfs, layer, disk)
 #   ./build.sh guest-artifacts  guest artifacts for packaging, without building a SteamOS disk
 #   ./build.sh dxmt       DXMT host executor + guest dlls/unixlib (requires Rosetta and linux/amd64 Docker)
+#   ./build.sh d3dmetal   experimental renderer and Proton payload, after ./build.sh host
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -49,6 +50,11 @@ case ${1:-all} in
     guest) guest ;;
     guest-artifacts) guest_artifacts ;;
     dxmt) host/dxmt/build.sh ;;
+    d3dmetal)
+        guest/neptune/build.sh
+        host/virglrenderer/build-neptune-d3dmetal.sh
+        host/virglrenderer/build.sh --neptune
+        ;;
     all) guest; host ;;  # Launcher packaging requires current guest artifacts.
-    *) echo "usage: $0 [all|host|guest|guest-artifacts|dxmt]" >&2; exit 64 ;;
+    *) echo "usage: $0 [all|host|guest|dxmt|d3dmetal]" >&2; exit 64 ;;
 esac
