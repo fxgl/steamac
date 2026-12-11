@@ -13,6 +13,7 @@ GPL-2.0-only (LICENSES/GPL-2.0-only.txt) - Linux kernel derivatives:
 MIT (LICENSES/MIT.txt) - patches for MIT-licensed projects, so they can go upstream:
   host/virglrenderer/patches/   (virglrenderer)
   guest/mesa/                   (Mesa)
+  guest/neptune/patches/        (UTM's virtio-win-mesa)
   Copyright 2026 FX GAMES FZ LLC and the patch authors
 
 MIT (LICENSES/MIT.txt) - derived from Valve Corporation's deckard-steamvr-session package
