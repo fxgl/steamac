@@ -23,7 +23,8 @@ if ! git -C "$src" cat-file -e "$NEPTUNE_CLIENT_COMMIT^{commit}" 2>/dev/null; th
 fi
 git -C "$src" checkout -q -f --detach "$NEPTUNE_CLIENT_COMMIT"
 for patch in "$here"/patches/*.patch; do
-    git -C "$src" apply "$patch"
+    # The generated protocol header has trailing spaces on lines removed by 0003.
+    git -C "$src" apply --whitespace=fix "$patch"
 done
 
 if [[ ! -x "$work/venv/bin/python3" ]]; then
