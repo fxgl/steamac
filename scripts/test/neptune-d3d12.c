@@ -1,4 +1,4 @@
-/* Verify that a D3D12 fence reports completion immediately after its event wakes.
+/* Verify optional D3D12 resource outputs and fence feedback across Neptune.
  * Build with x86_64-w64-mingw32-clang neptune-d3d12.c -ld3d12 -o neptune-d3d12.exe.
  * Run under the D3DMetal Proton tool or pass the executable to run-d3dmetal-vm.sh.
  */
@@ -26,6 +26,41 @@ int main(void)
     if (FAILED(hr))
         goto done;
     puts("D3D12 device created");
+    fflush(stdout);
+
+    const D3D12_RESOURCE_DESC texture = {
+        .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        .Width = 64,
+        .Height = 64,
+        .DepthOrArraySize = 1,
+        .MipLevels = 2,
+        .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
+        .SampleDesc = { .Count = 1 },
+    };
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[2] = {0};
+    UINT rows[2] = {0};
+    UINT64 row_sizes[2] = {0};
+    UINT64 full_size = 0;
+    UINT64 size_only = 0;
+    ID3D12Device_GetCopyableFootprints(device, &texture, 0, 2, 0, layouts,
+                                      rows, row_sizes, &full_size);
+    ID3D12Device_GetCopyableFootprints(device, &texture, 0, 2, 0, NULL,
+                                      NULL, NULL, &size_only);
+    if (!full_size || full_size == UINT64_MAX || size_only != full_size ||
+        layouts[0].Footprint.Width != 64 || layouts[1].Footprint.Width != 32 ||
+        rows[0] != 64 || rows[1] != 32 || row_sizes[0] != 256 || row_sizes[1] != 128) {
+        printf("Copyable footprints failed: full size %" PRIu64 ", size only %" PRIu64 "\n",
+               full_size, size_only);
+        goto done;
+    }
+    row_sizes[0] = row_sizes[1] = 0;
+    ID3D12Device_GetCopyableFootprints(device, &texture, 0, 2, 0, NULL,
+                                      NULL, row_sizes, NULL);
+    if (row_sizes[0] != 256 || row_sizes[1] != 128) {
+        puts("Copyable footprints failed with only row sizes requested");
+        goto done;
+    }
+    puts("D3D12 copyable footprints passed with optional outputs omitted");
     fflush(stdout);
 
     D3D12_COMMAND_QUEUE_DESC desc = { .Type = D3D12_COMMAND_LIST_TYPE_DIRECT };
