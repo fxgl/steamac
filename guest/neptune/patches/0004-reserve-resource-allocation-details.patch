@@ -1,0 +1,106 @@
+Subject: [PATCH] neptune: reserve the full GetResourceAllocationInfo1/2/3 reply
+
+The host appends one allocation record per resource even if the guest
+only asks for the total. An undersized reply can stop the ring at the
+end of a shared buffer. Reserve the records unconditionally. They are
+the final field, so only decode them if requested and the count fits.
+
+diff --git a/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h b/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h
+--- a/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h
++++ b/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h
+@@ -8135,5 +8135,4 @@ npt_sizeof_ID3D12Device4_GetResourceAllocationInfo1_reply(const UINT visibleMask
+ /* skip pResourceDescs (input only) */
+-    cmd_size += npt_sizeof_array_count(pResourceAllocationInfo1 ? numResourceDescs : 0);
+-    if (pResourceAllocationInfo1)
+-        cmd_size += (size_t)(numResourceDescs) * npt_sizeof_D3D12_RESOURCE_ALLOCATION_INFO1(&(const D3D12_RESOURCE_ALLOCATION_INFO1){0}, 1);
++    cmd_size += npt_sizeof_array_count(numResourceDescs);
++    cmd_size += (size_t)numResourceDescs * npt_sizeof_D3D12_RESOURCE_ALLOCATION_INFO1(&(const D3D12_RESOURCE_ALLOCATION_INFO1){0}, 1);
+     return cmd_size;
+@@ -8142,3 +8141,3 @@ npt_sizeof_ID3D12Device4_GetResourceAllocationInfo1_reply(const UINT visibleMask
+ static inline void
+-npt_decode_ID3D12Device4_GetResourceAllocationInfo1_reply(struct npt_cs_decoder *dec,
++npt_decode_ID3D12Device4_GetResourceAllocationInfo1_reply(struct npt_cs_decoder *dec, UINT count,
+                                                           D3D12_RESOURCE_ALLOCATION_INFO1 * pResourceAllocationInfo1,
+@@ -8165,10 +8164,5 @@ npt_decode_ID3D12Device4_GetResourceAllocationInfo1_reply(struct npt_cs_decoder
+     if (ret) npt_decode_D3D12_RESOURCE_ALLOCATION_INFO(dec, ret);
+-    {
+-        const uint64_t _count = npt_decode_array_count_unchecked(dec);
+-        if (_count && pResourceAllocationInfo1) {
+-            for (uint32_t _i = 0; _i < (uint32_t)_count; _i++)
+-                npt_decode_D3D12_RESOURCE_ALLOCATION_INFO1(dec, (D3D12_RESOURCE_ALLOCATION_INFO1 *)&pResourceAllocationInfo1[_i]);
+-        } else if (_count) {
+-            npt_cs_decoder_set_fatal(dec); /* data sent but no buffer */
+-        }
++    if (pResourceAllocationInfo1 && npt_decode_array_count_unchecked(dec) == count) {
++        for (UINT i = 0; i < count; ++i)
++            npt_decode_D3D12_RESOURCE_ALLOCATION_INFO1(dec, &pResourceAllocationInfo1[i]);
+     }
+@@ -8232,3 +8226,3 @@ npt_call_ID3D12Device4_GetResourceAllocationInfo1(struct npt_ring *ring,
+         D3D12_RESOURCE_ALLOCATION_INFO _ret;
+-        npt_decode_ID3D12Device4_GetResourceAllocationInfo1_reply(dec, pResourceAllocationInfo1, &_ret);
++        npt_decode_ID3D12Device4_GetResourceAllocationInfo1_reply(dec, numResourceDescs, pResourceAllocationInfo1, &_ret);
+         npt_ring_free_command_reply(ring, &submit);
+@@ -10090,5 +10084,4 @@ npt_sizeof_ID3D12Device8_GetResourceAllocationInfo2_reply(const UINT visibleMask
+ /* skip pResourceDescs (input only) */
+-    cmd_size += npt_sizeof_array_count(pResourceAllocationInfo1 ? numResourceDescs : 0);
+-    if (pResourceAllocationInfo1)
+-        cmd_size += (size_t)(numResourceDescs) * npt_sizeof_D3D12_RESOURCE_ALLOCATION_INFO1(&(const D3D12_RESOURCE_ALLOCATION_INFO1){0}, 1);
++    cmd_size += npt_sizeof_array_count(numResourceDescs);
++    cmd_size += (size_t)numResourceDescs * npt_sizeof_D3D12_RESOURCE_ALLOCATION_INFO1(&(const D3D12_RESOURCE_ALLOCATION_INFO1){0}, 1);
+     return cmd_size;
+@@ -10097,3 +10090,3 @@ npt_sizeof_ID3D12Device8_GetResourceAllocationInfo2_reply(const UINT visibleMask
+ static inline void
+-npt_decode_ID3D12Device8_GetResourceAllocationInfo2_reply(struct npt_cs_decoder *dec,
++npt_decode_ID3D12Device8_GetResourceAllocationInfo2_reply(struct npt_cs_decoder *dec, UINT count,
+                                                           D3D12_RESOURCE_ALLOCATION_INFO1 * pResourceAllocationInfo1,
+@@ -10120,10 +10113,5 @@ npt_decode_ID3D12Device8_GetResourceAllocationInfo2_reply(struct npt_cs_decoder
+     if (ret) npt_decode_D3D12_RESOURCE_ALLOCATION_INFO(dec, ret);
+-    {
+-        const uint64_t _count = npt_decode_array_count_unchecked(dec);
+-        if (_count && pResourceAllocationInfo1) {
+-            for (uint32_t _i = 0; _i < (uint32_t)_count; _i++)
+-                npt_decode_D3D12_RESOURCE_ALLOCATION_INFO1(dec, (D3D12_RESOURCE_ALLOCATION_INFO1 *)&pResourceAllocationInfo1[_i]);
+-        } else if (_count) {
+-            npt_cs_decoder_set_fatal(dec); /* data sent but no buffer */
+-        }
++    if (pResourceAllocationInfo1 && npt_decode_array_count_unchecked(dec) == count) {
++        for (UINT i = 0; i < count; ++i)
++            npt_decode_D3D12_RESOURCE_ALLOCATION_INFO1(dec, &pResourceAllocationInfo1[i]);
+     }
+@@ -10187,3 +10175,3 @@ npt_call_ID3D12Device8_GetResourceAllocationInfo2(struct npt_ring *ring,
+         D3D12_RESOURCE_ALLOCATION_INFO _ret;
+-        npt_decode_ID3D12Device8_GetResourceAllocationInfo2_reply(dec, pResourceAllocationInfo1, &_ret);
++        npt_decode_ID3D12Device8_GetResourceAllocationInfo2_reply(dec, numResourceDescs, pResourceAllocationInfo1, &_ret);
+         npt_ring_free_command_reply(ring, &submit);
+@@ -12284,5 +12272,4 @@ npt_sizeof_ID3D12Device12_GetResourceAllocationInfo3_reply(const UINT visibleMas
+ /* skip ppCastableFormats (input only) */
+-    cmd_size += npt_sizeof_array_count(pResourceAllocationInfo1 ? numResourceDescs : 0);
+-    if (pResourceAllocationInfo1)
+-        cmd_size += (size_t)(numResourceDescs) * npt_sizeof_D3D12_RESOURCE_ALLOCATION_INFO1(&(const D3D12_RESOURCE_ALLOCATION_INFO1){0}, 1);
++    cmd_size += npt_sizeof_array_count(numResourceDescs);
++    cmd_size += (size_t)numResourceDescs * npt_sizeof_D3D12_RESOURCE_ALLOCATION_INFO1(&(const D3D12_RESOURCE_ALLOCATION_INFO1){0}, 1);
+     return cmd_size;
+@@ -12291,3 +12278,3 @@ npt_sizeof_ID3D12Device12_GetResourceAllocationInfo3_reply(const UINT visibleMas
+ static inline void
+-npt_decode_ID3D12Device12_GetResourceAllocationInfo3_reply(struct npt_cs_decoder *dec,
++npt_decode_ID3D12Device12_GetResourceAllocationInfo3_reply(struct npt_cs_decoder *dec, UINT count,
+                                                            D3D12_RESOURCE_ALLOCATION_INFO1 * pResourceAllocationInfo1,
+@@ -12314,10 +12301,5 @@ npt_decode_ID3D12Device12_GetResourceAllocationInfo3_reply(struct npt_cs_decoder
+     if (ret) npt_decode_D3D12_RESOURCE_ALLOCATION_INFO(dec, ret);
+-    {
+-        const uint64_t _count = npt_decode_array_count_unchecked(dec);
+-        if (_count && pResourceAllocationInfo1) {
+-            for (uint32_t _i = 0; _i < (uint32_t)_count; _i++)
+-                npt_decode_D3D12_RESOURCE_ALLOCATION_INFO1(dec, (D3D12_RESOURCE_ALLOCATION_INFO1 *)&pResourceAllocationInfo1[_i]);
+-        } else if (_count) {
+-            npt_cs_decoder_set_fatal(dec); /* data sent but no buffer */
+-        }
++    if (pResourceAllocationInfo1 && npt_decode_array_count_unchecked(dec) == count) {
++        for (UINT i = 0; i < count; ++i)
++            npt_decode_D3D12_RESOURCE_ALLOCATION_INFO1(dec, &pResourceAllocationInfo1[i]);
+     }
+@@ -12387,3 +12369,3 @@ npt_call_ID3D12Device12_GetResourceAllocationInfo3(struct npt_ring *ring,
+         D3D12_RESOURCE_ALLOCATION_INFO _ret;
+-        npt_decode_ID3D12Device12_GetResourceAllocationInfo3_reply(dec, pResourceAllocationInfo1, &_ret);
++        npt_decode_ID3D12Device12_GetResourceAllocationInfo3_reply(dec, numResourceDescs, pResourceAllocationInfo1, &_ret);
+         npt_ring_free_command_reply(ring, &submit);
