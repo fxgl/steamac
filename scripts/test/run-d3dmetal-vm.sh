@@ -105,6 +105,9 @@ fi
 GUEST
 
 export STEAMAC_DEFAULTS_DOMAIN=es.fxgam.steamac.d3dmetal-test STEAMAC_SENTRY=0
+# Waiting for the previous presentation can turn 60 Hz into 40 Hz on a 120 Hz Mac.
+# Set STEAMAC_EVEN_PACING=1 to compare with the launcher's minimum frame duration.
+export STEAMAC_EVEN_PACING=${STEAMAC_EVEN_PACING:-0}
 export STEAMAC_NEPTUNE=1 NPT_CAPSET_D3D12=1 NPT_BACKEND=d3dmetal
 export RENDER_SERVER_EXEC_PATH="$render_server"
 export D3DMETAL_FRAMEWORK_PATH
