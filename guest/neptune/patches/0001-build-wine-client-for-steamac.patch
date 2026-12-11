@@ -1,0 +1,69 @@
+Subject: [PATCH] Build the Wine client for SteamAC
+
+Build the Linux Wine helper separately when cross-compiling on macOS.
+Emit the export table the Wine builtin carrier expects, and align mappable
+virtio-gpu blobs to the Apple silicon host page size.
+
+diff --git a/src/virtio/neptune/npt_renderer_virtgpu_wine.c b/src/virtio/neptune/npt_renderer_virtgpu_wine.c
+--- a/src/virtio/neptune/npt_renderer_virtgpu_wine.c
++++ b/src/virtio/neptune/npt_renderer_virtgpu_wine.c
+@@ -49,6 +49,9 @@
+ }
+ #define align64 npt_align64
+
++/* The SteamAC Mac host maps virtio-gpu blobs at 16 KiB granularity. */
++#define STEAMAC_BLOB_ALIGNMENT (16 * 1024)
++
+ struct npt_virtgpu_wine_shmem {
+    struct npt_renderer_shmem base;
+    uint32_t gem_handle;
+@@ -159,7 +162,7 @@
+ {
+    struct npt_virtgpu_wine *gpu = (struct npt_virtgpu_wine *)r;
+
+-   size_t alloc_size = (size_t)align64(size, 4096);
++   size_t alloc_size = (size_t)align64(size, STEAMAC_BLOB_ALIGNMENT);
+
+    uint32_t bo_handle, res_handle;
+    if (unixlib_virtgpu_create_blob(gpu->drm_fd,
+@@ -251,7 +254,7 @@
+ {
+    struct npt_virtgpu_wine *gpu = (struct npt_virtgpu_wine *)r;
+
+-   size = align64(size, 4096);
++   size = align64(size, STEAMAC_BLOB_ALIGNMENT);
+
+    uint32_t bo_handle, res_handle;
+    if (unixlib_virtgpu_create_blob(gpu->drm_fd,
+diff --git a/src/virtio/neptune/nptunix/meson.build b/src/virtio/neptune/nptunix/meson.build
+--- a/src/virtio/neptune/nptunix/meson.build
++++ b/src/virtio/neptune/nptunix/meson.build
+@@ -45,6 +45,7 @@
+ #     meson setup -Dbuild.pkg_config_path=/path/to/sysroot/lib/pkgconfig builddir-win64
+ # (cross builds don't propagate PKG_CONFIG_PATH from the calling env to the
+ # build-machine pkg-config; the `build.` prefix targets the build machine.)
++if build_machine.system() == 'linux'
+ npt_dep_xcb_dri3_new = dependency('xcb-dri3',
+                                    version : '>= 1.16', native : true,
+                                    required : false)
+@@ -95,6 +96,8 @@
+   install : false,
+ )
+
++endif
++
+ if npt_is_windows
+   # ----- nptunix.dll (PE carrier, marker-patched) -----
+   #
+diff --git a/src/virtio/neptune/nptunix/nptunix_pe.c b/src/virtio/neptune/nptunix/nptunix_pe.c
+--- a/src/virtio/neptune/nptunix/nptunix_pe.c
++++ b/src/virtio/neptune/nptunix/nptunix_pe.c
+@@ -9,7 +9,7 @@
+
+ #include <windows.h>
+
+-BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved);
++__declspec(dllexport) BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved);
+
+ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
+ {
