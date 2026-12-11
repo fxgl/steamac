@@ -16,6 +16,7 @@ int main(void)
         return 1;
     }
     ID3D12Device *device = NULL;
+    ID3D12Device4 *device4 = NULL;
     ID3D12CommandQueue *queue = NULL;
     ID3D12Fence *fence = NULL;
     HANDLE event = NULL;
@@ -61,6 +62,32 @@ int main(void)
         goto done;
     }
     puts("D3D12 copyable footprints passed with optional outputs omitted");
+    fflush(stdout);
+
+    operation = "QueryInterface(ID3D12Device4)";
+    hr = ID3D12Device_QueryInterface(device, &IID_ID3D12Device4, (void **)&device4);
+    if (FAILED(hr))
+        goto done;
+    /* 510 records leave less than one full reply at the end of the 1 MiB pool
+     * after 85 pairs if the guest reserves only the total for the second call. */
+    enum { count = 510 };
+    D3D12_RESOURCE_DESC textures[count];
+    D3D12_RESOURCE_ALLOCATION_INFO1 details[count] = {0};
+    for (unsigned i = 0; i < count; ++i)
+        textures[i] = texture;
+    for (unsigned i = 0; i < 100; ++i) {
+        D3D12_RESOURCE_ALLOCATION_INFO full = {0}, total = {0};
+        details[count - 1].SizeInBytes = 0;
+        device4->lpVtbl->GetResourceAllocationInfo1(device4, &full, 0, count, textures, details);
+        device4->lpVtbl->GetResourceAllocationInfo1(device4, &total, 0, count, textures, NULL);
+        if (!full.SizeInBytes || full.SizeInBytes == UINT64_MAX || !details[count - 1].SizeInBytes ||
+            total.SizeInBytes != full.SizeInBytes || total.Alignment != full.Alignment) {
+            printf("Allocation query %u failed: full %" PRIu64 ", size only %" PRIu64 "\n",
+                   i, full.SizeInBytes, total.SizeInBytes);
+            goto done;
+        }
+    }
+    puts("D3D12 resource allocation passed with optional details omitted");
     fflush(stdout);
 
     D3D12_COMMAND_QUEUE_DESC desc = { .Type = D3D12_COMMAND_LIST_TYPE_DIRECT };
@@ -129,6 +156,8 @@ done:
         ID3D12Fence_Release(fence);
     if (queue)
         ID3D12CommandQueue_Release(queue);
+    if (device4)
+        ID3D12Device4_Release(device4);
     if (device)
         ID3D12Device_Release(device);
     return status;
