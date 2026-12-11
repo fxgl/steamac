@@ -1,0 +1,32 @@
+From: fp2s92d5pd-bit <246390761+fp2s92d5pd-bit@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 17:45:00 +0000
+Subject: [PATCH] kk: report FP16 denormal preservation
+
+Apple GPUs keep FP16 denormals; Honeykrisp reports
+shaderDenormPreserveFloat16 with independent denorm behaviour on the
+same GPU family. With NONE/false, vkd3d-proton reports
+Native16BitShaderOpsSupported = FALSE, and D3D12 shaders that use
+native 16-bit types are rejected.
+FP32 still has no denorm control, so only 32-bit is independent.
+
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -752,12 +752,15 @@
+       .independentResolve = true,
+       .driverID = VK_DRIVER_ID_MESA_KOSMICKRISP,
+       .conformanceVersion = (VkConformanceVersion){1, 4, 6, 2},
+-      .denormBehaviorIndependence = VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE,
++      /* Apple GPUs keep FP16 denormals in hardware (Honeykrisp reports the
++       * same); FP32 has no control, so only it is independent. vkd3d-proton
++       * needs this for Native16BitShaderOpsSupported. */
++      .denormBehaviorIndependence = VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_32_BIT_ONLY,
+       .roundingModeIndependence = VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE,
+       .shaderSignedZeroInfNanPreserveFloat16 = true,
+       .shaderSignedZeroInfNanPreserveFloat32 = true,
+       .shaderSignedZeroInfNanPreserveFloat64 = false,
+-      .shaderDenormPreserveFloat16 = false,
++      .shaderDenormPreserveFloat16 = true,
+       .shaderDenormPreserveFloat32 = false,
+       .shaderDenormPreserveFloat64 = false,
+       .shaderDenormFlushToZeroFloat16 = false,
