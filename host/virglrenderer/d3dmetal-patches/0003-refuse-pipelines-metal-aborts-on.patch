@@ -1,0 +1,154 @@
+SPDX-License-Identifier: MIT
+Source: https://github.com/Zagrios/Voile/blob/2e7dff1a5e34592d22b17486dc02b2ce83298e6f/patches/d3dmetal-native/0003-refuse-pipelines-metal-aborts-on.patch
+
+Refuse a graphics pipeline that Direct3D 12 refuses and Metal would abort the
+render server on, with E_INVALIDARG, instead of handing it to D3DMetal:
+a render-target format that cannot be rendered to, a depth-stencil format that
+cannot be bound as depth-stencil, a sample count the format cannot take, more
+than 8 render targets, or an input layout of more than 32 elements or with a
+slot past 31. Alpha to coverage on an integer render target, which the
+hardware ignores, is dropped instead. Only formats the format table describes
+are judged, as in CheckFeatureSupport.
+
+Hunt: Showdown 1896 asks for a pipeline with a BC6H_UF16 render target while it
+precaches pipelines after sign-in. Metal's descriptor validation aborted the
+render server ("MTLPixelFormatBC6H_RGBUfloat is not color renderable") and the
+game quit with DXGI_ERROR_DRIVER_INTERNAL_ERROR. With this patch the game gets
+E_INVALIDARG, as on Windows, and carries on to the main menu. The input-layout
+and alpha-to-coverage cases came out of a sweep of pipelines with every DXGI
+format; each aborted the render server the same way.
+
+Only CreateGraphicsPipelineState is hooked at this pin. The pipeline-stream and
+pipeline-library paths reach D3DMetal unchecked; the same test fits there once
+they are hooked.
+
+diff --git a/src/dmn_com_hooks.cpp b/src/dmn_com_hooks.cpp
+--- a/src/dmn_com_hooks.cpp
++++ b/src/dmn_com_hooks.cpp
+@@ -3345,6 +3345,97 @@
+     }
+ };
+
++/* == Pipelines Metal would abort on ======================================== */
++
++/* Direct3D 12 refuses a graphics pipeline whose render-target or
++ * depth-stencil format cannot be bound that way, or whose sample count the
++ * format cannot take, with E_INVALIDARG.  D3DMetal hands such a pipeline to
++ * Metal, whose descriptor validation aborts the render server
++ * ("MTLPixelFormatBC6H_RGBUfloat is not color renderable"), and the game sees
++ * DXGI_ERROR_DRIVER_INTERNAL_ERROR.  Hunt: Showdown 1896 asks for one with a
++ * BC6H_UF16 target while it precaches pipelines.  Only formats the table
++ * describes are judged, as in CheckFeatureSupport; every slot is looked at,
++ * since a slot past NumRenderTargets must be UNKNOWN anyway. */
++static bool dmn_pso_format_refused(const char* what, DXGI_FORMAT format,
++                                   uint32_t bind, UINT samples) {
++    uint32_t support = 0;
++    if (format == DXGI_FORMAT_UNKNOWN ||
++        !dmn_format_support((uint32_t)format, &support))
++        return false;
++    if (!(support & bind))
++        DMN_WARN("pso: %s has DXGI format %u, which cannot be bound that way; "
++                 "refusing as Direct3D 12 does", what, (unsigned)format);
++    else if (samples > 1 && !dmn_format_msaa_ok((uint32_t)format, samples))
++        DMN_WARN("pso: %s has DXGI format %u, which cannot take %u samples; "
++                 "refusing as Direct3D 12 does", what, (unsigned)format, samples);
++    else
++        return false;
++    return true;
++}
++
++static bool dmn_pso_targets_refused(UINT count, const DXGI_FORMAT* rtv,
++                                    DXGI_FORMAT dsv, UINT samples) {
++    if (count > D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT) {
++        DMN_WARN("pso: %u render targets; refusing as Direct3D 12 does", count);
++        return true;
++    }
++    for (UINT i = 0; i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; i++) {
++        char what[32];
++        snprintf(what, sizeof(what), "render target %u", i);
++        if (dmn_pso_format_refused(what, rtv[i], DMN_FMT_SUPPORT_RENDER_TARGET,
++                                   i < count ? samples : 1))
++            return true;
++    }
++    return dmn_pso_format_refused("depth-stencil", dsv,
++                                  DMN_FMT_SUPPORT_DEPTH_STENCIL, samples);
++}
++
++/* Direct3D 12 refuses an input layout of more than 32 elements or with an
++ * element in an input slot past 31.  D3DMetal turns such a slot into an
++ * invalid Metal value and Metal aborts the render server
++ * ("inputPrimitiveTopology value (1048579) is invalid"). */
++static bool dmn_pso_input_refused(const D3D12_INPUT_LAYOUT_DESC& layout) {
++    if (!layout.NumElements)
++        return false;
++    if (layout.NumElements > 32 /* D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT */ ||
++        !layout.pInputElementDescs) {
++        DMN_WARN("pso: input layout of %u elements; refusing as Direct3D 12 "
++                 "does", layout.NumElements);
++        return true;
++    }
++    for (UINT i = 0; i < layout.NumElements; i++)
++        if (layout.pInputElementDescs[i].InputSlot >=
++            D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT) {
++            DMN_WARN("pso: input element %u is in slot %u; refusing as "
++                     "Direct3D 12 does", i,
++                     layout.pInputElementDescs[i].InputSlot);
++            return true;
++        }
++    return false;
++}
++
++/* Integer render-target formats, for which alpha to coverage means nothing:
++ * the hardware ignores it, while Metal's descriptor validation aborts on it
++ * ("alphaToCoverageEnabled requires a float/unorm pixel format"). */
++static bool dmn_dxgi_is_integer(DXGI_FORMAT f) {
++    switch (f) {
++    case DXGI_FORMAT_R32G32B32A32_UINT: case DXGI_FORMAT_R32G32B32A32_SINT:
++    case DXGI_FORMAT_R32G32B32_UINT: case DXGI_FORMAT_R32G32B32_SINT:
++    case DXGI_FORMAT_R16G16B16A16_UINT: case DXGI_FORMAT_R16G16B16A16_SINT:
++    case DXGI_FORMAT_R32G32_UINT: case DXGI_FORMAT_R32G32_SINT:
++    case DXGI_FORMAT_R10G10B10A2_UINT:
++    case DXGI_FORMAT_R8G8B8A8_UINT: case DXGI_FORMAT_R8G8B8A8_SINT:
++    case DXGI_FORMAT_R16G16_UINT: case DXGI_FORMAT_R16G16_SINT:
++    case DXGI_FORMAT_R32_UINT: case DXGI_FORMAT_R32_SINT:
++    case DXGI_FORMAT_R8G8_UINT: case DXGI_FORMAT_R8G8_SINT:
++    case DXGI_FORMAT_R16_UINT: case DXGI_FORMAT_R16_SINT:
++    case DXGI_FORMAT_R8_UINT: case DXGI_FORMAT_R8_SINT:
++        return true;
++    default:
++        return false;
++    }
++}
++
+ /* In-driver-converted DXIL reaches D3DMetal with its subroutines inlined
+  * (see dmn_dxil_inline_subroutines).  The runtime converts DXBC of every
+  * stage that way -- D3D12 titles shipping FXC bytecode, D3D11On12,
+@@ -3355,6 +3446,14 @@
+     auto orig = DMN_ORIG(d3d12_CreateGraphicsPipelineState, This);
+     if (!orig)
+         return E_FAIL;
++    if (desc && (dmn_pso_targets_refused(desc->NumRenderTargets,
++                                         desc->RTVFormats, desc->DSVFormat,
++                                         desc->SampleDesc.Count) ||
++                 dmn_pso_input_refused(desc->InputLayout))) {
++        if (out)
++            *out = nullptr;
++        return E_INVALIDARG;
++    }
+     D3D12_GRAPHICS_PIPELINE_STATE_DESC norm;
+     DmnNormalizedStage stages[5];
+     if (desc) {
+@@ -3364,6 +3463,13 @@
+                                          &norm.HS, &norm.GS};
+         for (int i = 0; i < 5; i++)
+             changed = stages[i].apply(*bcs[i]) || changed;
++        if (norm.BlendState.AlphaToCoverageEnable && norm.NumRenderTargets &&
++            dmn_dxgi_is_integer(norm.RTVFormats[0])) {
++            norm.BlendState.AlphaToCoverageEnable = FALSE;
++            changed = true;
++            DMN_INFO("pso: alpha to coverage dropped for integer render "
++                     "target format %u", (unsigned)norm.RTVFormats[0]);
++        }
+         if (changed)
+             desc = &norm;
+     }

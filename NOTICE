@@ -16,6 +16,10 @@ MIT (LICENSES/MIT.txt) - patches for MIT-licensed projects, so they can go upstr
   guest/neptune/patches/        (UTM's virtio-win-mesa)
   Copyright 2026 FX GAMES FZ LLC and the patch authors
 
+MIT (LICENSES/MIT.txt) - host/virglrenderer/d3dmetal-patches/:
+  Adaptations to UTM's d3dmetal-native from Zagrios/Voile. The source revision is
+  recorded in each patch. The patched upstream project is Copyright 2026 Turing Software LLC.
+
 MIT (LICENSES/MIT.txt) - derived from Valve Corporation's deckard-steamvr-session package
 (SteamOS for Steam Frame; MIT according to its package metadata):
   guest/layer/usr/lib/steamos/gamescope-session
