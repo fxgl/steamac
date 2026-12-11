@@ -1,0 +1,70 @@
+Subject: [PATCH] neptune: keep GetResourceTiling outputs aligned
+
+The renderer sends the tile count, packed mip description and tile
+shape together. Decode skipped fields into temporaries so the following
+outputs stay aligned. Use the input capacity to size the reply and
+bound the number of subresource records copied back.
+
+diff --git a/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h b/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h
+--- a/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h
++++ b/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h
+@@ -5668,7 +5668,7 @@ npt_sizeof_ID3D12Device_GetResourceTiling_reply(const ID3D12Resource * pTiledRes
+     cmd_size += npt_sizeof_UINT(&(const UINT){0}, 1);
+ /* skip FirstSubresourceTilingToGet (input only) */
+-    cmd_size += npt_sizeof_array_count(pSubresourceTilingsForNonPackedMips ? (pNumSubresourceTilings ? *pNumSubresourceTilings : 0) : 0);
+-    if (pSubresourceTilingsForNonPackedMips)
+-        cmd_size += (size_t)((pNumSubresourceTilings ? *pNumSubresourceTilings : 0)) * npt_sizeof_D3D12_SUBRESOURCE_TILING(&(const D3D12_SUBRESOURCE_TILING){0}, 1);
++    const UINT capacity = pNumSubresourceTilings ? *pNumSubresourceTilings : 0;
++    cmd_size += npt_sizeof_array_count(capacity);
++    cmd_size += (size_t)capacity * npt_sizeof_D3D12_SUBRESOURCE_TILING(&(const D3D12_SUBRESOURCE_TILING){0}, 1);
+     return cmd_size;
+ }
+@@ -5699,28 +5699,24 @@ npt_decode_ID3D12Device_GetResourceTiling_reply(struct npt_cs_decoder *dec,
+         return;
+     }
+-    if (npt_decode_simple_pointer(dec)) {
+-        if (pNumTilesForEntireResource)
+-            npt_decode_UINT(dec, (UINT *)pNumTilesForEntireResource);
+-    }
+-    if (npt_decode_simple_pointer(dec)) {
+-        if (pPackedMipDesc)
+-            npt_decode_D3D12_PACKED_MIP_INFO(dec, (D3D12_PACKED_MIP_INFO *)pPackedMipDesc);
+-    }
+-    if (npt_decode_simple_pointer(dec)) {
+-        if (pStandardTileShapeForNonPackedMips)
+-            npt_decode_D3D12_TILE_SHAPE(dec, (D3D12_TILE_SHAPE *)pStandardTileShapeForNonPackedMips);
+-    }
+-    if (npt_decode_simple_pointer(dec)) {
+-        if (pNumSubresourceTilings)
+-            npt_decode_UINT(dec, (UINT *)pNumSubresourceTilings);
+-    }
+-    {
+-        const uint64_t _count = npt_decode_array_count_unchecked(dec);
+-        if (_count && pSubresourceTilingsForNonPackedMips) {
+-            for (uint32_t _i = 0; _i < (uint32_t)_count; _i++)
+-                npt_decode_D3D12_SUBRESOURCE_TILING(dec, (D3D12_SUBRESOURCE_TILING *)&pSubresourceTilingsForNonPackedMips[_i]);
+-        } else if (_count) {
+-            npt_cs_decoder_set_fatal(dec); /* data sent but no buffer */
+-        }
++    /* The host sends the first three fields even if the caller omitted them. */
++    if (npt_decode_simple_pointer(dec))
++        npt_decode_UINT(dec, pNumTilesForEntireResource ? pNumTilesForEntireResource : &(UINT){0});
++    if (npt_decode_simple_pointer(dec))
++        npt_decode_D3D12_PACKED_MIP_INFO(dec, pPackedMipDesc ? pPackedMipDesc : &(D3D12_PACKED_MIP_INFO){0});
++    if (npt_decode_simple_pointer(dec))
++        npt_decode_D3D12_TILE_SHAPE(dec, pStandardTileShapeForNonPackedMips ?
++            pStandardTileShapeForNonPackedMips : &(D3D12_TILE_SHAPE){0});
++
++    const UINT capacity = pNumSubresourceTilings ? *pNumSubresourceTilings : 0;
++    UINT written = 0;
++    if (npt_decode_simple_pointer(dec))
++        npt_decode_UINT(dec, &written);
++    if (written > capacity || npt_decode_array_count_unchecked(dec) != written)
++        written = 0;
++    if (pNumSubresourceTilings)
++        *pNumSubresourceTilings = written;
++    if (pSubresourceTilingsForNonPackedMips) {
++        for (UINT i = 0; i < written; ++i)
++            npt_decode_D3D12_SUBRESOURCE_TILING(dec, &pSubresourceTilingsForNonPackedMips[i]);
+     }
+ }
