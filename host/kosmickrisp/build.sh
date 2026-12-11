@@ -522,6 +522,10 @@
 #              card: queued programs of devices that submitted within 1 s and urgent ones of the
 #              others, compiled ones a frame needed or of a device on screen; not Steam's shader
 #              pre-cache, which never submits (repro compile_pool.c: background).
+#   0112       steamac: report FP16 denormal preservation (denormBehaviorIndependence
+#              32_BIT_ONLY, shaderDenormPreserveFloat16), as Honeykrisp does on Apple GPUs. Without it
+#              vkd3d-proton reports Native16BitShaderOpsSupported = FALSE and rejects D3D12 shaders
+#              that use native 16-bit types (The Witcher 3 GTAO drew blocks).
 #
 # Two meson builds: (1) the host compiler tools mesa_clc + vtn_bindgen2 against Homebrew LLVM
 # (shared) and SPIRV-LLVM-Translator, installed into work/build/host-kosmickrisp/clc; (2) the driver
