@@ -5,7 +5,16 @@
 # Set DMN_LOG=info to trace D3DMetal imports and allocations.
 # Select "SteamMac D3DMetal" for the game in Steam.
 # Pass a compiled neptune-d3d12.c as PROBE_EXE to check D3D12 replies and fences at boot.
+# Set DOZEN_DIR to the build-neptune-dozen.sh payload for Windows Vulkan and D3D9.
+# DOZEN_TEST=1 checks both Windows architectures and shuts down without registering a tool.
 set -eu
+
+case ${DOZEN_TEST:-0} in
+    0) ;;
+    1) : "${DOZEN_DIR:?set DOZEN_DIR for the Dozen smoke test}"
+       [ -z "${3:-}" ] || { echo 'DOZEN_TEST already includes the D3D12 probe' >&2; exit 1; } ;;
+    *) echo 'DOZEN_TEST must be 0 or 1' >&2; exit 1 ;;
+esac
 
 disk=${1:?usage: sh scripts/test/run-d3dmetal-vm.sh DISK GUEST_ARTIFACTS [PROBE_EXE]}
 guest=${2:?pass the directory with Image, initramfs.cpio.gz and steamac-layer.img}
@@ -61,7 +70,27 @@ run=$(mktemp -d "$root/work/d3dmetal-vm.XXXXXXXX")
 share=$run/share
 mkdir "$share"
 cp "$here/stage-d3dmetal-tool.py" "$share/"
-cp -R "$payload" "$share/payload"
+dozen_boot=
+if [ -n "${DOZEN_DIR:-}" ]; then
+    dozen_boot='steamac.dozen=1 '
+    mkdir -p "$share/dozen/aarch64-unix"
+    cp "$DOZEN_DIR/register.bat" "$share/dozen/"
+    cp "$DOZEN_DIR/aarch64-unix/nptunix.so" "$share/dozen/aarch64-unix/"
+    for arch in i386-windows x86_64-windows; do
+        mkdir "$share/dozen/$arch"
+        for file in d3d9.dll d3d11.dll d3d12.dll dxgi.dll nptunix.dll vulkan-1.dll vulkan_dzn.dll DXIL.dll dzn_icd.json; do
+            cp "$DOZEN_DIR/$arch/$file" "$share/dozen/$arch/"
+        done
+        if [ "${DOZEN_TEST:-0}" = 1 ]; then
+            cp "$DOZEN_DIR/$arch/probe.exe" "$share/dozen/$arch/"
+        fi
+    done
+    if [ "${DOZEN_TEST:-0}" = 1 ]; then
+        cp "$DOZEN_DIR/d3d9.exe" "$DOZEN_DIR/d3d11.exe" "$DOZEN_DIR/d3d12.exe" "$share/dozen/"
+        cp "$here/test-dozen.sh" "$share/test-dozen.sh"
+    fi
+fi
+cp -R "$payload/" "$share/payload"
 if [ -n "$probe" ]; then
     cp "$probe" "$share/probe.exe"
 fi
@@ -69,10 +98,23 @@ cat > "$share/run.sh" <<'GUEST'
 #!/bin/sh
 set -eu
 exec > /mnt/guest.log 2>&1
+if [ -f /mnt/test-dozen.sh ]; then
+    systemctl --no-block start graphical.target
+    status=0
+    runuser -u steamos -- env HOME=/home/steamos /bin/sh /mnt/test-dozen.sh || status=$?
+    echo "Dozen probe status $status"
+    systemctl --no-block poweroff
+    exit "$status"
+fi
 if ! bundle=$(runuser -u steamos -- env HOME=/home/steamos python3 /mnt/stage-d3dmetal-tool.py /mnt/payload); then
     printf 'Could not stage the D3DMetal Proton tool\n'
     systemctl --no-block start graphical.target
     exit 0
+fi
+if [ -d /mnt/dozen ]; then
+    if ! runuser -u steamos -- env HOME=/home/steamos python3 /mnt/stage-d3dmetal-tool.py /mnt/dozen --dozen; then
+        echo 'Could not stage the Dozen Proton tool'
+    fi
 fi
 tool=$bundle/tool
 printf 'Staged D3DMetal Proton tool %s\n' "$tool"
@@ -120,10 +162,19 @@ fi
 
 # The only writable VM disk is the caller's disk. The launcher's disk lock
 # handles concurrent launches.
-cmdline='console=hvc0 loglevel=4 rootwait steamac.d3dmetal=1 systemd.run="/usr/bin/mount -t virtiofs macshare /mnt" systemd.run="/bin/sh /mnt/run.sh" systemd.run_success_action=none systemd.run_failure_action=none'
+cmdline='console=hvc0 loglevel=4 rootwait steamac.d3dmetal=1 '"$dozen_boot"'systemd.run="/usr/bin/mount -t virtiofs macshare /mnt" systemd.run="/bin/sh /mnt/run.sh" systemd.run_success_action=none systemd.run_failure_action=none'
 echo "D3DMetal run logs: $run"
-exec "$out/steamac-vm" --kernel "$guest/Image" --initrd "$guest/initramfs.cpio.gz" \
+set -- "$out/steamac-vm" --kernel "$guest/Image" --initrd "$guest/initramfs.cpio.gz" \
     --cmdline "$cmdline" --disk "$disk" --disk "$guest/steamac-layer.img:ro" \
     --share "$share" --no-share-library --mem 12288 --cpus 8 --display 1280x800 \
     --vulkan-driver "$vulkan_driver" --no-ssh --no-crash-reports --perf-stats \
-    --control-fifo "$run/control" --log "$run/console.log" >"$run/launcher.log" 2>&1
+    --control-fifo "$run/control" --log "$run/console.log"
+if [ "${DOZEN_TEST:-0}" = 1 ]; then
+    "$@" >"$run/launcher.log" 2>&1
+    grep -qx 'Dozen probe status 0' "$share/guest.log" || {
+        echo "Dozen probe failed, see $share/guest.log" >&2
+        exit 1
+    }
+else
+    exec "$@" >"$run/launcher.log" 2>&1
+fi
