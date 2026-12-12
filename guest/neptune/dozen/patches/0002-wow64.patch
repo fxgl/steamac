@@ -1,0 +1,364 @@
+Subject: [PATCH] neptune: share fixed-width Wine calls and reserve x86 mappings
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+diff --git a/src/virtio/neptune/nptunix/npt_unixlib.h b/src/virtio/neptune/nptunix/npt_unixlib.h
+--- a/src/virtio/neptune/nptunix/npt_unixlib.h
++++ b/src/virtio/neptune/nptunix/npt_unixlib.h
+@@ -14,6 +14,7 @@
+
+ #include "../npt_display.h"
+
++/* Pointers use a fixed-width representation across Wine's WoW64 boundary. */
+ #define NPT_WSI_MAX_IMAGES 4
+
+ /* NPT_MAX_TIMELINES for the unix side, which cannot include the transport
+@@ -21,13 +22,13 @@
+ #define NPT_UNIX_MAX_TIMELINES 64u
+
+ struct npt_unix_connect_params {
+-   const char *path;
++   uint64_t path;
+    int result_fd;
+ };
+
+ struct npt_unix_rw_params {
+    int fd;
+-   void *buf;
++   uint64_t buf;
+    uint64_t size;
+    int64_t result;
+ };
+@@ -57,11 +58,11 @@
+ struct npt_unix_mmap_params {
+    uint64_t size;
+    int fd;
+-   void *result_ptr;
++   uint64_t address;  /* in: optional reserved address; out: mapping or zero */
+ };
+
+ struct npt_unix_munmap_params {
+-   void *addr;
++   uint64_t addr;
+    uint64_t size;
+ };
+
+@@ -126,7 +127,7 @@
+    int fd;
+    uint32_t cap_set_id;
+    uint32_t cap_set_ver;
+-   void *capset;
++   uint64_t capset;
+    uint32_t size;
+    int result;
+ };
+@@ -155,14 +156,14 @@
+    int fd;
+    uint32_t gem_handle;
+    uint64_t size;
+-   void *result_ptr;
++   uint64_t address;  /* in: optional reserved address; out: mapping or zero */
+ };
+
+ struct npt_unix_virtgpu_execbuffer_params {
+    int fd;
+    uint32_t flags;
+    uint32_t size;
+-   const void *command;
++   uint64_t command;
+    uint32_t ring_idx;
+    /* Out if FENCE_FD_OUT, else -1. */
+    int fence_fd;
+@@ -205,19 +206,19 @@
+  * release: dec refcount; if `device_out != NULL`, caller must destroy it.
+  */
+ struct npt_unix_singleton_acquire_params {
+-   void *device_out;
++   uint64_t device_out;
+    uint32_t won_creation;
+    uint32_t pad;
+ };
+
+ struct npt_unix_singleton_publish_params {
+-   void *device;
++   uint64_t device;
+    uint32_t success;
+    uint32_t pad;
+ };
+
+ struct npt_unix_singleton_release_params {
+-   void *device_out;
++   uint64_t device_out;
+    uint32_t pad0, pad1;
+ };
+
+diff --git a/src/virtio/neptune/nptunix/npt_unix.c b/src/virtio/neptune/nptunix/npt_unix.c
+--- a/src/virtio/neptune/nptunix/npt_unix.c
++++ b/src/virtio/neptune/nptunix/npt_unix.c
+@@ -34,7 +34,7 @@
+    struct sockaddr_un un;
+    memset(&un, 0, sizeof(un));
+    un.sun_family = AF_UNIX;
+-   snprintf(un.sun_path, sizeof(un.sun_path), "%s", p->path);
++   snprintf(un.sun_path, sizeof(un.sun_path), "%s", (const char *)(uintptr_t)p->path);
+
+    if (connect(s, (struct sockaddr *)&un, sizeof(un)) < 0) {
+       int e = errno; close(s); p->result_fd = -e;
+@@ -47,14 +47,14 @@
+ static NTSTATUS npt_do_read(void *args)
+ {
+    struct npt_unix_rw_params *p = args;
+-   p->result = read(p->fd, p->buf, p->size);
++   p->result = read(p->fd, (void *)(uintptr_t)p->buf, p->size);
+    return STATUS_SUCCESS;
+ }
+
+ static NTSTATUS npt_do_write(void *args)
+ {
+    struct npt_unix_rw_params *p = args;
+-   p->result = write(p->fd, p->buf, p->size);
++   p->result = write(p->fd, (void *)(uintptr_t)p->buf, p->size);
+    return STATUS_SUCCESS;
+ }
+
+@@ -104,15 +104,17 @@
+ static NTSTATUS npt_do_mmap(void *args)
+ {
+    struct npt_unix_mmap_params *p = args;
+-   void *r = mmap(NULL, p->size, PROT_READ | PROT_WRITE, MAP_SHARED, p->fd, 0);
+-   p->result_ptr = (r == MAP_FAILED) ? NULL : r;
++   void *address = (void *)(uintptr_t)p->address;
++   void *r = mmap(address, p->size, PROT_READ | PROT_WRITE,
++                  MAP_SHARED | (address ? MAP_FIXED : 0), p->fd, 0);
++   p->address = (r == MAP_FAILED) ? 0 : (uintptr_t)r;
+    return STATUS_SUCCESS;
+ }
+
+ static NTSTATUS npt_do_munmap(void *args)
+ {
+    struct npt_unix_munmap_params *p = args;
+-   munmap(p->addr, p->size);
++   munmap((void *)(uintptr_t)p->addr, p->size);
+    return STATUS_SUCCESS;
+ }
+
+@@ -146,11 +148,11 @@
+       pthread_cond_wait(&g_singleton_cond, &g_singleton_lock);
+    if (g_singleton_device) {
+       g_singleton_use_count++;
+-      p->device_out = g_singleton_device;
++      p->device_out = (uintptr_t)g_singleton_device;
+       p->won_creation = 0;
+    } else {
+       g_singleton_creating = 1;
+-      p->device_out = NULL;
++      p->device_out = 0;
+       p->won_creation = 1;
+    }
+    pthread_mutex_unlock(&g_singleton_lock);
+@@ -162,7 +164,7 @@
+    struct npt_unix_singleton_publish_params *p = args;
+    pthread_mutex_lock(&g_singleton_lock);
+    if (p->success) {
+-      g_singleton_device = p->device;
++      g_singleton_device = (void *)(uintptr_t)p->device;
+       g_singleton_use_count = 1;
+    }
+    g_singleton_creating = 0;
+@@ -174,10 +176,10 @@
+ static NTSTATUS npt_do_singleton_release(void *args)
+ {
+    struct npt_unix_singleton_release_params *p = args;
+-   p->device_out = NULL;
++   p->device_out = 0;
+    pthread_mutex_lock(&g_singleton_lock);
+    if (g_singleton_use_count > 0 && --g_singleton_use_count == 0) {
+-      p->device_out = g_singleton_device;
++      p->device_out = (uintptr_t)g_singleton_device;
+       g_singleton_device = NULL;
+    }
+    pthread_mutex_unlock(&g_singleton_lock);
+@@ -243,3 +245,7 @@
+    npt_do_singleton_release,
+    npt_do_alloc_obj_id,
+ };
++
++/* WoW64 dispatches the same fixed-width request structures. */
++extern DECLSPEC_EXPORT const unixlib_entry_t __wine_unix_call_wow64_funcs[npt_unix_funcs_count]
++   __attribute__((alias("__wine_unix_call_funcs")));
+diff --git a/src/virtio/neptune/nptunix/npt_unix_virtgpu.c b/src/virtio/neptune/nptunix/npt_unix_virtgpu.c
+--- a/src/virtio/neptune/nptunix/npt_unix_virtgpu.c
++++ b/src/virtio/neptune/nptunix/npt_unix_virtgpu.c
+@@ -108,18 +108,19 @@
+ NTSTATUS npt_do_virtgpu_map(void *args)
+ {
+    struct npt_unix_virtgpu_map_params *p = args;
+-   p->result_ptr = NULL;
++   void *address = (void *)(uintptr_t)p->address;
++   p->address = 0;
+
+    struct drm_virtgpu_map mp = { .handle = p->gem_handle };
+    if (drmIoctl(p->fd, DRM_IOCTL_VIRTGPU_MAP, &mp))
+       return STATUS_SUCCESS;
+
+-   void *ptr = mmap(NULL, p->size, PROT_READ | PROT_WRITE,
+-                    MAP_SHARED, p->fd, mp.offset);
++   void *ptr = mmap(address, p->size, PROT_READ | PROT_WRITE,
++                    MAP_SHARED | (address ? MAP_FIXED : 0), p->fd, mp.offset);
+    if (ptr == MAP_FAILED)
+       return STATUS_SUCCESS;
+
+-   p->result_ptr = ptr;
++   p->address = (uintptr_t)ptr;
+    return STATUS_SUCCESS;
+ }
+
+diff --git a/src/virtio/neptune/npt_renderer_virtgpu_wine.c b/src/virtio/neptune/npt_renderer_virtgpu_wine.c
+--- a/src/virtio/neptune/npt_renderer_virtgpu_wine.c
++++ b/src/virtio/neptune/npt_renderer_virtgpu_wine.c
+@@ -85,7 +85,7 @@
+ {
+    struct npt_unix_virtgpu_get_caps_params p = {
+       .fd = fd, .cap_set_id = id, .cap_set_ver = ver,
+-      .capset = capset, .size = size,
++      .capset = (uintptr_t)capset, .size = size,
+    };
+    npt_wine_unix_call(npt_unix_virtgpu_get_caps, &p);
+    return p.result;
+@@ -127,8 +127,21 @@
+    struct npt_unix_virtgpu_map_params p = {
+       .fd = fd, .gem_handle = gem_handle, .size = size,
+    };
+-   npt_wine_unix_call(npt_unix_virtgpu_map, &p);
+-   return p.result_ptr;
++#ifndef _WIN64
++   /* Let Wine reserve the low address before mmap installs the DRM backing. */
++   if (size > SIZE_MAX)
++      return NULL;
++   void *reserved = VirtualAlloc(NULL, (size_t)size, MEM_RESERVE, PAGE_NOACCESS);
++   if (!reserved)
++      return NULL;
++   p.address = (uintptr_t)reserved;
++#endif
++   NTSTATUS status = npt_wine_unix_call(npt_unix_virtgpu_map, &p);
++#ifndef _WIN64
++   if (status || !p.address)
++      VirtualFree(reserved, 0, MEM_RELEASE);
++#endif
++   return status ? NULL : (void *)(uintptr_t)p.address;
+ }
+
+ static int unixlib_virtgpu_execbuffer(int fd, uint32_t flags, uint32_t size,
+@@ -137,7 +150,7 @@
+ {
+    struct npt_unix_virtgpu_execbuffer_params p = {
+       .fd = fd, .flags = flags, .size = size,
+-      .command = cmd, .ring_idx = ring_idx,
++      .command = (uintptr_t)cmd, .ring_idx = ring_idx,
+    };
+    npt_wine_unix_call(npt_unix_virtgpu_execbuffer, &p);
+    if (fence_fd)
+@@ -240,7 +253,7 @@
+       .fd = gpu->drm_fd,
+       .flags = VIRTGPU_EXECBUF_RING_IDX | VIRTGPU_EXECBUF_FENCE_FD_OUT,
+       .size = (uint32_t)size,
+-      .command = data,
++      .command = (uintptr_t)data,
+       .ring_idx = 0,
+       .wait_for_fence = 1,
+    };
+diff --git a/src/virtio/neptune/npt_renderer_vtest_wine.c b/src/virtio/neptune/npt_renderer_vtest_wine.c
+--- a/src/virtio/neptune/npt_renderer_vtest_wine.c
++++ b/src/virtio/neptune/npt_renderer_vtest_wine.c
+@@ -24,21 +24,21 @@
+
+ static int unixlib_connect(const char *path)
+ {
+-   struct npt_unix_connect_params p = { .path = path };
++   struct npt_unix_connect_params p = { .path = (uintptr_t)path };
+    npt_wine_unix_call(npt_unix_connect, &p);
+    return p.result_fd;
+ }
+
+ static long unixlib_read(int fd, void *buf, size_t size)
+ {
+-   struct npt_unix_rw_params p = { .fd = fd, .buf = buf, .size = size };
++   struct npt_unix_rw_params p = { .fd = fd, .buf = (uintptr_t)buf, .size = size };
+    npt_wine_unix_call(npt_unix_read, &p);
+    return (long)p.result;
+ }
+
+ static long unixlib_write(int fd, const void *buf, size_t size)
+ {
+-   struct npt_unix_rw_params p = { .fd = fd, .buf = (void *)buf, .size = size };
++   struct npt_unix_rw_params p = { .fd = fd, .buf = (uintptr_t)buf, .size = size };
+    npt_wine_unix_call(npt_unix_write, &p);
+    return (long)p.result;
+ }
+@@ -53,8 +53,18 @@
+ static void *unixlib_mmap(size_t sz, int fd)
+ {
+    struct npt_unix_mmap_params p = { .size = sz, .fd = fd };
+-   npt_wine_unix_call(npt_unix_mmap, &p);
+-   return p.result_ptr;
++#ifndef _WIN64
++   void *reserved = VirtualAlloc(NULL, sz, MEM_RESERVE, PAGE_NOACCESS);
++   if (!reserved)
++      return NULL;
++   p.address = (uintptr_t)reserved;
++#endif
++   NTSTATUS status = npt_wine_unix_call(npt_unix_mmap, &p);
++#ifndef _WIN64
++   if (status || !p.address)
++      VirtualFree(reserved, 0, MEM_RELEASE);
++#endif
++   return status ? NULL : (void *)(uintptr_t)p.address;
+ }
+
+ /* sock_fd packed into ctx as intptr_t. */
+diff --git a/src/virtio/neptune/npt_renderer_wine_common.c b/src/virtio/neptune/npt_renderer_wine_common.c
+--- a/src/virtio/neptune/npt_renderer_wine_common.c
++++ b/src/virtio/neptune/npt_renderer_wine_common.c
+@@ -40,8 +40,14 @@
+
+ void npt_wine_unixlib_munmap(void *addr, size_t size)
+ {
+-   struct npt_unix_munmap_params p = { .addr = addr, .size = size };
++#ifdef _WIN64
++   struct npt_unix_munmap_params p = { .addr = (uintptr_t)addr, .size = size };
+    npt_wine_unix_call(npt_unix_munmap, &p);
++#else
++   (void)size;
++   if (addr)
++      VirtualFree(addr, 0, MEM_RELEASE);
++#endif
+ }
+
+ static int unixlib_wsi_init(uint32_t num_images, const int *fds,
+diff --git a/src/virtio/neptune/npt_device.c b/src/virtio/neptune/npt_device.c
+--- a/src/virtio/neptune/npt_device.c
++++ b/src/virtio/neptune/npt_device.c
+@@ -489,13 +489,13 @@
+    npt_wine_unix_call(npt_unix_singleton_acquire, &ap);
+
+    if (!ap.won_creation)
+-      return (struct npt_device *)ap.device_out;
++      return (struct npt_device *)(uintptr_t)ap.device_out;
+
+    /* Elected to create.  Concurrent acquirers sleep until publish. */
+    struct npt_device *dev = npt_device_create();
+
+    struct npt_unix_singleton_publish_params pp = {
+-      .device = dev,
++      .device = (uintptr_t)dev,
+       .success = dev ? 1u : 0u,
+    };
+    npt_wine_unix_call(npt_unix_singleton_publish, &pp);
+@@ -515,7 +515,7 @@
+    /* Destroy outside the unixlib lock: device_destroy walks the cache
+     * and tears down threads. */
+    if (rp.device_out)
+-      npt_device_destroy((struct npt_device *)rp.device_out);
++      npt_device_destroy((struct npt_device *)(uintptr_t)rp.device_out);
+ }
+
+ #else /* !__WINE__ */
