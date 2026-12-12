@@ -93,7 +93,7 @@ def stage_tool(steam, payload, dxmt):
         (tool / "toolmanifest.vdf").write_text(manifest.replace(command, '"/run %verb%"'))
         (bundle / "compatibilitytool.vdf").write_text(
             '"compatibilitytools" { "compat_tools" { "' + TOOL + '" {\n'
-            '"install_path" "tool"\n"display_name" "SteamMac D3DMetal (Experimental)"\n'
+            '"install_path" "tool"\n"display_name" "SteamMac D3DMetal"\n'
             '"from_oslist" "windows"\n"to_oslist" "linux"\n} } }\n'
         )
         (bundle / MARKER).touch()

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the experimental Neptune payload for Proton 11 ARM64 on SteamAC.
+# Build the Neptune payload for Proton 11 ARM64 on SteamAC.
 # LLVM_MINGW supplies the Windows x64 compiler. STEAMAC_AARCH64_SYSROOT
 # supplies ARM64 Linux glibc, libdrm, libxcb, xcb-dri3 and xcb-present.
 set -euo pipefail

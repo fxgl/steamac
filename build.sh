@@ -8,7 +8,7 @@
 #                         virglrenderer, libkrun, launcher)
 #   ./build.sh guest      only the guest side (kernel, rootfs, Mesa, initramfs, layer, disk)
 #   ./build.sh dxmt       DXMT host executor + guest dlls/unixlib (requires Rosetta and linux/amd64 Docker)
-#   ./build.sh d3dmetal   experimental renderer and Proton payload, after ./build.sh host
+#   ./build.sh d3dmetal   D3DMetal renderer and Neptune Proton payload, after ./build.sh host
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 

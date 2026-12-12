@@ -3,7 +3,7 @@
 # Build with ./build.sh host followed by ./build.sh d3dmetal.
 # Set D3DMETAL_FRAMEWORK_PATH to the local Apple evaluation framework.
 # Set DMN_LOG=info to trace D3DMetal imports and allocations.
-# Select "SteamMac D3DMetal (Experimental)" for the game in Steam.
+# Select "SteamMac D3DMetal" for the game in Steam.
 # Pass a compiled neptune-d3d12.c as PROBE_EXE to check D3D12 replies and fences at boot.
 set -eu
 
@@ -70,7 +70,7 @@ cat > "$share/run.sh" <<'GUEST'
 set -eu
 exec > /mnt/guest.log 2>&1
 if ! bundle=$(runuser -u steamos -- env HOME=/home/steamos python3 /mnt/stage-d3dmetal-tool.py /mnt/payload); then
-    printf 'Could not stage the experimental Proton tool\n'
+    printf 'Could not stage the D3DMetal Proton tool\n'
     systemctl --no-block start graphical.target
     exit 0
 fi
