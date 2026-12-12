@@ -1,0 +1,232 @@
+Subject: [PATCH] neptune: handle optional copyable footprint outputs
+
+Reserve the complete reply emitted by the paired renderer. Consume
+unrequested arrays without copying them into caller buffers.
+
+diff --git a/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h b/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h
+--- a/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h
++++ b/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12device.h
+@@ -4957,34 +4957,54 @@
+ }
+
+ static inline size_t
+-npt_sizeof_ID3D12Device_GetCopyableFootprints_reply(const D3D12_RESOURCE_DESC * pResourceDesc,const UINT FirstSubresource,const UINT NumSubresources,const UINT64 BaseOffset,const D3D12_PLACED_SUBRESOURCE_FOOTPRINT * pLayouts,const UINT * pNumRows,const UINT64 * pRowSizeInBytes,const UINT64 * pTotalBytes)
+-{
+-    /* Reply sizing reserves an upper bound before the host has filled
+-     * the data, so union arms size as max-of-arms regardless of the
+-     * caller's discriminator -- max_mode=1. */
+-    const int max_mode = 1;
+-    (void)max_mode;  /* unused when the reply has no struct/union outputs */
+-    size_t cmd_size = sizeof(struct npt_reply_header);
+-/* skip pResourceDesc (input only) */
+-/* skip FirstSubresource (input only) */
+-/* skip NumSubresources (input only) */
+-/* skip BaseOffset (input only) */
+-    cmd_size += npt_sizeof_array_count(pLayouts ? NumSubresources : 0);
+-    if (pLayouts)
+-        cmd_size += (size_t)(NumSubresources) * npt_sizeof_D3D12_PLACED_SUBRESOURCE_FOOTPRINT(&(const D3D12_PLACED_SUBRESOURCE_FOOTPRINT){0}, 1);
+-    cmd_size += npt_sizeof_array_count(pNumRows ? NumSubresources : 0);
+-    if (pNumRows)
+-        cmd_size += npt_sizeof_UINT_array(pNumRows, NumSubresources);
+-    cmd_size += npt_sizeof_array_count(pRowSizeInBytes ? NumSubresources : 0);
+-    if (pRowSizeInBytes)
+-        cmd_size += npt_sizeof_UINT64_array(pRowSizeInBytes, NumSubresources);
+-    cmd_size += npt_sizeof_simple_pointer((const void *)1);
+-    cmd_size += npt_sizeof_UINT64(&(const UINT64){0}, 1);
+-    return cmd_size;
++npt_sizeof_copyable_footprints_reply(UINT count)
++{
++    /* The host always returns every output, including arrays omitted by the caller. */
++    return sizeof(struct npt_reply_header) + 3 * npt_sizeof_array_count(count)
++        + (size_t)count * npt_sizeof_D3D12_PLACED_SUBRESOURCE_FOOTPRINT(
++              &(const D3D12_PLACED_SUBRESOURCE_FOOTPRINT){0}, 1)
++        + npt_sizeof_UINT_array(NULL, count) + npt_sizeof_UINT64_array(NULL, count)
++        + npt_sizeof_simple_pointer((const void *)1) + npt_sizeof_UINT64(NULL, 1);
++}
++
++static inline void
++npt_decode_copyable_footprints_outputs(struct npt_cs_decoder *dec, UINT count,
++                                       D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts,
++                                       UINT *rows, UINT64 *row_sizes, UINT64 *total)
++{
++    uint8_t unused;
++    if (npt_decode_array_count_unchecked(dec) != count)
++        return;
++    if (layouts) {
++        for (UINT i = 0; i < count; i++)
++            npt_decode_D3D12_PLACED_SUBRESOURCE_FOOTPRINT(dec, &layouts[i]);
++    } else {
++        size_t size = (size_t)count * npt_sizeof_D3D12_PLACED_SUBRESOURCE_FOOTPRINT(
++            &(const D3D12_PLACED_SUBRESOURCE_FOOTPRINT){0}, 1);
++        npt_cs_decoder_read(dec, size, &unused, 0);
++    }
++
++    if (npt_decode_array_count_unchecked(dec) != count)
++        return;
++    if (rows)
++        npt_decode_UINT_array(dec, rows, count);
++    else
++        npt_cs_decoder_read(dec, npt_sizeof_UINT_array(NULL, count), &unused, 0);
++
++    if (npt_decode_array_count_unchecked(dec) != count)
++        return;
++    if (row_sizes)
++        npt_decode_UINT64_array(dec, row_sizes, count);
++    else
++        npt_cs_decoder_read(dec, npt_sizeof_UINT64_array(NULL, count), &unused, 0);
++
++    if (npt_decode_simple_pointer(dec) && total)
++        npt_decode_UINT64(dec, total);
+ }
+
+ static inline void
+ npt_decode_ID3D12Device_GetCopyableFootprints_reply(struct npt_cs_decoder *dec,
++                                                    UINT count,
+                                                     D3D12_PLACED_SUBRESOURCE_FOOTPRINT * pLayouts,
+                                                     UINT * pNumRows,
+                                                     UINT64 * pRowSizeInBytes,
+@@ -5007,33 +5027,8 @@
+                                        NPT_METHOD_ID3D12Device_GetCopyableFootprints));
+         return;
+     }
+-    {
+-        const uint64_t _count = npt_decode_array_count_unchecked(dec);
+-        if (_count && pLayouts) {
+-            for (uint32_t _i = 0; _i < (uint32_t)_count; _i++)
+-                npt_decode_D3D12_PLACED_SUBRESOURCE_FOOTPRINT(dec, (D3D12_PLACED_SUBRESOURCE_FOOTPRINT *)&pLayouts[_i]);
+-        } else if (_count) {
+-            npt_cs_decoder_set_fatal(dec); /* data sent but no buffer */
+-        }
+-    }
+-    {
+-        const uint64_t _count = npt_decode_array_count_unchecked(dec);
+-        if (_count && pNumRows)
+-            npt_decode_UINT_array(dec, (UINT *)pNumRows, _count);
+-        else if (_count)
+-            npt_cs_decoder_set_fatal(dec); /* data sent but no buffer */
+-    }
+-    {
+-        const uint64_t _count = npt_decode_array_count_unchecked(dec);
+-        if (_count && pRowSizeInBytes)
+-            npt_decode_UINT64_array(dec, (UINT64 *)pRowSizeInBytes, _count);
+-        else if (_count)
+-            npt_cs_decoder_set_fatal(dec); /* data sent but no buffer */
+-    }
+-    if (npt_decode_simple_pointer(dec)) {
+-        if (pTotalBytes)
+-            npt_decode_UINT64(dec, (UINT64 *)pTotalBytes);
+-    }
++    npt_decode_copyable_footprints_outputs(dec, count, pLayouts, pNumRows,
++                                            pRowSizeInBytes, pTotalBytes);
+ }
+
+ static inline void
+@@ -5059,7 +5054,7 @@
+             cmd_size = 0;
+     }
+     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
+-        ? npt_sizeof_ID3D12Device_GetCopyableFootprints_reply(pResourceDesc,FirstSubresource,NumSubresources,BaseOffset,pLayouts,pNumRows,pRowSizeInBytes,pTotalBytes)
++        ? npt_sizeof_copyable_footprints_reply(NumSubresources)
+         : 0;
+
+     struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+@@ -5103,7 +5098,7 @@
+     npt_submit_ID3D12Device_GetCopyableFootprints(ring, NPT_CMD_FLAG_REPLY, object_id, pResourceDesc, FirstSubresource, NumSubresources, BaseOffset, pLayouts, pNumRows, pRowSizeInBytes, pTotalBytes, &submit);
+     struct npt_cs_decoder *dec = npt_ring_get_command_reply(ring, &submit);
+     if (dec) {
+-        npt_decode_ID3D12Device_GetCopyableFootprints_reply(dec, pLayouts, pNumRows, pRowSizeInBytes, pTotalBytes);
++        npt_decode_ID3D12Device_GetCopyableFootprints_reply(dec, NumSubresources, pLayouts, pNumRows, pRowSizeInBytes, pTotalBytes);
+         npt_ring_free_command_reply(ring, &submit);
+     }
+ }
+@@ -10806,35 +10801,9 @@
+ /* skip pTotalBytes (output only) */
+ }
+
+-static inline size_t
+-npt_sizeof_ID3D12Device8_GetCopyableFootprints1_reply(const D3D12_RESOURCE_DESC1 * pResourceDesc,const UINT FirstSubresource,const UINT NumSubresources,const UINT64 BaseOffset,const D3D12_PLACED_SUBRESOURCE_FOOTPRINT * pLayouts,const UINT * pNumRows,const UINT64 * pRowSizeInBytes,const UINT64 * pTotalBytes)
+-{
+-    /* Reply sizing reserves an upper bound before the host has filled
+-     * the data, so union arms size as max-of-arms regardless of the
+-     * caller's discriminator -- max_mode=1. */
+-    const int max_mode = 1;
+-    (void)max_mode;  /* unused when the reply has no struct/union outputs */
+-    size_t cmd_size = sizeof(struct npt_reply_header);
+-/* skip pResourceDesc (input only) */
+-/* skip FirstSubresource (input only) */
+-/* skip NumSubresources (input only) */
+-/* skip BaseOffset (input only) */
+-    cmd_size += npt_sizeof_array_count(pLayouts ? NumSubresources : 0);
+-    if (pLayouts)
+-        cmd_size += (size_t)(NumSubresources) * npt_sizeof_D3D12_PLACED_SUBRESOURCE_FOOTPRINT(&(const D3D12_PLACED_SUBRESOURCE_FOOTPRINT){0}, 1);
+-    cmd_size += npt_sizeof_array_count(pNumRows ? NumSubresources : 0);
+-    if (pNumRows)
+-        cmd_size += npt_sizeof_UINT_array(pNumRows, NumSubresources);
+-    cmd_size += npt_sizeof_array_count(pRowSizeInBytes ? NumSubresources : 0);
+-    if (pRowSizeInBytes)
+-        cmd_size += npt_sizeof_UINT64_array(pRowSizeInBytes, NumSubresources);
+-    cmd_size += npt_sizeof_simple_pointer((const void *)1);
+-    cmd_size += npt_sizeof_UINT64(&(const UINT64){0}, 1);
+-    return cmd_size;
+-}
+-
+ static inline void
+ npt_decode_ID3D12Device8_GetCopyableFootprints1_reply(struct npt_cs_decoder *dec,
++                                                    UINT count,
+                                                       D3D12_PLACED_SUBRESOURCE_FOOTPRINT * pLayouts,
+                                                       UINT * pNumRows,
+                                                       UINT64 * pRowSizeInBytes,
+@@ -10857,33 +10826,8 @@
+                                        NPT_METHOD_ID3D12Device8_GetCopyableFootprints1));
+         return;
+     }
+-    {
+-        const uint64_t _count = npt_decode_array_count_unchecked(dec);
+-        if (_count && pLayouts) {
+-            for (uint32_t _i = 0; _i < (uint32_t)_count; _i++)
+-                npt_decode_D3D12_PLACED_SUBRESOURCE_FOOTPRINT(dec, (D3D12_PLACED_SUBRESOURCE_FOOTPRINT *)&pLayouts[_i]);
+-        } else if (_count) {
+-            npt_cs_decoder_set_fatal(dec); /* data sent but no buffer */
+-        }
+-    }
+-    {
+-        const uint64_t _count = npt_decode_array_count_unchecked(dec);
+-        if (_count && pNumRows)
+-            npt_decode_UINT_array(dec, (UINT *)pNumRows, _count);
+-        else if (_count)
+-            npt_cs_decoder_set_fatal(dec); /* data sent but no buffer */
+-    }
+-    {
+-        const uint64_t _count = npt_decode_array_count_unchecked(dec);
+-        if (_count && pRowSizeInBytes)
+-            npt_decode_UINT64_array(dec, (UINT64 *)pRowSizeInBytes, _count);
+-        else if (_count)
+-            npt_cs_decoder_set_fatal(dec); /* data sent but no buffer */
+-    }
+-    if (npt_decode_simple_pointer(dec)) {
+-        if (pTotalBytes)
+-            npt_decode_UINT64(dec, (UINT64 *)pTotalBytes);
+-    }
++    npt_decode_copyable_footprints_outputs(dec, count, pLayouts, pNumRows,
++                                            pRowSizeInBytes, pTotalBytes);
+ }
+
+ static inline void
+@@ -10909,7 +10853,7 @@
+             cmd_size = 0;
+     }
+     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
+-        ? npt_sizeof_ID3D12Device8_GetCopyableFootprints1_reply(pResourceDesc,FirstSubresource,NumSubresources,BaseOffset,pLayouts,pNumRows,pRowSizeInBytes,pTotalBytes)
++        ? npt_sizeof_copyable_footprints_reply(NumSubresources)
+         : 0;
+
+     struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+@@ -10953,7 +10897,7 @@
+     npt_submit_ID3D12Device8_GetCopyableFootprints1(ring, NPT_CMD_FLAG_REPLY, object_id, pResourceDesc, FirstSubresource, NumSubresources, BaseOffset, pLayouts, pNumRows, pRowSizeInBytes, pTotalBytes, &submit);
+     struct npt_cs_decoder *dec = npt_ring_get_command_reply(ring, &submit);
+     if (dec) {
+-        npt_decode_ID3D12Device8_GetCopyableFootprints1_reply(dec, pLayouts, pNumRows, pRowSizeInBytes, pTotalBytes);
++        npt_decode_ID3D12Device8_GetCopyableFootprints1_reply(dec, NumSubresources, pLayouts, pNumRows, pRowSizeInBytes, pTotalBytes);
+         npt_ring_free_command_reply(ring, &submit);
+     }
+ }

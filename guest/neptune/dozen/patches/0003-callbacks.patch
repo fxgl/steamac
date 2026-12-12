@@ -1,0 +1,51 @@
+Subject: [PATCH] neptune: match the x86 calling convention on FLS cleanup
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+diff --git a/src/virtio/neptune/npt_common.h b/src/virtio/neptune/npt_common.h
+--- a/src/virtio/neptune/npt_common.h
++++ b/src/virtio/neptune/npt_common.h
+@@ -48,9 +48,10 @@
+ /* FLS rather than TLS so the destructor fires on thread exit, matching
+  * C11 tss_create(dtor). */
+ typedef DWORD tss_t;
+-typedef void (*tss_dtor_t)(void *);
++#define NPT_TSS_DTOR CALLBACK
++typedef PFLS_CALLBACK_FUNCTION tss_dtor_t;
+ static inline int tss_create(tss_t *key, tss_dtor_t dtor) {
+-   *key = FlsAlloc((PFLS_CALLBACK_FUNCTION)dtor);
++   *key = FlsAlloc(dtor);
+    return (*key == FLS_OUT_OF_INDEXES) ? thrd_error : thrd_success;
+ }
+ static inline void *tss_get(tss_t key) { return FlsGetValue(key); }
+@@ -110,6 +111,7 @@
+ }
+ #else
+ #include "c11/threads.h"
++#define NPT_TSS_DTOR
+ #include "util/macros.h"
+ #include "util/os_misc.h"
+ #include "util/u_math.h"
+diff --git a/src/virtio/neptune/npt_ring.c b/src/virtio/neptune/npt_ring.c
+--- a/src/virtio/neptune/npt_ring.c
++++ b/src/virtio/neptune/npt_ring.c
+@@ -326,7 +326,7 @@
+
+ /* Thread exit: publish what the thread still holds and hand the stage
+  * over for adoption -- or free it, when the ring went first. */
+-static void
++static void NPT_TSS_DTOR
+ npt_ring_stage_thread_exit(void *data)
+ {
+    struct npt_ring_stage *stage = data;
+diff --git a/src/virtio/neptune/npt_tls.c b/src/virtio/neptune/npt_tls.c
+--- a/src/virtio/neptune/npt_tls.c
++++ b/src/virtio/neptune/npt_tls.c
+@@ -30,7 +30,7 @@
+ /* 0=uninit, 1=initing, 2=done, 3=failed-stay-off */
+ static _Atomic int npt_tls_init_state;
+
+-static void
++static void NPT_TSS_DTOR
+ npt_tls_free(void *data)
+ {
+    struct npt_tls *tls = data;

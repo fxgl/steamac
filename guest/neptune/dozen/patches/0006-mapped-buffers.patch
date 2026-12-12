@@ -1,0 +1,51 @@
+Subject: [PATCH] dozen: keep host-visible pools importable by Neptune
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+diff --git a/src/microsoft/vulkan/dzn_device.c b/src/microsoft/vulkan/dzn_device.c
+--- a/src/microsoft/vulkan/dzn_device.c
++++ b/src/microsoft/vulkan/dzn_device.c
+@@ -616,7 +616,10 @@
+                                                    const D3D12_RESOURCE_DESC *desc,
+                                                    bool shared)
+ {
+-   if (pdev->options.ResourceHeapTier > D3D12_RESOURCE_HEAP_TIER_1 && !shared)
++   /* Neptune can import buffer heaps, but cannot place textures on them.
++    * Linear images already use buffer resources. */
++   const bool buffer = desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
++   if (pdev->options.ResourceHeapTier > D3D12_RESOURCE_HEAP_TIER_1 && !shared && buffer)
+       return (1u << pdev->memory.memoryTypeCount) - 1;
+
+    D3D12_HEAP_FLAGS deny_flag = D3D12_HEAP_FLAG_NONE;
+@@ -631,7 +634,8 @@
+
+    uint32_t mask = 0;
+    for (unsigned i = 0; i < pdev->memory.memoryTypeCount; ++i) {
+-      if (shared && (pdev->memory.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
++      if ((shared || !buffer) &&
++          (pdev->memory.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
+          continue;
+       if ((pdev->heap_flags_for_mem_type[i] & deny_flag) == D3D12_HEAP_FLAG_NONE)
+          mask |= (1 << i);
+@@ -2701,8 +2705,12 @@
+          D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    }
+
+-   if (mem_type->propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
++   if (mem_type->propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
++      /* A 4 MiB MSAA alignment would force Neptune to use a shadow copy
++       * that cannot reflect GPU writes in a persistent mapping. */
++      heap_desc.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+       image = NULL;
++   }
+
+    VkExternalMemoryHandleTypeFlags valid_flags =
+       opaque_external_flag |
+@@ -2735,6 +2743,8 @@
+    if (!image && !buffer)
+       heap_desc.Flags =
+          dzn_physical_device_get_heap_flags_for_mem_type(pdevice, pAllocateInfo->memoryTypeIndex);
++   if (!buffer && (mem_type->propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
++      heap_desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+    heap_desc.Properties = deduce_heap_properties_from_memory(pdevice, mem_type);
+    if (export_flags) {
+       heap_desc.Flags |= D3D12_HEAP_FLAG_SHARED;
