@@ -13,8 +13,8 @@ import GameController
 /// STALL and Steam's retries cut Desktop Mode input every 1-2 s. A paused VM, a released
 /// device, or an exclusive open that IOKit refuses go back to the shared open.
 /// Reports keep the HID convention on both sides: a numbered report starts with its ID.
-/// Callbacks run on the main run loop; Get/SetReport block, so they run on a serial queue and
-/// complete on the main queue.
+/// Discovery runs on the main run loop and device events on the main queue. Get/SetReport block,
+/// so they run on a serial queue and complete on the main queue.
 final class HIDPassthrough {
     /// DualSense, DualSense Edge (the products hid-playstation binds to as a DualSense).
     static let dualSenses: [(vendor: Int, product: Int)] = [(0x054c, 0x0ce6), (0x054c, 0x0df2)]
@@ -61,7 +61,8 @@ final class HIDPassthrough {
     }
 
     final class Device {
-        let ref: IOHIDDevice
+        /// Our own I/O client, never shared with discovery or a later routing of this service.
+        fileprivate let ref: IOHIDDevice
         /// Stable across IOHIDManager re-matching, unlike the newly created IOHIDDevice refs.
         let registryID: UInt64
         let identity: Identity
@@ -71,14 +72,8 @@ final class HIDPassthrough {
         let maxFeature: Int
         /// Report IDs apply device-wide, including requests for undeclared report types.
         let numbered: Bool
-        /// Where IOKit copies the device's input reports, for as long as the device lives.
-        /// IOHIDLib's device plugin keeps the buffer of the last input report callback
-        /// registered and copies every report into it while the device is open, also after the
-        /// callback is unregistered (a nil callback only drops it from IOHIDDevice's callback
-        /// set): a buffer freed on deactivation took the next reports of a still connected
-        /// controller (STEAMAC-35: a USB DualSense's 64-byte reports overwrote a freed 64-byte
-        /// block that libobjc had reused for a GameController class's method cache, abort
-        /// "Method cache corrupted").
+        /// IOHIDLib may copy a report here even if the client callback no longer forwards it.
+        /// Keep it with the callback context until IOKit has finished cancelling the client.
         fileprivate let inputBuffer: UnsafeMutablePointer<UInt8>
         /// The Puck's USB interface (a controller slot), nil for a controller itself.
         let puckSlot: Int?
@@ -95,7 +90,7 @@ final class HIDPassthrough {
         /// per-input allocation. Only read on the main thread, like the callback itself.
         fileprivate var lastInputLength = 0
         fileprivate var lastInputTime: TimeInterval = 0
-        /// Actual current open options; nil if the reopen failed and this device is being dropped.
+        /// Actual current open options; nil after retirement or a failed reopen.
         fileprivate var openOptions: IOOptionBits? = IOOptionBits(kIOHIDOptionsTypeNone)
         /// IOKit refused the exclusive open: this connection stays shared.
         fileprivate var seizeRefused = false
@@ -125,21 +120,7 @@ final class HIDPassthrough {
             inputBuffer = .allocate(capacity: maxInput)
         }
 
-        /// Only on the main thread (HIDPassthrough keeps devices there): its reports are
-        /// delivered on the main run loop, which this unschedules before the buffer goes.
-        /// IOHIDDevice keeps input and removal callbacks in sets keyed by context, and neither
-        /// close nor unschedule empties them; the retained ref of a generic controller is opened
-        /// again with a new Device after a GameController handoff, so a stale entry would call
-        /// back into this freed object (STEAMAC-CV: crash loading `owner` at watch's input
-        /// callback). A nil callback with the same context removes the entry.
-        deinit {
-            let ctx = Unmanaged.passUnretained(self).toOpaque()
-            IOHIDDeviceRegisterInputReportCallback(ref, inputBuffer, maxInput, nil, ctx)
-            IOHIDDeviceRegisterRemovalCallback(ref, nil, ctx)
-            IOHIDDeviceUnscheduleFromRunLoop(ref, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
-            if let openOptions { IOHIDDeviceClose(ref, openOptions) }
-            inputBuffer.deallocate()
-        }
+        deinit { inputBuffer.deallocate() }
     }
 
     private var manager: IOHIDManager?
@@ -189,11 +170,8 @@ final class HIDPassthrough {
         let excluded = devices.filter {
             $0.generic ? !matchGenericControllers : (HIDPassthrough.isSteamController($0) && !matchSteamControllers)
         }
-        for d in excluded {
-            d.onInput = nil
-            d.inputOwner = nil
-        }
         devices.removeAll { d in excluded.contains { $0 === d } }
+        for d in excluded { retire(d) }
         if !devices.contains(where: { $0.puckSlot != nil }) { stopPuckTimer() }
         if !excluded.isEmpty { onChange?() }
     }
@@ -252,8 +230,8 @@ final class HIDPassthrough {
             guard let ctx else { return }
             Unmanaged<HIDPassthrough>.fromOpaque(ctx).takeUnretainedValue().added(device, result: result)
         }, ctx)
-        // Pending/GC-owned devices are not opened or scheduled. The manager watches their
-        // removal; active devices also keep their device-level callback (see `watch`).
+        // Pending/GC-owned devices only have the manager watching for removal.
+        // Our private I/O clients also have their own removal callbacks (see `watch`).
         IOHIDManagerRegisterDeviceRemovalCallback(m, { ctx, _, _, device in
             guard let ctx else { return }
             Unmanaged<HIDPassthrough>.fromOpaque(ctx).takeUnretainedValue().removed(device)
@@ -261,12 +239,34 @@ final class HIDPassthrough {
         IOHIDManagerScheduleWithRunLoop(m, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
         let r = IOHIDManagerOpen(m, IOOptionBits(kIOHIDOptionsTypeNone))
         guard r == kIOReturnSuccess else {
+            HIDPassthrough.stopWatching(m)
             log("hid passthrough: cannot open the HID manager: \(HIDPassthrough.describe(r))")
             return false
         }
         manager = m
         needsInputMonitoring = false
         return true
+    }
+
+    private static func stopWatching(_ manager: IOHIDManager) {
+        IOHIDManagerRegisterDeviceMatchingCallback(manager, nil, nil)
+        IOHIDManagerRegisterDeviceRemovalCallback(manager, nil, nil)
+        IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+    }
+
+    private func stopManager() {
+        guard let m = manager else { return }
+        manager = nil
+        HIDPassthrough.stopWatching(m)
+        IOHIDManagerClose(m, IOOptionBits(kIOHIDOptionsTypeNone))
+    }
+
+    deinit {
+        stopManager()
+        genericTimer?.invalidate()
+        permissionTimer?.invalidate()
+        stopPuckTimer()
+        for d in devices { retire(d) }
     }
 
     /// A grant is being waited for (the poll timer is running).
@@ -319,14 +319,13 @@ final class HIDPassthrough {
         genericTimer?.invalidate()
         genericTimer = nil
         genericDevices.removeAll()
+        stopManager()
+        let oldDevices = devices
         devices.removeAll()
+        for d in oldDevices { retire(d) }
         stopPuckTimer()
-        if let m = manager {
-            IOHIDManagerClose(m, IOOptionBits(kIOHIDOptionsTypeNone))
-            IOHIDManagerUnscheduleFromRunLoop(m, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
-        }
-        manager = nil
         _ = start()
+        if !oldDevices.isEmpty { onChange?() }
     }
 
     private func added(_ ref: IOHIDDevice, result: IOReturn) {
@@ -359,30 +358,33 @@ final class HIDPassthrough {
         open(ref, id: id, result: result, generic: false)
     }
 
-    private func open(_ ref: IOHIDDevice, id: UInt64, result: IOReturn, generic: Bool) {
-        // Opening only accepted devices avoids requesting Input Monitoring for unrelated HID
-        // devices. Ordinary gamepad/joystick collections do not require it; composite controllers
-        // with keyboard/mouse collections can require it, just like a Steam Controller.
-        let result = result == kIOReturnSuccess ? IOHIDDeviceOpen(ref, IOOptionBits(kIOHIDOptionsTypeNone)) : result
-        // A device that did not open cannot be passed through (its reports are unavailable): a
-        // Steam Controller opens only with Input Monitoring. Skip it; a grant recreates the
-        // manager and this callback fires again with success.
-        guard result == kIOReturnSuccess else {
-            failedOpenCount += 1
-            if failedOpenCount == 1 {
-                // Matching callbacks arrive together; summarize all denied Puck interfaces once
-                // per manager start, rather than logging each interface separately.
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, !self.loggedOpenFailures else { return }
-                    self.loggedOpenFailures = true
-                    log("hid passthrough: \(self.failedOpenCount) devices did not open: \(HIDPassthrough.describe(result))")
-                }
+    private func failedToOpen(_ result: IOReturn) {
+        failedOpenCount += 1
+        if failedOpenCount == 1 {
+            // Matching callbacks arrive together; summarize all denied Puck interfaces once
+            // per manager start, rather than logging each interface separately.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.loggedOpenFailures else { return }
+                self.loggedOpenFailures = true
+                log("hid passthrough: \(self.failedOpenCount) devices did not open: \(HIDPassthrough.describe(result))")
             }
-            // A device that appeared after start (e.g. a Steam Controller connected later) never
-            // reopens on its own: request access and recreate the manager once it is granted.
-            if result == kIOReturnNotPermitted { awaitPermission() }
+        }
+        // A later device that cannot open never reopens on its own. A grant recreates the manager.
+        if result == kIOReturnNotPermitted { awaitPermission() }
+    }
+
+    private func open(_ matched: IOHIDDevice, id: UInt64, result: IOReturn, generic: Bool) {
+        guard result == kIOReturnSuccess else { failedToOpen(result); return }
+        // A dispatch-scheduled client cannot be reactivated after cancellation. A new client
+        // also keeps the previous route's callbacks and buffer out of the next open (STEAMAC-CV/JX).
+        guard let ref = IOHIDDeviceCreate(kCFAllocatorDefault, IOHIDDeviceGetService(matched)) else {
+            log("hid passthrough: cannot create an I/O client for HID registry \(id)")
             return
         }
+        // Opening only accepted devices avoids prompting for Input Monitoring on unrelated HID
+        // devices. Composite controllers may need it, unlike ordinary gamepad/joystick devices.
+        let opened = IOHIDDeviceOpen(ref, IOOptionBits(kIOHIDOptionsTypeNone))
+        guard opened == kIOReturnSuccess else { failedToOpen(opened); return }
         guard let d = HIDPassthrough.device(ref, registryID: id, generic: generic) else {
             IOHIDDeviceClose(ref, IOOptionBits(kIOHIDOptionsTypeNone))
             return
@@ -431,9 +433,7 @@ final class HIDPassthrough {
             }
         } else if let i = devices.firstIndex(where: { $0.registryID == id }) {
             // Stop raw reports before GamepadBridge can create the GC-backed guest pad.
-            let d = devices.remove(at: i)
-            d.onInput = nil
-            d.inputOwner = nil
+            retire(devices.remove(at: i))
             onChange?()
         }
     }
@@ -460,18 +460,39 @@ final class HIDPassthrough {
     }
 
     private func removed(_ ref: IOHIDDevice) {
-        // The device-level callback gives us the retained ref, even after a manager re-match.
-        // Do not query the terminated service's registry ID: keeping a dead Device here would
-        // route every reconnect to that controller (STEAMAC-84).
-        if let id = genericDevices.first(where: { $0.value.ref == ref })?.key {
+        // Rematching creates new manager refs for the same service. Compare the retained
+        // service port rather than asking a terminated device for its registry ID.
+        let service = IOHIDDeviceGetService(ref)
+        if let id = genericDevices.first(where: { IOHIDDeviceGetService($0.value.ref) == service })?.key {
             genericDevices.removeValue(forKey: id)
             scheduleGenericCheck()
         }
-        guard let i = devices.firstIndex(where: { $0.ref == ref }) else { return }
-        let d = devices.remove(at: i)
+    }
+
+    private func removed(_ d: Device) {
+        guard let i = devices.firstIndex(where: { $0 === d }) else { return }
+        devices.remove(at: i)
+        if d.generic {
+            genericDevices.removeValue(forKey: d.registryID)
+            scheduleGenericCheck()
+        }
+        retire(d)
         if !devices.contains(where: { $0.puckSlot != nil }) { stopPuckTimer() }
         log("hid passthrough: \(d.identity.name) disconnected")
         onChange?()
+    }
+
+    /// End the route now, independent of how long a PadSlot still holds the old device.
+    private func retire(_ d: Device) {
+        d.owner = nil
+        d.onInput = nil
+        d.inputOwner = nil
+        if let options = d.openOptions {
+            d.openOptions = nil
+            // Drain queued report I/O before closing; its completions never wait on main.
+            io.sync { _ = IOHIDDeviceClose(d.ref, options) }
+        }
+        IOHIDDeviceCancel(d.ref)
     }
 
     /// A device's input reports for as long as it is connected: Puck-slot liveness from
@@ -479,15 +500,15 @@ final class HIDPassthrough {
     /// Registered for every matched device (DualSenses included); with passthrough off the
     /// handler is nil and the callback only updates Puck liveness when relevant.
     private func watch(_ d: Device) {
-        let ctx = Unmanaged.passUnretained(d).toOpaque()
-        // The manager's removal lookup also queries IORegistry. Watch the retained device
-        // itself instead, so neither re-matching nor an unavailable service loses its removal.
+        // IOKit can already have copied a callback or be about to write the report buffer
+        // when a route ends. The cancellation handler runs after those events are drained.
+        // Keep both the private ref and its report storage alive until that acknowledgement.
+        let ctx = Unmanaged.passRetained(d).toOpaque()
         IOHIDDeviceRegisterRemovalCallback(d.ref, { ctx, _, _ in
             guard let ctx else { return }
             let d = Unmanaged<Device>.fromOpaque(ctx).takeUnretainedValue()
-            d.owner?.removed(d.ref)
+            d.owner?.removed(d)
         }, ctx)
-        IOHIDDeviceScheduleWithRunLoop(d.ref, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
         IOHIDDeviceRegisterInputReportCallback(d.ref, d.inputBuffer, d.maxInput, { ctx, result, _, _, _, report, length in
             guard let ctx, result == kIOReturnSuccess, length > 0 else { return }
             let d = Unmanaged<Device>.fromOpaque(ctx).takeUnretainedValue()
@@ -522,6 +543,9 @@ final class HIDPassthrough {
             // While passed through, every report goes to SteamOS (state, battery, wireless, ...).
             d.onInput?(UnsafeBufferPointer(start: report, count: length))
         }, ctx)
+        IOHIDDeviceSetDispatchQueue(d.ref, .main)
+        IOHIDDeviceSetCancelHandler(d.ref) { Unmanaged<Device>.fromOpaque(ctx).release() }
+        IOHIDDeviceActivate(d.ref)
     }
 
     private var puckTimer: Timer?
@@ -731,6 +755,7 @@ final class HIDPassthrough {
     /// Input reports of `d` go to `handler` from now on (its input callback is registered once in
     /// `watch` and routes through `Device.onInput`). `owner` is the PadSlot that claimed it.
     func activate(_ d: Device, owner: AnyObject, handler: @escaping (UnsafeBufferPointer<UInt8>) -> Void) {
+        guard d.owner === self else { return }
         d.inputOwner = ObjectIdentifier(owner)
         d.onInput = handler
         scheduleSeizeUpdate()
@@ -795,8 +820,8 @@ final class HIDPassthrough {
             let slot = d.puckSlot.map { "; Puck slot \($0)" } ?? ""
             var reason = guestStopping ? "guest stopping" : vmPaused ? "VM paused" : want ? "passing through" : "not passed through"
 
-            // No GET/SET can land between close and open. Keep the device and its callbacks on
-            // the main run loop; report completions dispatch there asynchronously, never sync.
+            // No GET/SET can land between close and open. The same active dispatch client
+            // keeps its registered callbacks across a change of open options.
             let reopened: IOOptionBits? = io.sync {
                 IOHIDDeviceClose(ref, oldOptions)
                 if want {
@@ -820,12 +845,10 @@ final class HIDPassthrough {
             }
             d.openOptions = reopened
             if reopened != nil {
-                watch(d)
                 log("\(tag) opened \(d.seized ? "exclusively" : "shared") (\(reason)\(slot))")
             } else {
-                d.onInput = nil
-                d.inputOwner = nil
                 devices.removeAll { $0 === d }
+                retire(d)
                 dropped = true
             }
         }
@@ -849,7 +872,10 @@ final class HIDPassthrough {
 
     /// GET_REPORT of report `id`: the report (ID first) or an error, on the main queue.
     func getReport(_ d: Device, type: ReportType, id: UInt8, done: @escaping (Result<[UInt8], IOReturnError>) -> Void) {
-        // The IOHIDDevice, not the Device: a Device is released on the main thread only (deinit).
+        guard d.openOptions != nil else {
+            DispatchQueue.main.async { done(.failure(IOReturnError(code: kIOReturnNotOpen))) }
+            return
+        }
         // macOS needs headroom for a BLE Steam Controller's feature reports (64 bytes become
         // 65). Do not enlarge other devices' requests: this length reaches the USB transfer,
         // and a DualSense firmware-info request must keep its descriptor-sized buffer.
@@ -877,6 +903,10 @@ final class HIDPassthrough {
     /// SET_REPORT / output: numbered reports include their ID, unnumbered reports are payload only.
     func setReport(_ d: Device, type: ReportType, data: [UInt8], done: ((IOReturn) -> Void)? = nil) {
         guard !data.isEmpty else { done?(kIOReturnBadArgument); return }
+        guard d.openOptions != nil else {
+            if let done { DispatchQueue.main.async { done(kIOReturnNotOpen) } }
+            return
+        }
         let ref = d.ref
         let numbered = d.numbered
         let reportID = GenericHIDRouting.reportID(numbered: numbered, firstByte: data[0])

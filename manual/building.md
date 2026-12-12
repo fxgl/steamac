@@ -213,9 +213,13 @@ modal loops that stop the main queue (which delivers heartbeats) while SteamOS r
 |---|---|
 | Ctrl+Cmd+F | full screen (macOS turns on Game Mode: Info.plist declares a game — `LSApplicationCategoryType` `public.app-category.games`, `GCSupportsGameMode`, `LSSupportsGameMode`; `gamepolicyd` logs “Game mode status is now on”) |
 | Ctrl+Cmd+G | manually capture / release the mouse |
-| Ctrl+Cmd+P | toggle Apple's Metal Performance HUD (FPS, frame interval, GPU time, memory); also View → Show Metal Performance HUD and Settings > Display. The HUD library is loaded only if the HUD is on when the VM boots: turning it on takes effect after a restart, turning it off hides it at once and unloads it at the next restart. Apple's HUD has crashed the VM with KosmicKrisp (Metal 4) on macOS 26, even with the overlay hidden (STEAMAC-59/7K/7Q/9X/9Y), so turning it on with KosmicKrisp asks for confirmation; as an alternative without Apple's HUD, Settings > General > Log frame-pacing statistics records guest display timing (not game FPS). Crash reports carry the requested and effective HUD state, whether its library was injected, and the driver |
+| Ctrl+Cmd+P | toggle Apple's Metal Performance HUD (FPS, frame interval, GPU time, memory); also View → Show Metal Performance HUD and Settings > Display. Enabling the HUD asks for confirmation and takes effect at the next VM boot. Turning it off hides it immediately; restart to unload the library. Apple's HUD has crashed the VM with both MoltenVK and KosmicKrisp, even with the overlay hidden (STEAMAC-KG/59/7K/7Q/9X/9Y). Settings > General > Log frame-pacing statistics records guest display timing (not game FPS) without the HUD. Crash reports carry the requested and effective HUD state, whether its library was injected, and the driver |
 | Ctrl+Option | release the captured mouse |
 | close window | shut down the guest (power button) |
+
+If the macOS crash report shows Apple's HUD on the crashing thread, the launcher turns it off
+for subsequent boots. You can enable it again in Settings > Display. If Metal's compiler is denied
+access to its module cache, restart the VM to use a separate cache until the next macOS update.
 
 Mouse (`--mouse auto`, by default): the SteamOS cursor follows the Mac cursor precisely, and the Mac
 cursor is hidden over the picture so only gamescope's cursor shows (it reappears over the black bars,

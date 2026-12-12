@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection};
 use steamac_shader_store::store::INLINE_MAX;
-use steamac_shader_store::{Options, Store, Usage};
+use steamac_shader_store::{Error, Options, Store, Usage};
 
 const GB: u64 = 1 << 30;
 
@@ -20,6 +20,16 @@ fn value(len: usize, seed: u8) -> Vec<u8> {
 
 fn open(dir: &Path, budget: u64) -> Store {
     Store::open(dir, budget).expect("open")
+}
+
+fn put_all(s: &Store, ns: &str, key: &[u8], value: &[u8]) {
+    loop {
+        match s.put(ns, key, value) {
+            Ok(()) => return,
+            Err(Error::Busy) => s.flush(),
+            Err(e) => panic!("put: {e}"),
+        }
+    }
 }
 
 fn blob_files(dir: &Path) -> usize {
@@ -416,7 +426,7 @@ fn threads_read_and_write_at_once() {
                 for i in 0..200u32 {
                     let key = [t, (i % 50) as u8];
                     let len = if i % 17 == 0 { INLINE_MAX + 3 } else { 64 + i as usize };
-                    s.put("ns", &key, &value(len, t ^ i as u8)).unwrap();
+                    put_all(&s, "ns", &key, &value(len, t ^ i as u8));
                     if let Some(v) = s.get("ns", &key).unwrap() {
                         assert!(v.len() == INLINE_MAX + 3 || v.len() >= 64, "torn value of {} bytes", v.len());
                     }
@@ -522,7 +532,7 @@ fn reads_do_not_wait_for_a_busy_writer() {
     s.flush();
     // a large backlog of writes
     for i in 0..300u32 {
-        s.put("ns", &i.to_le_bytes(), &value(INLINE_MAX + 1, i as u8)).unwrap();
+        put_all(&s, "ns", &i.to_le_bytes(), &value(INLINE_MAX + 1, i as u8));
     }
     let start = Instant::now();
     for _ in 0..100 {

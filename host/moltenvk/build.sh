@@ -183,6 +183,10 @@
 #   a zero byte (7196 bytes ending inside an indent: "expected '}'"), from pipeline cache data
 #   whose MSL bytes were zeroed. Such entries (or ones that do not decompress) are dropped
 #   before compiling, logged; the pipeline is converted again. REPRO_CASE=sentry-e9-cache-msl.
+#   MoltenVK 0063/0064 (STEAMAC-KX/KW, AZ/AY, FW/FV): skip missing buffer operands and
+#   keep allocation and query pools alive until Metal callbacks finish. REPRO_CASE=sentry-5-copy-range.
+#   MoltenVK + SPIRV-Cross 0069 (STEAMAC-G): supply DrawIndex for direct and indirect
+#   draws, including tessellation and geometry conversion. REPRO_CASE=sentry-g-draw-index.
 #   SPIRV-Cross 0064 (STEAMAC-B6/B7/B8/B9, dxil-spirv continue-construct image writes):
 #   robustImageAccess2 guards OpImageWrite with its own if-scope, which the for-loop
 #   emitter comma-joined into the increment (`expected ')'`). A continue block whose
@@ -192,6 +196,13 @@
 #   hoisted out of a loop had its bounds check re-applied at every use, after the loop naming
 #   a temporary of the loop. A load emitted to a temporary is now zeroed where it is assigned.
 #   sentry-cb-robust-hoist.sh reproduces the error from valid SPIR-V and checks GPU values.
+#   SPIRV-Cross 0066: stage bool vectors, packed stores, arrays of structs, active descriptors,
+#   the Metal level type and keyword-table lifetime. See repro/sentry-msl-interface.sh.
+#   SPIRV-Cross 0071 (STEAMAC-57): element-only Workgroup vec3 arrays use packed storage
+#   (2560 float3 elements = 30720 bytes). See repro/sentry-57-extra.sh. Does not reduce
+#   the genuine 33024/43012-byte requirements of the scalar and vec2 cases.
+#   SPIRV-Cross 0072 (STEAMAC-FP): nested storage-image helper calls propagate reads and
+#   writes to the actual texture, without promoting other callers. See sentry-msl-interface.sh.
 #   Xcode        command line tools + Metal toolchain (built and tested with Xcode 26.3)
 #
 # Build is UTM's (scripts/build_dependencies.sh build_moltenvk): ./fetchDependencies --macos
@@ -492,6 +503,9 @@ mvk_version=$(sed -n 's/.*"api_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1
 	echo "  0060 = steamac: buffer/image copy shapes logged once; out-of-range copies logged and skipped (STEAMAC-5/D3/D4)"
 	echo "  0061 = steamac: vertex bindings past maxVertexInputBindings fail the pipeline; binds past it dropped (STEAMAC-DY/DZ)"
 	echo "  0062 = steamac: pipeline cache entries whose MSL has a zero byte or does not decompress are dropped (STEAMAC-E9)"
+	echo "  0063 = steamac: skip buffer copies with a missing operand (STEAMAC-KX/KW)"
+	echo "  0064 = steamac: retain temporary allocation and query pools through completion (STEAMAC-AZ/AY/FW/FV)"
+	echo "  0069 = steamac: bind the per-draw ordinal for DrawIndex (STEAMAC-G)"
 	echo "SPIRV-Cross patches (host/moltenvk/patches/spirv-cross):"
 	for p in "$here"/patches/spirv-cross/*.patch; do echo "  $(basename "$p")"; done
 	echo "  0001/0002 = KhronosGroup/SPIRV-Cross 35f52882+da223760 and 0706157e (PR #2666), library only"
@@ -612,6 +626,10 @@ mvk_version=$(sed -n 's/.*"api_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1
 	echo "         (STEAMAC-B6/B7/B8/B9 'expected )' in for-loop increments)"
 	echo "  0065 = steamac: robust buffer loads in temporaries zeroed where assigned, not at each use"
 	echo "         (STEAMAC-CB/CF 'use of undeclared identifier' after a loop)"
+	echo "  0066 = steamac: stage field casts, array copies, active descriptors and MSL keyword lifetime"
+	echo "  0069 = steamac: lower DrawIndex to a draw-local constant buffer (STEAMAC-G)"
+	echo "  0071 = steamac: pack element-only Workgroup vec3 arrays (STEAMAC-57)"
+	echo "  0072 = steamac: infer storage texture access through nested helper calls (STEAMAC-FP)"
 	echo
 	echo "Geometry shader emulation limits: no GS instancing (Invocations > 1); B8G8R8A8 and packed"
 	echo "  (2_10_10_10, 11_11_10) vertex formats are not swizzled/unpacked by the object stage; vertex outputs are"

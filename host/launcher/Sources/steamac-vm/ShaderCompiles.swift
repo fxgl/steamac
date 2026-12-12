@@ -61,16 +61,30 @@ final class ShaderCompileMonitor {
     /// named by VKR_VULKAN_DRIVER (VM.start) RTLD_LOCAL with the first Venus context, after this
     /// starts, so RTLD_DEFAULT does not see it: take its handle (RTLD_NOLOAD) on every call. A
     /// driver without the on-screen counter counts everything.
-    static func driverActivity(includeBackground: Bool) -> Activity? {
-        typealias Counts = @convention(c) (UnsafeMutablePointer<UInt32>, UnsafeMutablePointer<UInt64>) -> Void
+    private static func withDriver<T>(_ read: (UnsafeMutableRawPointer) -> T?) -> T? {
         guard let path = getenv("VKR_VULKAN_DRIVER"),
               let handle = dlopen(path, RTLD_NOLOAD | RTLD_LAZY | RTLD_LOCAL) else { return nil }
         defer { dlclose(handle) }
-        guard let symbol = (includeBackground ? nil : dlsym(handle, "steamac_kk_compile_activity_on_screen"))
-                ?? dlsym(handle, "steamac_kk_compile_activity") else { return nil }
-        var pending: UInt32 = 0, done: UInt64 = 0
-        unsafeBitCast(symbol, to: Counts.self)(&pending, &done)
-        return (pending, done)
+        return read(handle)
+    }
+
+    static func driverActivity(includeBackground: Bool) -> Activity? {
+        withDriver { handle in
+            typealias Counts = @convention(c) (UnsafeMutablePointer<UInt32>, UnsafeMutablePointer<UInt64>) -> Void
+            guard let symbol = (includeBackground ? nil : dlsym(handle, "steamac_kk_compile_activity_on_screen"))
+                    ?? dlsym(handle, "steamac_kk_compile_activity") else { return nil }
+            var pending: UInt32 = 0, done: UInt64 = 0
+            unsafeBitCast(symbol, to: Counts.self)(&pending, &done)
+            return (pending, done)
+        }
+    }
+
+    /// Largest sampled command allocator pair, not current device memory.
+    static func commandStoragePeak() -> UInt64? {
+        withDriver { handle in
+            guard let symbol = dlsym(handle, "steamac_kk_command_storage_peak") else { return nil }
+            return unsafeBitCast(symbol, to: (@convention(c) () -> UInt64).self)()
+        }
     }
 
     func start() {

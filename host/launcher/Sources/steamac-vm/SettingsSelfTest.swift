@@ -29,6 +29,18 @@ enum SettingsSelfTest {
         func check(_ ok: Bool, _ name: String) {
             if !ok { failures.append("shared library: \(name)") }
         }
+        settings.metalHUD = true
+        if MetalHUD.disableAfterCrash(frames: ["Metal MTLDispatchListApply + 52"], settings: settings)
+            || !LauncherSettings().metalHUD {
+            failures.append("HUD: unrelated Metal crash changed the next boot")
+        }
+        for frame in ["libMTLHud.dylib + 0x134", "libMTLHud.dylib __HUDUIDrawFrames_block_invoke_2 + 92"] {
+            settings.metalHUD = true
+            if !MetalHUD.disableAfterCrash(frames: ["libsystem_c.dylib abort + 148", frame], settings: settings)
+                || LauncherSettings().metalHUD {
+                failures.append("HUD: crashing completion handler would be reinstalled")
+            }
+        }
         check(settings.sharedLibrary && Options().shareLibrary, "default is on")
         check(LauncherSettings.Key.sharedLibrary.nextStart, "key applies on next start")
         check(settings.set("sharedLibrary", "off") && !settings.sharedLibrary, "debug set off")

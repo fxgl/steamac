@@ -150,7 +150,8 @@ pub unsafe extern "C" fn steamac_store_free(value: *mut u8, len: usize) {
     })
 }
 
-/// Stores a copy of the value (written in the background). 0: queued or no store; -1: invalid.
+/// Queues a copy without waiting for the writer. 0: queued or no store; -1: invalid;
+/// -2: not queued because the write backlog is full or the writer has closed.
 ///
 /// # Safety
 /// `ns` is NUL-terminated; `key`/`value` point to `key_len`/`value_len` bytes.
@@ -172,12 +173,12 @@ pub unsafe extern "C" fn steamac_store_put(
         match store.put(ns, key, value) {
             Ok(()) => 0,
             Err(crate::store::Error::Invalid(_)) => -1,
-            Err(_) => 0,
+            Err(_) => -2,
         }
     })
 }
 
-/// Waits until everything queued is committed
+/// Waits for queued writes and eviction. The writer logs any storage errors.
 #[no_mangle]
 pub extern "C" fn steamac_store_flush() {
     guard((), || {

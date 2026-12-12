@@ -1,5 +1,5 @@
-/* STEAMAC-AK/AP/AN/AX: observe real Metal 4 command allocator heap sizes
- * (not included in MTLDevice.currentAllocatedSize), without driver test exports.
+/* STEAMAC-AK/AP/AN/AX: compare real Metal 4 allocator heaps (not included
+ * in MTLDevice.currentAllocatedSize) with the launcher's sampled peak.
  * Check bounded storage over completed render/compute recordings and readback
  * across implicit/explicit/pool resets, replay and abandoned recordings.
  * Sharing an allocator without resetting it is legal: do not assert exclusive
@@ -11,13 +11,15 @@
 #import <mach-o/dyld.h>
 #include <vulkan/vulkan.h>
 #include <inttypes.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define CK(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) { fprintf(stderr, "FAIL %s = %d at %d\n", #x, r_, __LINE__); exit(1); } } while (0)
 #define REQUIRE(x, text) do { if (!(x)) { fprintf(stderr, "FAIL %s\n", text); exit(1); } } while (0)
-static NSMutableArray *allocators;
+/* Strong test references would keep the very heaps we want to see freed. */
+static NSHashTable *allocators;
 static IMP original_new, original_reset;
 static uint64_t resets;
 static VkDevice dev;
@@ -45,8 +47,10 @@ static uint64_t reset_count(void)
 static uint64_t allocated_bytes(void)
 {
     uint64_t bytes = 0;
-    @synchronized(allocators) {
-        for (id<MTL4CommandAllocator> allocator in allocators) bytes += allocator.allocatedSize;
+    @autoreleasepool {
+        @synchronized(allocators) {
+            for (id<MTL4CommandAllocator> allocator in allocators) bytes += allocator.allocatedSize;
+        }
     }
     return bytes;
 }
@@ -106,12 +110,50 @@ static void submit(VkCommandBuffer cmd, uint32_t slot, uint32_t value, bool subm
     CK(vkQueueWaitIdle(queue));
     REQUIRE(mapped[slot] == value, "command-buffer contents changed after a sibling reset/replay");
 }
+/* Two loading bursts on separate pools. Keep them unsubmitted so that
+ * Metal's asynchronous completion handlers cannot own the last reference. */
+static void idle_pools(void)
+{
+    VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT };
+    VkCommandPool pool[2];
+    VkCommandBuffer cmd[2][32];
+    VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 32 };
+    uint64_t base = allocated_bytes();
+    for (unsigned p = 0; p < 2; p++) {
+        CK(vkCreateCommandPool(dev, &pci, NULL, &pool[p]));
+        ai.commandPool = pool[p];
+        CK(vkAllocateCommandBuffers(dev, &ai, cmd[p]));
+        uint64_t start = allocated_bytes();
+        for (unsigned i = 0; i < 32 && allocated_bytes() < start + (129ull << 20); i++)
+            record(cmd[p][i], 0, i, 50 + i);
+        REQUIRE(allocated_bytes() >= start + (129ull << 20), "insufficient command storage for two-pool test");
+    }
+    uint64_t burst = allocated_bytes() - base;
+    CK(vkResetCommandPool(dev, pool[0], 0));
+    vkFreeCommandBuffers(dev, pool[1], 32, cmd[1]);
+    uint64_t idle = allocated_bytes() - base;
+    REQUIRE(idle <= (256ull << 20), "idle pools retain the combined loading burst");
+    vkTrimCommandPool(dev, pool[0], 0);
+    vkTrimCommandPool(dev, pool[1], 0);
+    REQUIRE(allocated_bytes() == base, "trim kept empty pool heaps");
+    record(cmd[0][0], 0, 0, 404);
+    CK(vkResetCommandBuffer(cmd[0][0], 0));
+    CK(vkResetCommandPool(dev, pool[0], VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT));
+    REQUIRE(allocated_bytes() == base, "pool release left a heap on an already-reset buffer");
+    record(cmd[0][0], 0, 0, 505);
+    submit(cmd[0][0], 0, 505, true);
+    for (unsigned p = 0; p < 2; p++) vkDestroyCommandPool(dev, pool[p], NULL);
+    printf("OK command_allocator: burst=%" PRIu64 " idle=%" PRIu64 " trim/release and reuse\n", burst, idle);
+}
+
 int main(void)
 {
     @autoreleasepool {
         id<MTLDevice> metal = MTLCreateSystemDefaultDevice();
         REQUIRE([metal supportsFamily:MTLGPUFamilyMetal4], "Metal 4 required");
-        allocators = [[NSMutableArray alloc] init];
+        allocators = [[NSHashTable weakObjectsHashTable] retain];
         id sample = [metal newCommandAllocator];
         Method reset = class_getInstanceMethod([sample class], @selector(reset));
         original_reset = method_setImplementation(reset, (IMP)track_reset);
@@ -147,6 +189,10 @@ int main(void)
         VkImageViewCreateInfo vi = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = image,
             .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ii.format, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
         CK(vkCreateImageView(dev, &vi, NULL, &view));
+        if (getenv("REPRO_ALLOCATOR_IDLE")) {
+            idle_pools();
+            goto cleanup;
+        }
         VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT };
         VkCommandPool pool; CK(vkCreateCommandPool(dev, &pci, NULL, &pool));
         VkCommandBufferAllocateInfo cai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
@@ -154,11 +200,14 @@ int main(void)
         VkCommandBuffer cmd[2]; CK(vkAllocateCommandBuffers(dev, &cai, cmd));
         record(cmd[0], VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, 0, 101);
         record(cmd[1], VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, 1, 202);
+        uint64_t observed = allocated_bytes();
         fprintf(stderr, "command_allocator: ended siblings allocators=%lu resets=%" PRIu64 " bytes=%" PRIu64 "\n",
-            (unsigned long)allocators.count, reset_count(), allocated_bytes());
+            (unsigned long)allocators.count, reset_count(), observed);
         submit(cmd[0], 0, 101, false);
         CK(vkResetCommandBuffer(cmd[0], 0));
+        vkTrimCommandPool(dev, pool, 0); /* cmd[1] remains executable. */
         record(cmd[0], VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, 2, 303);
+        observed = MAX(observed, allocated_bytes());
         submit(cmd[1], 1, 202, true); submit(cmd[0], 2, 303, false);
         uint64_t warm = 0;
         const unsigned rounds = getenv("REPRO_ALLOCATOR_ROUNDS") ? (unsigned)strtoul(getenv("REPRO_ALLOCATOR_ROUNDS"), NULL, 10) : 64;
@@ -168,9 +217,18 @@ int main(void)
             if (round % 3 == 1) CK(vkResetCommandPool(dev, pool, 0));
             record(cmd[0], VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, 0, 1000 + round);
             submit(cmd[0], 0, 1000 + round, round % 2);
-            if (round == 3) warm = allocated_bytes();
+            uint64_t bytes = allocated_bytes();
+            observed = MAX(observed, bytes);
+            if (round == 3) warm = bytes;
         }
         uint64_t final = allocated_bytes();
+        void *driver = dlopen(getenv("VKR_VULKAN_DRIVER"), RTLD_NOLOAD | RTLD_LOCAL | RTLD_LAZY);
+        REQUIRE(driver, "loaded ICD not found");
+        uint64_t (*storage_peak)(void) = dlsym(driver, "steamac_kk_command_storage_peak");
+        REQUIRE(storage_peak, "missing command allocator peak");
+        uint64_t peak = storage_peak();
+        REQUIRE(peak && peak <= observed, "reported more storage than the observed Metal heaps");
+        REQUIRE(peak >= warm / 2, "command allocator growth missing from VM memory history");
         fprintf(stderr, "command_allocator: %u rounds warm=%" PRIu64 " final=%" PRIu64 " resets=%" PRIu64 "\n", rounds, warm, final, reset_count());
         REQUIRE(final <= warm + 8u * 1024 * 1024,
             "allocator heaps grow across completed recordings instead of being reused");
@@ -184,6 +242,9 @@ int main(void)
         CK(vkBeginCommandBuffer(cmd[1], &bi)); /* Destroy while still recording. */
         vkCmdFillBuffer(cmd[1], buffer, 0, 4, 606);
         vkDestroyCommandPool(dev, pool, NULL);
+        REQUIRE(storage_peak() >= peak, "destroying the pool erased its high water");
+        dlclose(driver);
+cleanup:
         CK(vkDeviceWaitIdle(dev));
         print_interposers();
         vkDestroyImageView(dev, view, NULL); vkDestroyImage(dev, image, NULL); vkFreeMemory(dev, im, NULL);

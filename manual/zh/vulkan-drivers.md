@@ -125,4 +125,9 @@ descriptors: soft limit 256 → N”）；virglrenderer 记录失败 shm 或描�
 
 无虚拟机检查：`host/kosmickrisp/build.sh` 对暂存驱动运行 `host/moltenvk/probe` 与复现
 （`REPRO_DRIVER=kosmickrisp host/moltenvk/repro/run.sh <dylib>`，经 Khronos loader，仅测试）；`host/virglrenderer/build.sh` 对各已装驱动运行 `venus_check`。
+
+KosmicKrisp 在所有空闲命令池中合计最多保留 256 MiB 的 Metal 命令堆。裁剪空闲池或重置时指定释放资源即可释放这些堆。此限制不适用于已录制或正在执行的命令。
+
+启用磁盘缓存后，KosmicKrisp 在游戏的每个 Vulkan 管线缓存中最多保留 64 MiB 的着色器数据，其余只存储键。这样既能减少 Mac 的内存占用，也能缩小游戏保存缓存所需的缓冲区。清空磁盘缓存后，游戏可能需要重新编译部分着色器。
+
 如遇管线创建错误，请参阅[使用 Fossilize 捕获和重放管线](../../host/kosmickrisp/FOSSILIZE.md)。

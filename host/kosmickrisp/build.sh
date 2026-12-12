@@ -522,6 +522,16 @@
 #              card: queued programs of devices that submitted within 1 s and urgent ones of the
 #              others, compiled ones a frame needed or of a device on screen; not Steam's shader
 #              pre-cache, which never submits (repro compile_pool.c: background).
+#   0112–0114  steamac: retain batch metadata through delayed feedback, pass only complete
+#              indices, drain Metal feedback before destroying resources on a lost device.
+#   0115       steamac: batch available-zero timestamps past the Metal counter limit; Rift
+#              Apart recorded 31.8 GiB of allocator heaps (STEAMAC-S). REPRO_CASE=queries.
+#   0116       steamac: retain the largest sampled Metal command allocator pair for the VM
+#              memory history, including timestamp splits. REPRO_CASE=command-allocator.
+#   0117       steamac: disk-backed application pipeline caches retain keys beyond 64 MiB
+#              of inline data (#107); release compute NIR after linking. REPRO_CASE=pipeline-cache.
+#   0118       steamac: bound idle Metal command heaps across pools and free them on trim
+#              or pool release; leave live siblings intact. REPRO_CASE=command-allocator.
 #
 # Two meson builds: (1) the host compiler tools mesa_clc + vtn_bindgen2 against Homebrew LLVM
 # (shared) and SPIRV-LLVM-Translator, installed into work/build/host-kosmickrisp/clc; (2) the driver
@@ -647,6 +657,12 @@ cq=$work/compile_queue
 eval xcrun clang $("$work/venv/bin/python3" "$here/test/util-cflags.py" "$work/build" src/kosmickrisp/vulkan/kk_compile_queue.c) \
 	-I"$src/src/kosmickrisp/vulkan" "$src/src/kosmickrisp/vulkan/kk_compile_queue.c" "$here/test/compile_queue.c" -o "$cq"
 "$cq"
+
+# --- keep a faulting batch's metadata across late and out-of-order feedback (0112)
+qh=$work/queue_history
+xcrun clang -std=c11 -Wall -Wextra -Werror -O1 -I"$src/src/kosmickrisp/vulkan" \
+	"$here/test/queue_history.c" -o "$qh"
+"$qh"
 
 # --- stage
 stage=$work/stage
@@ -776,6 +792,13 @@ mv -f "$lib.tmp.$$" "$lib"
 	echo "  0109 = steamac: one compile pool for the process; urgent, on-screen devices, then idle ones; cheapest MSL first"
 	echo "  0110 = steamac: translated shaders in the launcher's shader store (one budget, last-use eviction); Mesa's cache without it"
 	echo "  0111 = steamac: compile counters of what the screen waits for (not Steam's background pre-cache), for the launcher"
+	echo "  0112 = steamac: delayed GPU-fault feedback keeps its command batch and reports OOM residency (STEAMAC-G)"
+	echo "  0113 = steamac: indexed draws accept valid Vulkan buffers with a partial trailing index"
+	echo "  0114 = steamac: drain Metal commits before releasing device resources after loss"
+	echo "  0115 = steamac: batch contiguous exhausted timestamp writes outside render encoders (STEAMAC-S)"
+	echo "  0116 = steamac: sampled command allocator peak in VM memory history"
+	echo "  0117 = steamac: compact disk-backed pipeline caches and release compute NIR (#107)"
+	echo "  0118 = steamac: bound idle Metal command heaps and honor pool trim and release"
 	echo
 	echo "Known gaps (host/moltenvk/repro/run.sh): transform feedback with strip geometry shaders and"
 	echo "the overflow counter (draft !44928)."

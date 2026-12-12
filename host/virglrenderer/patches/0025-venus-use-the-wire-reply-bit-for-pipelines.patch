@@ -1,0 +1,222 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@local>
+Subject: [PATCH] vkr: keep failed pipeline placeholders only for async creation
+
+The guest waits for the entire pipeline array on secondary rings or
+when any entry requests early return or compile-required feedback. Use
+the actual reply bit rather than inferring the wait per create-info.
+Keep successful entries, and lifetime-track failed handles only in
+contexts where the guest already has that ID. Log the batch result and
+distinguish returned null handles from retained nonzero placeholders.
+
+In the Detroit STEAMAC-G incidents, the bind is wire ID zero, not a
+reference to a failed host pipeline object. No supported extension
+allows a null VkPipeline in vkCmdBindPipeline, so it remains fatal.
+---
+--- a/src/venus/vkr_command_buffer.c
++++ b/src/venus/vkr_command_buffer.c
+@@ -178,11 +178,13 @@
+     * fatal.  A pipeline whose creation failed on the host is a placeholder
+     * (see vkr_pipeline_add): binding it is not passed to the driver, and the
+     * draws/dispatches at its bind point are dropped until a real pipeline is
+-    * bound.  Id 0, though, decodes to no object without an error: the guest
+-    * bound VK_NULL_HANDLE itself, which is invalid usage.
++    * bound. A zero wire ID cannot be a placeholder. Vulkan requires a valid
++    * VkPipeline (VUID-vkCmdBindPipeline-pipeline-parameter); shader objects can
++    * unbind individual stages via vkCmdBindShadersEXT, not via a null pipeline.
+     */
+    if (!args->pipeline) {
+-      vkr_log("vkCmdBindPipeline with VK_NULL_HANDLE pipeline");
++      vkr_log("vkCmdBindPipeline with VK_NULL_HANDLE pipeline (wire ID 0, bind point %d)",
++              args->pipelineBindPoint);
+       vkr_context_set_fatal(dispatch->data);
+       return;
+    }
+--- a/src/venus/vkr_context.c
++++ b/src/venus/vkr_context.c
+@@ -157,15 +157,28 @@
+    vkr_note_dispatch();
+    vkr_fatal_raised_here = false;
+ 
+-   /* peek the command type; a short stream fails in vn_dispatch_command */
+-   int32_t cmd_type = -1;
+-   if ((size_t)(dec->end - dec->cur) >= sizeof(cmd_type))
+-      memcpy(&cmd_type, dec->cur, sizeof(cmd_type));
+-   dec->lenient_type = vkr_command_destroy_type((VkCommandTypeEXT)cmd_type);
++   /* Read the header once. In particular, placeholder lifetime and reply
++    * encoding must use the same flags even in an indirect shared stream. */
++   VkCommandTypeEXT cmd_type = (VkCommandTypeEXT)UINT32_MAX;
++   VkCommandFlagsEXT flags = 0;
++   vn_decode_VkCommandTypeEXT(dispatch->decoder, &cmd_type);
++   vn_decode_VkFlags(dispatch->decoder, &flags);
++   if (!vkr_cs_decoder_get_fatal(dec)) {
++      if ((uint32_t)cmd_type < ARRAY_SIZE(vn_dispatch_table) && vn_dispatch_table[cmd_type]) {
++         const VkObjectType saved_lenient_type = dec->lenient_type;
++         const bool saved_has_reply = dec->command_has_reply;
++         dec->lenient_type = vkr_command_destroy_type(cmd_type);
++         dec->command_has_reply = flags & VK_COMMAND_GENERATE_REPLY_BIT_EXT;
++         vn_dispatch_table[cmd_type](dispatch, flags);
++         dec->command_has_reply = saved_has_reply;
++         dec->lenient_type = saved_lenient_type;
++      } else {
++         vkr_cs_decoder_set_fatal(dec);
++      }
++   }
+ 
+-   vn_dispatch_command(dispatch);
+-
+-   dec->lenient_type = VK_OBJECT_TYPE_UNKNOWN;
++   if (vkr_cs_decoder_get_fatal(dec))
++      vn_dispatch_debug_log(dispatch, "%s resulted in CS error", vn_dispatch_command_name(cmd_type));
+ }
+ 
+ static void
+--- a/src/venus/vkr_context.h
++++ b/src/venus/vkr_context.h
+@@ -140,9 +140,7 @@
+ bool
+ vkr_context_submit_cmd(struct vkr_context *ctx, const void *buffer, size_t size);
+ 
+-/* Dispatch the next command of dispatch->decoder (every vn_dispatch_command goes
+- * through this).
+- */
++/* Decode the command header once, then dispatch its payload with the generated handler. */
+ void
+ vkr_dispatch_command(struct vn_dispatch_context *dispatch);
+ 
+--- a/src/venus/vkr_cs.h
++++ b/src/venus/vkr_cs.h
+@@ -92,6 +92,7 @@
+     * lookup is not fatal: it yields no object, which the destroy dispatchers skip.
+     */
+    VkObjectType lenient_type;
++   bool command_has_reply;
+ };
+ 
+ static inline int
+--- a/src/venus/vkr_pipeline.c
++++ b/src/venus/vkr_pipeline.c
+@@ -138,22 +138,6 @@
+                                        args->pSrcCaches);
+ }
+ 
+-/* Flags with which the guest driver waits for the result of a pipeline
+- * creation.  Otherwise Venus creates pipelines asynchronously: the guest
+- * already uses the handles before the host has created anything.
+- */
+-#define VKR_PIPELINE_CREATE_GUEST_WAITS                                              \
+-   (VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT |                     \
+-    VK_PIPELINE_CREATE_2_EARLY_RETURN_ON_FAILURE_BIT)
+-
+-static bool
+-vkr_pipeline_guest_waits(const void *pnext, VkPipelineCreateFlags flags)
+-{
+-   const VkPipelineCreateFlags2CreateInfo *flags2 =
+-      vkr_find_struct(pnext, VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO);
+-   return (flags2 ? flags2->flags : flags) & VKR_PIPELINE_CREATE_GUEST_WAITS;
+-}
+-
+ /* Add the vkr_pipeline for one created pipeline, whatever the result of the
+  * creation as a whole (per pipeline, a failure is a VK_NULL_HANDLE).
+  *
+@@ -165,9 +149,8 @@
+  * while it is bound (vkr_command_buffer.c), and destroying it frees just the
+  * object.
+  *
+- * The reply, if any, reports the failure with VK_NULL_HANDLE.  A guest that
+- * waits only on a secondary ring (no flag says so) drops its pipeline then,
+- * and the placeholder lives until the device is destroyed.
++ * For a command with a reply the guest hasn't acquired the failed handle.
++ * Return VK_NULL_HANDLE without publishing an object for that ID.
+  */
+ static void
+ vkr_pipeline_add(struct vkr_context *ctx,
+@@ -175,18 +158,25 @@
+                  struct vkr_pipeline *obj,
+                  VkPipeline handle,
+                  VkPipeline *args_pipeline,
+-                 bool guest_waits)
++                 bool has_reply,
++                 VkResult result,
++                 const char *type)
+ {
+    obj->base.handle.pipeline = handle;
+    if (handle == VK_NULL_HANDLE) {
+       *args_pipeline = VK_NULL_HANDLE;
+-      if (guest_waits) {
++      if (has_reply) {
++         /* A compile-required reply is an expected cache miss, not a host error. */
++         if (result < VK_SUCCESS)
++            vkr_log("%s pipeline %" PRIu64 " creation failed on host (batch VkResult %d); "
++                    "returning VK_NULL_HANDLE [context %u (%s)]",
++                    type, obj->base.id, result, ctx->ctx_id, ctx->debug_name);
+          free(obj);
+          return;
+       }
+-      vkr_log("pipeline %" PRIu64 " creation failed on host; draws using it will be "
+-              "skipped",
+-              obj->base.id);
++      vkr_log("%s pipeline %" PRIu64 " creation failed on host (batch VkResult %d); "
++              "draws using it will be skipped [context %u (%s)]",
++              type, obj->base.id, result, ctx->ctx_id, ctx->debug_name);
+    }
+ 
+    vkr_device_add_object(ctx, dev, &obj->base);
+@@ -197,21 +187,23 @@
+  * it can, and vkr_pipeline_add_array drops the failed ones.  These add each
+  * pipeline with vkr_pipeline_add instead.
+  */
+-#define VKR_PIPELINE_CREATE(ctx, args, type)                                         \
++#define VKR_PIPELINE_CREATE(dispatch, args, type)                                     \
+    do {                                                                              \
++      struct vkr_context *_ctx = (dispatch)->data;                                    \
++      const struct vkr_cs_decoder *_dec =                                            \
++         (const struct vkr_cs_decoder *)(dispatch)->decoder;                          \
+       struct vkr_device *_dev = vkr_device_from_handle((args)->device);              \
+       struct object_array _arr;                                                      \
+-      if (vkr_##type##_pipeline_init_array((ctx), (args), &_arr) != VK_SUCCESS)      \
++      if (vkr_##type##_pipeline_init_array(_ctx, (args), &_arr) != VK_SUCCESS)        \
+          break;                                                                      \
+       /* failed pipelines must be VK_NULL_HANDLE; do not trust the driver */        \
+       memset(_arr.handle_storage, 0, sizeof(VkPipeline) * _arr.count);               \
+-      vkr_##type##_pipeline_create_driver_handles((ctx), (args), &_arr);             \
++      vkr_##type##_pipeline_create_driver_handles(_ctx, (args), &_arr);              \
+       for (uint32_t _i = 0; _i < _arr.count; _i++) {                                 \
+-         const bool _waits = vkr_pipeline_guest_waits((args)->pCreateInfos[_i].pNext, \
+-                                                      (args)->pCreateInfos[_i].flags); \
+-         vkr_pipeline_add((ctx), _dev, _arr.objects[_i],                             \
++         vkr_pipeline_add(_ctx, _dev, _arr.objects[_i],                              \
+                           ((VkPipeline *)_arr.handle_storage)[_i],                   \
+-                          &(args)->pPipelines[_i], _waits);                          \
++                          &(args)->pPipelines[_i], _dec->command_has_reply,          \
++                          (args)->ret, #type);                                       \
+       }                                                                              \
+       _arr.objects_stolen = true;                                                    \
+       object_array_fini(&_arr);                                                      \
+@@ -222,7 +214,7 @@
+                                        struct vn_command_vkCreateGraphicsPipelines *args)
+ {
+    TRACE_FUNC();
+-   VKR_PIPELINE_CREATE(dispatch->data, args, graphics);
++   VKR_PIPELINE_CREATE(dispatch, args, graphics);
+ }
+ 
+ static void
+@@ -230,7 +222,7 @@
+                                       struct vn_command_vkCreateComputePipelines *args)
+ {
+    TRACE_FUNC();
+-   VKR_PIPELINE_CREATE(dispatch->data, args, compute);
++   VKR_PIPELINE_CREATE(dispatch, args, compute);
+ }
+ 
+ static void
+@@ -252,7 +244,7 @@
+    struct vn_command_vkCreateRayTracingPipelinesKHR *args)
+ {
+    TRACE_FUNC();
+-   VKR_PIPELINE_CREATE(dispatch->data, args, ray_tracing);
++   VKR_PIPELINE_CREATE(dispatch, args, ray_tracing);
+ }
+ 
+ static void

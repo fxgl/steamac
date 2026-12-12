@@ -1,0 +1,251 @@
+From 0000000000000000000000000000000000000069 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] Supply the Vulkan draw index to vertex shaders (STEAMAC-G)
+
+Detroit: Become Human hits "DrawIndex is not supported in MSL" in all
+three public 1.10.1 events leading to a null vkCmdBindPipeline. This built-in
+is part of shaderDrawParameters, which MoltenVK advertises.
+
+Give vertex shaders using DrawIndex a volatile implicit buffer. Bind zero
+for a direct draw and the uncompressed command ordinal for each draw in
+an indirect batch. Cover ordinary vertex, tessellation compute vertex and
+geometry-emulation object stages. Include the binding option and reflection
+in pipeline-cache serialization; the local patch revision invalidates old
+archives. A wire-zero VkPipeline remains invalid and fatal in Venus.
+---
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm
+@@ -284,6 +284,13 @@
+ 	}
+ }
+ 
++static void bindGeometryDrawIndex(id<MTLRenderCommandEncoder> encoder, MVKGraphicsPipeline* pipeline, uint32_t drawIndex) {
++	const auto& buffers = pipeline->getImplicitBuffers(kMVKShaderStageVertex);
++	if (buffers.needed.has(MVKImplicitBuffer::DrawIndex)) {
++		[encoder setObjectBytes: &drawIndex length: sizeof(drawIndex) atIndex: buffers.ids[MVKImplicitBuffer::DrawIndex]];
++	}
++}
++
+ /* Draws primCount x instanceCount input primitives with a geometry-shader (mesh) pipeline. When the
+  * geometry shader captures transform feedback and transform feedback is active, the vertices must be
+  * written in primitive order although each input primitive emits a varying number of them: a first
+@@ -296,6 +303,7 @@
+ 		id<MTLRenderCommandEncoder> mtlRendEnc = cmdEncoder->_mtlRenderEncoder;
+ 		if (indexBuffer) { [mtlRendEnc useResource: indexBuffer usage: MTLResourceUsageRead stages: MTLRenderStageObject]; }
+ 		[mtlRendEnc setObjectBytes: &drawInfo length: sizeof(drawInfo) atIndex: pipeline->getDrawInfoBufferIndex()];
++		bindGeometryDrawIndex(mtlRendEnc, pipeline, 0);
+ 		bindGeometryXfb(cmdEncoder, pipeline, xfbMode, prims);
+ 		[mtlRendEnc drawMeshThreadgroups: MTLSizeMake(primCount, instanceCount, 1)
+ 			 threadsPerObjectThreadgroup: MTLSizeMake(1, 1, 1)
+@@ -399,6 +407,7 @@
+ 	}
+ 	bindGeometryXfb(cmdEncoder, pipeline, 0, nullptr);
+ 	for (uint32_t drawIdx = 0; drawIdx < drawCount; drawIdx++) {
++		bindGeometryDrawIndex(mtlRendEnc, pipeline, drawIdx);
+ 		[mtlRendEnc setObjectBuffer: tempBuff->_mtlBuffer
+ 							 offset: tempBuff->_offset + drawInfoOffset + drawInfoStride * drawIdx
+ 							atIndex: pipeline->getDrawInfoBufferIndex()];
+@@ -1158,7 +1167,7 @@
+                 cmdEncoder->beginMetalRenderPass(kMVKCommandUseRestartSubpass);
+             }
+ 
+-            cmdEncoder->finalizeDrawState(stage);	// Ensure all updated state has been submitted to Metal
++            cmdEncoder->finalizeDrawState(stage, drawIdx);	// Ensure all updated state has been submitted to Metal
+ 
+ 			if ( !pipeline->hasValidMTLPipelineStates() ) { return; }	// Abort if this pipeline stage could not be compiled.
+ 
+@@ -1486,7 +1495,7 @@
+                 cmdEncoder->beginMetalRenderPass(kMVKCommandUseRestartSubpass);
+             }
+ 
+-	        cmdEncoder->finalizeDrawState(stage);	// Ensure all updated state has been submitted to Metal
++	        cmdEncoder->finalizeDrawState(stage, drawIdx);	// Ensure all updated state has been submitted to Metal
+ 
+ 			if ( !pipeline->hasValidMTLPipelineStates() ) { return; }	// Abort if this pipeline stage could not be compiled.
+ 
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
+@@ -335,7 +335,7 @@
+ 									  const uint32_t* pStencilInputAttachmentIndex);
+ 
+ 	/** Called by each graphics draw command to establish any outstanding state just prior to performing the draw. */
+-	void finalizeDrawState(MVKGraphicsStage stage);
++	void finalizeDrawState(MVKGraphicsStage stage, uint32_t drawIndex = 0);
+ 
+     /** Called by each compute dispatch command to establish any outstanding state just prior to performing the dispatch. */
+     void finalizeDispatchState();
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
+@@ -978,7 +978,7 @@
+ 	}
+ }
+ 
+-void MVKCommandEncoder::finalizeDrawState(MVKGraphicsStage stage) {
++void MVKCommandEncoder::finalizeDrawState(MVKGraphicsStage stage, uint32_t drawIndex) {
+     if (stage == kMVKGraphicsStageVertex) {
+         // Must happen before switching encoders.
+         encodeStoreActions(true);
+@@ -990,6 +990,20 @@
+ 		getMTLComputeEncoder(kMVKCommandUseTessellationVertexTessCtl);
+ 		prepareRenderDispatch(stage);
+ 	}
++
++	auto* pipeline = getGraphicsPipeline();
++	// The emulated geometry path binds its object-stage value at each mesh draw.
++	if (!pipeline || !pipeline->hasValidMTLPipelineStates() || pipeline->isGeometryPipeline()) { return; }
++	// In tessellation, Metal runs the Vulkan vertex shader as a compute kernel.
++	if (stage != (pipeline->isTessellationPipeline() ? kMVKGraphicsStageVertex : kMVKGraphicsStageRasterization)) { return; }
++	const auto& buffers = pipeline->getImplicitBuffers(kMVKShaderStageVertex);
++	if (!buffers.needed.has(MVKImplicitBuffer::DrawIndex)) { return; }
++	const uint32_t index = buffers.ids[MVKImplicitBuffer::DrawIndex];
++	if (stage == kMVKGraphicsStageVertex) {
++		[_mtlComputeEncoder setBytes: &drawIndex length: sizeof(drawIndex) atIndex: index];
++	} else {
++		[_mtlRenderEncoder setVertexBytes: &drawIndex length: sizeof(drawIndex) atIndex: index];
++	}
+ }
+ 
+ // Clears the render area of the framebuffer attachments.
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+@@ -480,6 +480,7 @@
+ 	dst.implicitBuffers.needed |= MVKImplicitBufferList(MVKImplicitBuffer::TextureOffset, results.needsTextureOffsetBuffer);
+ 	dst.implicitBuffers.needed |= MVKImplicitBufferList(MVKImplicitBuffer::DispatchBase,  results.needsDispatchBaseBuffer);
+ 	dst.implicitBuffers.needed |= MVKImplicitBufferList(MVKImplicitBuffer::ViewRange,     results.needsViewRangeBuffer);
++	dst.implicitBuffers.needed |= MVKImplicitBufferList(MVKImplicitBuffer::DrawIndex,     results.needsDrawIndexBuffer);
+ 	dst.implicitBuffers.needed |= MVKImplicitBufferList(MVKImplicitBuffer::DepthClip,     results.needsDepthClipStateBuffer);
+ 
+ 	typedef SPIRV_CROSS_NAMESPACE::SPIRType SPIRType;
+@@ -1852,6 +1853,7 @@
+ 		case MVKImplicitBuffer::TessLevel:      return "tessellation level";
+ 		case MVKImplicitBuffer::Index:          return "index";
+ 		case MVKImplicitBuffer::DispatchBase:   return "dispatch base";
++		case MVKImplicitBuffer::DrawIndex:      return "draw index";
+ 		case MVKImplicitBuffer::Count:          break;
+ 	}
+ 	assert(0);
+@@ -1923,6 +1925,7 @@
+ 	shaderConfig.options.entryPointStage = spv::ExecutionModelVertex;
+ 	shaderConfig.options.entryPointName = pVertexSS->pName;
+ 	addCommonImplicitBuffersToShaderConfig(shaderConfig, implicit);
++	shaderConfig.options.mslOptions.draw_index_buffer_index = implicit[MVKImplicitBuffer::DrawIndex];
+ 	shaderConfig.options.mslOptions.shader_output_buffer_index = implicit[MVKImplicitBuffer::Output];
+ 	shaderConfig.options.mslOptions.view_mask_buffer_index = implicit[MVKImplicitBuffer::ViewRange];
+ 	shaderConfig.options.mslOptions.capture_output_to_buffer = false;
+@@ -1939,10 +1942,11 @@
+ 	shaderConfig.options.mslOptions.vertex_attribute_type_compatibility = true;
+ 
+ 	// Layouts with many discrete descriptors and vertex bindings may leave fewer than the
+-	// three pessimistically reserved auxiliary slots. Discover which buffers this shader
++	// pessimistically reserved auxiliary slots. Discover which buffers this shader
+ 	// actually uses before compiling Metal, then pack only those buffers into the free slots.
+ 	if (!shouldFailOnPipelineCompileRequired() &&
+ 		(implicit[MVKImplicitBuffer::BufferSize] == kMVKUnassignedImplicitBufferIndex ||
++		 implicit[MVKImplicitBuffer::DrawIndex] == kMVKUnassignedImplicitBufferIndex ||
+ 		 (shaderConfig.options.mslOptions.emulate_reversed_depth_viewport &&
+ 		  implicit[MVKImplicitBuffer::EmulatedReversedDepthViewport] == kMVKUnassignedImplicitBufferIndex) ||
+ 		 (shaderConfig.options.mslOptions.emulate_depth_clip_enable &&
+@@ -1955,6 +1959,7 @@
+ 		buffers.needed.set(MVKImplicitBuffer::DynamicOffset, needs.needsDynamicOffsetBuffer);
+ 		buffers.needed.set(MVKImplicitBuffer::BufferSize, needs.needsBufferSizeBuffer);
+ 		buffers.needed.set(MVKImplicitBuffer::ViewRange, needs.needsViewRangeBuffer);
++		buffers.needed.set(MVKImplicitBuffer::DrawIndex, needs.needsDrawIndexBuffer);
+ 		buffers.needed.set(MVKImplicitBuffer::EmulatedReversedDepthViewport, shaderConfig.options.mslOptions.emulate_reversed_depth_viewport);
+ 		buffers.needed.set(MVKImplicitBuffer::DepthClip, shaderConfig.options.mslOptions.emulate_depth_clip_enable);
+ 		uint32_t offset = 0;
+@@ -1964,6 +1969,7 @@
+ 		if (!verifyImplicitBuffers(kMVKShaderStageVertex)) { return false; }
+ 		addCommonImplicitBuffersToShaderConfig(shaderConfig, buffers.ids);
+ 		shaderConfig.options.mslOptions.view_mask_buffer_index = buffers.ids[MVKImplicitBuffer::ViewRange];
++		shaderConfig.options.mslOptions.draw_index_buffer_index = buffers.ids[MVKImplicitBuffer::DrawIndex];
+ 		setEmulatedReversedDepthViewportConfig(shaderConfig, buffers.ids, shaderConfig.options.mslOptions.emulate_reversed_depth_viewport);
+ 		setDepthClipConfig(shaderConfig, buffers.ids, shaderConfig.options.mslOptions.emulate_depth_clip_enable);
+ 	}
+@@ -2109,6 +2115,7 @@
+ 	shaderConfig.options.entryPointStage = spv::ExecutionModelVertex;
+ 	shaderConfig.options.entryPointName = pVertexSS->pName;
+ 	addCommonImplicitBuffersToShaderConfig(shaderConfig, implicit);
++	shaderConfig.options.mslOptions.draw_index_buffer_index = implicit[MVKImplicitBuffer::DrawIndex];
+ 	shaderConfig.options.mslOptions.shader_output_buffer_index = implicit[MVKImplicitBuffer::Output];
+ 	shaderConfig.options.mslOptions.view_mask_buffer_index = implicit[MVKImplicitBuffer::ViewRange];
+ 	shaderConfig.options.mslOptions.capture_output_to_buffer = false;
+@@ -2217,6 +2224,7 @@
+ 	shaderConfig.options.entryPointStage = spv::ExecutionModelVertex;
+ 	shaderConfig.options.entryPointName = pVertexSS->pName;
+ 	addCommonImplicitBuffersToShaderConfig(shaderConfig, implicit);
++	shaderConfig.options.mslOptions.draw_index_buffer_index = implicit[MVKImplicitBuffer::DrawIndex];
+ 	shaderConfig.options.mslOptions.shader_index_buffer_index = implicit[MVKImplicitBuffer::Index];
+ 	shaderConfig.options.mslOptions.shader_output_buffer_index = implicit[MVKImplicitBuffer::Output];
+ 	shaderConfig.options.mslOptions.capture_output_to_buffer = true;
+@@ -2912,6 +2920,9 @@
+ 				// view range buffer as for the tessellation index buffer.
+ 				_stageResources[stage].implicitBuffers.ids[MVKImplicitBuffer::ViewRange] = extra;
+ 				_stageResources[stage].implicitBuffers.ids[MVKImplicitBuffer::Index]     = extra;
++				// Raster vertex shaders don't capture vertex outputs; tessellation vertex shaders do.
++				_stageResources[stage].implicitBuffers.ids[MVKImplicitBuffer::DrawIndex] =
++					getImplicitBufferIndex(stage, isTessellationPipeline() ? 5 : 4);
+ 				break;
+ 			case kMVKShaderStageFragment:
+ 				_stageResources[stage].implicitBuffers.ids[MVKImplicitBuffer::ViewRange] = extra;
+@@ -3783,6 +3794,7 @@
+ 				opt.texture_offset_buffer_index,
+ 				opt.reversed_depth_viewport_buffer_index,
+ 				opt.depth_clip_state_buffer_index,
++				opt.draw_index_buffer_index,
+ 				opt.shader_input_wg_index,
+ 				opt.device_index,
+ 				opt.enable_frag_output_mask,
+@@ -3987,6 +3999,7 @@
+ 				scr.needsInputThreadgroupMem,
+ 				scr.needsDispatchBaseBuffer,
+ 				scr.needsViewRangeBuffer,
++				scr.needsDrawIndexBuffer,
+ 				scr.needsXfbBuffer,
+ 				scr.needsDepthClipStateBuffer,
+ 				scr.usesPhysicalStorageBufferAddressesCapability);
+@@ -4162,12 +4175,12 @@
+ 	missingBytes += mvkValidateCerealArchiveSize<SPIRV_CROSS_NAMESPACE::MSLConstexprSampler>();
+ 	missingBytes += mvkValidateCerealArchiveSize<mvk::SPIRVWorkgroupSizeDimension>(3);
+ 	missingBytes += mvkValidateCerealArchiveSize<mvk::SPIRVEntryPoint>(20);						// Contains string
+-	missingBytes += mvkValidateCerealArchiveSize<mvk::SPIRVToMSLConversionOptions>(28);			// Contains string
++	missingBytes += mvkValidateCerealArchiveSize<mvk::SPIRVToMSLConversionOptions>(24);			// Contains string
+ 	missingBytes += mvkValidateCerealArchiveSize<mvk::MSLShaderInterfaceVariable>(6);
+ 	missingBytes += mvkValidateCerealArchiveSize<mvk::MSLResourceBinding>(2);
+ 	missingBytes += mvkValidateCerealArchiveSize<mvk::DescriptorBinding>();
+-	missingBytes += mvkValidateCerealArchiveSize<mvk::SPIRVToMSLConversionConfiguration>(108);	// Contains collection
+-	missingBytes += mvkValidateCerealArchiveSize<mvk::SPIRVToMSLConversionResultInfo>(59);		// Contains collections
++	missingBytes += mvkValidateCerealArchiveSize<mvk::SPIRVToMSLConversionConfiguration>(104);	// Contains collection
++	missingBytes += mvkValidateCerealArchiveSize<mvk::SPIRVToMSLConversionResultInfo>(58);		// Contains collections
+ 	missingBytes += mvkValidateCerealArchiveSize<mvk::MSLSpecializationMacroInfo>(22);			// Contains string
+ 	missingBytes += mvkValidateCerealArchiveSize<MVKShaderModuleKey>();
+ 	missingBytes += mvkValidateCerealArchiveSize<MVKCompressor<std::string>>(20);				// Contains collection
+--- a/MoltenVK/MoltenVK/Utility/MVKStateTracking.h
++++ b/MoltenVK/MoltenVK/Utility/MVKStateTracking.h
+@@ -194,6 +194,7 @@
+ 	TessLevel,
+ 	Index,
+ 	DispatchBase,
++	DrawIndex,
+ 	Count,
+ };
+ 
+--- a/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.cpp
++++ b/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.cpp
+@@ -387,6 +387,7 @@
+ 	conversionResult.resultInfo.needsInputThreadgroupMem = pMSLCompiler && pMSLCompiler->needs_input_threadgroup_mem();
+ 	conversionResult.resultInfo.needsDispatchBaseBuffer = pMSLCompiler && pMSLCompiler->needs_dispatch_base_buffer();
+ 	conversionResult.resultInfo.needsViewRangeBuffer = pMSLCompiler && pMSLCompiler->needs_view_mask_buffer();
++	conversionResult.resultInfo.needsDrawIndexBuffer = pMSLCompiler && pMSLCompiler->needs_draw_index_buffer();
+ 	conversionResult.resultInfo.needsXfbBuffer = pMSLCompiler && pMSLCompiler->needs_xfb_buffer();
+ 	conversionResult.resultInfo.needsDepthClipStateBuffer = pMSLCompiler && pMSLCompiler->needs_depth_clip_state_buffer();
+ 	conversionResult.resultInfo.usesPhysicalStorageBufferAddressesCapability = usesPhysicalStorageBufferAddressesCapability(pMSLCompiler);
+--- a/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.h
++++ b/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.h
+@@ -261,6 +261,7 @@
+ 		bool needsInputThreadgroupMem = false;
+ 		bool needsDispatchBaseBuffer = false;
+ 		bool needsViewRangeBuffer = false;
++		bool needsDrawIndexBuffer = false;
+ 		bool needsXfbBuffer = false;
+ 		bool needsDepthClipStateBuffer = false;
+ 		bool usesPhysicalStorageBufferAddressesCapability = false;

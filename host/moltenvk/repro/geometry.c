@@ -1,7 +1,10 @@
 /*
  * Geometry-shader and null-pipeline checks against libMoltenVK.
  *
- *   geometry <dir with the SPIR-V of repro/shaders>
+ *   geometry <dir with the SPIR-V of repro/shaders> [draw-index]
+ *
+ * The isolated draw-index case checks the exact DrawIndex after an empty indirect
+ * entry and its reset on a subsequent direct draw, with and without geometry.
  *
  * Renders two primitives into a 16x16 RGBA8 target and checks one pixel inside each.
  * Required (exit status):
@@ -212,8 +215,9 @@ static VkPipeline graphics(const char *vs, const char *gs, const char *fs, VkPri
 
 int main(int argc, char **argv)
 {
-	if (argc != 2) {
-		fprintf(stderr, "usage: %s <spv dir>\n", argv[0]);
+	const int draw_index = argc == 3 && !strcmp(argv[2], "draw-index");
+	if (argc != 2 && !draw_index) {
+		fprintf(stderr, "usage: %s <spv dir> [draw-index]\n", argv[0]);
 		return 2;
 	}
 	dir = argv[1];
@@ -232,13 +236,15 @@ int main(int argc, char **argv)
 	 * scalar block layout, push descriptors. */
 	VkPhysicalDeviceRobustness2FeaturesEXT rb2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
 		.robustBufferAccess2 = VK_TRUE, .robustImageAccess2 = VK_TRUE, .nullDescriptor = VK_TRUE };
+	VkPhysicalDeviceVulkan11Features v11 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+		.pNext = &rb2, .shaderDrawParameters = VK_TRUE };
 	VkPhysicalDeviceVulkan12Features v12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-		.pNext = &rb2, .scalarBlockLayout = VK_TRUE };
+		.pNext = draw_index ? (void *)&v11 : (void *)&rb2, .scalarBlockLayout = VK_TRUE };
 	VkPhysicalDeviceVulkan13Features v13 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
 		.pNext = &v12, .dynamicRendering = VK_TRUE };
 	VkPhysicalDeviceFeatures2 f2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &v13,
 		.features = { .geometryShader = VK_TRUE, .robustBufferAccess = VK_TRUE,
-		              .shaderUniformBufferArrayDynamicIndexing = VK_TRUE } };
+		              .shaderUniformBufferArrayDynamicIndexing = VK_TRUE, .multiDrawIndirect = draw_index } };
 	const char *exts[] = { VK_EXT_ROBUSTNESS_2_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME };
 	float prio = 1.0f;
 	VkDeviceQueueCreateInfo qci = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1,
@@ -347,10 +353,12 @@ int main(int argc, char **argv)
 	/* Vertex buffer (vattr.vert): v.vert's six positions, 16 bytes per vertex, padding = junk. */
 	enum draw_mode { DRAW_DIRECT, DRAW_FIRST_VERTEX, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT, DRAW_STATIC_STRIDE,
 	                 DRAW_DYNAMIC_STRIDE, DRAW_INSTANCED, DRAW_DYNAMIC_FAN, DRAW_SSCALED16, DRAW_SNORM16, DRAW_SNORM8,
-	                 DRAW_HIGH_BINDINGS, DRAW_BINDINGS_0_10, DRAW_BINDINGS_0_15, DRAW_BINDING_30, DRAW_WIREFRAME };
+	                 DRAW_HIGH_BINDINGS, DRAW_BINDINGS_0_10, DRAW_BINDINGS_0_15, DRAW_BINDING_30, DRAW_WIREFRAME,
+	                 DRAW_INDEX_MULTI_INDIRECT, DRAW_INDEX_MULTI_INDEXED };
 	static const uint32_t bindings_0_7[] = { 0, 1, 2, 3, 4, 5, 6, 7 }, bindings_0_10[] = { 0, 10 },
 		bindings_0_15[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 }, bindings_30[] = { 30 };
-	VkBufferCreateInfo argbci = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 128,
+	enum { DRAW_INDEX_INDIRECT_OFFSET = 96, DRAW_INDEX_INDEXED_OFFSET = 160 };
+	VkBufferCreateInfo argbci = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = draw_index ? 256 : 128,
 		.usage = VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT };
 	VkBuffer indirect_buf, index_buf, vertex_buf, fmt_buf;
 	CK(vkCreateBuffer(dev, &argbci, NULL, &indirect_buf));
@@ -370,6 +378,13 @@ int main(int argc, char **argv)
 	}
 	*(VkDrawIndirectCommand *)arg_maps[0] = (VkDrawIndirectCommand){ 6, 1, 1, 0 };
 	*(VkDrawIndexedIndirectCommand *)((char *)arg_maps[0] + 64) = (VkDrawIndexedIndirectCommand){ 6, 1, 2, 1, 0 };
+	if (draw_index) {
+		/* Empty instruction 1 must not renumber the right-side triangle from 2 to 1. */
+		const VkDrawIndirectCommand indirect[] = { { 3, 1, 0, 0 }, { 0 }, { 3, 1, 3, 0 } };
+		const VkDrawIndexedIndirectCommand indexed[] = { { 3, 1, 2, 0, 0 }, { 0 }, { 3, 1, 5, 0, 0 } };
+		memcpy((char *)arg_maps[0] + DRAW_INDEX_INDIRECT_OFFSET, indirect, sizeof(indirect));
+		memcpy((char *)arg_maps[0] + DRAW_INDEX_INDEXED_OFFSET, indexed, sizeof(indexed));
+	}
 	const uint16_t indices[8] = { 7, 7, 0, 1, 2, 3, 4, 5 };
 	memcpy(arg_maps[1], indices, sizeof(indices));
 	const float vertices[6][4] = { { -1, -1, 9, 9 }, { 0, -1, 9, 9 }, { -1, 1, 9, 9 },
@@ -484,9 +499,19 @@ int main(int argc, char **argv)
 		  { { 2, 2 }, { 10, 2 } }, { { 0, 255, 0, 255 }, { 0, 255, 0, 255 } }, 0, 0, DRAW_DIRECT },
 		{ "vfmt.vert.spv", NULL, "f.frag.spv", VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, 6,
 		  { { 2, 2 }, { 10, 2 } }, { { 0, 128, 0, 255 }, { 0, 128, 0, 255 } }, 0, 0, DRAW_SSCALED16 },
+		{ "sentry-g-draw-index.vert.spv", NULL, "f.frag.spv", VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, 6,
+		  { { 2, 2 }, { 10, 2 } }, { { 0, 255, 0, 255 }, { 0, 255, 128, 255 } }, 0, 0, DRAW_INDEX_MULTI_INDIRECT },
+		{ "sentry-g-draw-index.vert.spv", NULL, "f.frag.spv", VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, 6,
+		  { { 2, 2 }, { 10, 2 } }, { { 0, 255, 0, 255 }, { 0, 255, 128, 255 } }, 0, 0, DRAW_INDEX_MULTI_INDEXED },
+		{ "sentry-g-draw-index.vert.spv", "glin.geom.spv", "f.frag.spv", VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, 6,
+		  { { 2, 2 }, { 10, 2 } }, { { 0, 255, 0, 255 }, { 0, 255, 128, 255 } }, 0, 0, DRAW_INDEX_MULTI_INDIRECT },
+		{ "sentry-g-draw-index.vert.spv", "glin.geom.spv", "f.frag.spv", VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, 6,
+		  { { 2, 2 }, { 10, 2 } }, { { 0, 255, 0, 255 }, { 0, 255, 128, 255 } }, 0, 0, DRAW_INDEX_MULTI_INDEXED },
 	};
 	int fails = 0;
 	for (size_t t = 0; t < sizeof(tests) / sizeof(tests[0]); t++) {
+		if (draw_index != (tests[t].draw_mode >= DRAW_INDEX_MULTI_INDIRECT))
+			continue;
 		const char *verdict_fail = tests[t].known_limitation ? "KNOWN" : "FAIL";
 		VkPipeline p = VK_NULL_HANDLE;
 		if (tests[t].null_pipeline && !moltenvk) {
@@ -557,6 +582,14 @@ int main(int argc, char **argv)
 		case DRAW_INDEXED_INDIRECT:
 			vkCmdBindIndexBuffer(cmd, index_buf, 0, VK_INDEX_TYPE_UINT16);
 			vkCmdDrawIndexedIndirect(cmd, indirect_buf, 64, 1, sizeof(VkDrawIndexedIndirectCommand));
+			break;
+		case DRAW_INDEX_MULTI_INDIRECT:
+			vkCmdDrawIndirect(cmd, indirect_buf, DRAW_INDEX_INDIRECT_OFFSET, 3, sizeof(VkDrawIndirectCommand));
+			break;
+		case DRAW_INDEX_MULTI_INDEXED:
+			vkCmdBindIndexBuffer(cmd, index_buf, 0, VK_INDEX_TYPE_UINT16);
+			vkCmdDrawIndexedIndirect(cmd, indirect_buf, DRAW_INDEX_INDEXED_OFFSET, 3, sizeof(VkDrawIndexedIndirectCommand));
+			vkCmdDraw(cmd, 3, 1, 0, 0); /* Must overwrite the left side with DrawIndex reset to zero. */
 			break;
 		case DRAW_STATIC_STRIDE: {
 			VkDeviceSize off = 0;
@@ -653,12 +686,17 @@ int main(int argc, char **argv)
 			                         "R8G8_SNORM positions, R8G8B8A8_UNORM colors",
 			                         "vertex bindings 0..7 declared (implicit buffers moved down)",
 			                         "vertex bindings {0, 10} declared", "vertex bindings 0..15 declared",
-			                         "vertex binding 30 declared", "polygonMode LINE" }[tests[t].draw_mode]);
+			                         "vertex binding 30 declared", "polygonMode LINE",
+			                         "multi-draw indirect, DrawIndex 0 and 2",
+			                         "multi-draw indexed indirect, then direct DrawIndex 0" }[tests[t].draw_mode]);
 		if (!tests[t].known_limitation)
 			fails += !ok;
 		if (p)
 			vkDestroyPipeline(dev, p, NULL);
 	}
+
+	if (draw_index)
+		return fails != 0;
 
 	/* Combined image samplers named like MSL types ("sampler", "array"): pipeline must compile. */
 	VkDescriptorSetLayoutBinding tex_bindings[2] = {

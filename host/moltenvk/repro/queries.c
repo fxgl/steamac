@@ -574,6 +574,23 @@ int main(int argc, char **argv)
 				for (uint32_t q = 0; q < NQ; q++)
 					vkCmdWriteTimestamp2(bc, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, bp[p], q);
 			}
+			if (npools[round] == NP) {
+				/* The last pool exceeds KK's Metal counter limit. Copy the
+				 * tail before resetting it, then leave a gap between writes.
+				 * A reset must flush pending writes, not resurrect the gap. */
+				VkQueryPool tail = bp[NP - 1];
+				vkCmdCopyQueryPoolResults(bc, tail, NQ - 1, 1, buf, 0, 16, fb | VK_QUERY_RESULT_WAIT_BIT);
+				vkCmdResetQueryPool(bc, tail, NQ - 4, 4);
+				vkCmdWriteTimestamp2(bc, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, tail, NQ - 4);
+				vkCmdWriteTimestamp2(bc, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, tail, NQ - 2);
+				vkCmdWriteTimestamp2(bc, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, tail, NQ - 1);
+				vkCmdResetQueryPool(bc, tail, NQ - 1, 1);
+				vkCmdCopyQueryPoolResults(bc, tail, NQ - 4, 4, buf, 16, 16, fb);
+				vkCmdWriteTimestamp2(bc, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, tail, NQ - 3);
+				vkCmdWriteTimestamp2(bc, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, tail, NQ - 1);
+				vkCmdPipelineBarrier(bc, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+				                     0, 1, &mb, 0, NULL, 0, NULL);
+			}
 			CK(vkEndCommandBuffer(bc));
 			VkSubmitInfo s = { VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &bc };
 			VkResult r = vkQueueSubmit(queue, 1, &s, VK_NULL_HANDLE);
@@ -589,6 +606,12 @@ int main(int argc, char **argv)
 					zero += res[q][1] == 1 && res[q][0] == 0 && p == 0;
 					decreasing += p == 0 && q > 0 && res[q][0] < res[q - 1][0];
 				}
+			}
+			if (npools[round] == NP && r == VK_SUCCESS) {
+				int copied = r64[1] == 1 && r64[3] == 1 && r64[5] == 0 && r64[7] == 1 && r64[9] == 0;
+				printf("%-4s timestamp copy, reset and sparse tail availability: %llu %llu %llu %llu %llu\n",
+				       copied ? "OK" : "FAIL", r64[1], r64[3], r64[5], r64[7], r64[9]);
+				fails += !copied;
 			}
 			const int ok = r == VK_SUCCESS && !unavailable && !zero && !decreasing;
 			printf("%-4s %d timestamp pool(s) of %d, every query written in one one-time command buffer (%d timestamps): "

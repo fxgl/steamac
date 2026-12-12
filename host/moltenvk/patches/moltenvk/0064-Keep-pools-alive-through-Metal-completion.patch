@@ -1,0 +1,111 @@
+Subject: [PATCH] Keep pools alive through Metal completion (STEAMAC-AZ/AY/FW)
+
+GPU signals and device loss may wake a guest before CPU completion handlers
+run. Retain the size pool of each outstanding allocation, not the command
+pool (which can itself own unsubmitted prefilled command buffers), and
+each distinct query pool. Drain callbacks before tearing down residency.
+---
+--- a/MoltenVK/MoltenVK/Commands/MVKMTLBufferAllocation.h
++++ b/MoltenVK/MoltenVK/Commands/MVKMTLBufferAllocation.h
+@@ -78,7 +78,7 @@
+  * To return a MVKMTLBufferAllocation retrieved from this pool, back to this pool, 
+  * call the returnToPool() function on the MVKMTLBufferAllocation instance.
+  */
+-class MVKMTLBufferAllocationPool : public MVKObjectPool<MVKMTLBufferAllocation>, public MVKDeviceTrackingMixin {
++class MVKMTLBufferAllocationPool : public MVKReferenceCountingMixin<MVKObjectPool<MVKMTLBufferAllocation>>, public MVKDeviceTrackingMixin {
+ 
+ public:
+     /** Returns a new allocation. */
+--- a/MoltenVK/MoltenVK/Commands/MVKMTLBufferAllocation.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKMTLBufferAllocation.mm
+@@ -51,6 +51,8 @@
+ }
+ 
+ MVKMTLBufferAllocation* MVKMTLBufferAllocationPool::acquireAllocationUnlocked() {
++    // A Vulkan semaphore can signal before the Metal completion handler returns this allocation.
++    retain();
+     MVKMTLBufferAllocation* ba = acquireObject();
+     if (!_mtlBuffers[ba->_poolIndex].allocationCount++) {
+         [ba->_mtlBuffer setPurgeableState: MTLPurgeableStateNonVolatile];
+@@ -81,11 +83,11 @@
+     } else {
+         returnAllocationUnlocked(ba);
+     }
++    release();   // May delete this pool; the lock must already be released.
+ }
+ 
+ MVKMTLBufferAllocationPool::MVKMTLBufferAllocationPool(MVKDevice* device, NSUInteger allocationLength, bool makeThreadSafe,
+ 													   bool isDedicated, MTLStorageMode mtlStorageMode) :
+-	MVKObjectPool<MVKMTLBufferAllocation>(true),
+ 	MVKDeviceTrackingMixin(device) {
+ 
+     _allocationLength = allocationLength;
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
+@@ -359,6 +359,9 @@
+ 	// a prefilled Metal command buffer that the app did not intend to submit, potentially
+ 	// causing unexpected side effects. But unfortunately there is nothing else we can do.
+ 	if (_prefilledMTLCmdBuffer && _prefilledMTLCmdBuffer.status == MTLCommandBufferStatusNotEnqueued) {
++		auto* device = getDevice();
++		device->beginMetalSubmission();
++		[_prefilledMTLCmdBuffer addCompletedHandler: ^(id<MTLCommandBuffer>) { device->endMetalSubmission(); }];
+ 		[_prefilledMTLCmdBuffer commit];
+ 	}
+ 
+@@ -1368,9 +1371,11 @@
+     if ( !_pActivatedQueries ) { return; }
+ 
+     MVKActivatedQueries* pAQs = _pActivatedQueries;
++    for (auto& qryPair : *pAQs) { qryPair.first->retain(); }
+     [_mtlCmdBuffer addCompletedHandler: ^(id<MTLCommandBuffer> mtlCmdBuff) {
+         for (auto& qryPair : *pAQs) {
+             qryPair.first->finishQueries(qryPair.second.contents());
++            qryPair.first->release();
+         }
+         delete pAQs;
+     }];
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h
+@@ -704,8 +704,14 @@
+ 	 */
+ 	void releaseMTLResourceAfterQueues(id mtlResource, bool removeResidency);
+ 
++	// Temporary allocations and query pools can outlive their Vulkan owners. Their final
++	// Metal callbacks must still be able to remove residency and use this device.
++	void beginMetalSubmission() { _metalSubmissionsInFlight++; }
++	void endMetalSubmission() { _metalSubmissionsInFlight--; }
++
+ protected:
+ 	void flushMTLResourceReleases();
++	std::atomic<uint32_t> _metalSubmissionsInFlight = 0;
+ 
+ 	// Resources waiting for releaseMTLResourceAfterQueues(): collected for a short time, then released
+ 	// together once one marker command buffer per queue completes.
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
+@@ -5648,6 +5648,9 @@
+ 		}
+ 	}
+ 
++	// Drain submitted callbacks first: their pool destructors may enqueue deferred releases.
++	while (_metalSubmissionsInFlight.load()) { usleep(100); }
++
+ 	// Deferred releases of Metal resources (releaseMTLResourceAfterQueues()) use this device.
+ 	while (_mtlReleaseBatchesInFlight.load()) { usleep(100); }
+ 
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
+@@ -550,9 +550,12 @@
+ 	_activeMTLCommandBuffer = nil;
+ 
+ 	uint64_t startTime = getPerformanceTimestamp();
++	MVKDevice* device = getDevice();
++	if (mtlCmdBuff) { device->beginMetalSubmission(); }
+ 	[mtlCmdBuff addCompletedHandler: ^(id<MTLCommandBuffer> mtlCB) {
+ 		addPerformanceInterval(getPerformanceStats().queue.mtlCommandBufferExecution, startTime);
+-		if (signalCompletion) { this->finish(); }	// Must be the last thing the completetion callback does.
++		if (signalCompletion) { this->finish(); }	// May delete this submission.
++		device->endMetalSubmission();
+ 	}];
+ 
+ 	// Retrieve the result before committing MTLCommandBuffer, because finish() will destroy this instance.

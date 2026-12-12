@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000072 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] MSL: infer storage texture access through helper calls (STEAMAC-FP)
+
+Propagate image loads and stores from explicit parameters back to their
+actual bindings. Deduce scalar texture parameter types per call so a shared
+helper cannot make unrelated callers writable. See sentry-msl-interface.sh.
+---
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -14486,6 +14486,14 @@
+ 	}
+ }
+ 
++// Storage image access is part of the Metal texture type, not the SPIR-V
++// function signature. One helper may be called with both write and read_write.
++static bool deduce_storage_texture(const SPIRFunction::Parameter &arg, const SPIRType &type)
++{
++	return !arg.alias_global_variable && type.basetype == SPIRType::Image && type.image.sampled == 2 &&
++	       type.image.dim != DimSubpassData && type.array.empty();
++}
++
+ // Emits the declaration signature of the specified function.
+ // If this is the entry point function, Metal-specific return value and function arguments are added.
+ void CompilerMSL::emit_function_prototype(SPIRFunction &func, const Bitset &)
+@@ -14500,7 +14508,15 @@
+ 
+ 	// Metal helper functions must be static force-inline otherwise they will cause problems when linked together in a single Metallib.
+ 	if (!processing_entry_point)
++	{
++		string params;
++		for (auto &arg : func.arguments)
++			if (deduce_storage_texture(arg, get<SPIRType>(arg.type)))
++				params += join(params.empty() ? "" : ", ", "typename spvStorageTexture", arg.id);
++		if (!params.empty())
++			statement("template<", params, ">");
+ 		statement(force_inline);
++	}
+ 
+ 	auto &type = get<SPIRType>(func.return_type);
+ 
+@@ -15672,6 +15688,22 @@
+ 	string arg_str;
+ 
+ 	auto &type = expression_type(id);
++	if (deduce_storage_texture(arg, type))
++	{
++		// Helpers are emitted before callers. Transfer inferred uses up the
++		// call chain just as a direct OpImageRead/Write would do. Never spread
++		// one caller's permissions to another caller of the same helper.
++		if (auto *actual = maybe_get_backing_variable(id))
++		{
++			uint32_t resource = actual->basevariable ? uint32_t(actual->basevariable) : uint32_t(actual->self);
++			for (auto restriction : { DecorationNonReadable, DecorationNonWritable })
++				if (!has_decoration(arg.id, restriction) && has_decoration(resource, restriction))
++				{
++					unset_decoration(resource, restriction);
++					force_recompile();
++				}
++		}
++	}
+ 	bool is_dynamic_img_sampler = has_extended_decoration(arg.id, SPIRVCrossDecorationDynamicImageSampler);
+ 	// If the argument *itself* is a "dynamic" combined-image sampler, then we can just pass that around.
+ 	bool arg_is_dynamic_img_sampler = has_extended_decoration(id, SPIRVCrossDecorationDynamicImageSampler);
+@@ -19202,6 +19234,8 @@
+ 		else
+ 			decl = join(cv_qualifier, type_to_glsl(type, arg.id));
+ 	}
++	else if (deduce_storage_texture(arg, type))
++		decl = join("spvStorageTexture", arg.id);
+ 	else if (is_var_runtime_size_array(var))
+ 	{
+ 		const auto *parent_type = &get<SPIRType>(type.parent_type);

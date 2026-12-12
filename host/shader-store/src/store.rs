@@ -34,6 +34,9 @@ const EVICT_TARGET_PERCENT: u64 = 90;
 /// Last-use updates and queued writes are committed at least this often
 const FLUSH_INTERVAL: Duration = Duration::from_millis(1000);
 const BATCH_MAX: usize = 512;
+// Limit the normal backlog independently of the on-disk budget. A larger put may use the
+// otherwise empty backlog, preserving the full VALUE_MAX range.
+const PUT_LIMITS: PutLimits = PutLimits { bytes: 64 * 1024 * 1024, ops: BATCH_MAX };
 /// Files no entry refers to are removed at open once this old (a younger one may be another
 /// process's write that is about to commit)
 pub const ORPHAN_AGE: Duration = Duration::from_secs(600);
@@ -55,6 +58,7 @@ pub enum Error {
     Sql(rusqlite::Error),
     Io(io::Error),
     Invalid(&'static str),
+    Busy,
     Closed,
 }
 
@@ -76,6 +80,7 @@ impl std::fmt::Display for Error {
             Error::Sql(e) => write!(f, "sqlite: {e}"),
             Error::Io(e) => write!(f, "io: {e}"),
             Error::Invalid(what) => write!(f, "invalid {what}"),
+            Error::Busy => write!(f, "shader write backlog full"),
             Error::Closed => write!(f, "store closed"),
         }
     }
@@ -118,13 +123,84 @@ pub fn now_ms() -> i64 {
 }
 
 enum Op {
-    Put { ns: String, key: Vec<u8>, value: Vec<u8>, at: i64, app: u32 },
+    Put {
+        ns: String,
+        key: Vec<u8>,
+        value: Vec<u8>,
+        at: i64,
+        app: u32,
+        // Fields drop in order: release admission only after freeing the payload.
+        _permit: PutPermit,
+    },
     Delete { id: i64 },
     Clear,
     ClearApp(u32),
     Evict,
     Flush(Sender<()>),
-    Close,
+}
+
+struct PutLimits {
+    bytes: usize,
+    ops: usize,
+}
+
+struct WriteQueue {
+    limits: PutLimits,
+    state: Mutex<QueueState>,
+}
+
+struct QueueState {
+    tx: Option<Sender<Op>>,
+    put_bytes: usize,
+    puts: usize,
+}
+
+impl WriteQueue {
+    fn reserve(self: &Arc<Self>, bytes: usize) -> Result<PutPermit> {
+        let mut state = self.state.lock().unwrap();
+        if state.tx.is_none() {
+            return Err(Error::Closed);
+        }
+        if state.puts == self.limits.ops || (state.puts != 0 && state.put_bytes + bytes > self.limits.bytes) {
+            return Err(Error::Busy);
+        }
+        state.put_bytes += bytes;
+        state.puts += 1;
+        Ok(PutPermit { queue: self.clone(), bytes })
+    }
+
+    fn send(&self, op: Op) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let result = match &state.tx {
+            Some(tx) => tx.send(op),
+            None => Err(mpsc::SendError(op)),
+        };
+        // Once disconnection is observed, future puts can fail before copying.
+        let disconnected = if result.is_err() { state.tx.take() } else { None };
+        // A rejected put releases its permit, which takes this same lock.
+        drop(state);
+        drop(disconnected);
+        result.is_ok()
+    }
+
+    fn close(&self) {
+        let tx = self.state.lock().unwrap().tx.take();
+        drop(tx);
+    }
+}
+
+/// Accounts for a put from before the copy until its payload leaves the writer or is rejected.
+struct PutPermit {
+    queue: Arc<WriteQueue>,
+    bytes: usize,
+}
+
+impl Drop for PutPermit {
+    fn drop(&mut self) {
+        let mut state = self.queue.state.lock().unwrap();
+        state.put_bytes -= self.bytes;
+        state.puts -= 1;
+    }
 }
 
 struct Touch {
@@ -160,7 +236,7 @@ impl Shared {
 
 pub struct Store {
     shared: Arc<Shared>,
-    tx: Mutex<Sender<Op>>,
+    queue: Arc<WriteQueue>,
     writer: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -276,6 +352,15 @@ impl Store {
     }
 
     pub fn open_with(dir: &Path, options: Options) -> Result<Store> {
+        Self::open_inner(dir, options, PUT_LIMITS, Writer::run)
+    }
+
+    fn open_inner(
+        dir: &Path,
+        options: Options,
+        limits: PutLimits,
+        run: impl FnOnce(Writer, Receiver<Op>) + Send + 'static,
+    ) -> Result<Store> {
         let budget = options.budget;
         fs::create_dir_all(dir.join("blobs"))?;
         let writer_conn = open_index(dir)?;
@@ -300,17 +385,14 @@ impl Store {
             clock: AtomicU64::new(0),
         });
         let (tx, rx) = mpsc::channel();
-        let writer_shared = shared.clone();
-        let writer = std::thread::Builder::new()
-            .name("shader-store writer".into())
-            .spawn(move || Writer { shared: writer_shared, conn: writer_conn }.run(rx))?;
-        let store = Store { shared, tx: Mutex::new(tx), writer: Mutex::new(Some(writer)) };
-        store.send(Op::Evict);
-        Ok(store)
-    }
-
-    fn send(&self, op: Op) -> bool {
-        self.tx.lock().unwrap().send(op).is_ok()
+        let queue = Arc::new(WriteQueue {
+            limits,
+            state: Mutex::new(QueueState { tx: Some(tx), put_bytes: 0, puts: 0 }),
+        });
+        let writer = Writer { shared: shared.clone(), conn: writer_conn };
+        let writer = std::thread::Builder::new().name("shader-store writer".into()).spawn(move || run(writer, rx))?;
+        queue.send(Op::Evict);
+        Ok(Store { shared, queue, writer: Mutex::new(Some(writer)) })
     }
 
     pub fn set_app(&self, app: u32) {
@@ -319,7 +401,7 @@ impl Store {
 
     pub fn set_budget(&self, budget: u64) {
         self.shared.budget.store(budget, Ordering::Relaxed);
-        self.send(Op::Evict);
+        self.queue.send(Op::Evict);
     }
 
     /// Fixes the store's clock (milliseconds since the epoch; 0: the real clock), for tests
@@ -386,40 +468,46 @@ impl Store {
                 // Ids are never reused (AUTOINCREMENT): this deletes the damaged entry only
                 self.shared.counters.corrupt.fetch_add(1, Ordering::Relaxed);
                 self.shared.counters.misses.fetch_add(1, Ordering::Relaxed);
-                self.send(Op::Delete { id });
+                self.queue.send(Op::Delete { id });
                 Ok(None)
             }
         }
     }
 
-    /// Queues a value; a later get may miss until the writer committed it (flush waits)
+    /// Queues a value without waiting for the writer. `Error::Busy` means it was not copied or
+    /// queued. A later get may miss until the writer commits the value.
     pub fn put(&self, ns: &str, key: &[u8], value: &[u8]) -> Result<()> {
         check(ns, key, value.len())?;
-        self.shared.counters.puts.fetch_add(1, Ordering::Relaxed);
+        let permit = self.queue.reserve(ns.len() + key.len() + value.len())?;
         let op = Op::Put {
             ns: ns.to_owned(),
             key: key.to_vec(),
             value: value.to_vec(),
             at: self.shared.now(),
             app: self.shared.app.load(Ordering::Relaxed),
+            _permit: permit,
         };
-        if self.send(op) {
+        if self.queue.send(op) {
+            self.shared.counters.puts.fetch_add(1, Ordering::Relaxed);
             Ok(())
         } else {
             Err(Error::Closed)
         }
     }
 
-    /// Waits until everything queued so far is committed (and evicted down to the budget)
+    /// Waits for queued writes and eviction. The writer logs any storage errors.
     pub fn flush(&self) {
         let (tx, rx) = mpsc::channel();
-        if self.send(Op::Flush(tx)) {
+        if self.queue.send(Op::Flush(tx)) {
             let _ = rx.recv();
+        } else {
+            // If close disconnected the queue, the writer may still be draining it.
+            drop(self.writer.lock().unwrap());
         }
     }
 
     pub fn clear(&self) {
-        self.send(Op::Clear);
+        self.queue.send(Op::Clear);
         self.flush();
     }
 
@@ -476,14 +564,15 @@ impl Store {
 
     /// Removes the entries a game used last (0: those used outside a game)
     pub fn clear_app(&self, app: u32) {
-        self.send(Op::ClearApp(app));
+        self.queue.send(Op::ClearApp(app));
         self.flush();
     }
 
     pub fn close(&self) {
-        let writer = self.writer.lock().unwrap().take();
-        if let Some(writer) = writer {
-            self.send(Op::Close);
+        // Hold this lock through the join so concurrent flush/close calls wait for the drain.
+        let mut writer = self.writer.lock().unwrap();
+        if let Some(writer) = writer.take() {
+            self.queue.close();
             let _ = writer.join();
         }
     }
@@ -515,41 +604,56 @@ struct Writer {
 
 impl Writer {
     fn run(mut self, rx: Receiver<Op>) {
+        let mut ops = Vec::new();
         loop {
-            let first = match rx.recv_timeout(FLUSH_INTERVAL) {
-                Ok(op) => Some(op),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => Some(Op::Close),
+            let closing = match rx.recv_timeout(FLUSH_INTERVAL) {
+                Ok(op) => {
+                    ops.push(op);
+                    ops.extend(rx.try_iter().take(BATCH_MAX - 1));
+                    false
+                }
+                Err(RecvTimeoutError::Timeout) => false,
+                Err(RecvTimeoutError::Disconnected) => true,
             };
-            let mut ops: Vec<Op> = first.into_iter().collect();
-            while ops.len() < BATCH_MAX {
-                match rx.try_recv() {
-                    Ok(op) => ops.push(op),
-                    Err(_) => break,
-                }
-            }
-            let closing = ops.iter().any(|op| matches!(op, Op::Close));
-            let mut waiters = Vec::new();
-            let mut evict = false;
-            if let Err(e) = self.batch(ops, &mut waiters, &mut evict) {
-                eprintln!("shader-store: write batch failed: {e}");
-            }
-            if evict || self.shared.bytes.load(Ordering::Relaxed) > self.shared.budget.load(Ordering::Relaxed) {
-                if let Err(e) = self.evict() {
-                    eprintln!("shader-store: eviction failed: {e}");
-                }
-            }
-            for waiter in waiters {
-                let _ = waiter.send(());
-            }
+            self.process(&mut ops);
             if closing {
                 break;
             }
         }
     }
 
-    fn batch(&mut self, ops: Vec<Op>, waiters: &mut Vec<Sender<()>>, evict: &mut bool) -> Result<()> {
+    fn process(&mut self, ops: &mut Vec<Op>) {
+        if let Err(e) = self.batch(ops) {
+            eprintln!("shader-store: write batch failed: {e}");
+        }
+
+        // Return all put permits even after a failed transaction, before waking a flush caller.
+        let mut evict = false;
+        ops.retain(|op| match op {
+            Op::Evict => {
+                evict = true;
+                false
+            }
+            Op::Flush(_) => true,
+            _ => false,
+        });
+        if evict || self.shared.bytes.load(Ordering::Relaxed) > self.shared.budget.load(Ordering::Relaxed) {
+            if let Err(e) = self.evict() {
+                eprintln!("shader-store: eviction failed: {e}");
+            }
+        }
+        for op in ops.drain(..) {
+            if let Op::Flush(waiter) = op {
+                let _ = waiter.send(());
+            }
+        }
+    }
+
+    fn batch(&mut self, ops: &[Op]) -> Result<()> {
         let touches: Vec<(i64, Touch)> = self.shared.touches.lock().unwrap().drain().collect();
+        if touches.is_empty() && ops.iter().all(|op| matches!(op, Op::Evict | Op::Flush(_))) {
+            return Ok(());
+        }
         let shared = self.shared.clone();
         // IMMEDIATE: take the write lock first (waiting for another process' writer up to the busy
         // timeout); a deferred transaction that reads first fails at once when it upgrades
@@ -567,8 +671,8 @@ impl Writer {
             }
             for op in ops {
                 match op {
-                    Op::Put { ns, key, value, at, app } => put(&tx, &shared, &mut files, &ns, &key, &value, at, app)?,
-                    Op::Delete { id } => delete(&tx, &shared, &mut files, id)?,
+                    Op::Put { ns, key, value, at, app, .. } => put(&tx, &shared, &mut files, ns, key, value, *at, *app)?,
+                    Op::Delete { id } => delete(&tx, &shared, &mut files, *id)?,
                     Op::Clear => {
                         let ids: Vec<i64> = {
                             let mut stmt = tx.prepare_cached("SELECT id FROM entries")?;
@@ -589,9 +693,7 @@ impl Writer {
                             delete(&tx, &shared, &mut files, id)?;
                         }
                     }
-                    Op::Evict => *evict = true,
-                    Op::Flush(waiter) => waiters.push(waiter),
-                    Op::Close => {}
+                    Op::Evict | Op::Flush(_) => {}
                 }
             }
             Ok(())
@@ -740,4 +842,145 @@ fn delete(tx: &rusqlite::Transaction, shared: &Shared, files: &mut Files, id: i6
     shared.bytes.fetch_sub((size as u64).min(shared.bytes.load(Ordering::Relaxed)), Ordering::Relaxed);
     shared.entries.fetch_sub(1u64.min(shared.entries.load(Ordering::Relaxed)), Ordering::Relaxed);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WAIT: Duration = Duration::from_secs(5);
+    const OPTIONS: Options = Options { budget: 1 << 30, orphan_age: ORPHAN_AGE };
+
+    #[test]
+    fn bounded_put_bytes_include_the_writer_batch_and_preserve_jumbo_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let (held, holding) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let store = Store::open_inner(dir.path(), OPTIONS, PutLimits { bytes: 12, ops: 4 }, move |mut writer, rx| {
+            let mut ops = vec![rx.recv_timeout(WAIT).unwrap(), rx.recv_timeout(WAIT).unwrap()];
+            held.send(()).unwrap();
+            paused.recv_timeout(WAIT).unwrap();
+            ops.extend(rx.try_iter());
+            writer.process(&mut ops);
+            // Hold the jumbo put after it leaves the channel, until clear_app queues its
+            // clear and flush at full put capacity.
+            ops.push(rx.recv_timeout(WAIT).unwrap());
+            held.send(()).unwrap();
+            ops.push(rx.recv_timeout(WAIT).unwrap());
+            ops.push(rx.recv_timeout(WAIT).unwrap());
+            writer.process(&mut ops);
+            writer.run(rx);
+        })
+        .unwrap();
+
+        store.put("n", b"a", b"123456").unwrap(); // 8 bytes including namespace and key
+        holding.recv_timeout(WAIT).unwrap();
+        store.put("n", b"b", b"12").unwrap(); // the full 12-byte budget
+        assert!(matches!(store.put("n", b"c", b""), Err(Error::Busy)));
+        assert!(matches!(store.put("n", b"j", b"12345678901"), Err(Error::Busy)));
+        assert_eq!(store.stats().puts, 2);
+        let (waiter, flushed) = mpsc::channel();
+        assert!(store.queue.send(Op::Flush(waiter)), "flush bypasses the saturated put limit");
+        resume.send(()).unwrap();
+        flushed.recv_timeout(WAIT).unwrap();
+        assert_eq!(store.get("n", b"a").unwrap().as_deref(), Some(&b"123456"[..]));
+        assert_eq!(store.get("n", b"b").unwrap().as_deref(), Some(&b"12"[..]));
+        assert_eq!(store.get("n", b"c").unwrap(), None);
+
+        store.set_app(1);
+        store.put("n", b"j", b"12345678901").unwrap();
+        holding.recv_timeout(WAIT).unwrap();
+        assert!(matches!(store.put("n", b"c", b""), Err(Error::Busy)));
+        store.clear_app(0);
+        assert_eq!(store.get("n", b"a").unwrap(), None);
+        assert_eq!(store.get("n", b"b").unwrap(), None);
+        assert_eq!(store.get("n", b"j").unwrap().as_deref(), Some(&b"12345678901"[..]));
+        store.put("n", b"c", b"").unwrap();
+        store.flush();
+        assert_eq!(store.get("n", b"c").unwrap(), Some(Vec::new()));
+    }
+
+    #[test]
+    fn bounded_put_concurrent_producers_and_close_drain() {
+        let dir = tempfile::tempdir().unwrap();
+        let (closed, closing) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let store = Store::open_inner(dir.path(), OPTIONS, PutLimits { bytes: 400, ops: 3 }, move |mut writer, rx| {
+            let mut ops: Vec<_> = rx.into_iter().collect();
+            closed.send(()).unwrap();
+            paused.recv_timeout(WAIT).unwrap();
+            writer.process(&mut ops);
+        })
+        .unwrap();
+        let start = std::sync::Barrier::new(8);
+        let accepted = std::thread::scope(|scope| {
+            let (store, start) = (&store, &start);
+            let writers: Vec<_> = (0..8u8)
+                .map(|key| {
+                    scope.spawn(move || {
+                        start.wait();
+                        match store.put("n", &[key], b"") {
+                            Ok(()) => Some(key),
+                            Err(Error::Busy) => None,
+                            Err(e) => panic!("unexpected put error: {e}"),
+                        }
+                    })
+                })
+                .collect();
+            writers.into_iter().filter_map(|task| task.join().unwrap()).collect::<Vec<_>>()
+        });
+        assert_eq!(accepted.len(), 3);
+        assert_eq!(store.stats().puts, 3);
+
+        std::thread::scope(|scope| {
+            let closer = scope.spawn(|| store.close());
+            closing.recv_timeout(WAIT).unwrap();
+            assert!(matches!(store.put("n", b"late", b""), Err(Error::Closed)));
+            resume.send(()).unwrap();
+            closer.join().unwrap();
+        });
+        let reopened = Store::open_with(dir.path(), OPTIONS).unwrap();
+        for key in 0..8u8 {
+            assert_eq!(reopened.get("n", &[key]).unwrap().is_some(), accepted.contains(&key));
+        }
+        assert_eq!(reopened.get("n", b"late").unwrap(), None);
+    }
+
+    #[test]
+    fn bounded_put_recovers_after_a_failed_write_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_inner(dir.path(), OPTIONS, PutLimits { bytes: INLINE_MAX, ops: 1 }, Writer::run).unwrap();
+        fs::remove_dir(dir.path().join("tmp")).unwrap();
+        let blob = vec![0x67; INLINE_MAX + 1];
+        store.put("n", b"fails", &blob).unwrap();
+        store.flush();
+        assert_eq!(store.get("n", b"fails").unwrap(), None);
+
+        fs::create_dir(dir.path().join("tmp")).unwrap();
+        store.put("n", b"recovers", &blob).unwrap();
+        store.flush();
+        assert_eq!(store.get("n", b"recovers").unwrap(), Some(blob));
+    }
+
+    #[test]
+    fn bounded_put_rejects_a_disconnected_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let (stopped, done) = mpsc::channel();
+        let (stop, running) = mpsc::channel();
+        let store = Store::open_inner(dir.path(), OPTIONS, PutLimits { bytes: 2, ops: 1 }, move |_, rx| {
+            running.recv_timeout(WAIT).unwrap();
+            drop(rx);
+            stopped.send(()).unwrap();
+        })
+        .unwrap();
+        stop.send(()).unwrap();
+        done.recv_timeout(WAIT).unwrap();
+
+        assert!(matches!(store.put("n", b"a", b""), Err(Error::Closed)));
+        assert_eq!(store.queue.state.lock().unwrap().puts, 0);
+        assert!(matches!(store.put("n", b"b", b""), Err(Error::Closed)));
+        assert_eq!(store.stats().puts, 0);
+        store.flush();
+        store.close();
+    }
 }

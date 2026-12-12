@@ -70,6 +70,9 @@ upload memory (`REPRO_CASE=command-allocator`), and the launcher records which A
 loaded (`metal_instrumentation` tag: `libMetalMetricsInterpose` also loads through macOS frame pacing with the
 HUD off) and a VM-tag breakdown when the VM footprint grows by more than 8 GiB in 30 s (STEAMAC-AK/AP/AN/AX:
 an IOGPU command-storage allocation failed after the footprint jumped from 52 to 95 GB; cause not yet known).
+KosmicKrisp keeps at most 256 MiB of Metal command allocator heaps across idle pools. Trimming an
+idle pool or resetting it with resource release frees those heaps. Recorded or running commands
+are outside this limit.
 A render pipeline whose vertex function does not resolve in its library fails like any other compile failure,
 logged with the name, the library's functions and the program's MSL hashes, instead of Metal's process abort
 `vertexFunction must not be nil` (STEAMAC-BN/BP; `REPRO_CASE=sentry-bn`). A render pass whose framebuffer names
@@ -290,4 +293,9 @@ operation (“… failed: Too many open files (RLIMIT_NOFILE 256)”).
 Checks without a VM: `host/kosmickrisp/build.sh` runs `host/moltenvk/probe` and the repros
 (`REPRO_DRIVER=kosmickrisp host/moltenvk/repro/run.sh <dylib>`, through the Khronos loader, test
 only) on the staged driver; `host/virglrenderer/build.sh` runs `venus_check` with each installed driver.
+
+With disk caching enabled, KosmicKrisp keeps up to 64 MiB of shader data in each game's Vulkan
+pipeline cache, plus keys for the rest. This reduces both host memory use and the guest buffer
+needed to save a large cache. Clearing the disk cache can make the game recompile those shaders.
+
 For pipeline creation bugs, see [capturing and replaying a pipeline with Fossilize](../host/kosmickrisp/FOSSILIZE.md).

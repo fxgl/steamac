@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@local>
+Subject: [PATCH] vkr: attribute rejected image views to their guest context and ID
+
+STEAMAC-G: when KosmicKrisp rejects a steamwebhelper image view, a
+later vkCmdBeginRendering can fail looking up an image view. Log the
+rejected creation alongside its ID and context so the two can be
+correlated. An explicit null dynamic-rendering attachment is legal;
+a nonzero missing image view is not substituted with one.
+---
+--- a/src/venus/vkr_image.c
++++ b/src/venus/vkr_image.c
+@@ -319,7 +319,17 @@
+ vkr_dispatch_vkCreateImageView(struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkCreateImageView *args)
+ {
+-   vkr_image_view_create_and_add(dispatch->data, args);
++   struct vkr_context *ctx = dispatch->data;
++   if (vkr_image_view_create_and_add(ctx, args))
++      return;
++
++   /* An async guest may still use the rejected ID. Don't turn a missing
++    * attachment into a legal null one: that would silently change rendering. */
++   const vkr_object_id id =
++      vkr_cs_handle_load_id((const void **)args->pView, VK_OBJECT_TYPE_IMAGE_VIEW);
++   vkr_log("vkCreateImageView failed on the host (VkResult %d): image view %" PRIu64
++           ", format %d [context %u (%s)]",
++           args->ret, id, args->pCreateInfo->format, ctx->ctx_id, ctx->debug_name);
+ }
+ 
+ static void

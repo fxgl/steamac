@@ -112,8 +112,8 @@ int main(void)
 	VkCommandPool pool;
 	CK(vkCreateCommandPool(dev, &cpi, NULL, &pool));
 	VkCommandBuffer cmd[2];
-	VkCommandBufferAllocateInfo cai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool, .commandBufferCount = 2 };
-	CK(vkAllocateCommandBuffers(dev, &cai, cmd));
+	VkCommandBufferAllocateInfo cai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool, .commandBufferCount = 1 };
+	CK(vkAllocateCommandBuffers(dev, &cai, &cmd[1]));
 
 	const VkDeviceSize size = 32u << 20;
 	VkDeviceMemory dst_mem;
@@ -127,8 +127,18 @@ int main(void)
 		VkBuffer src = buffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &src_mem, (void **)&src_map);
 		src_map[0] = 0x1000 + round;
 		VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-		CK(vkResetCommandBuffer(cmd[0], 0));
+		// AZ/FW: retire the temporary upload allocation's owner and an activated query
+		// pool at the signal. Neither can be freed while Metal still has callbacks.
+		CK(vkCreateCommandPool(dev, &cpi, NULL, &cai.commandPool));
+		CK(vkAllocateCommandBuffers(dev, &cai, &cmd[0]));
+		VkQueryPoolCreateInfo qpi = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+			.queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 1 };
+		VkQueryPool query;
+		CK(vkCreateQueryPool(dev, &qpi, NULL, &query));
 		CK(vkBeginCommandBuffer(cmd[0], &bi));
+		vkCmdResetQueryPool(cmd[0], query, 0, 1);
+		vkCmdUpdateBuffer(cmd[0], dst, sizeof(round), sizeof(round), &round);
+		vkCmdWriteTimestamp(cmd[0], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, query, 0);
 		VkBufferCopy region = { 0, 0, 4 };
 		vkCmdCopyBuffer(cmd[0], src, dst, 1, &region);
 		CK(vkEndCommandBuffer(cmd[0]));
@@ -153,11 +163,13 @@ int main(void)
 			.pValues = &value };
 		CK(vkWaitSemaphores(dev, &wi, UINT64_MAX));
 		/* Valid: the copy that used src completed before the signal. */
+		vkDestroyCommandPool(dev, cai.commandPool, NULL);
+		vkDestroyQueryPool(dev, query, NULL);
 		vkDestroyBuffer(dev, src, NULL);
 		vkFreeMemory(dev, src_mem, NULL);
 		VkResult r = vkQueueWaitIdle(queue);
-		int ok = r == VK_SUCCESS && dst_map[0] == 0x1000 + round;
-		if (!ok) printf("FAIL round %u: vkQueueWaitIdle %d, copied 0x%x\n", round, r, dst_map[0]);
+		int ok = r == VK_SUCCESS && dst_map[0] == 0x1000 + round && dst_map[1] == round;
+		if (!ok) printf("FAIL round %u: vkQueueWaitIdle %d, copied 0x%x, updated %u\n", round, r, dst_map[0], dst_map[1]);
 		fails += !ok;
 	}
 	printf("%-4s free after timeline semaphore signal, command buffer still running: 8 rounds\n", fails ? "FAIL" : "OK");

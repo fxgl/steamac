@@ -83,6 +83,11 @@ DYLD_LIBRARY_PATH="$loader" VK_DRIVER_FILES="$icd" MESA_SHADER_CACHE_DISABLE=tru
 
 Keep the archive, decoded objects, and cache under `work/`. For larger captures, start with a single
 hash or a small pipeline range. Cache export allocates a buffer equal to the reported cache size.
+With a disk cache, KosmicKrisp keeps up to 64 MiB of shader data per application cache inline
+(`MESA_KK_PIPELINE_CACHE_KB`, in KiB), plus the keys and record headers. Other entries refer to
+the driver's shader cache. Missing entries compile again, so copying the exported file alone does
+not guarantee a warm replay. Set `MESA_SHADER_CACHE_DISABLE=true` **when capturing the cache**
+to make a self-contained export with the standalone Mesa driver; this can take many GiB.
 When investigating cache growth such as [issue #107](https://github.com/fxgl/steamac/issues/107),
 measure the size query independently and bound the buffer before timing the copy. Replay recreates
 pipeline objects. Measuring GPU work or deferred compilation also requires exercising the pipeline.

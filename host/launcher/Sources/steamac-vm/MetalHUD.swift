@@ -19,6 +19,15 @@ enum MetalHUD {
 
     static func visible(requested: Bool) -> Bool { loaded && requested }
 
+    /// The supervisor never loads the HUD itself. Use the VM's faulting thread,
+    /// not the list of loaded libraries or a SIGKILL, to break a crash loop.
+    static func disableAfterCrash(frames: [String], settings: LauncherSettings) -> Bool {
+        guard frames.contains(where: { $0.hasPrefix("libMTLHud.dylib ") }),
+              settings.defaults.bool(forKey: LauncherSettings.Key.metalHUD.rawValue) else { return false }
+        settings.metalHUD = false
+        return true
+    }
+
     static func diagnostics(requested: Bool) -> [String: String] {
         ["metal_hud": visible(requested: requested) ? "on" : "off",
          "metal_hud_injected": loaded ? "on" : "off",
@@ -26,19 +35,14 @@ enum MetalHUD {
          "metal_hud_driver": driver.rawValue]
     }
 
-    static let kosmicKrispNote = String(localized: "Apple's Metal HUD can crash the VM with KosmicKrisp (Metal 4), even when the overlay is hidden. As an alternative, use Settings > General > Log frame-pacing statistics (guest display timing, not game FPS). Restart the VM after turning the HUD off to unload Apple's HUD library.")
+    static let crashWarning = String(localized: "Apple's Metal HUD can crash the VM with either MoltenVK or KosmicKrisp, even when the overlay is hidden. To measure guest display timing without the HUD, use Settings > General > Log frame-pacing statistics.")
     static let restartNote = String(localized: "Enabling requires a VM restart. Turning it off hides the overlay now; restart to unload Apple's HUD library.")
 
-    static func enableWarning(current: Bool, requested: Bool, nextDriver: LauncherSettings.VulkanDriver? = nil) -> String? {
-        (driver == .kosmickrisp || nextDriver == .kosmickrisp) && !current && requested ? kosmicKrispNote : nil
-    }
-
-    @MainActor static func confirmEnable(current: Bool, nextDriver: LauncherSettings.VulkanDriver) -> Bool {
-        guard let warning = enableWarning(current: current, requested: true, nextDriver: nextDriver) else { return true }
+    @MainActor static func confirmEnable() -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = String(localized: "Enable Apple's Metal HUD?")
-        alert.informativeText = warning + "\n\n" + restartNote
+        alert.informativeText = crashWarning + "\n\n" + restartNote
         alert.addButton(withTitle: String(localized: "Continue"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         return alert.runModal() == .alertFirstButtonReturn
@@ -79,15 +83,6 @@ enum MetalHUD {
                                 || tags["metal_hud_requested"] != (requestedNow ? "on" : "off")
                                 || tags["metal_hud_driver"] != driver.rawValue {
                                 failures.append("HUD diagnostic tags confuse visibility, injection, request or boot driver")
-                            }
-                        }
-                        for current in [false, true] {
-                            for nextDriver: LauncherSettings.VulkanDriver? in [nil, .moltenvk, .kosmickrisp] {
-                                let warned = enableWarning(current: current, requested: requested, nextDriver: nextDriver) != nil
-                                let unsafeDriver = driver == .kosmickrisp || nextDriver == .kosmickrisp
-                                if warned != (unsafeDriver && !current && requested) {
-                                    failures.append("HUD warning: driver=\(driver.rawValue) next=\(String(describing: nextDriver)) current=\(current) requested=\(requested)")
-                                }
                             }
                         }
                     }

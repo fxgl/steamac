@@ -17,7 +17,10 @@ xcrun clang -std=c11 -Wall -Werror -O1 -I"$inc" "$here/command_allocator.m" \
 printf '{"file_format_version":"1.0.1","ICD":{"library_path":"%s","api_version":"1.4.0"}}\n' "$kk" > "$work/icd.json"
 export VK_DRIVER_FILES=$work/icd.json MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert
 export MTL_HUD_ENABLED=0
-unset VK_ICD_FILENAMES MESA_KK_DEBUG REPRO_ALLOCATOR_PAIRS REPRO_ALLOCATOR_ROUNDS
+export VKR_VULKAN_DRIVER="$kk"
+unset VK_ICD_FILENAMES MESA_KK_DEBUG REPRO_ALLOCATOR_PAIRS REPRO_ALLOCATOR_ROUNDS REPRO_ALLOCATOR_IDLE
+REPRO_ALLOCATOR_IDLE=1 "$work/command_allocator" > "$work/idle.log" 2>&1 || { cat "$work/idle.log"; exit 1; }
+grep '^OK command_allocator: burst=' "$work/idle.log"
 MESA_KK_DEBUG=cbs "$work/command_allocator" > "$work/full.log" 2>&1 || { cat "$work/full.log"; exit 1; }
 REPRO_ALLOCATOR_PAIRS=1024 REPRO_ALLOCATOR_ROUNDS=4 "$work/command_allocator" > "$work/bounded.log" 2>&1 || { cat "$work/bounded.log"; exit 1; }
 python3 - "$work/full.log" "$work/bounded.log" <<'PY'
@@ -48,5 +51,5 @@ print(f'OK command storage: {len(records)} explicit snapshots, {len(limited)} bo
 PY
 if [ -n "${COMMAND_ALLOCATOR_LOG_DIR:-}" ]; then
     mkdir -p "$COMMAND_ALLOCATOR_LOG_DIR"
-    cp "$work/full.log" "$work/bounded.log" "$COMMAND_ALLOCATOR_LOG_DIR/"
+    cp "$work/full.log" "$work/bounded.log" "$work/idle.log" "$COMMAND_ALLOCATOR_LOG_DIR/"
 fi

@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000069 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] MSL: lower DrawIndex to a draw-local buffer
+
+Metal has no DrawIndex attribute. Lower the builtin to a read from a
+host-supplied constant buffer, including when a vertex shader is compiled
+as a tessellation compute kernel or geometry emulation object function.
+Only active use creates a buffer binding. MoltenVK provides the ordinal.
+---
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -1235,6 +1235,16 @@
+ 		view_mask_buffer_id = var_id;
+ 	}
+ 
++	if (active_input_builtins.get(BuiltInDrawIndex))
++	{
++		uint32_t var_id = build_constant_uint_array_pointer();
++		set_name(var_id, "spvDrawIndex");
++		set_decoration(var_id, DecorationDescriptorSet, ~(8u));
++		set_decoration(var_id, DecorationBinding, msl_options.draw_index_buffer_index);
++		set_extended_decoration(var_id, SPIRVCrossDecorationResourceIndexPrimary, msl_options.draw_index_buffer_index);
++		draw_index_buffer_id = var_id;
++	}
++
+ 	if (!buffers_requiring_dynamic_offset.empty())
+ 	{
+ 		uint32_t var_id = build_constant_uint_array_pointer();
+@@ -3104,6 +3114,8 @@
+ 		add_active_interface_variable(texture_offset_buffer_id);
+ 	if (view_mask_buffer_id)
+ 		add_active_interface_variable(view_mask_buffer_id);
++	if (draw_index_buffer_id)
++		add_active_interface_variable(draw_index_buffer_id);
+ 	if (dynamic_offsets_buffer_id)
+ 		add_active_interface_variable(dynamic_offsets_buffer_id);
+ 	if (builtin_layer_id)
+@@ -16547,7 +16559,7 @@
+ 				return string(" [[") + builtin_qualifier(builtin) + "]]";
+ 
+ 			case BuiltInDrawIndex:
+-				SPIRV_CROSS_THROW("DrawIndex is not supported in MSL.");
++				return "";
+ 
+ 			default:
+ 				return "";
+@@ -17422,6 +17434,8 @@
+ 	case BuiltInBaseInstance:
+ 		return get_execution_model() != ExecutionModelVertex || !msl_options.vertex_for_tessellation ||
+ 		       msl_options.for_mesh_pipeline;
++	case BuiltInDrawIndex:
++		return false;
+ 	// Tess. control function in
+ 	case BuiltInPosition:
+ 	case BuiltInPointSize:
+@@ -18696,6 +18710,13 @@
+ 					}
+ 				});
+ 				break;
++			case BuiltInDrawIndex:
++				entry_func.fixup_hooks_in.push_back([=]() {
++					const auto type_name = type_to_glsl(get_variable_data_type(get<SPIRVariable>(var_id)));
++					statement(type_name, " ", to_expression(var_id), " = ",
++					          type_name, "(", to_expression(draw_index_buffer_id), "[0]);");
++				});
++				break;
+ 			case BuiltInViewIndex:
+ 				if (!msl_options.multiview)
+ 				{
+@@ -21030,7 +21051,7 @@
+ 			SPIRV_CROSS_THROW("BaseInstance requires Metal 1.1 and Mac or Apple A9+ hardware.");
+ 		}
+ 	case BuiltInDrawIndex:
+-		SPIRV_CROSS_THROW("DrawIndex is not supported in MSL.");
++		return "gl_DrawID";
+ 
+ 	// When used in the entry function, output builtins are qualified with output struct name.
+ 	// Test storage class as NOT Input, as output builtins might be part of generic type.
+@@ -21170,8 +21191,6 @@
+ 		return "instance_id";
+ 	case BuiltInBaseInstance:
+ 		return "base_instance";
+-	case BuiltInDrawIndex:
+-		SPIRV_CROSS_THROW("DrawIndex is not supported in MSL.");
+ 
+ 	// Vertex function out
+ 	case BuiltInClipDistance:
+@@ -21397,7 +21416,7 @@
+ 	case BuiltInBaseInstance:
+ 		return "uint";
+ 	case BuiltInDrawIndex:
+-		SPIRV_CROSS_THROW("DrawIndex is not supported in MSL.");
++		return id ? type_to_glsl(get_variable_data_type(get<SPIRVariable>(id))) : "uint";
+ 
+ 	// Vertex function out
+ 	case BuiltInClipDistance:
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -352,6 +352,7 @@
+ 		uint32_t texture_offset_buffer_index = 18;
+ 		uint32_t reversed_depth_viewport_buffer_index = 17;
+ 		uint32_t depth_clip_state_buffer_index = 16;
++		uint32_t draw_index_buffer_index = 15;
+ 		uint32_t shader_input_wg_index = 0;
+ 		uint32_t device_index = 0;
+ 		uint32_t enable_frag_output_mask = 0xffffffff;
+@@ -727,6 +728,12 @@
+ 		return msl_options.multiview && !msl_options.view_index_from_device_index;
+ 	}
+ 
++	// The API supplies the ordinal of the current draw within its Vulkan command.
++	bool needs_draw_index_buffer() const
++	{
++		return draw_index_buffer_id != 0;
++	}
++
+ 	bool needs_xfb_buffer() const
+ 	{
+ 		return xfb_buffer_id != 0 || mesh_xfb_used_mask != 0 || stage_xfb_unsupported;
+@@ -1361,6 +1368,7 @@
+ 	uint32_t buffer_size_buffer_id = 0;
+ 	uint32_t texture_offset_buffer_id = 0;
+ 	uint32_t view_mask_buffer_id = 0;
++	uint32_t draw_index_buffer_id = 0;
+ 	uint32_t dynamic_offsets_buffer_id = 0;
+ 	uint32_t xfb_buffer_id = 0;
+ 	// Transform feedback buffers written by an emulated geometry shader, and their strides.

@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import SwiftUI
 
 /// The Report a Problem sheet (Report.swift collects and sends). Opened from Help / the app menu,
@@ -329,11 +330,30 @@ enum CrashOffer {
         !o.headless && (o.sentryTestCrash == nil || ProcessInfo.processInfo.environment[dumpEnv] != nil)
     }
 
-    static func run(status: Int32, options: Options, runDir: String) {
+    static func run(status: Int32, options: Options, runDir: String, cancelled: () -> Bool) {
+        guard !cancelled() else { return }
+        // The supervisor hasn't connected to AppKit. Its initial registration can abort if
+        // the login session is already gone, for example during logout. Probe Quartz first.
+        // Don't require an on-console session or a physical display (fast user switching,
+        // screen sharing); the session itself must still have a completed login.
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+              session["kCGSessionLoginDoneKey"] as? Bool == true else {
+            log("report: skipping crash offer: no logged-in Quartz session")
+            return
+        }
+        var onlineDisplays: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &onlineDisplays) == .success else {
+            log("report: skipping crash offer: WindowServer unavailable")
+            return
+        }
+        guard !cancelled() else { return }
+        let app = NSApplication.shared
+        guard app.setActivationPolicy(.regular) || app.activationPolicy() != .prohibited else {
+            log("report: skipping crash offer: application cannot show windows")
+            return
+        }
         let summary = CrashReporting.exitSummary(status: status)
         log("report: offering a problem report (\(summary))")
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
         app.delegate = delegate
         MainMenu.installMinimal()
         let context = ReportContext(origin: "crash", options: options, runDir: runDir, exitSummary: summary)

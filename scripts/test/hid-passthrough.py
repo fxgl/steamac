@@ -2,7 +2,8 @@
 """Exercise production HID routing/GET_REPORT against an isolated IOKit boundary.
 
 No VM, controller, Input Monitoring grant, or launcher build is needed. The fixture
-models manager-owned and independently opened devices, denied opens and removal.
+models manager-owned and independently opened devices, denied opens, removal,
+and callback delivery while a retired device's dispatch source drains.
 The original 24 regressions also run on historical sources; newer lifecycle and
 generic HID checks run only when those production capabilities are present.
 To test a historical revision, supply --source /path/to/HIDPassthrough.swift.
@@ -67,6 +68,8 @@ if "enum StandInWake" in gamepad:
     flags += ["-D", "HAS_STANDIN_WAKE"]
 if "func stopGuest()" in production:
     flags += ["-D", "HAS_SEIZE_REVIEW"]
+if "IOHIDDeviceSetCancelHandler" in production:
+    flags += ["-D", "HAS_HID_CANCEL_DRAIN"]
 with tempfile.TemporaryDirectory(prefix="steamac-hid-test-") as temporary:
     directory = Path(temporary)
     source = directory / "main.swift"

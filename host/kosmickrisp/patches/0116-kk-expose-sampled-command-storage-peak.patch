@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000116 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: expose sampled peak command allocation for memory history
+
+The launcher cannot infer command heaps from MTLDevice.currentAllocatedSize.
+Preserve the largest observed allocator pair without retaining Metal objects
+or walking every command pool on a timer. Also sample timestamp splits: the
+command buffer can die before end-recording. Reported bytes are not RSS.
+
+Repro: command-allocator compares with observed Metal 4 heaps after recording.
+---
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -104,6 +104,17 @@
+    return false;
+ }
+ 
++/* Diagnostics can be sampled long after a growth line left stderr. This
++ * is a process high water for one recording's allocator pair, not the
++ * total of all pools or a count of pages currently resident. */
++static uint64_t kk_command_storage_peak;
++
++__attribute__((visibility("default"))) uint64_t
++steamac_kk_command_storage_peak(void)
++{
++   return p_atomic_read(&kk_command_storage_peak);
++}
++
+ static void
+ kk_cmd_note_storage(struct kk_cmd_buffer *cmd, const char *operation,
+                      bool ending)
+@@ -117,6 +128,15 @@
+       mtl_command_allocator_allocated_size(cmd->metal.allocator);
+    const uint64_t pre_bytes =
+       mtl_command_allocator_allocated_size(cmd->metal.pre_gfx.allocator);
++   const uint64_t total = bytes + pre_bytes;
++   uint64_t peak = p_atomic_read(&kk_command_storage_peak);
++   while (total > peak) {
++      const uint64_t old = p_atomic_cmpxchg(&kk_command_storage_peak, peak, total);
++      if (old == peak)
++         break;
++      peak = old;
++   }
++
+    static uint64_t storage_high_water, encoder_high_water;
+    const bool storage_growth = kk_storage_high_water(
+       &storage_high_water, bytes + pre_bytes, 64ull * 1024 * 1024);
+@@ -480,6 +500,7 @@
+       return;
+ 
+    cs_end(cmd);
++   kk_cmd_note_storage(cmd, "timestamp-split", true);
+    kk_cmd_switch_cmd_buf(cmd, next);
+ }
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -400,6 +400,7 @@
+ mtl_compute_encoder *cs_get_compute(struct kk_cmd_buffer *cmd);
+ mtl_compute_encoder *cs_get_pre_gfx(struct kk_cmd_buffer *cmd);
+ void kk_cmd_count_ts_writes(struct kk_cmd_buffer *cmd, uint32_t writes);
++uint64_t steamac_kk_command_storage_peak(void);
+ void cs_end(struct kk_cmd_buffer *cmd);
+ void kk_cmd_bind_root_to_argument_table(struct kk_cmd_buffer *cmd,
+                                         uint64_t addr);

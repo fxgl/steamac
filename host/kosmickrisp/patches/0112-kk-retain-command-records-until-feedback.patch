@@ -1,0 +1,600 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: keep command batch records until Metal feedback
+
+On 1.10.1 four CS2 PageFault reports (b5eb983f, 606f9cf9, 469a0528,
+fa0a3e61) arrived 23–33 commits behind the queue head, so the 16-slot
+history logged a Metal error but lost the faulting workload. Keep all
+pending records until their own feedback and reserve the bounded ring
+for completed work. Snapshot the failing record before unlocking.
+
+Metal 4 describes the whole commit, not the faulting encoder. For the
+remaining CS2 reports with mixed 2x and indirect work, keep the largest
+count-buffer draw request and distinguish single-buffer encoder pressure
+from aggregate batch counts. Record Metal allocation and residency at OOM
+feedback: some failures are on one small compute encoder, not heavy
+recordings. No command ordering or error recovery changes.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cb_record.c b/src/kosmickrisp/vulkan/kk_cb_record.c
+index 6c359b4..ad3ca69 100644
+--- a/src/kosmickrisp/vulkan/kk_cb_record.c
++++ b/src/kosmickrisp/vulkan/kk_cb_record.c
+@@ -241,6 +241,12 @@ kk_cb_record_format(const struct kk_cb_record *r, char *buf, size_t size)
+                  "dispatches (%u indirect), %u Metal command buffers",
+                  r->compute_encoders, r->draws, r->indirect_draws,
+                  r->dispatches, r->indirect_dispatches, r->metal_cmd_bufs);
++   if (r->metal_cmd_bufs > 1)
++      kk_out_printf(&out, " (max %u encoders/buffer)", r->max_metal_encoders);
++   if (r->max_counted_draws)
++      kk_out_printf(&out, "; largest %sindirect count batch max=%u stride=%u",
++                    r->counted_draw_indexed ? "indexed " : "",
++                    r->max_counted_draws, r->counted_draw_stride_B);
+    if (r->ops) {
+       kk_out_printf(&out, "; ops");
+       for (uint32_t i = 0u; i < KK_CB_OP_COUNT; i++) {
+diff --git a/src/kosmickrisp/vulkan/kk_cb_record.h b/src/kosmickrisp/vulkan/kk_cb_record.h
+index 1374854..11a808f 100644
+--- a/src/kosmickrisp/vulkan/kk_cb_record.h
++++ b/src/kosmickrisp/vulkan/kk_cb_record.h
+@@ -10,8 +10,8 @@
+ #include <stdint.h>
+ 
+ /* What a command buffer contained, for command queue errors: the queue keeps
+- * the record of its last commits (kk_queue_log_failure prints the failed one
+- * and every command buffer of the process still in flight) and
++ * in-flight commits and recent feedback (kk_queue_log_failure prints the
++ * failed one and overlapping work of the process) and
+  * MESA_KK_DEBUG=cbs logs every commit's. Recording only counts and ORs bits;
+  * programs are noted when the bound Metal pipeline changes. */
+ 
+@@ -83,6 +83,11 @@ struct kk_cb_record {
+    uint16_t programs_dropped;
+    uint32_t ops;     /* BITFIELD_BIT(enum kk_cb_op) */
+    uint32_t precomp; /* BITFIELD_BIT(enum libkk_program) */
++   uint32_t max_metal_encoders;
++   /* Host parameters of the largest count-buffer draw, not its GPU count. */
++   uint32_t max_counted_draws;
++   uint32_t counted_draw_stride_B;
++   bool counted_draw_indexed;
+    struct kk_cb_program programs[KK_CB_RECORD_PROGRAMS];
+    /* Bounded workload evidence, independent of the first-eight program cap.
+     * Indirect group counts are GPU data: never read them back on the CPU. */
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 3c5269d..6b3a67b 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -555,6 +555,8 @@ cs_start_render(struct kk_cmd_buffer *cmd)
+    cmd->metal.cmd_buf_used = true;
+ 
+    cmd->metal.encoder_count++;
++   cmd->record.max_metal_encoders = MAX2(cmd->record.max_metal_encoders,
++                                        cmd->metal.encoder_count);
+    kk_cmd_note_storage(cmd, "render", false);
+    cmd->metal.render = mtl_new_render_command_encoder_with_descriptor(
+       cmd->metal.cmd_buf, state->render_pass_descriptor);
+@@ -630,6 +632,8 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
+    if (cmd->metal.compute == NULL) {
+       kk_cmd_split_if_full(cmd);
+       cmd->metal.encoder_count++;
++      cmd->record.max_metal_encoders = MAX2(cmd->record.max_metal_encoders,
++                                           cmd->metal.encoder_count);
+       kk_cmd_note_storage(cmd, "compute", false);
+       cmd->metal.compute = mtl_new_compute_command_encoder(cmd->metal.cmd_buf);
+       cmd->metal.cmd_buf_used = true;
+@@ -673,6 +677,8 @@ cs_get_pre_gfx(struct kk_cmd_buffer *cmd)
+       return cs_get_compute(cmd);
+ 
+    cmd->metal.pre_gfx.encoder_count++;
++   cmd->record.max_metal_encoders = MAX2(cmd->record.max_metal_encoders,
++                                        cmd->metal.pre_gfx.encoder_count);
+    kk_cmd_note_storage(cmd, "pre-compute", false);
+    mtl_compute_encoder *encoder =
+       mtl_new_compute_command_encoder(cmd->metal.pre_gfx.cmd_buf);
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index ab30896..aaf32a3 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1717,6 +1717,11 @@ kk_predicate_draws(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+       uint64_t addr = data->predicate_addr[i];
+       switch (data->predicate_op[i]) {
+       case KK_PREDICATE_GT_DRAW_ID:
++         if (data->draw_count >= cmd->record.max_counted_draws) {
++            cmd->record.max_counted_draws = data->draw_count;
++            cmd->record.counted_draw_stride_B = data->indirect_command.stride;
++            cmd->record.counted_draw_indexed = data->indexed;
++         }
+          libkk_predicate_indirect_gt_draw_id(cmd, grid, true, patched.gpu,
+                                              in_addr, addr, out_stride_el,
+                                              in_stride_el);
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+index 8aaa304..e48d8e2 100644
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -112,10 +112,14 @@ kk_queue_record_in_flight(const struct kk_queue_record *r,
+                           const struct kk_device *dev,
+                           const struct kk_queue_in_flight *s)
+ {
+-   if (r->seq == 0u || r->commit_ns > s->now ||
++   if (r->commit_ns > s->now ||
+        (dev == s->failed_dev && r->seq == s->failed_seq))
+       return false;
+-   if (!r->done || strcmp(r->outcome, "ok"))
++   if (!r->done)
++      return true;
++   if (r->feedback_time < s->failed_start)
++      return false;
++   if (strcmp(r->outcome, "ok"))
+       return true;
+    const double commit = r->commit_time;
+    if (!kk_gpu_time_valid_start(r->gpu_start, commit, r->feedback_time) ||
+@@ -131,13 +135,51 @@ kk_queue_count_in_flight(struct kk_device *dev, void *data)
+    if (!dev->has_queue)
+       return;
+    mtx_lock(&dev->queue.mutex);
+-   for (uint32_t i = 0u; i < KK_QUEUE_RECORDS; i++) {
+-      const struct kk_queue_record *r = &dev->queue.records[i];
+-      s->pending += !r->done && kk_queue_record_in_flight(r, dev, s);
+-   }
++   for (const struct kk_queue_history_entry *entry = dev->queue.history.pending;
++        entry; entry = entry->next)
++      s->pending += kk_queue_record_in_flight(&entry->record, dev, s);
+    mtx_unlock(&dev->queue.mutex);
+ }
+ 
++static void
++kk_queue_log_in_flight_record(const struct kk_queue_record *r,
++                              const struct kk_device *dev, const char *app,
++                              struct kk_queue_in_flight *s)
++{
++   if (!kk_queue_record_in_flight(r, dev, s))
++      return;
++
++   /* Faults must precede innocent victims and successful compositor work:
++    * otherwise the 24-line cap can hide the culprit and its shader excerpts. */
++   const bool ok = r->done && !strcmp(r->outcome, "ok");
++   const bool culprit = r->done && !ok && strcmp(r->outcome, "InnocentVictim");
++   const unsigned pass = culprit ? 0u : ok ? 2u : 1u;
++   if (pass != s->pass)
++      return;
++   if (s->lines == KK_QUEUE_IN_FLIGHT_LINES) {
++      s->skipped++;
++      return;
++   }
++   s->lines++;
++
++   char text[448], gpu[96];
++   kk_cb_record_format(&r->cb, text, sizeof(text));
++   if (r->done) {
++      kk_queue_format_gpu_time(r, s->failed_start, gpu, sizeof(gpu));
++      mesa_loge("kk: with it: command buffer %" PRIu64 " of %s, %s, GPU "
++                "%s: %s",
++                r->seq, app, r->outcome, gpu, text);
++   } else {
++      mesa_loge("kk: with it: command buffer %" PRIu64 " of %s, no "
++                "feedback, committed %.1f ms ago: %s",
++                r->seq, app, (s->now - r->commit_ns) / 1e6, text);
++   }
++   if (culprit)
++      kk_cb_record_log_dispatches(&r->cb);
++   if (!strcmp(r->outcome, "Hang") && s->hangs < ARRAY_SIZE(s->hang))
++      s->hang[s->hangs++] = r->cb;
++}
++
+ static void
+ kk_queue_log_in_flight(struct kk_device *dev, void *data)
+ {
+@@ -149,39 +191,15 @@ kk_queue_log_in_flight(struct kk_device *dev, void *data)
+ 
+    struct kk_queue *queue = &dev->queue;
+    mtx_lock(&queue->mutex);
+-   for (uint32_t k = 1u; k <= KK_QUEUE_RECORDS; k++) {
+-      const struct kk_queue_record *r =
+-         &queue->records[(queue->commit_seq + k) % KK_QUEUE_RECORDS];
+-      if (!kk_queue_record_in_flight(r, dev, s))
+-         continue;
+-      /* Faults must precede innocent victims and successful compositor work:
+-       * otherwise the 24-line cap can hide the culprit and its shader excerpts. */
+-      const bool culprit = r->done && strcmp(r->outcome, "ok") &&
+-                           strcmp(r->outcome, "InnocentVictim");
+-      const unsigned pass = culprit ? 0u : !r->done || strcmp(r->outcome, "ok") ? 1u : 2u;
+-      if (pass != s->pass)
+-         continue;
+-      if (s->lines == KK_QUEUE_IN_FLIGHT_LINES) {
+-         s->skipped++;
+-         continue;
+-      }
+-      s->lines++;
+-      char text[448], gpu[96];
+-      kk_cb_record_format(&r->cb, text, sizeof(text));
+-      if (r->done) {
+-         kk_queue_format_gpu_time(r, s->failed_start, gpu, sizeof(gpu));
+-         mesa_loge("kk: with it: command buffer %" PRIu64 " of %s, %s, GPU "
+-                   "%s: %s",
+-                   r->seq, app, r->outcome, gpu, text);
+-      } else {
+-         mesa_loge("kk: with it: command buffer %" PRIu64 " of %s, no "
+-                   "feedback, committed %.1f ms ago: %s",
+-                   r->seq, app, (s->now - r->commit_ns) / 1e6, text);
+-      }
+-      if (culprit)
+-         kk_cb_record_log_dispatches(&r->cb);
+-      if (!strcmp(r->outcome, "Hang") && s->hangs < ARRAY_SIZE(s->hang))
+-         s->hang[s->hangs++] = r->cb;
++   for (unsigned i = 0; i < KK_QUEUE_RECENT_RECORDS; i++) {
++      const struct kk_queue_record *r = kk_queue_history_recent(&queue->history, i);
++      if (r)
++         kk_queue_log_in_flight_record(r, dev, app, s);
++   }
++   if (s->pass == 1u) {
++      for (const struct kk_queue_history_entry *entry = queue->history.pending;
++           entry; entry = entry->next)
++         kk_queue_log_in_flight_record(&entry->record, dev, app, s);
+    }
+    mtx_unlock(&queue->mutex);
+ }
+@@ -197,7 +215,8 @@ kk_queue_log_in_flight(struct kk_device *dev, void *data)
+  * others as innocent victims. */
+ static void
+ kk_queue_log_failure(struct kk_queue *queue,
+-                     const struct mtl_feedback_data *data)
++                     const struct mtl_feedback_data *data,
++                     const struct kk_cb_record *cb, const char *outcome)
+ {
+    struct kk_device *dev = kk_queue_device(queue);
+    const int64_t now = os_time_get_nano();
+@@ -208,12 +227,6 @@ kk_queue_log_failure(struct kk_queue *queue,
+    const uint64_t committed = queue->commit_seq;
+    const uint32_t awaiting = queue->feedbacks_pending;
+    const double last_gpu_end = queue->last_gpu_end;
+-   const struct kk_queue_record *record =
+-      &queue->records[data->tag % KK_QUEUE_RECORDS];
+-   const bool recorded = record->seq == data->tag;
+-   const struct kk_cb_record cb = record->cb;
+-   char outcome[sizeof(record->outcome)];
+-   memcpy(outcome, record->outcome, sizeof(outcome));
+    mtx_unlock(&queue->mutex);
+ 
+    mesa_loge("kk: command buffer %" PRIu64 " of %s failed %.1f ms after its "
+@@ -235,16 +248,32 @@ kk_queue_log_failure(struct kk_queue *queue,
+    } else {
+       mesa_loge("kk: no command buffer of the queue completed before");
+    }
+-   if (recorded) {
++   if (cb) {
+       char text[448];
+-      kk_cb_record_format(&cb, text, sizeof(text));
++      kk_cb_record_format(cb, text, sizeof(text));
+       mesa_loge("kk: it failed with %s and had %s", outcome, text);
+-      kk_cb_record_log_dispatches(&cb);
++      kk_cb_record_log_dispatches(cb);
++   } else {
++      mesa_loge("kk: it failed with %s (command buffer record unavailable)",
++                outcome);
+    }
+-   if (data->error_info && !(recorded && strcmp(outcome, "ok") &&
+-                             strstr(data->error_info, outcome)))
++   if (data->error_info && (!cb || !strstr(data->error_info, outcome)))
+       mesa_loge("kk: Metal error info: %s", data->error_info);
+ 
++   if (!strcmp(outcome, "OutOfMemory")) {
++      uint64_t residency_bytes, residency_count;
++      simple_mtx_lock(&dev->residency_set.mutex);
++      mtl_residency_set_get_usage(dev->residency_set.handle, &residency_bytes,
++                                  &residency_count);
++      simple_mtx_unlock(&dev->residency_set.mutex);
++      mesa_loge("kk: GPU allocation at OOM feedback: residency-count=%" PRIu64
++                " residency-bytes=%" PRIu64 " metal-allocated=%" PRIu64
++                " metal-recommended=%" PRIu64,
++                residency_count, residency_bytes,
++                mtl_device_current_allocated_size(dev->mtl_handle),
++                mtl_device_recommended_max_working_set_size(dev->mtl_handle));
++   }
++
+    mtx_lock(&queue->mutex);
+    for (uint32_t i = 0; i < KK_QUEUE_PENDING_WAITS; i++) {
+       if (queue->pending_waits[i].event == NULL)
+@@ -299,8 +328,8 @@ kk_queue_log_failure(struct kk_queue *queue,
+    unsigned excerpts = 0u;
+    for (unsigned i = 0u; i < s.hangs; i++)
+       excerpts += kk_cb_record_log_excerpts(&s.hang[i], 3u - excerpts);
+-   if (recorded && excerpts < 3u)
+-      kk_cb_record_log_excerpts(&cb, 3u - excerpts);
++   if (cb && excerpts < 3u)
++      kk_cb_record_log_excerpts(cb, 3u - excerpts);
+ }
+ 
+ /* A CPU sync wait can stall the guest without a Metal error callback. */
+@@ -315,20 +344,17 @@ kk_queue_log_sync_wait(struct kk_queue *queue)
+    const int64_t now = os_time_get_nano();
+    mesa_logi("kk: sync queue=%p committed=%" PRIu64 " awaiting=%u",
+              (void *)queue, queue->commit_seq, queue->feedbacks_pending);
+-   unsigned retained = 0;
+-   for (uint32_t i = 0; i < KK_QUEUE_RECORDS; i++) {
+-      const struct kk_queue_record *r = &queue->records[i];
+-      if (!r->seq || r->done)
+-         continue;
+-      retained++;
++   const struct kk_queue_history_entry *entry = queue->history.pending;
++   for (unsigned i = 0; entry && i < KK_QUEUE_RECENT_RECORDS;
++        i++, entry = entry->next) {
++      const struct kk_queue_record *r = &entry->record;
+       char text[448];
+       kk_cb_record_format(&r->cb, text, sizeof(text));
+       mesa_logi("kk: sync queue=%p pending=%" PRIu64 " age-ms=%.1f %s",
+                 (void *)queue, r->seq, (now - r->commit_ns) / 1e6, text);
+    }
+-   if (queue->feedbacks_pending > retained)
+-      mesa_logi("kk: sync queue=%p pending records overwritten=%u",
+-                (void *)queue, queue->feedbacks_pending - retained);
++   if (entry)
++      mesa_logi("kk: sync queue=%p more pending records omitted", (void *)queue);
+    for (uint32_t i = 0; i < KK_QUEUE_PENDING_WAITS; i++) {
+       if (!queue->pending_waits[i].event)
+          continue;
+@@ -362,32 +388,34 @@ kk_queue_log_slow_commit(struct kk_queue *queue,
+              data->tag, app, delay_ms, gpu_ms, feedback_ms);
+ }
+ 
+-/* The commit's outcome, for kk_queue_log_failure and MESA_KK_DEBUG=cbs */
+ static void
+-kk_queue_note_feedback(struct kk_queue *queue,
+-                       const struct mtl_feedback_data *data)
++kk_queue_check_feedback(struct kk_queue *queue, struct mtl_feedback_data *data)
+ {
+-   struct kk_queue_record *record =
+-      &queue->records[data->tag % KK_QUEUE_RECORDS];
+-   char outcome[sizeof(record->outcome)];
++   const bool failed = data->error != MTL_COMMAND_QUEUE_ERROR_NONE;
++   const bool log_cbs = KK_DEBUG(CBS);
++   struct kk_cb_record cb;
++   char outcome[KK_QUEUE_OUTCOME_SIZE] = {0};
+    kk_queue_feedback_outcome(data, outcome, sizeof(outcome));
+ 
+    mtx_lock(&queue->mutex);
+-   const bool recorded = record->seq == data->tag;
++   struct kk_queue_record *record =
++      kk_queue_history_complete(&queue->history, data->tag);
++   const bool recorded = record != NULL;
+    if (recorded) {
+       memcpy(record->outcome, outcome, sizeof(outcome));
+       record->gpu_start = data->gpu_start;
+       record->gpu_end = data->gpu_end;
+       record->commit_time = data->commit_time;
+       record->feedback_time = data->feedback_time;
+-      record->done = true;
++      if (failed || log_cbs)
++         cb = record->cb;
+    }
+-   const struct kk_cb_record cb = record->cb;
+    mtx_unlock(&queue->mutex);
+ 
+-   if (KK_DEBUG(CBS) && recorded) {
++   struct kk_device *dev = kk_queue_device(queue);
++   if (log_cbs && recorded) {
+       char app[64], text[448];
+-      kk_device_app_name(kk_queue_device(queue), app, sizeof(app));
++      kk_device_app_name(dev, app, sizeof(app));
+       kk_cb_record_format(&cb, text, sizeof(text));
+       mesa_logi("kk: command buffer %" PRIu64 " of %s: %s, started %.2f ms "
+                 "after its commit, %.2f ms on the GPU: %s",
+@@ -395,16 +423,9 @@ kk_queue_note_feedback(struct kk_queue *queue,
+                 (data->gpu_start - data->commit_time) * 1000.0,
+                 (data->gpu_end - data->gpu_start) * 1000.0, text);
+    }
+-}
+-
+-static void
+-kk_queue_check_feedback(struct kk_queue *queue, struct mtl_feedback_data *data)
+-{
+-   struct kk_device *dev = kk_queue_device(queue);
+ 
+-   kk_queue_note_feedback(queue, data);
+-   if (data->error != MTL_COMMAND_QUEUE_ERROR_NONE) {
+-      kk_queue_log_failure(queue, data);
++   if (failed) {
++      kk_queue_log_failure(queue, data, recorded ? &cb : NULL, outcome);
+       vk_device_set_lost(
+          &dev->vk, "Command queue error %d (%s), with message \"%s\"",
+          (int)data->error, mtl_command_queue_error_to_string(data->error),
+@@ -499,13 +520,7 @@ kk_queue_commit(struct kk_queue *queue, struct kk_cmd_buffer *cmd,
+    mtx_lock(&queue->mutex);
+    const uint64_t seq = ++queue->commit_seq;
+    queue->feedbacks_pending++;
+-   struct kk_queue_record *record = &queue->records[seq % KK_QUEUE_RECORDS];
+-   record->seq = seq;
+-   record->commit_ns = os_time_get_nano();
+-   record->done = false;
+-   record->outcome[0] = '\0';
+-   record->gpu_start = record->gpu_end = 0.0;
+-   record->cb = cmd->record;
++   kk_queue_history_add(&queue->history, seq, os_time_get_nano(), &cmd->record);
+    mtx_unlock(&queue->mutex);
+    if (KK_DEBUG(SYNCS)) {
+       char text[448];
+@@ -747,7 +762,7 @@ kk_queue_init(struct kk_device *dev, struct kk_queue *queue,
+ 
+    queue->free_cmd_buffers = UTIL_DYNARRAY_INIT;
+    memset(queue->pending_waits, 0, sizeof(queue->pending_waits));
+-   memset(queue->records, 0, sizeof(queue->records));
++   kk_queue_history_init(&queue->history);
+    queue->pending_wait_next = 0;
+    queue->commits_in_flight = 0u;
+    queue->feedbacks_pending = 0u;
+@@ -779,6 +794,7 @@ kk_queue_finish(struct kk_device *dev, struct kk_queue *queue)
+    /* There may be in-flight command buffers, and feedback handlers of
+     * completed ones may still run (after vkDeviceWaitIdle): wait for them. */
+    kk_queue_wait_for_feedbacks(queue);
++   kk_queue_history_finish(&queue->history);
+ 
+    kk_queue_sparse_finish(dev, queue);
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_queue.h b/src/kosmickrisp/vulkan/kk_queue.h
+index 0ebec16..e92d292 100644
+--- a/src/kosmickrisp/vulkan/kk_queue.h
++++ b/src/kosmickrisp/vulkan/kk_queue.h
+@@ -10,8 +10,8 @@
+ 
+ #include "kk_private.h"
+ 
+-#include "kk_cb_record.h"
+ #include "kk_cmd_pool.h"
++#include "kk_queue_history.h"
+ 
+ #include "kosmickrisp/bridge/mtl_types.h"
+ 
+@@ -21,20 +21,6 @@
+ #include "util/simple_mtx.h"
+ 
+ #define KK_QUEUE_PENDING_WAITS 8u
+-#define KK_QUEUE_RECORDS       16u
+-
+-/* A commit's command buffer record and, once its feedback handler ran, its
+- * outcome */
+-struct kk_queue_record {
+-   uint64_t seq; /* 0: unused */
+-   int64_t commit_ns;
+-   bool done;
+-   /* The IOGPU reason of its command queue error ("Hang", "InnocentVictim",
+-    * ...), "ok" when it completed */
+-   char outcome[32];
+-   double gpu_start, gpu_end, commit_time, feedback_time;
+-   struct kk_cb_record cb;
+-};
+ 
+ struct kk_queue {
+    struct vk_queue vk;
+@@ -59,11 +45,8 @@ struct kk_queue {
+    uint64_t commit_seq;
+    double last_gpu_end;
+ 
+-   /* Under `mutex`: the records of the last KK_QUEUE_RECORDS commits, at
+-    * seq % KK_QUEUE_RECORDS. A command queue error prints the failed command
+-    * buffer's and those of every command buffer of the process in flight
+-    * (kk_queue_log_failure). */
+-   struct kk_queue_record records[KK_QUEUE_RECORDS];
++   /* Under `mutex`: in-flight commits and recently completed feedback. */
++   struct kk_queue_history history;
+ 
+    /* The last KK_QUEUE_PENDING_WAITS semaphore waits that were not signalled
+     * yet when submitted (wait before signal), retained, under `mutex`: a
+diff --git a/src/kosmickrisp/vulkan/kk_queue_history.h b/src/kosmickrisp/vulkan/kk_queue_history.h
+new file mode 100644
+index 0000000..31c653f
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_queue_history.h
+@@ -0,0 +1,116 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++#ifndef KK_QUEUE_HISTORY_H
++#define KK_QUEUE_HISTORY_H
++
++#include "kk_cb_record.h"
++
++#include <assert.h>
++#include <stdlib.h>
++
++#define KK_QUEUE_RECENT_RECORDS 16u
++#define KK_QUEUE_OUTCOME_SIZE 32u
++
++struct kk_queue_record {
++   uint64_t seq;
++   int64_t commit_ns;
++   bool done;
++   /* The IOGPU reason ("Hang", "InnocentVictim", ...), or "ok". */
++   char outcome[KK_QUEUE_OUTCOME_SIZE];
++   double gpu_start, gpu_end, commit_time, feedback_time;
++   struct kk_cb_record cb;
++};
++
++struct kk_queue_history_entry {
++   struct kk_queue_history_entry *next;
++   struct kk_queue_record record;
++};
++
++/* The commit's own record lives until feedback, independent of how many
++ * other commits are submitted or completed in the meantime. Only completed
++ * history is bounded. Nodes are reused, so allocations stop at high water. */
++struct kk_queue_history {
++   struct kk_queue_history_entry *pending;
++   struct kk_queue_history_entry **tail;
++   struct kk_queue_history_entry *free;
++   struct kk_queue_history_entry *recent[KK_QUEUE_RECENT_RECORDS];
++   unsigned recent_next;
++};
++
++static inline void
++kk_queue_history_init(struct kk_queue_history *h)
++{
++   *h = (struct kk_queue_history){0};
++   h->tail = &h->pending;
++}
++
++static inline void
++kk_queue_history_add(struct kk_queue_history *h, uint64_t seq,
++                     int64_t commit_ns, const struct kk_cb_record *cb)
++{
++   struct kk_queue_history_entry *entry = h->free;
++   if (entry) {
++      h->free = entry->next;
++   } else {
++      entry = malloc(sizeof(*entry));
++      if (!entry)
++         return; /* Losing a diagnostic must not fail the submission. */
++   }
++
++   entry->next = NULL;
++   entry->record = (struct kk_queue_record){
++      .seq = seq, .commit_ns = commit_ns, .cb = *cb,
++   };
++   *h->tail = entry;
++   h->tail = &entry->next;
++}
++
++static inline struct kk_queue_record *
++kk_queue_history_complete(struct kk_queue_history *h, uint64_t seq)
++{
++   struct kk_queue_history_entry **link = &h->pending;
++   while (*link && (*link)->record.seq != seq)
++      link = &(*link)->next;
++   struct kk_queue_history_entry *entry = *link;
++   if (!entry)
++      return NULL;
++
++   *link = entry->next;
++   if (!*link)
++      h->tail = link;
++
++   struct kk_queue_history_entry *old = h->recent[h->recent_next];
++   h->recent[h->recent_next] = entry;
++   h->recent_next = (h->recent_next + 1u) % KK_QUEUE_RECENT_RECORDS;
++   if (old) {
++      old->next = h->free;
++      h->free = old;
++   }
++   entry->record.done = true;
++   return &entry->record;
++}
++
++static inline const struct kk_queue_record *
++kk_queue_history_recent(const struct kk_queue_history *h, unsigned index)
++{
++   const struct kk_queue_history_entry *entry =
++      h->recent[(h->recent_next + index) % KK_QUEUE_RECENT_RECORDS];
++   return entry ? &entry->record : NULL;
++}
++
++static inline void
++kk_queue_history_finish(struct kk_queue_history *h)
++{
++   assert(!h->pending);
++   for (unsigned i = 0; i < KK_QUEUE_RECENT_RECORDS; i++)
++      free(h->recent[i]);
++   while (h->free) {
++      struct kk_queue_history_entry *entry = h->free;
++      h->free = entry->next;
++      free(entry);
++   }
++}
++
++#endif

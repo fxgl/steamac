@@ -1,0 +1,297 @@
+From 0000000000000000000000000000000000000117 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: keep large application pipeline caches on disk (#107)
+
+Detroit requests a 13.47 GiB guest allocation to save a single cache. Keep
+a small self-contained prefix, then remember each entry by its key in the
+existing disk store. Recompile on eviction. Charge the destination when
+merging, and roll back partial record headers on short exports. Leave the
+internal weak cache and diskless applications alone. Drop precompiled
+compute NIR once linked and trim the serializer slack on cached NIR.
+
+Repro: REPRO_CASE=pipeline-cache checks export, merge, warm reload and
+eviction with real compute dispatches.
+---
+diff --git a/src/vulkan/runtime/vk_pipeline_cache.h b/src/vulkan/runtime/vk_pipeline_cache.h
+--- a/src/vulkan/runtime/vk_pipeline_cache.h
++++ b/src/vulkan/runtime/vk_pipeline_cache.h
+@@ -159,8 +159,10 @@
+ 
+    struct vk_pipeline_cache_header header;
+ 
+-   /** Protects object_cache */
++   /** Protects object_cache and the remaining inline payload allowance. */
+    simple_mtx_t lock;
++   size_t inline_remaining;
++   bool disk_backed;
+ 
+    struct set *object_cache;
+ };
+diff --git a/src/vulkan/runtime/vk_pipeline_cache.c b/src/vulkan/runtime/vk_pipeline_cache.c
+--- a/src/vulkan/runtime/vk_pipeline_cache.c
++++ b/src/vulkan/runtime/vk_pipeline_cache.c
+@@ -287,7 +287,49 @@
+    return object;
+ }
+ 
++/* An empty raw payload is a reference to the same key in the driver's disk
++ * cache. KK's actual NIR and shader payloads always include a header. Never
++ * pass a reference to a shader deserializer or write it over the disk data. */
++static bool
++is_disk_key(const struct vk_pipeline_cache_object *obj)
++{
++   return obj->ops == &vk_raw_data_cache_object_ops &&
++          container_of(obj, struct vk_raw_data_cache_object, base)->data_size == 0;
++}
++
++/* Return the strong cache's reference, not the caller's. Keep small caches
++ * self-contained. Past the inline allowance the disk cache already stores
++ * the NIR/MSL, so retain just its key instead of also pinning the program,
++ * Metal resources and source until the application destroys its cache.
++ * Called with the destination locked, including during merges. */
+ static struct vk_pipeline_cache_object *
++cache_storage_ref(struct vk_pipeline_cache *cache,
++                  struct vk_pipeline_cache_object *obj)
++{
++   if (!cache->disk_backed || !obj->ops->serialize || is_disk_key(obj))
++      return vk_pipeline_cache_object_ref(obj);
++
++   if (cache->inline_remaining) {
++      uint32_t size;
++      struct blob measure;
++      blob_init_fixed(&measure, NULL, SIZE_MAX);
++      if (!vk_pipeline_cache_object_serialize(cache, obj, &measure, &size))
++         return vk_pipeline_cache_object_ref(obj);
++
++      if (size <= cache->inline_remaining) {
++         cache->inline_remaining -= size;
++         return vk_pipeline_cache_object_ref(obj);
++      }
++      cache->inline_remaining = 0;
++   }
++
++   struct vk_raw_data_cache_object *key =
++      vk_raw_data_cache_object_create(cache->base.device, obj->key_data,
++                                      obj->key_size, obj->key_data, 0);
++   return key ? &key->base : NULL;
++}
++
++static struct vk_pipeline_cache_object *
+ vk_pipeline_cache_insert_object(struct vk_pipeline_cache *cache,
+                                 struct vk_pipeline_cache_object *object)
+ {
+@@ -307,6 +349,12 @@
+    /* add reference to either the found or inserted object */
+    if (found) {
+        struct vk_pipeline_cache_object *found_object = (void *)entry->key;
++       /* A disk lookup or a recompile supplies a live object to the caller,
++        * not a promotion to a permanently owned cache entry. */
++       if (is_disk_key(found_object) || is_disk_key(object)) {
++          vk_pipeline_cache_unlock(cache);
++          return object;
++       }
+        if (found_object->ops != object->ops) {
+           /* The found object in the cache isn't fully formed. Replace it. */
+           assert(!cache->weak_ref);
+@@ -319,10 +367,13 @@
+       result = vk_pipeline_cache_object_ref((void *)entry->key);
+    } else {
+       result = object;
+-      if (!cache->weak_ref)
+-         vk_pipeline_cache_object_ref(result);
+-      else
++      if (cache->weak_ref) {
+          vk_pipeline_cache_object_weak_ref(cache, result);
++      } else {
++         entry->key = cache_storage_ref(cache, result);
++         if (!entry->key)
++            _mesa_set_remove(cache->object_cache, entry);
++      }
+    }
+    vk_pipeline_cache_unlock(cache);
+ 
+@@ -351,12 +402,14 @@
+    uint32_t hash = object_key_hash(&key);
+ 
+    struct vk_pipeline_cache_object *object = NULL;
++   bool disk_key = false;
+ 
+    if (cache != NULL && cache->object_cache != NULL) {
+       vk_pipeline_cache_lock(cache);
+       struct set_entry *entry =
+          _mesa_set_search_pre_hashed(cache->object_cache, hash, &key);
+-      if (entry) {
++      disk_key = entry && is_disk_key(entry->key);
++      if (entry && !disk_key) {
+          object = vk_pipeline_cache_object_ref((void *)entry->key);
+          if (cache_hit != NULL)
+             *cache_hit = true;
+@@ -379,6 +432,11 @@
+                                                           ops);
+             free(data);
+             if (object != NULL) {
++               if (disk_key) {
++                  if (cache_hit)
++                     *cache_hit = true;
++                  return object;
++               }
+                return vk_pipeline_cache_insert_object(cache, object);
+             }
+ 
+@@ -599,6 +657,20 @@
+       if (blob.overrun)
+          break;
+ 
++      if (data_size == 0) {
++         if (cache->disk_backed) {
++            struct vk_raw_data_cache_object *key =
++               vk_raw_data_cache_object_create(cache->base.device, key_data,
++                                               key_size, key_data, 0);
++            if (key) {
++               struct vk_pipeline_cache_object *ref =
++                  vk_pipeline_cache_insert_object(cache, &key->base);
++               vk_pipeline_cache_object_unref(cache->base.device, ref);
++            }
++         }
++         continue;
++      }
++
+       const struct vk_pipeline_cache_object_ops *ops =
+          find_ops_for_type(cache->base.device->physical, type);
+ 
+@@ -664,6 +736,16 @@
+                                              object_keys_equal);
+    }
+ 
++   /* Only application caches backed by a working disk tier. The internal
++    * weak cache must not outlive its objects, and standalone caches without
++    * a disk cache must round-trip without any external data. */
++   if (info->pCreateInfo && !cache->weak_ref && !cache->skip_disk_cache &&
++       disk_cache_has_storage(get_disk_cache(cache))) {
++      cache->disk_backed = true;
++      cache->inline_remaining = 1024ull * CLAMP(
++         debug_get_num_option("MESA_KK_PIPELINE_CACHE_KB", 64 * 1024), 0, INT32_MAX);
++   }
++
+    if (cache->object_cache && pCreateInfo->initialDataSize > 0) {
+       vk_pipeline_cache_load(cache, pCreateInfo->pInitialData,
+                              pCreateInfo->initialDataSize);
+@@ -770,7 +852,9 @@
+          intptr_t data_size_resv = blob_reserve_uint32(&blob);
+          blob_write_bytes(&blob, object->key_data, object->key_size);
+ 
+-         if (!blob_align(&blob, VK_PIPELINE_CACHE_BLOB_ALIGN)) {
++         if (!blob_align(&blob, VK_PIPELINE_CACHE_BLOB_ALIGN) ||
++             blob.out_of_memory) {
++            blob.size = blob_size_save;
+             result = VK_INCOMPLETE;
+             break;
+          }
+@@ -849,6 +933,7 @@
+          if (found_in_dst) {
+             struct vk_pipeline_cache_object *dst_object = (void *)dst_entry->key;
+             if (dst_object->ops == &vk_raw_data_cache_object_ops &&
++                !is_disk_key(dst_object) &&
+                 src_object->ops != &vk_raw_data_cache_object_ops) {
+                /* Even though dst has the object, it only has the blob version
+                 * which isn't as useful.  Replace it with the real object.
+@@ -859,7 +944,9 @@
+          } else {
+             /* We inserted src_object in dst so it needs a reference */
+             assert(dst_entry->key == (const void *)src_object);
+-            vk_pipeline_cache_object_ref(src_object);
++            dst_entry->key = cache_storage_ref(dst, src_object);
++            if (!dst_entry->key)
++               _mesa_set_remove(dst->object_cache, dst_entry);
+          }
+       }
+ 
+diff --git a/src/vulkan/runtime/vk_pipeline.c b/src/vulkan/runtime/vk_pipeline.c
+--- a/src/vulkan/runtime/vk_pipeline.c
++++ b/src/vulkan/runtime/vk_pipeline.c
+@@ -736,6 +736,15 @@
+    for (uint32_t i = 0; i < embedded_sampler_count; i++)
+       shader->embedded_samplers[i] = embedded_samplers[i];
+ 
++   /* The serializer grows geometrically. Don't pin the unused capacity in
++    * every cache entry, particularly the 4 KiB minimum for small shaders. */
++   if (blob.allocated > blob.size) {
++      void *data = realloc(blob.data, blob.size);
++      if (data) {
++         blob.data = data;
++         blob.allocated = blob.size;
++      }
++   }
+    shader->nir_blob = blob;
+    _mesa_blake3_compute(blob.data, blob.size, shader->nir_hash);
+ 
+@@ -2689,7 +2698,12 @@
+          goto fail_pipeline;
+    }
+ 
+-   pipeline->stage = vk_pipeline_stage_clone(&stage);
++   /* Unlike a graphics library a compute pipeline never links again.
++    * Even binary capture uses only stage.shader. The cache, if any, owns
++    * the precompiled NIR independently of the executable. */
++   pipeline->stage = stage;
++   pipeline->stage.precomp = NULL;
++   stage.shader = NULL;
+ 
+    const int64_t pipeline_end = os_time_get_nano();
+    if (feedback_info != NULL) {
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1031,7 +1031,7 @@
+ 
+    _mesa_blake3_update(&blake3_ctx, instance->driver_build_sha,
+                        sizeof(instance->driver_build_sha));
+-   const uint32_t cache_format_version = 2;
++   const uint32_t cache_format_version = 3;
+    _mesa_blake3_update(&blake3_ctx, &cache_format_version,
+                        sizeof(cache_format_version));
+ 
+diff --git a/src/util/disk_cache.h b/src/util/disk_cache.h
+--- a/src/util/disk_cache.h
++++ b/src/util/disk_cache.h
+@@ -176,6 +176,10 @@
+ void
+ disk_cache_destroy(struct disk_cache *cache);
+ 
++/* A disabled cache or a failed directory can still have a cache handle. */
++bool
++disk_cache_has_storage(struct disk_cache *cache);
++
+ /* Wait for all previous disk_cache_put() calls to be processed (used for unit
+  * testing).
+  */
+@@ -345,6 +349,12 @@
+ {
+ }
+ 
++static inline bool
++disk_cache_has_storage(struct disk_cache *cache)
++{
++   return false;
++}
++
+ static inline void
+ disk_cache_set_callbacks(struct disk_cache *cache, disk_cache_put_cb put,
+                          disk_cache_get_cb get)
+diff --git a/src/util/disk_cache.c b/src/util/disk_cache.c
+--- a/src/util/disk_cache.c
++++ b/src/util/disk_cache.c
+@@ -354,6 +354,13 @@
+    ralloc_free(cache);
+ }
+ 
++bool
++disk_cache_has_storage(struct disk_cache *cache)
++{
++   /* Same condition as disk_cache_put(), for both files and callbacks. */
++   return cache && util_queue_is_initialized(&cache->cache_queue);
++}
++
+ void
+ disk_cache_wait_for_idle(struct disk_cache *cache)
+ {

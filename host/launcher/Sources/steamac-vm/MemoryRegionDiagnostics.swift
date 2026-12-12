@@ -18,16 +18,15 @@ final class MemoryRegionDiagnostics {
             && (last == nil || now - last! >= 60)
     }
 
-    func sample(footprint: UInt64, hostPressure: String, guestMemMiB: Int) -> String? {
+    func sample(footprint: UInt64, hostPressure: String, regionCount: Int) -> String? {
         guard let reason = sampleReason(footprint: footprint, physical: ProcessInfo.processInfo.physicalMemory,
                                         pressure: hostPressure, now: ProcessInfo.processInfo.systemUptime) else { return nil }
-        return reason + " " + Self.regions(limit: Self.regionLimit(guestMemMiB: guestMemMiB))
+        return reason + " " + Self.regions(limit: Self.regionLimit(regionCount))
     }
 
-    /// Free page reporting in Replace mode splits guest RAM into 2 MiB VM entries, so a 16 GiB
-    /// guest alone is 8192 regions. The walk covers every guest entry plus 8192 for the rest of
-    /// the process (libraries, malloc zones, Metal and Vulkan mappings).
-    static func regionLimit(guestMemMiB: Int) -> Int { max(0, guestMemMiB) / 2 + 8192 }
+    /// TASK_VM_INFO includes driver and heap mappings as well as fragmented guest RAM.
+    /// Allow for new mappings and submaps, but bound work even during a mapping storm.
+    static func regionLimit(_ count: Int) -> Int { min(262144, max(0, count) + 8192) }
 
     /// Four ten-second samples cover the preceding 30 seconds. A new physical-RAM crossing
     /// bypasses the periodic pressure gate; sustained rapid growth remains bounded to one
@@ -88,9 +87,8 @@ final class MemoryRegionDiagnostics {
             || pressureThenGrowth.sampleReason(footprint: 10 * gib, physical: 128 * gib, pressure: "normal", now: 10)?.contains("rapid-growth") != true {
             failures.append("memory-region new growth must not wait for the pressure rate gate")
         }
-        if regionLimit(guestMemMiB: 16 * 1024) <= 16 * 1024 / 2 || regionLimit(guestMemMiB: 0) != 8192
-            || regionLimit(guestMemMiB: 64 * 1024) < 64 * 1024 / 2 + 8192 {
-            failures.append("memory-region walk limit must cover every 2 MiB guest entry with headroom")
+        if regionLimit(40000) <= 40000 || regionLimit(0) < 8192 || regionLimit(Int(Int32.max)) > 262144 {
+            failures.append("memory-region walk must cover actual mappings with bounded headroom")
         }
         var address: mach_vm_address_t = 0
         let size: mach_vm_size_t = 8 << 20
@@ -101,18 +99,38 @@ final class MemoryRegionDiagnostics {
         }
         defer { mach_vm_deallocate(mach_task_self_, address, size) }
         memset(pointer, 1, Int(size))
-        let result = regions()
+        // Model driver fragmentation without committing the virtual pages.
+        let page = mach_vm_size_t(vm_kernel_page_size)
+        let bytes = page * 10000
+        var fragmented: mach_vm_address_t = 0
+        guard mach_vm_allocate(mach_task_self_, &fragmented, bytes, VM_FLAGS_ANYWHERE) == KERN_SUCCESS else {
+            return failures + ["memory-region reservation failed"]
+        }
+        defer { mach_vm_deallocate(mach_task_self_, fragmented, bytes) }
+        for i in stride(from: 0, to: 10000, by: 2) {
+            if mach_vm_protect(mach_task_self_, fragmented + UInt64(i) * page, page, 0, VM_PROT_READ) != KERN_SUCCESS {
+                return failures + ["memory-region fragmentation failed"]
+            }
+        }
+        var info = task_vm_info_data_t()
+        guard VMMemoryDiagnostics.readVMInfo(&info) == KERN_SUCCESS, info.region_count >= 10000 else {
+            return failures + ["missing fragmented VM mappings"]
+        }
+        let result = regions(limit: regionLimit(Int(info.region_count)))
+        if !result.contains("vm-tags-complete=true") { failures.append("partial VM walk: \(result)") }
+        if !regions(limit: 1).contains("vm-tags-complete=false") { failures.append("truncated walk marked complete") }
         if !result.contains("240:8/") { failures.append("memory-region tagged resident allocation not found: \(result)") }
         if result.contains("0x") { failures.append("memory-region diagnostics contain addresses") }
         return failures
     }
 
-    static func regions(limit: Int = 8192) -> String {
+    static func regions(limit: Int) -> String {
         struct Totals { var resident: UInt64 = 0; var swapped: UInt64 = 0 }
         var totals: [UInt32: Totals] = [:]
         var address: mach_vm_address_t = 0
         var depth: natural_t = 0
         var complete = false
+        var visited = 0
         let page = UInt64(vm_kernel_page_size)
         for _ in 0..<limit {
             var size: mach_vm_size_t = 0
@@ -126,6 +144,7 @@ final class MemoryRegionDiagnostics {
             if result == KERN_INVALID_ADDRESS { complete = true; break }
             guard result == KERN_SUCCESS, size > 0 else { break }
             if info.is_submap != 0 { depth += 1; continue }
+            visited += 1
             var total = totals[info.user_tag, default: Totals()]
             total.resident += UInt64(info.pages_resident) * page
             total.swapped += UInt64(info.pages_swapped_out) * page
@@ -137,6 +156,6 @@ final class MemoryRegionDiagnostics {
             let a = $0.value.resident + $0.value.swapped, b = $1.value.resident + $1.value.swapped
             return a == b ? $0.key < $1.key : a > b
         }.prefix(8).map { "\($0.key):\($0.value.resident >> 20)/\($0.value.swapped >> 20)" }
-        return "vm-tags-resident/swapped=\(largest.joined(separator: ",")) vm-tags-complete=\(complete)"
+        return "vm-tags-resident/swapped=\(largest.joined(separator: ",")) vm-tags-complete=\(complete) vm-tags-walked=\(visited)"
     }
 }

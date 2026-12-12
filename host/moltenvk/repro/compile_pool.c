@@ -42,6 +42,8 @@ static uint32_t salt;
 struct ctx {
 	VkDevice dev;
 	VkQueue queue;
+	VkPipelineCache cache;
+	uint32_t cache_hits;
 	VkDescriptorSetLayout dsl;
 	VkPipelineLayout layout;
 	VkShaderModule module;
@@ -172,7 +174,13 @@ create_pipeline(struct ctx *c, uint32_t n, uint32_t seed)
 			.module = c->module, .pName = "main", .pSpecializationInfo = &si },
 		.layout = c->layout };
 	VkPipeline p;
-	CK(vkCreateComputePipelines(c->dev, VK_NULL_HANDLE, 1, &cpci, NULL, &p));
+	VkPipelineCreationFeedback fb = { 0 };
+	VkPipelineCreationFeedbackCreateInfo feedback = { VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,
+		.pPipelineCreationFeedback = &fb };
+	if (c->cache) cpci.pNext = &feedback;
+	CK(vkCreateComputePipelines(c->dev, c->cache, 1, &cpci, NULL, &p));
+	if (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT)
+		c->cache_hits++;
 	return p;
 }
 
@@ -211,6 +219,10 @@ case_reusable(struct ctx *c, uint32_t base, uint32_t count)
 	VkPipeline *pipes = calloc(count, sizeof(*pipes));
 	for (uint32_t i = 0; i < count; i++)
 		pipes[i] = create_pipeline(c, prog_n(base, i), prog_seed(base, i));
+	if (c->cache) {
+		vkDestroyPipelineCache(c->dev, c->cache, NULL);
+		c->cache = VK_NULL_HANDLE;
+	}
 	memset(c->map, 0, count * 4);
 	VkCommandBufferAllocateInfo cbai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = c->cpool,
 		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
@@ -389,6 +401,81 @@ report(const char *name, int failed)
 	failures += failed != 0;
 }
 
+/* #107: merge two caches with disjoint programs. A second merge must not
+ * duplicate the inline payload or turn a disk key back into a full entry. */
+static int
+cache_case(struct ctx *c, const char *path, const char *mode)
+{
+	enum { programs = 32, budget = 16 * 1024 };
+	VkPipelineCacheCreateInfo ci = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
+	if (!strcmp(mode, "save") || !strcmp(mode, "standalone")) {
+		VkPipelineCache dst;
+		CK(vkCreatePipelineCache(c->dev, &ci, NULL, &dst));
+		size_t empty;
+		CK(vkGetPipelineCacheData(c->dev, dst, &empty, NULL));
+		for (unsigned base = 1; base <= 2; base++) {
+			CK(vkCreatePipelineCache(c->dev, &ci, NULL, &c->cache));
+			for (unsigned i = 0; i < programs; i++)
+				vkDestroyPipeline(c->dev, create_pipeline(c, prog_n(base, i), prog_seed(base, i)), NULL);
+			CK(vkMergePipelineCaches(c->dev, dst, 1, &c->cache));
+			CK(vkMergePipelineCaches(c->dev, dst, 1, &c->cache));
+			vkDestroyPipelineCache(c->dev, c->cache, NULL);
+			c->cache = VK_NULL_HANDLE;
+		}
+
+		size_t size;
+		CK(vkGetPipelineCacheData(c->dev, dst, &size, NULL));
+		/* Two records per program (NIR, shader); allow for keys and alignment. */
+		printf("     %s: %zu bytes for %d programs\n", mode, size, 2 * programs);
+		if (!strcmp(mode, "save") ? (size <= budget / 2 || size > budget + 4 * programs * 64)
+		                          : size < budget * 2)
+			return printf("FAIL unexpected cache size\n");
+		void *buf = malloc(size);
+		size_t short_size = empty + 7;
+		if (vkGetPipelineCacheData(c->dev, dst, &short_size, buf) != VK_INCOMPLETE || short_size != empty)
+			return printf("FAIL partial header: %zu, expected %zu\n", short_size, empty);
+		short_size = size / 2;
+		if (vkGetPipelineCacheData(c->dev, dst, &short_size, buf) != VK_INCOMPLETE || short_size <= empty)
+			return printf("FAIL partial cache: %zu\n", short_size);
+		ci.initialDataSize = short_size;
+		ci.pInitialData = buf;
+		VkPipelineCache prefix;
+		CK(vkCreatePipelineCache(c->dev, &ci, NULL, &prefix));
+		vkDestroyPipelineCache(c->dev, prefix, NULL);
+		size_t written = size;
+		CK(vkGetPipelineCacheData(c->dev, dst, &written, buf));
+		if (written != size) return printf("FAIL wrote %zu of %zu bytes\n", written, size);
+		/* As in nir_cache.c: Mesa stores the record count just after the Vulkan header.
+		 * Compare counts, not byte sizes: rehashing can change which record is last
+		 * and thus how much trailing alignment padding is omitted. */
+		uint32_t records;
+		memcpy(&records, (char *)buf + sizeof(VkPipelineCacheHeaderVersionOne), sizeof(records));
+		if (records != 4 * programs) return printf("FAIL merged %u records, expected %d\n", records, 4 * programs);
+		vkDestroyPipelineCache(c->dev, dst, NULL);
+		FILE *file = fopen(path, "wb");
+		if (!file || fwrite(buf, 1, size, file) != size || fclose(file)) return printf("FAIL write cache\n");
+		free(buf);
+		return 0;
+	}
+
+	FILE *file = fopen(path, "rb");
+	if (!file || fseek(file, 0, SEEK_END)) return printf("FAIL open cache\n");
+	ci.initialDataSize = ftell(file);
+	rewind(file);
+	void *buf = malloc(ci.initialDataSize);
+	if (fread(buf, 1, ci.initialDataSize, file) != ci.initialDataSize) return printf("FAIL read cache\n");
+	fclose(file);
+	ci.pInitialData = buf;
+	for (unsigned base = 1; base <= 2; base++) {
+		CK(vkCreatePipelineCache(c->dev, &ci, NULL, &c->cache));
+		/* Dispatch after destroying the cache, even when every program was restored from disk. */
+		if (case_reusable(c, base, programs)) return 1;
+	}
+	free(buf);
+	printf("     %s: %u/%d application cache hits\n", mode, c->cache_hits, 2 * programs);
+	return !strcmp(mode, "cold") ? c->cache_hits >= programs : c->cache_hits != 2 * programs;
+}
+
 static void
 on_alarm(int sig)
 {
@@ -401,8 +488,8 @@ on_alarm(int sig)
 int
 main(int argc, char **argv)
 {
-	if (argc != 2) {
-		fprintf(stderr, "usage: %s <compile_pool.spv>\n", argv[0]);
+	if (argc != 2 && argc != 4) {
+		fprintf(stderr, "usage: %s <compile_pool.spv> [cache_file save|standalone|warm|cold]\n", argv[0]);
 		return 2;
 	}
 	signal(SIGALRM, on_alarm);
@@ -429,6 +516,13 @@ main(int argc, char **argv)
 
 	struct ctx c;
 	ctx_init(&c, 200);
+	if (argc == 4) {
+		salt = 0; /* Replay identical programs across processes. */
+		report("pipeline cache", cache_case(&c, argv[2], argv[3]));
+		ctx_finish(&c);
+		vkDestroyInstance(inst, NULL);
+		return failures != 0;
+	}
 	report("reusable command buffer, 200 programs", case_reusable(&c, 1, 200));
 	unsigned frames = 0;
 	uint32_t first = 0;

@@ -1,0 +1,65 @@
+#version 450
+#extension GL_EXT_null_initializer : require
+// The event shape is 2560 * 16 bytes in Metal, but has only 2560 * 12 bytes of values.
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(std430, binding = 0) buffer State { uvec4 data[]; };
+
+#if SHAPE == 1
+#define COUNT 2560u
+#define ITEM(i) tile[(i) / 256u][(i) % 256u]
+#define VECTOR uvec3
+#define BITS(x) (x)
+#define VALUE(x) (x)
+shared VECTOR tile[10][256] = {};
+#else
+#if SHAPE == 2
+#define COUNT 32u
+#else
+#define COUNT 2560u
+#endif
+#define ITEM(i) tile[(i)]
+#define VECTOR vec3
+#define BITS(x) floatBitsToUint(x)
+#define VALUE(x) uintBitsToFloat(x)
+shared VECTOR tile[COUNT] = {};
+#endif
+
+VECTOR load_item(uint i)
+{
+    return ITEM(i);
+}
+
+void store_item(uint i)
+{
+    ITEM(i) = VALUE(data[i].xyz);
+}
+
+void main()
+{
+    uint lane = gl_LocalInvocationIndex;
+    for (uint i = lane; i < COUNT; i += 256u) {
+        uvec3 zero = BITS(load_item(i));
+        data[i].w = zero.x | zero.y | zero.z;
+    }
+    barrier();
+    for (uint i = lane; i < COUNT; i += 256u)
+        store_item(i);
+    barrier();
+    for (uint i = lane; i < COUNT; i += 256u) {
+        uint component = i % 3u;
+        ITEM(i)[component] = VALUE(data[i][component] ^ 0x4000u);
+    }
+    barrier();
+#if SHAPE == 2
+    // Whole-array values must keep the original representation.
+    VECTOR snapshot[COUNT] = tile;
+#endif
+    for (uint i = lane; i < COUNT; i += 256u) {
+        uint neighbor = (i + 1u) % COUNT;
+#if SHAPE == 2
+        data[i].xyz = BITS(snapshot[neighbor]);
+#else
+        data[i].xyz = BITS(load_item(neighbor));
+#endif
+    }
+}

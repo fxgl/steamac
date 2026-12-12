@@ -1047,18 +1047,18 @@
         }
       }
     },
-    "Apple's Metal HUD can crash the VM with KosmicKrisp (Metal 4), even when the overlay is hidden. As an alternative, use Settings > General > Log frame-pacing statistics (guest display timing, not game FPS). Restart the VM after turning the HUD off to unload Apple's HUD library." : {
+    "Apple's Metal HUD can crash the VM with either MoltenVK or KosmicKrisp, even when the overlay is hidden. To measure guest display timing without the HUD, use Settings > General > Log frame-pacing statistics." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "HUD Metal от Apple может вызвать сбой ВМ с KosmicKrisp (Metal 4), даже когда панель скрыта. В качестве альтернативы включите «Настройки > Основные > Записывать статистику равномерности кадров в журнал» (тайминги экрана гостевой системы, а не FPS игры). После выключения HUD перезапустите ВМ, чтобы выгрузить библиотеку HUD от Apple."
+            "value" : "Панель Metal от Apple может вызвать сбой ВМ и с MoltenVK, и с KosmicKrisp, даже когда она скрыта. Чтобы измерять интервалы между кадрами гостевой системы без панели, включите «Настройки > Основные > Записывать статистику равномерности кадров в журнал»."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "使用 KosmicKrisp（Metal 4）时，即使叠加层已隐藏，Apple 的 Metal HUD 也可能导致虚拟机崩溃。可改用“设置 > 通用 > 记录帧节奏统计”（客户机显示时序，并非游戏 FPS）。关闭 HUD 后请重启虚拟机，以卸载 Apple 的 HUD 库。"
+            "value" : "使用 MoltenVK 或 KosmicKrisp 时，即使叠加层已隐藏，Apple 的 Metal HUD 也可能导致虚拟机崩溃。若要在不使用 HUD 的情况下测量客户机显示时序，请开启“设置 > 通用 > 记录帧节奏统计”。"
           }
         }
       }

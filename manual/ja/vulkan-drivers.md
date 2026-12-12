@@ -70,6 +70,7 @@ Metal のエンコーダーを作成する前に、KosmicKrisp はコマンド�
 記録し (`metal_instrumentation` タグ: `libMetalMetricsInterpose` は HUD がオフでも macOS のフレームペーシングを通じて
 読み込まれます)、VM のフットプリントが 30 秒で 8 GiB を超えて増えたときには VM タグ別の内訳を記録します (STEAMAC-AK/AP/AN/AX:
 フットプリントが 52 GB から 95 GB に跳ね上がった後に IOGPU のコマンドストレージの割り当てが失敗しました。原因はまだ分かっていません)。
+KosmicKrisp がアイドル状態のプールに保持する Metal コマンド用ヒープは合計 256 MiB までです。空のプールをトリムするか、リソースを解放する指定でリセットすると、そのヒープが解放されます。記録済みまたは実行中のコマンドにはこの上限は適用されません。
 頂点関数がライブラリ内で解決されないレンダーパイプラインは、Metal のプロセス中断
 `vertexFunction must not be nil` の代わりに、他のコンパイル失敗と同様に失敗し、名前、ライブラリの関数、プログラムの MSL ハッシュとともにログに記録されます
 (STEAMAC-BN/BP。`REPRO_CASE=sentry-bn`)。パスの開始前に破棄されたイメージビューをフレームバッファが参照している
@@ -266,4 +267,7 @@ descriptors: soft limit 256 → N” としてログに記録されます)。vir
 VM なしでの確認: `host/kosmickrisp/build.sh` は、配置されたドライバーで `host/moltenvk/probe` と再現テスト
 (`REPRO_DRIVER=kosmickrisp host/moltenvk/repro/run.sh <dylib>`、Khronos のローダー経由、テスト
 専用) を実行します。`host/virglrenderer/build.sh` は、インストールされた各ドライバーで `venus_check` を実行します。
+
+ディスクキャッシュが有効な場合、KosmicKrisp はゲームの Vulkan パイプラインキャッシュごとに最大 64 MiB のシェーダーデータを保持し、残りはキーのみを保存します。Mac のメモリ使用量が減り、ゲームがキャッシュの保存に必要とするバッファも小さくなります。ディスクキャッシュを消去すると、一部のシェーダーが再コンパイルされることがあります。
+
 パイプラインの作成で問題が起きる場合は、[Fossilize によるパイプラインのキャプチャと再生](../../host/kosmickrisp/FOSSILIZE.md)を参照してください。

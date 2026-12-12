@@ -7,14 +7,15 @@ float log10(float f)
 {
     return log2(f) / 3.3219280242919921875 + 0.125;
 }
-float segmented_spline(float x)
+// STEAMAC-FQ: level is also a type in metal_stdlib.
+float level(float x)
 {
     float param = x;
     return log10(param);
 }
 void main()
 {
-    results.values[0] = segmented_spline(10.0);
-    results.values[1] = segmented_spline(100.0);
-    results.values[2] = segmented_spline(0.1);
+    results.values[0] = level(10.0);
+    results.values[1] = level(100.0);
+    results.values[2] = level(0.1);
 }

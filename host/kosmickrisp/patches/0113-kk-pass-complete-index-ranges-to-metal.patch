@@ -1,0 +1,44 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: pass only complete indices in Metal draw ranges
+
+A valid vkCmdBindIndexBuffer binding can end in a partial index: the
+implicit range is buffer size minus offset. Metal requires the byte
+length to be a multiple of the index size for both direct and indirect
+indexed draws. Round the bound range down once; no complete index is
+discarded, and the existing zero-range fallback still handles empty
+ranges.
+
+CS2 PageFault reports implicated batches containing indirect count
+work; they do not capture index ranges and cannot establish that this
+contract violation caused any particular reset.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index aaf32a3..0f4832c 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -25,6 +25,7 @@
+ #include "poly/prim.h"
+ #include "poly/tessellator.h"
+ 
++#include "util/u_math.h"
+ #include "vulkan/runtime/vk_render_pass.h"
+ #include "vulkan/util/vk_format.h"
+ 
+@@ -735,10 +736,14 @@ kk_CmdBindIndexBuffer3KHR(VkCommandBuffer commandBuffer,
+ {
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+ 
++   const uint8_t bytes_per_index = vk_index_type_to_bytes(pInfo->indexType);
++
++   /* Vulkan's implicit range can contain trailing bytes that do not form
++    * an index. Metal requires indexBufferLength to be index-size aligned. */
+    cmd->state.gfx.index.gpu.addr = pInfo->addressRange.address;
+-   cmd->state.gfx.index.gpu.range = pInfo->addressRange.size;
+-   cmd->state.gfx.index.bytes_per_index =
+-      vk_index_type_to_bytes(pInfo->indexType);
++   cmd->state.gfx.index.gpu.range = ROUND_DOWN_TO(pInfo->addressRange.size,
++                                                bytes_per_index);
++   cmd->state.gfx.index.bytes_per_index = bytes_per_index;
+    vk_cmd_set_index_buffer_type(&cmd->vk, pInfo->indexType);
+ }
+ 

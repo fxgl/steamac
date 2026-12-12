@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000115 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: batch available-zero timestamps after counter exhaustion
+
+STEAMAC-S: Rift Apart recorded 65 Metal command buffers, 241 upload BOs
+and 34186909024 bytes of command allocator storage after exhausting
+the 131072 Metal timestamp entries. Each subsequent report took two
+separate write_u32 dispatches, including argument uploads and barriers.
+
+Queue adjacent out-of-pass zeros alongside hardware resolves. Reuse the
+reset kernel in available mode: one full-width write per invocation.
+The existing split, copy and reset boundaries flush both kinds. Keep
+the render path deferred until after its pass. No earlier allocator
+reset, no change to valid counter samples, limits or availability.
+
+Repro: REPRO_CASE=queries; includes readback across counter exhaustion,
+sparse ranges, a reset inside the tail, and GPU copies before and after.
+---
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -711,6 +711,21 @@
+ static void
+ end_encoder(struct kk_cmd_buffer *cmd, mtl_command_encoder *encoder)
+ {
++   /* A compute encoder with no counter slots left must still make the
++    * timestamps available. One dispatch per range, not two per report. */
++   if (cmd->metal.compute) {
++      util_dynarray_foreach(&cmd->ts_resolves, struct kk_ts_resolve, r) {
++         if (!r->heap) {
++            struct libkk_reset_query_args args = {
++               .results = r->dst_addr,
++               .reports_per_query = 1,
++               .set_available = true,
++            };
++            libkk_reset_query_struct(cmd, kk_grid_1d(r->count), false, args);
++         }
++      }
++   }
++
+    kk_cmd_note_storage(cmd, "end-encoder", false);
+    /* TODO_KOSMICKRISP This is probably overkill */
+    mtl_barrier_after_stages(encoder, MTL_STAGE_ALL, MTL_STAGE_ALL);
+@@ -719,8 +734,9 @@
+ 
+    /* Fold the pending timestamp counter-heap resolves into `cmd_buf` */
+    util_dynarray_foreach(&cmd->ts_resolves, struct kk_ts_resolve, r) {
+-      mtl_command_resolve_counter_heap(cmd->metal.cmd_buf, r->heap, r->index,
+-                                       r->count, r->dst_addr);
++      if (r->heap)
++         mtl_command_resolve_counter_heap(cmd->metal.cmd_buf, r->heap, r->index,
++                                          r->count, r->dst_addr);
+    }
+ 
+    util_dynarray_clear(&cmd->ts_resolves);
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -252,8 +252,8 @@
+    uint32_t offset;
+ };
+ 
+-/* A pending resolve of a range of count timestamp counter-heap entries into a
+- * query pool BO. Recorded by vkCmdWriteTimestamp2 and flushed at cs_end. */
++/* A pending resolve into a query pool BO, flushed at cs_end. With no heap,
++ * index is the query index and the range gets available zeros instead. */
+ struct kk_ts_resolve {
+    mtl_counter_heap *heap;
+    uint32_t index;
+diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_query_pool.c
+--- a/src/kosmickrisp/vulkan/kk_query_pool.c
++++ b/src/kosmickrisp/vulkan/kk_query_pool.c
+@@ -607,12 +607,21 @@
+                    "of the process are held by recorded command buffers; "
+                    "queries without one read 0",
+                    KK_TS_HEAP_COUNT * KK_TS_HEAP_MAX_ENTRIES);
+-      for (uint32_t i = 0; i < count; i++) {
+-         const uint64_t addr = kk_query_report_addr(dev, pool, query + i);
+-         kk_cmd_write(cmd, (struct libkk_imm_write){addr, 0u});
+-         kk_cmd_write(cmd, (struct libkk_imm_write){addr + 4u, 0u});
++      if (cmd->metal.render) {
++         /* Keep the render pass open; these writes run after the pass. */
++         for (uint32_t i = 0; i < count; i++) {
++            const uint64_t addr = kk_query_report_addr(dev, pool, query + i);
++            kk_cmd_write(cmd, (struct libkk_imm_write){addr, 0u});
++            kk_cmd_write(cmd, (struct libkk_imm_write){addr + 4u, 0u});
++         }
++         return;
+       }
+-      return;
++
++      /* A NULL-heap resolve writes an available zero. Group adjacent reports
++       * just like hardware resolves, including their reset/copy flush points.
++       * There need not be an encoder yet (e.g. after a command buffer split). */
++      cs_get_compute(cmd);
++      heap_index = query;
+    }
+ 
+    /* Resolve the Metal timestamp value to all multiview query indices so that

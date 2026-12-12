@@ -324,7 +324,7 @@ extension Lifecycle: NSMenuItemValidation {
             item.state = LauncherSettings.shared.metalHUD ? .on : .off
             // libMTLHud's own item (MainMenu.adoptHUDMenuItems): titled and ticked like the View menu item.
             if item.tag == MainMenu.adoptedHUDItemTag { item.title = String(localized: "Show Metal Performance HUD (Ctrl+Cmd+P)") }
-            item.toolTip = MetalHUD.driver == .kosmickrisp ? MetalHUD.kosmicKrispNote : MetalHUD.restartNote
+            item.toolTip = MetalHUD.crashWarning + " " + MetalHUD.restartNote
         }
         if item.action == #selector(menuCheckForUpdates) {
             item.title = UpdateChecker.shared.menuTitle

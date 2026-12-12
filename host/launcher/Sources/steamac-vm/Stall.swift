@@ -25,6 +25,9 @@ final class StallMonitor {
 
     static let idleThreshold: TimeInterval = 2
     static let heartbeatTimeout: TimeInterval = 5
+    // Missing two one-second heartbeats on the main queue breaks the observation,
+    // even if the gap itself falls just short of the five-second timeout.
+    private static let maxPollGap: TimeInterval = 2
     static let tick: TimeInterval = 0.25
     static let perfPeriod: TimeInterval = 5
 
@@ -164,7 +167,7 @@ final class StallMonitor {
 
     private func poll() {
         let now = CACurrentMediaTime()
-        if lastPoll > 0 && now - lastPoll > Self.heartbeatTimeout {
+        if lastPoll > 0 && now - lastPoll > Self.maxPollGap {
             heartbeatObservationStarted = now
             log("stall: host polling gap \(String(format: "%.2f", now - lastPoll)) s; observing fresh heartbeat window")
         }
@@ -253,7 +256,7 @@ final class StallMonitor {
                                   observationStarted: CFTimeInterval, lastPoll: CFTimeInterval) -> Bool {
         lastAlive > 0 && now - lastAlive > heartbeatTimeout
             && now - observationStarted > heartbeatTimeout
-            && lastPoll > 0 && now - lastPoll <= heartbeatTimeout
+            && lastPoll > 0 && now - lastPoll <= maxPollGap
     }
 
     private func notResponding(at now: CFTimeInterval) -> Bool {

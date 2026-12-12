@@ -9,7 +9,7 @@
  * path: a vkQueueSubmit signalling a timeline semaphore with value 0 loses the device.
  *
  * Child process (argv[1] == "child"): the submit must return VK_ERROR_DEVICE_LOST, and so must the
- * next one. Parent: runs the child with stderr captured; the child's stderr must name the loss
+ * next one. Then tear down the lost device with prior submissions. Parent checks stderr for the loss
  * ("VK_ERROR_DEVICE_LOST" and the runtime's reason).
  */
 #include <stdio.h>
@@ -40,6 +40,22 @@ static int child(void)
 	VkSemaphoreCreateInfo sci = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &stci };
 	VkSemaphore sem;
 	CK(vkCreateSemaphore(dev, &sci, NULL, &sem));
+	/* Queue real work before the loss: QueueWaitIdle may return before Metal feedback. */
+	VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = 0 };
+	VkCommandPool pool;
+	CK(vkCreateCommandPool(dev, &pci, NULL, &pool));
+	VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+		.commandPool = pool, .commandBufferCount = 1 };
+	VkCommandBuffer cmd;
+	CK(vkAllocateCommandBuffers(dev, &ai, &cmd));
+	VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+		.flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT };
+	CK(vkBeginCommandBuffer(cmd, &bi));
+	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+	                     0, 0, NULL, 0, NULL, 0, NULL);
+	CK(vkEndCommandBuffer(cmd));
+	VkSubmitInfo prior = { VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };
+	for (unsigned i = 0; i < 8; ++i) CK(vkQueueSubmit(q, 1, &prior, VK_NULL_HANDLE));
 	uint64_t zero = 0;
 	VkTimelineSemaphoreSubmitInfo tsi = { VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .signalSemaphoreValueCount = 1,
 		.pSignalSemaphoreValues = &zero };
@@ -51,7 +67,11 @@ static int child(void)
 	VkResult r2 = vkQueueSubmit(q, 1, &empty, VK_NULL_HANDLE);
 	printf("%-4s next submit: VkResult %d (expected VK_ERROR_DEVICE_LOST)\n", r2 == VK_ERROR_DEVICE_LOST ? "OK" : "FAIL", r2);
 	fflush(stdout);
-	/* the device is lost: exit without tearing it down */
+	vkDeviceWaitIdle(dev);
+	vkDestroySemaphore(dev, sem, NULL);
+	vkDestroyCommandPool(dev, pool, NULL);
+	vkDestroyDevice(dev, NULL);
+	vkDestroyInstance(inst, NULL);
 	return r != VK_ERROR_DEVICE_LOST || r2 != VK_ERROR_DEVICE_LOST;
 }
 

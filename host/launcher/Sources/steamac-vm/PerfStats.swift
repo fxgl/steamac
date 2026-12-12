@@ -272,8 +272,6 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
     private var samples: [String] = []
     private let device = MTLCreateSystemDefaultDevice()
     private let regionDiagnostics = MemoryRegionDiagnostics()
-    /// Guest RAM, which sizes the region walk (MemoryRegionDiagnostics.regionLimit). Set by VM.init.
-    private var guestMemMiB = 0
     private var instrumentation = MetalInstrumentation()
     private typealias VulkanStats = @convention(c) (UnsafeMutablePointer<UInt64>) -> Void
     private let vulkanStats: VulkanStats? = {
@@ -283,9 +281,13 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
 
     private init() { samples.reserveCapacity(12) }
 
-    func setGuestMemory(miB: Int) {
-        lock.lock(); defer { lock.unlock() }
-        guestMemMiB = miB
+    static func readVMInfo(_ info: inout task_vm_info_data_t) -> kern_return_t {
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        return withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
     }
 
     func start() {
@@ -301,8 +303,10 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
 
     func history() -> String {
         lock.lock(); defer { lock.unlock() }
-        return "VM memory snapshots (MiB; overlapping logical categories, not additive):\n"
-            + samples.joined(separator: "\n")
+        // The combined GPU report has a hard size cap. Preserve the sample
+        // nearest the failure, not the one from two minutes before it.
+        return "VM memory snapshots (newest first; MiB; overlapping categories, not additive):\n"
+            + samples.reversed().joined(separator: "\n")
     }
 
     private func sample() {
@@ -312,28 +316,27 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
         }
         let host = CrashReporting.HostMemory.current()
         var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
+        let result = Self.readVMInfo(&info)
         var line = "t=\(Int(ProcessInfo.processInfo.systemUptime))"
         if result == KERN_SUCCESS {
             line += " footprint=\(info.phys_footprint >> 20) resident=\(info.resident_size >> 20)"
                 + " internal=\(info.internal >> 20) compressed=\(info.compressed >> 20)"
                 + " external=\(info.external >> 20) reusable=\(info.reusable >> 20)"
-            let guestMemMiB = lock.withLock { self.guestMemMiB }
-            if let regions = regionDiagnostics.sample(footprint: info.phys_footprint, hostPressure: host.pressure,
-                                                      guestMemMiB: guestMemMiB) {
-                line += " " + regions
-            }
+                + " device=\(info.device >> 20) graphics=\(info.ledger_tag_graphics_footprint >> 20)"
+                + " graphics-compressed=\(info.ledger_tag_graphics_footprint_compressed >> 20)"
+                + " vm-regions=\(info.region_count)"
         } else {
             line += " task-info-error=\(result)"
         }
         var malloc = malloc_statistics_t()
         malloc_zone_statistics(nil, &malloc)
         line += " malloc-in-use=\(malloc.size_in_use >> 20) malloc-allocated=\(malloc.size_allocated >> 20)"
+        if let counts = ShaderCompileMonitor.driverActivity(includeBackground: true) {
+            line += " kk-pending=\(counts.pending) kk-compiled=\(counts.done)"
+        }
+        if let peak = ShaderCompileMonitor.commandStoragePeak() {
+            line += " kk-command-peak=\(peak >> 20)"
+        }
         if let device {
             line += " metal-allocated=\(device.currentAllocatedSize >> 20)"
                 + " metal-recommended=\(device.recommendedMaxWorkingSetSize >> 20)"
@@ -349,6 +352,12 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
         line += " host-pressure=\(host.pressure) host-available-pct=\(host.availablePercent.map(String.init) ?? "?")"
             + " host-swap-used=\(host.swapUsed.map { String($0 >> 20) } ?? "?")"
             + " host-swap-total=\(host.swapTotal.map { String($0 >> 20) } ?? "?")"
+        // Capture the quick counters together before walking thousands of mappings.
+        if result == KERN_SUCCESS,
+           let regions = regionDiagnostics.sample(footprint: info.phys_footprint, hostPressure: host.pressure,
+                                                   regionCount: Int(info.region_count)) {
+            line += " " + regions
+        }
         lock.lock()
         if samples.count == 12 { samples.removeFirst() }
         samples.append(line)

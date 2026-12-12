@@ -201,6 +201,9 @@ enum CrashReporting {
         if role == .launcher && !options.isSelftest {
             tap = StderrTap.install { line in
                 RollingLog.launcher.append(line)
+                if line.hasPrefix("error: unable to open output file '") {
+                    MetalCompilerCache.noteDenial(line, defaults: settings.defaults)
+                }
                 observe(line: line)
             }
             memoryWatch.start()
@@ -525,7 +528,7 @@ enum CrashReporting {
             // the Force Quit window, Activity Monitor, kill -9.
             let host = HostMemory.current()
             let pressure = memoryWatch.summary(including: host.pressure)
-            let reason = exit.detail == nil ? "unknown" : exit.killedForMemory ? "jetsam" : "not-jetsam"
+            let reason = exit.detail == nil ? "unknown" : exit.memoryFlag ? "jetsam" : "not-jetsam"
             let detail = exit.detail.map { " (exit detail 0x\(String($0, radix: 16)))" } ?? ""
             var lines = [
                 killedSummary,
@@ -534,15 +537,21 @@ enum CrashReporting {
                 "host memory after exit (may already be reclaimed): " + host.summary,
                 "memory pressure since the VM started: " + pressure.text,
             ]
-            if !exit.killedForMemory {
-                lines.append("SIGKILL source is unknown; an unset memory-kill flag does not rule out memory-related termination.")
+            if let kernel = exit.reason {
+                lines.insert("kernel exit reason: namespace=\(kernel.namespace) code=\(kernel.code) (\(exit.killReason))", at: 2)
+                exitTags["exit_namespace"] = String(kernel.namespace)
+                exitTags["exit_code"] = String(kernel.code)
             }
-            exitTags["kill_reason"] = exit.killedForMemory ? "jetsam" : "unknown"
+            if exit.killReason == "unknown" || exit.killReason == "signal" {
+                lines.append("SIGKILL sender unknown. A signal alone proves neither Force Quit nor memory pressure.")
+            }
+            log("VM killed: " + lines[1...2].joined(separator: "; "))
+            exitTags["kill_reason"] = exit.killReason
             exitTags["memory_kill_flag"] = reason == "jetsam" ? "set" : reason == "unknown" ? "unavailable" : "not-set"
             exitTags["memory_pressure"] = host.pressure
             exitTags["memory_pressure_max"] = pressure.maxLevel
             if let pct = host.availablePercent { exitTags["host_mem_available_pct"] = String(pct) }
-            report(.vmKilled, key: reason, message: lines.joined(separator: "\n"), level: .warning, tags: exitTags,
+            report(.vmKilled, key: exit.killReason, message: lines.joined(separator: "\n"), level: .warning, tags: exitTags,
                    extra: ["memory_history": memoryWatch.recentSamples()])
         } else {
             let lastError = last.map { ": \($0)" } ?? ""
@@ -570,6 +579,9 @@ enum CrashReporting {
                 }
                 lines += crash.messages
                 extra["macos_crash_report"] = crash.summary
+                if !test && MetalHUD.disableAfterCrash(frames: crash.frames, settings: LauncherSettings.shared) {
+                    log("Metal HUD disabled for subsequent boots: libMTLHud was on the crashing thread")
+                }
             }
             if signal != 0 {
                 extra["macos_crash_report_capture"] = capture
@@ -678,9 +690,15 @@ enum CrashReporting {
 
     /// VM process: publish a bounded snapshot for the supervisor's fatal-line reports.
     /// StallMonitor calls this once per second; no history is persisted when reporting is off.
-    static func updateGPUHistory(_ history: String) {
+    static func updateGPUHistory(_ history: @autoclosure () -> String) {
         guard locked({ running }), let dir = Supervisor.runDir else { return }
-        try? String(scrub(history).prefix(8000)).write(toFile: dir + "/gpu-history.txt", atomically: true, encoding: .utf8)
+        try? boundedHistory(scrub(history())).write(toFile: dir + "/gpu-history.txt", atomically: true, encoding: .utf8)
+    }
+
+    private static func boundedHistory(_ history: String) -> String {
+        guard let end = history.index(history.startIndex, offsetBy: 8000, limitedBy: history.endIndex),
+              end < history.endIndex else { return history }
+        return String(history[..<(history[...end].lastIndex(of: "\n") ?? end)])
     }
 
     /// Rate-limited, deduplicated report (no-op when reporting is off). `extra`: long scrubbed
@@ -850,10 +868,25 @@ enum CrashReporting {
         failures += MemoryWatch.selfCheck()
         let memoryExit = VMExit(status: 128 + SIGKILL, detail: 0, peakFootprint: 6910 << 20)
         let memoryText = memoryExit.footprintSummary(vmMemoryMiB: "4096", physicalMemory: 8 << 30)
-        if memoryExit.killedForMemory || !memoryText.contains("peak/guest-RAM=1.69x")
+        if memoryExit.killReason != "unknown" || !memoryText.contains("peak/guest-RAM=1.69x")
             || !memoryText.contains("peak/host-RAM=0.84x") || !memoryText.contains("not a process limit") {
             failures.append("kill: peak footprint must include memory beyond configured guest RAM without asserting jetsam")
         }
+        let recent = String(repeating: "gpu row\n", count: 700) + "VM memory snapshots\nlatest host-pressure=warning"
+        let bounded = boundedHistory(recent + "\n" + String(repeating: "old memory row\n", count: 250))
+        if !bounded.hasPrefix(recent) || !bounded.hasSuffix("old memory row") || bounded.count > 8000 {
+            failures.append("kill: partial memory record or lost latest sample in a full GPU history")
+        }
+        var kill = memoryExit
+        kill.reason = VMExit.KernelReason(namespace: 2, code: UInt64(SIGKILL))
+        if kill.killReason != "signal" { failures.append("kill: a signal must not be attributed to Force Quit") }
+        kill.reason = VMExit.KernelReason(namespace: 1, code: 2)
+        if kill.killReason != "jetsam" || kill.memoryFlag { failures.append("kill: kernel reason and exit bit conflated") }
+        kill.reason = nil
+        kill.detail = UInt32(NOTE_EXIT_CSERROR)
+        if kill.killReason != "codesigning" { failures.append("kill: missed code signing termination") }
+        kill.detail = UInt32(NOTE_EXIT_MEMORY)
+        if kill.killReason != "jetsam" { failures.append("kill: lost NOTE_EXIT_MEMORY without kernel reason") }
         if !VMExit(status: 128 + SIGKILL).footprintSummary(vmMemoryMiB: nil).contains("peak footprint ?") {
             failures.append("kill: missing memory evidence must remain unknown")
         }
@@ -995,13 +1028,15 @@ enum CrashReporting {
         }
         var capped = LineScanner()
         let large = Array(pipelineLines.prefix(3))
+            + Array(repeating: "[mvk-msl] // Metal pipeline descriptor: Vertex Buffer: mutability = MTLMutabilityDefault", count: 300)
             + ["[mvk-msl] // Pipeline failure MSL stage=0 entry=main"]
             + (1...6000).map { "[mvk-msl] \($0): " + String(repeating: "v", count: 80) }
             + Array(pipelineLines.suffix(7))
         let bounded = large.flatMap { capped.feed($0) } + capped.flushPending()
         if bounded.first?.extra.values.contains(where: { $0.count > LineScanner.mslLimit }) != false
             || bounded.first?.extra["msl_stage_0"]?.contains("1400: ") != true
-            || bounded.first?.extra["msl_stage_4"]?.contains("fragment float4 main") != true {
+            || bounded.first?.extra["msl_stage_4"]?.contains("fragment float4 main") != true
+            || bounded.first?.extra["msl_interfaces"]?.prefix(FailedShaderAttachments.extraLimit).contains("in location=0") != true {
             failures.append("scanner: replayable shader source cap lost or crowded out fragment source")
         }
         var library = LineScanner()
@@ -1347,13 +1382,20 @@ private struct LineScanner {
         var stage: String?
         var stages: [String: String] = [:]
         var interfaces = ""
+        var descriptor = ""
         var stageCounts: [String: Int] = [:]
         var interfaceCount = 0
 
         init(kind: CrashReporting.Kind, header: String) { self.kind = kind; self.header = header }
 
         func appendMSL(_ text: String) {
-            if text.hasPrefix("// Metal pipeline descriptor:") || text.hasPrefix("// Vulkan static blend ")
+            // A Metal descriptor alone can fill the entire Sentry extra (STEAMAC-2M).
+            // Reserve the beginning for the actual locations, types and blend state.
+            if text.hasPrefix("// Metal pipeline descriptor:") {
+                if descriptor.utf8.count < FailedShaderAttachments.extraLimit { descriptor += text + "\n" }
+                return
+            }
+            if text.hasPrefix("// Vulkan static blend ")
                 || text.hasPrefix("// color-attachment ") {
                 appendInterface(text)
                 return
@@ -1390,7 +1432,7 @@ private struct LineScanner {
             interfaceCount += addition.count
         }
 
-        var hasMSL: Bool { !msl.isEmpty || !stages.isEmpty || !interfaces.isEmpty }
+        var hasMSL: Bool { !msl.isEmpty || !stages.isEmpty || !interfaces.isEmpty || !descriptor.isEmpty }
     }
     private var pending: Pending?
     private var multiSerial: Int?
@@ -1564,7 +1606,9 @@ private struct LineScanner {
             if !head.isEmpty { f.extra["msl_source"] = head.joined(separator: "\n") }
             if !context.isEmpty { f.extra["msl_error_context"] = context.joined(separator: "\n") }
             for (stage, source) in p.stages { f.extra["msl_stage_" + stage] = source }
-            if !p.interfaces.isEmpty { f.extra["msl_interfaces"] = p.interfaces }
+            if !p.interfaces.isEmpty || !p.descriptor.isEmpty {
+                f.extra["msl_interfaces"] = p.interfaces + p.descriptor.prefix(max(0, FailedShaderAttachments.extraLimit - p.interfaceCount))
+            }
             if let cache = MetalCompilerCache.failureDiagnostics(p.header + "\n" + detail) {
                 f.extra["metal_cache_probe"] = cache
             }
@@ -1729,8 +1773,36 @@ struct VMExit {
     var peakFootprint: UInt64?
 
     var signal: Int32 { status > 128 ? status - 128 : 0 }
-    /// The kernel's memorystatus (jetsam) killed it.
-    var killedForMemory: Bool { (detail ?? 0) & UInt32(NOTE_EXIT_MEMORY) != 0 }
+    /// Only the basic XNU reason, never its free-form payload. Older systems may not expose it.
+    struct KernelReason {
+        let namespace: UInt32
+        let code: UInt64
+
+        static func read(pid: pid_t) -> Self? {
+            var info = proc_exitreasonbasicinfo()
+            let size = Int32(MemoryLayout.size(ofValue: info))
+            // XNU bsd/sys/proc_info_private.h: PROC_PIDEXITREASONBASICINFO.
+            guard proc_pidinfo(pid, 25, 0, &info, size) == size, info.beri_namespace != 0 else { return nil }
+            return Self(namespace: info.beri_namespace, code: info.beri_code)
+        }
+    }
+    var reason: KernelReason?
+    var memoryFlag: Bool { (detail ?? 0) & UInt32(NOTE_EXIT_MEMORY) != 0 }
+
+    var killReason: String {
+        if memoryFlag { return "jetsam" }
+        if (detail ?? 0) & UInt32(NOTE_EXIT_CSERROR) != 0 { return "codesigning" }
+        // XNU bsd/sys/reason.h. OS_REASON_SIGNAL does not identify who sent SIGKILL.
+        switch reason?.namespace {
+        case 1: return "jetsam"
+        case 2: return "signal"
+        case 3: return "codesigning"
+        case 15: return "runningboard"
+        case 20: return "watchdog"
+        case 21: return "metal"
+        default: return "unknown"
+        }
+    }
 
     func footprintSummary(vmMemoryMiB: String?, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> String {
         var text = "VM memory \(vmMemoryMiB ?? "?") MiB; VM process peak footprint "

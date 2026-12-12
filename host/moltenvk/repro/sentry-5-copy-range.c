@@ -33,7 +33,7 @@ static uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags flags)
 static VkBuffer host_buffer(VkDeviceSize size, VkDeviceMemory *memory, uint8_t **mapped)
 {
 	VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size,
-		.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT };
+		.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT };
 	VkBuffer buffer;
 	CK(vkCreateBuffer(dev, &bci, NULL, &buffer));
 	VkMemoryRequirements mr;
@@ -137,6 +137,29 @@ int main(void)
 			printf("OK short: the out-of-range copy did not abort; the queue completed\n");
 		}
 	}
+
+	// STEAMAC-KX/KW: a bad operand must not discard adjacent valid commands.
+	VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+	CK(vkBeginCommandBuffer(cmd, &begin));
+	VkBufferCopy copy = { .size = 4092 };
+	vkCmdCopyBuffer(cmd, VK_NULL_HANDLE, short_buffer, 1, &copy);
+	vkCmdCopyBuffer(cmd, full_buffer, short_buffer, 1, &copy);
+	vkCmdCopyBuffer(cmd, full_buffer, VK_NULL_HANDLE, 1, &copy);
+	uint32_t tail = 0x1234abcd;
+	vkCmdUpdateBuffer(cmd, short_buffer, copy.size, sizeof(tail), &tail);
+	VkMemoryBarrier host = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+		.dstAccessMask = VK_ACCESS_HOST_READ_BIT };
+	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+		1, &host, 0, NULL, 0, NULL);
+	CK(vkEndCommandBuffer(cmd));
+	VkSubmitInfo submit = { VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };
+	CK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
+	CK(vkQueueWaitIdle(queue));
+	if (memcmp(full, shortened, copy.size) || memcmp(shortened + copy.size, &tail, sizeof(tail))) {
+		puts("FAIL copy or update lost next to an invalid copy");
+		return 1;
+	}
+	puts("OK valid buffer copy and update survived both missing operands");
 
 	vkDestroyCommandPool(dev, pool, NULL);
 	vkDestroyBuffer(dev, full_buffer, NULL);

@@ -1,0 +1,25 @@
+Subject: [PATCH] Skip a buffer copy without source or destination (STEAMAC-KX/KW)
+
+Both copy entry points share this encoder. Do not dereference a missing
+handle or send an unbound buffer to a Metal blit/compute encoder.
+---
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdTransfer.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdTransfer.mm
+@@ -1009,10 +1009,14 @@
+ 
+ template <size_t N>
+ void MVKCmdCopyBuffer<N>::encode(MVKCommandEncoder* cmdEncoder) {
+-	id<MTLBuffer> srcMTLBuff = _srcBuffer->getMTLBuffer();
++	id<MTLBuffer> srcMTLBuff = _srcBuffer ? _srcBuffer->getMTLBuffer() : nil;
++	id<MTLBuffer> dstMTLBuff = _dstBuffer ? _dstBuffer->getMTLBuffer() : nil;
++	if (!srcMTLBuff || !dstMTLBuff) {
++		fprintf(stderr, "[mvk-copy] skipping vkCmdCopyBuffer: missing %s buffer\n",
++				!srcMTLBuff ? "source" : "destination");
++		return;
++	}
+ 	NSUInteger srcMTLBuffOffset = _srcBuffer->getMTLBufferOffset();
+-
+-	id<MTLBuffer> dstMTLBuff = _dstBuffer->getMTLBuffer();
+ 	NSUInteger dstMTLBuffOffset = _dstBuffer->getMTLBufferOffset();
+ 
+ 	VkDeviceSize buffAlign = cmdEncoder->getMetalFeatures().mtlCopyBufferAlignment;

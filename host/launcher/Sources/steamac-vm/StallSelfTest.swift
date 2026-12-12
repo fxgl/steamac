@@ -30,6 +30,9 @@ enum StallSelfTest {
         // Re-reading the clock inside evaluate used to report hb=6 against that hb=1 row.
         guard !StallMonitor.heartbeatTimedOut(at: 101, lastAlive: 100, observationStarted: 1, lastPoll: 101),
               !StallMonitor.heartbeatTimedOut(at: 106.1, lastAlive: 100, observationStarted: 1, lastPoll: 101),
+              !StallMonitor.heartbeatTimedOut(at: 105.24, lastAlive: 100, observationStarted: 1, lastPoll: 100.75),
+              !StallMonitor.heartbeatTimedOut(at: 105.49, lastAlive: 100, observationStarted: 105.24, lastPoll: 105.49),
+              StallMonitor.heartbeatTimedOut(at: 110.49, lastAlive: 100, observationStarted: 105.24, lastPoll: 110.24),
               !StallMonitor.heartbeatTimedOut(at: 106.1, lastAlive: 100, observationStarted: 106.1, lastPoll: 106.1),
               StallMonitor.heartbeatTimedOut(at: 112, lastAlive: 100, observationStarted: 106.1, lastPoll: 112),
               !StallMonitor.heartbeatTimedOut(at: 112, lastAlive: 0, observationStarted: 1, lastPoll: 112) else {
@@ -209,6 +212,8 @@ enum StallSelfTest {
                             && $0.history.contains(" window=") && !$0.history.contains("window=detached")
                             && $0.memoryHistory.contains("VM memory snapshots")
                             && $0.memoryHistory.contains("malloc-in-use=")
+                            && $0.memoryHistory.contains("graphics-compressed=")
+                            && $0.memoryHistory.contains("vm-regions=")
                             && $0.memoryHistory.contains("malloc-allocated=")
                             && $0.memoryHistory.contains("host-pressure=")
                             && $0.memoryHistory.contains("host-swap-used=")

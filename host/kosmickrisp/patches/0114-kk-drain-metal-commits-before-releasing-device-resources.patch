@@ -1,0 +1,79 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: drain Metal commits before releasing device resources
+
+QueueWaitIdle can return DEVICE_LOST as soon as a commit fails, without
+waiting for the other commits already submitted to Metal. DestroyDevice
+then frees driver-owned resources even though those commits may still
+reference them. Finish the queue before destroying the sampler table,
+query heap, meta resources and geometry heap.
+
+Move the existing feedback drain; do not wait in the submission path.
+
+The upload BO pool also used an uninitialized free count on creation and
+left it stale after trimming. Keep the count in sync with the free list
+and enforce the advertised bound; a stale high count otherwise prevents
+reuse and makes later recordings recreate their upload allocations.
+
+Neither bug identifies the original Metal fault in the captured reports.
+
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index e3b8879..05f1926 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -517,6 +517,15 @@ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+       mtl_stop_gpu_capture();
+    }
+ 
++   /* QueueWaitIdle can return DEVICE_LOST without waiting for later commits.
++    * Drain Metal feedback before destroying device-owned resources those
++    * commits may still use, such as the sampler table and geometry heap.
++    */
++   if (dev->has_queue) {
++      kk_queue_finish(dev, &dev->queue);
++      dev->has_queue = false;
++   }
++
+    /* Meta first since it may destroy Vulkan objects */
+    kk_device_finish_meta(dev);
+    kk_device_finish_lib(dev);
+@@ -530,11 +539,6 @@ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+    if (dev->heap)
+       kk_destroy_bo(dev, dev->heap);
+ 
+-   if (dev->has_queue) {
+-      kk_queue_finish(dev, &dev->queue);
+-      dev->has_queue = false;
+-   }
+-
+    /* Release the residency set last once all BOs are released. */
+    mtl_release(dev->residency_set.handle);
+    simple_mtx_destroy(&dev->residency_set.mutex);
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.c b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+index e2c2fc8..603a997 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+@@ -51,6 +51,7 @@ kk_cmd_pool_destroy_bos(struct kk_cmd_pool *pool)
+       kk_cmd_bo_destroy(pool, bo);
+ 
+    list_inithead(&pool->free_bos);
++   pool->num_free_bos = 0;
+ }
+ 
+ VkResult
+@@ -76,7 +77,7 @@ kk_cmd_pool_free_bo_list(struct kk_cmd_pool *pool, struct list_head *bos)
+ {
+    list_for_each_entry_safe(struct kk_cmd_bo, bo, bos, link) {
+       list_del(&bo->link);
+-      if (pool->num_free_bos > KK_CMD_POOL_BO_MAX) {
++      if (pool->num_free_bos >= KK_CMD_POOL_BO_MAX) {
+          kk_cmd_bo_destroy(pool, bo);
+       } else {
+          list_addtail(&bo->link, &pool->free_bos);
+@@ -148,6 +149,7 @@ kk_CreateCommandPool(VkDevice _device,
+    pool->metal.free_cmd_bufs = UTIL_DYNARRAY_INIT;
+ 
+    list_inithead(&pool->free_bos);
++   pool->num_free_bos = 0;
+ 
+    *pCmdPool = kk_cmd_pool_to_handle(pool);
+ 

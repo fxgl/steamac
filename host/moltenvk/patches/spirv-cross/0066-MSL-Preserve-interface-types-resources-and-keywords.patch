@@ -1,0 +1,138 @@
+Subject: [PATCH] MSL: preserve stage types, descriptor uses and name tables
+
+STEAMAC-FN: standalone stage bool vectors are emitted in short-vector struct fields.
+GD: a widened vec4 normal is not assignable to a packed three-component field.
+HV: member offsets inside a struct do not make a local array of them a native array.
+G9/GA: preserve reachable descriptors omitted from single-entry SPIR-V 1.4 interfaces.
+FQ: reserve metal::level for function names as well as variables.
+J2: leave immutable keyword tables alive for worker lookups through process exit.
+---
+--- a/spirv_glsl.cpp
++++ b/spirv_glsl.cpp
+@@ -3074,7 +3074,7 @@
+ void CompilerGLSL::replace_illegal_names()
+ {
+ 	// clang-format off
+-	static const unordered_set<string> keywords = {
++	[[clang::no_destroy]] static const unordered_set<string> keywords = {
+ 		"abs", "acos", "acosh", "all", "any", "asin", "asinh", "atan", "atanh",
+ 		"atomicAdd", "atomicCompSwap", "atomicCounter", "atomicCounterDecrement", "atomicCounterIncrement",
+ 		"atomicExchange", "atomicMax", "atomicMin", "atomicOr", "atomicXor",
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -7316,9 +7316,19 @@
+ 	}
+ 	else if (!lhs_remapped_type && !is_matrix(type) && !transpose)
+ 	{
+-		// Even if the target type is packed, we can directly store to it. We cannot store to packed matrices directly,
+-		// since they are declared as array of vectors instead, and we need the fallback path below.
+-		CompilerGLSL::emit_store_statement(lhs_expression, rhs_expression);
++		// Vertex capture can supply a widened vector for a packed three-lane normal.
++		// Only the declared components fit in this field; the next word belongs to the next member.
++		const auto &dst = expression_type(lhs_expression);
++		if (dst.basetype == SPIRType::Float && dst.vecsize == 3 && dst.columns == 1 &&
++		    type.basetype == SPIRType::Float && type.vecsize == 4 && type.columns == 1 &&
++		    !is_array(dst) && !is_array(type))
++		{
++			statement(to_dereferenced_expression(lhs_expression), " = ",
++			          to_enclosed_unpacked_expression(rhs_expression), ".xyz;");
++			register_write(lhs_expression);
++		}
++		else
++			CompilerGLSL::emit_store_statement(lhs_expression, rhs_expression);
+ 	}
+ 	else
+ 	{
+@@ -13431,13 +13441,15 @@
+ 	auto *lhs_var = maybe_get_backing_variable(lhs_id);
+ 	if (lhs_var && lhs_storage == StorageClassStorageBuffer && storage_class_array_is_thread(lhs_var->storage))
+ 		lhs_is_array_template = true;
+-	else if (lhs_var && lhs_storage != StorageClassGeneric && type_is_explicit_layout(get<SPIRType>(lhs_var->basetype)))
++	else if (lhs_var && lhs_storage != StorageClassGeneric && lhs_id != lhs_var->self &&
++	         type_is_explicit_layout(get<SPIRType>(lhs_var->basetype)))
+ 		lhs_is_array_template = false;
+ 
+ 	auto *rhs_var = maybe_get_backing_variable(rhs_id);
+ 	if (rhs_var && rhs_storage == StorageClassStorageBuffer && storage_class_array_is_thread(rhs_var->storage))
+ 		rhs_is_array_template = true;
+-	else if (rhs_var && rhs_storage != StorageClassGeneric && type_is_explicit_layout(get<SPIRType>(rhs_var->basetype)))
++	else if (rhs_var && rhs_storage != StorageClassGeneric && rhs_id != rhs_var->self &&
++	         type_is_explicit_layout(get<SPIRType>(rhs_var->basetype)))
+ 		rhs_is_array_template = false;
+ 
+ 	// If threadgroup storage qualifiers are *not* used:
+@@ -13517,7 +13529,7 @@
+ 		// Pass internal array of spvUnsafeArray<> into wrapper functions
+ 		if (lhs_is_array_template && rhs_is_array_template && !msl_options.force_native_arrays)
+ 			statement("spvArrayCopy", tag, "(", lhs, ".elements, ", to_expression(rhs_id), ".elements);");
+-		if (lhs_is_array_template && !msl_options.force_native_arrays)
++		else if (lhs_is_array_template && !msl_options.force_native_arrays)
+ 			statement("spvArrayCopy", tag, "(", lhs, ".elements, ", to_expression(rhs_id), ");");
+ 		else if (rhs_is_array_template && !msl_options.force_native_arrays)
+ 			statement("spvArrayCopy", tag, "(", lhs, ", ", to_expression(rhs_id), ".elements);");
+@@ -19430,7 +19442,7 @@
+ 
+ const std::unordered_set<std::string> &CompilerMSL::get_reserved_keyword_set()
+ {
+-	static const unordered_set<string> keywords = {
++	[[clang::no_destroy]] static const unordered_set<string> keywords = {
+ 		"kernel",
+ 		"vertex",
+ 		"fragment",
+@@ -19577,12 +19589,13 @@
+ 
+ const std::unordered_set<std::string> &CompilerMSL::get_illegal_func_names()
+ {
+-	static const unordered_set<string> illegal_func_names = {
++	[[clang::no_destroy]] static const unordered_set<string> illegal_func_names = {
+ 		"main",
+ 		"fragment",
+ 		"vertex",
+ 		"kernel",
+ 		"log10",
++		"level",
+ 		"rgb9e5",
+ 		"saturate",
+ 		"assert",
+@@ -22541,8 +22554,10 @@
+ 	}
+ 
+ 	bool rewrite_boolean_load =
+-	    expr_type.basetype == SPIRType::Boolean &&
+-	    (var && (var->storage == StorageClassWorkgroup || var_type->basetype == SPIRType::Struct));
++	    expr_type.basetype == SPIRType::Boolean && var &&
++	    (var->storage == StorageClassWorkgroup || var_type->basetype == SPIRType::Struct ||
++	     ((var->storage == StorageClassInput || var->storage == StorageClassOutput) &&
++	      !is_builtin_variable(*var) && !is_array(expr_type)));
+ 
+ 	// Type fixups for workgroup variables if they are booleans.
+ 	if (rewrite_boolean_load)
+@@ -22691,9 +22706,11 @@
+ 		var_type = &get_variable_data_type(*var);
+ 	}
+ 
++	// Standalone user varyings become members of the stage struct, too.
+ 	bool rewrite_boolean_store =
+-		expr_type.basetype == SPIRType::Boolean &&
+-		(var && (var->storage == StorageClassWorkgroup || var_type->basetype == SPIRType::Struct));
++	    expr_type.basetype == SPIRType::Boolean && var &&
++	    (var->storage == StorageClassWorkgroup || var_type->basetype == SPIRType::Struct ||
++	     (var->storage == StorageClassOutput && !is_builtin_variable(*var) && !is_array(expr_type)));
+ 
+ 	// Type fixups for workgroup variables or struct members if they are booleans.
+ 	if (rewrite_boolean_store)
+--- a/spirv_cross.cpp
++++ b/spirv_cross.cpp
+@@ -664,7 +664,11 @@
+ 	if (ir.get_spirv_version() >= 0x10400 && var.storage != StorageClassGeneric &&
+ 	    var.storage != StorageClassFunction && !interface_variable_exists_in_entry_point(var.self))
+ 	{
+-		return true;
++		// Some single-entry modules still list only stage IO after upgrading to SPIR-V 1.4.
++		// Preserve only descriptors the selected function actually references.
++		if (ir.entry_points.size() != 1 || !check_active_interface_variables ||
++		    !has_decoration(var.self, DecorationDescriptorSet) || !active_interface_variables.count(var.self))
++			return true;
+ 	}
+ 
+ 	return check_active_interface_variables && storage_class_is_interface(var.storage) &&

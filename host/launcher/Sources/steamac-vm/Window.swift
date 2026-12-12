@@ -530,7 +530,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         // Both callers are AppKit's main-thread menu/event dispatch, even though this
         // controller predates actor annotations.
         MainActor.assumeIsolated {
-            guard settings.metalHUD || MetalHUD.confirmEnable(current: settings.metalHUD, nextDriver: settings.vulkanDriver) else { return }
+            guard settings.metalHUD || MetalHUD.confirmEnable() else { return }
             settings.metalHUD.toggle()
         }
     }
@@ -540,7 +540,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         view.metalHUD = shown
         CrashReporting.metalHUDChanged()
         log("display: Metal Performance HUD \(shown ? "on" : "off") (library \(MetalHUD.loaded ? "loaded" : "not loaded"))")
-        if on && MetalHUD.driver == .kosmickrisp { log("display: \(MetalHUD.kosmicKrispNote)") }
+        if on { log("display: \(MetalHUD.crashWarning)") }
         if on && !shown { log("display: enabling the Metal Performance HUD requires a VM restart") }
         view.redraw()   // the HUD changes with the next present; an idle guest sends none
     }

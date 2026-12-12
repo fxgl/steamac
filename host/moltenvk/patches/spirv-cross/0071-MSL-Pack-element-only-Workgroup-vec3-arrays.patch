@@ -1,0 +1,215 @@
+From 0000000000000000000000000000000000000071 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] MSL: pack element-only Workgroup vec3 arrays (STEAMAC-57)
+
+MSL lays out a float3 at a 16-byte stride. A captured 16x16 kernel
+allocates 2560 of them in one shared array: Metal rejects 40960 bytes,
+although all three 32-bit lanes fit in 30720 bytes with packed_float3.
+The logical vector type and element count need not change.
+
+Pack variables with implicit layout whose reachable uses only access
+elements or components. Keep explicit arrays, whole-array accesses,
+escaping pointers and non-Workgroup uses of the same type unchanged.
+Propagate the physical packing through the existing access chains and
+vector conversions. Zero initialization already uses the physical size.
+
+This does not reduce the required storage of the separate 33024- and
+43012-byte scalar/vec2 cases. Keep the hardware memory limit unchanged.
+
+sentry-57-extra.sh reconstructs the padded declaration and checks the
+compiled footprint, zero initialization, and bit-exact GPU readback in
+both MSL array modes. The original captured SPIR-V is unavailable.
+---
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -15678,6 +15678,14 @@
+ 	if (is_dynamic_img_sampler && !arg_is_dynamic_img_sampler)
+ 		arg_str = join("spvDynamicImageSampler<", type_to_glsl(get<SPIRType>(type.image.type)), ">(");
+ 
++	// A synthesized helper takes the physical array by reference. Unpacking
++	// it like an ordinary argument would construct a logical array temporary.
++	if (arg.alias_global_variable && !type.array.empty() && type.storage == StorageClassWorkgroup)
++	{
++		auto &var = get<SPIRVariable>(id);
++		return to_expression(var.basevariable ? uint32_t(var.basevariable) : id);
++	}
++
+ 	auto *c = maybe_get<SPIRConstant>(id);
+ 	if (msl_options.force_native_arrays && c && !get<SPIRType>(c->constant_type).array.empty())
+ 	{
+@@ -20075,6 +20083,15 @@
+ 	if (type.vecsize > 1)
+ 		type_name += to_string(type.vecsize);
+ 
++	// Only the Workgroup variable (and its synthesized helper references) is packed.
++	// Other variables, values and buffers can still use the same SPIR-V type.
++	if (!type.array.empty() && id && has_extended_decoration(id, SPIRVCrossDecorationPhysicalTypePacked))
++	{
++		auto *var = maybe_get<SPIRVariable>(id);
++		if (var && get<SPIRType>(var->basetype).storage == StorageClassWorkgroup)
++			type_name.insert(0, "packed_");
++	}
++
+ 	if (type.array.empty() || using_builtin_array())
+ 	{
+ 		return type_name;
+@@ -21873,19 +21890,151 @@
+ 	}
+ 	}
+ 
+-	ir.for_each_typed_id<SPIRVariable>([&](uint32_t id, SPIRVariable &var) {
+-		// If workgroup variables have initializer, it can only be ConstantNull (zero init)
+-		if (var.storage == StorageClassWorkgroup && var.initializer && !unreferenced_workgroup_variables.count(id))
++	// Logical Workgroup arrays don't expose a byte layout. For element-only accesses,
++	// use three full-width lanes instead of MSL's four-lane storage for vec3. Do not
++	// change the representation of whole-array values or pointer ABIs.
++	bool logical_workgroup_pointers = ir.addressing_model == AddressingModelLogical ||
++	                                  ir.addressing_model == AddressingModelPhysicalStorageBuffer64;
++
++	struct PackedArrayUseAnalysis : OpcodeHandler
++	{
++		explicit PackedArrayUseAnalysis(Compiler &compiler_) : OpcodeHandler(compiler_) {}
++
++		struct Pointer
+ 		{
++			uint32_t variable;
++			bool to_array;
++		};
++		unordered_map<uint32_t, Pointer> pointers;
++		unordered_set<uint32_t> candidates;
++		unordered_set<uint32_t> visited_functions;
++		bool discover = true;
++
++		void check(uint32_t id, bool allow_element = false)
++		{
++			auto itr = pointers.find(id);
++			if (itr != end(pointers) && (!allow_element || itr->second.to_array))
++				candidates.erase(itr->second.variable);
++		}
++
++		bool follow_function_call(const SPIRFunction &func) override
++		{
++			return visited_functions.insert(func.self).second;
++		}
++
++		bool handle_terminator(const SPIRBlock &block) override
++		{
++			if (!discover)
++			{
++				check(block.return_value);
++				for (auto &phi : block.phi_variables)
++					check(phi.local_variable);
++			}
++			return !candidates.empty();
++		}
++
++		bool handle(Op op, const uint32_t *args, uint32_t length) override
++		{
++			if (op == OpAccessChain || op == OpInBoundsAccessChain)
++			{
++				if (discover)
++				{
++					auto itr = pointers.find(args[2]);
++					if (itr != end(pointers))
++					{
++						const auto &type = get<SPIRType>(get<SPIRType>(args[0]).parent_type);
++						Pointer result{ itr->second.variable, !type.array.empty() };
++						pointers.emplace(args[1], result);
++					}
++				}
++				return true;
++			}
++			if (discover)
++				return true;
++
++			switch (op)
++			{
++			case OpLoad:
++				check(args[2], true);
++				break;
++			case OpStore:
++				check(args[0], true);
++				check(args[1]);
++				break;
++			case OpCopyMemory:
++				check(args[0], true);
++				check(args[1], true);
++				break;
++			case OpExtInst:
++				// Skip the extended instruction number, which is not an ID.
++				for (uint32_t i = 4; i < length; i++)
++					check(args[i]);
++				break;
++			case OpCompositeInsert:
++			case OpCompositeExtract:
++				check(args[2]);
++				if (op == OpCompositeInsert)
++					check(args[3]);
++				break;
++			case OpLine:
++			case OpVectorShuffle:
++				// None of these can consume one of the tracked pointers.
++				break;
++			default:
++				// Reject pointer escapes (e.g. calls, copies, pointer arithmetic).
++				// If an unclassified literal matches a pointer ID, keep the old layout.
++				for (uint32_t i = 0; i < length; i++)
++					check(args[i]);
++				break;
++			}
++			return !candidates.empty();
++		}
++	} analysis(*this);
++
++	ir.for_each_typed_id<SPIRVariable>([&](uint32_t id, const SPIRVariable &var) {
++		if (var.storage != StorageClassWorkgroup || unreferenced_workgroup_variables.count(id))
++			return;
++
++		uint32_t type_id = get_variable_data_type_id(var);
++		auto *type = &get<SPIRType>(type_id);
++		// If a Workgroup variable has an initializer, it can only be ConstantNull.
++		if (var.initializer)
++		{
+ 			needs_workgroup_zero_init = true;
+ 
+-			// MSL compiler does not like the routine to initialize simple threadgroup variables,
+-			// falsely claiming it is "sometimes uninitialized". Suppress it.
+-			auto &type = get_variable_data_type(var);
+-			if (type.array.empty() && type.member_types.empty())
++			// Suppress the MSL compiler's false uninitialized warning for simple variables.
++			if (type->array.empty() && type->member_types.empty())
+ 				suppress_sometimes_unitialized = true;
+ 		}
++
++		if (!logical_workgroup_pointers || !is_array(*type) || type->vecsize != 3 || type->width != 32)
++			return;
++		while (is_array(*type))
++		{
++			if (type->op != OpTypeArray || has_decoration(type_id, DecorationArrayStride))
++				return;
++			type_id = type->parent_type;
++			type = &get<SPIRType>(type_id);
++		}
++		if (type->op != OpTypeVector ||
++		    (type->basetype != SPIRType::Float && type->basetype != SPIRType::Int && type->basetype != SPIRType::UInt))
++			return;
++
++		analysis.candidates.insert(id);
++		analysis.pointers.emplace(id, PackedArrayUseAnalysis::Pointer{ id, true });
+ 	});
++
++	if (!analysis.candidates.empty())
++	{
++		// Discover access-chain IDs before checking uses, including loop Phi inputs.
++		auto &entry = get<SPIRFunction>(ir.default_entry_point);
++		traverse_all_reachable_opcodes(entry, analysis);
++		analysis.discover = false;
++		analysis.visited_functions.clear();
++		traverse_all_reachable_opcodes(entry, analysis);
++		for (auto id : analysis.candidates)
++			set_extended_decoration(id, SPIRVCrossDecorationPhysicalTypePacked);
++	}
+ }
+ 
+ void CompilerMSL::analyze_texture_buffer_usage()

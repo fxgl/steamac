@@ -202,9 +202,13 @@ Mode)、新しいセッションのエージェントが送信するまでハー
 |---|---|
 | Ctrl+Cmd+F | フルスクリーン (macOS がゲームモードをオンにします: Info.plist がゲームであることを宣言しています — `LSApplicationCategoryType` `public.app-category.games`、`GCSupportsGameMode`、`LSSupportsGameMode`。`gamepolicyd` は “Game mode status is now on” と記録します) |
 | Ctrl+Cmd+G | 手動でマウスをキャプチャ / 解放 |
-| Ctrl+Cmd+P | Apple の Metal Performance HUD (FPS、フレーム間隔、GPU 時間、メモリ) の切り替え。View → Show Metal Performance HUD と Settings > Display からも操作できます。HUD のライブラリは、VM の起動時に HUD がオンの場合にのみ読み込まれます: オンにすると再起動後に有効になり、オフにするとすぐに非表示になって次回の再起動時にアンロードされます。Apple の HUD は、macOS 26 上の KosmicKrisp (Metal 4) で、オーバーレイを非表示にしていても VM をクラッシュさせたことがあるため (STEAMAC-59/7K/7Q/9X/9Y)、KosmicKrisp でオンにする際は確認を求めます。Apple の HUD を使わない代替として、Settings > General > Log frame-pacing statistics でゲストのディスプレイのタイミング (ゲームの FPS ではありません) を記録できます。クラッシュレポートには、要求された HUD の状態と実際の状態、ライブラリが注入されたかどうか、ドライバーが含まれます |
+| Ctrl+Cmd+P | Apple の Metal Performance HUD (FPS、フレーム間隔、GPU 時間、メモリ) の切り替え。View → Show Metal Performance HUD と Settings > Display からも操作できます。有効化には確認と VM の再起動が必要です。オフにするとすぐに非表示になり、次回の再起動時にライブラリがアンロードされます。Apple の HUD は MoltenVK と KosmicKrisp の両方で、非表示でも VM をクラッシュさせたことがあります (STEAMAC-KG/59/7K/7Q/9X/9Y)。Settings > General > Log frame-pacing statistics で HUD を使わずにゲストのディスプレイのタイミング (ゲームの FPS ではありません) を記録できます。クラッシュレポートには、要求された HUD の状態と実際の状態、ライブラリが注入されたかどうか、ドライバーが含まれます |
 | Ctrl+Option | キャプチャしたマウスを解放 |
 | ウィンドウを閉じる | ゲストをシャットダウン (電源ボタン) |
+
+macOS のクラッシュレポートで障害が起きたスレッドのスタックに Apple の HUD がある場合、次回起動時から HUD が無効になります。
+Settings > Display で再度有効にできます。Metal コンパイラがモジュールキャッシュへのアクセスを拒否された場合は、
+VM を再起動してください。次の macOS アップデートまで別のキャッシュを使います。
 
 マウス (`--mouse auto`、デフォルト): SteamOS のカーソルは Mac のカーソルに正確に追従し、Mac の
 カーソルは画像の上では非表示になるため、gamescope のカーソルだけが表示されます (黒い帯、

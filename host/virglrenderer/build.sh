@@ -55,6 +55,8 @@
 # teardown, i.e. freed memory). Unattached and non-shm reply streams stay fatal; destroy
 # lines name the context. The ring/main-thread interleaving is not reproduced here (no
 # host-only ring harness); reply-resource.py and context-diagnostics.py still pass.
+# Patch 0025 distinguishes returned failures from asynchronous pipeline placeholders
+# using the wire reply flag, and identifies failed pipelines and image views (STEAMAC-G).
 #
 # Installation never rewrites a file in place (a running VM may have the dylib mapped): meson
 # installs into a staging DESTDIR and every file is moved into work/out/host (new inode).

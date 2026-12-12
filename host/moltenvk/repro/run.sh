@@ -374,6 +374,38 @@ if [ "${REPRO_CASE:-}" = sentry-g-brackets ]; then
 	[ "$driver" = kosmickrisp ] || { echo "sentry-g-brackets requires KosmicKrisp" >&2; exit 2; }
 	exec "$here/sentry-g-brackets.sh" "$kk"
 fi
+# #107: keep keys beyond a small inline budget. Test warm and evicted disk
+# data in separate processes so a live pipeline cannot hide a missing write.
+run_pipeline_cache() (
+	set -eu
+	tmp=$(mktemp -d "$work/pipeline-cache.XXXXXXXX")
+	trap 'rm -rf "$tmp"' EXIT
+	export MESA_KK_PIPELINE_CACHE_KB=16 MESA_SHADER_CACHE_DIR="$tmp/warm"
+	export MESA_SHADER_CACHE_DISABLE=false
+	mkdir "$tmp/warm" "$tmp/cold"
+	"$work/compile_pool" "$work/compile_pool.spv" "$tmp/cache" save
+	"$work/compile_pool" "$work/compile_pool.spv" "$tmp/cache" warm
+	MESA_SHADER_CACHE_DIR="$tmp/cold" "$work/compile_pool" "$work/compile_pool.spv" "$tmp/cache" cold
+	export MESA_SHADER_CACHE_DISABLE=true
+	"$work/compile_pool" "$work/compile_pool.spv" "$tmp/full" standalone
+	"$work/compile_pool" "$work/compile_pool.spv" "$tmp/full" warm
+	"$work/compile_pool" "$work/compile_pool.spv" "$tmp/cache" cold
+)
+
+if [ "${REPRO_CASE:-}" = pipeline-cache ]; then
+	glslangValidator -V --quiet "$here/shaders/compile_pool.comp" -o "$work/compile_pool.spv"
+	build compile_pool -lpthread
+	run_pipeline_cache
+	exit 0
+fi
+
+if [ "${REPRO_CASE:-}" = queries ]; then
+	for s in v.vert f.frag; do
+		glslangValidator -V --quiet "$here/shaders/$s" -o "$work/$s.spv"
+	done
+	build queries
+	exec "$work/queries" "$work"
+fi
 if [ "${REPRO_CASE:-}" = command-allocator ]; then
 	[ "$driver" = kosmickrisp ] || { echo "command-allocator requires KosmicKrisp" >&2; exit 2; }
 	exec "$here/command-allocator.sh" "$kk"
@@ -442,6 +474,12 @@ if [ "${REPRO_CASE:-}" = sentry-ct-encoders ]; then
 	"$work/sentry-ct-encoders"
 	exit
 fi
+if [ "${REPRO_CASE:-}" = device-lost ]; then
+	[ "$driver" = kosmickrisp ] || { echo "device-lost requires KosmicKrisp" >&2; exit 2; }
+	build device_lost
+	"$work/device_lost"
+	exit
+fi
 if [ "${REPRO_CASE:-}" = sentry-dn-statistics ]; then
 	[ "$driver" = kosmickrisp ] || { echo "sentry-dn-statistics requires KosmicKrisp" >&2; exit 2; }
 	build sentry_ag
@@ -458,6 +496,21 @@ if [ "${REPRO_CASE:-}" = sentry-5-copy-range ]; then
 		{ echo "FAIL sentry-5-copy-range: no shape line for the valid copy" >&2; exit 1; }
 	grep -q '^\[mvk-copy\] buffer span past the Metal buffer vkCmdCopyImageToBuffer' "$log" ||
 		{ echo "FAIL sentry-5-copy-range: the out-of-range copy was not reported" >&2; exit 1; }
+	for operand in source destination; do
+		grep -q "skipping vkCmdCopyBuffer: missing $operand buffer" "$log" ||
+			{ echo "FAIL sentry-5-copy-range: missing $operand not reported" >&2; exit 1; }
+	done
+	exit
+fi
+if [ "${REPRO_CASE:-}" = sentry-g-draw-index ]; then
+	[ "$driver" = moltenvk ] || { echo "sentry-g-draw-index requires MoltenVK" >&2; exit 2; }
+	dir=$work/draw-index-spv
+	mkdir -p "$dir"
+	for s in sentry-g-draw-index.vert glin.geom f.frag; do
+		glslangValidator -V --quiet "$here/shaders/$s" -o "$dir/$s.spv"
+	done
+	build geometry
+	"$work/geometry" "$dir" draw-index
 	exit
 fi
 if [ "${REPRO_CASE:-}" = sentry-e9-cache-msl ]; then
@@ -790,6 +843,7 @@ if [ "$driver" = kosmickrisp ]; then
 	# KK 0109: the process-wide compile pool (the order alone: host/kosmickrisp/test/compile_queue.c)
 	glslangValidator -V --quiet "$here/shaders/compile_pool.comp" -o "$work/compile_pool.spv"
 	build compile_pool -lpthread
+	run_pipeline_cache
 	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= "$work/compile_pool" "$work/compile_pool.spv"
 	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= MESA_KK_COMPILE_THREADS=1 "$work/compile_pool" "$work/compile_pool.spv"
 

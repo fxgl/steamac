@@ -63,13 +63,15 @@ What is sent:
   second shutdown request) is a requested exit, not a report: the VM process exits with status 3, which
   the supervisor recognizes without the `user-exit` marker file (with the Mac's disk full the marker
   could not be written, STEAMAC-15);
-  The kernel's memory-kill flag is reported separately from the SIGKILL's unknown source (its absence does
-  not mean Force Quit), with the peak footprint relative to VM and Mac memory and the highest sampled
+  Reports include the kernel's exit reason (numeric namespace and code, when available) separately from
+  the memory-kill flag. A signal alone does not identify who sent it. They also include the peak
+  footprint relative to VM and Mac memory and the highest sampled
   memory pressure, not only the levels macOS announced (STEAMAC-S).
   `memory_history` adds up to two minutes of pre-exit VM footprint and host memory samples (every
   10 s); the separate report-time snapshot is labelled post-exit because VM memory is already freed.
   GPU-fatal and SIGKILL reports add the VM process's recent GPU/heartbeat history and process, Metal,
-  Vulkan-allocation and shared-memory snapshots; these counters overlap and are not a sum. A second
+  Vulkan-allocation and shared-memory snapshots. With KosmicKrisp these include shader compilation
+  counts and the largest sampled Metal command allocator pair. These numbers overlap; do not add them. A second
   VM refused because its disk is in use exits with status 4: the explanation, no report.
 - Every event includes the last ~200 lines of launcher stderr as breadcrumbs (`[steamac-vm]`,
   `[mvk-*]`, libkrun/virglrenderer warnings, startup stages) and tags: version
