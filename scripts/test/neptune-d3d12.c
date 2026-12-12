@@ -179,6 +179,10 @@ int main(void)
         status = 2;
         goto done;
     }
+    if (GetModuleHandleA("vulkan_dzn.dll") || GetModuleHandleA("vulkan-1.dll")) {
+        puts("Unexpected Vulkan driver in direct D3D12 probe");
+        goto done;
+    }
     puts("D3D12 queue fence signalled");
     status = 0;
 
