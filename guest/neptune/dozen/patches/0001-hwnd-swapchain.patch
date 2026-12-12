@@ -1,0 +1,104 @@
+Subject: [PATCH] wsi/win32: allow an HWND swapchain for Dozen on Neptune
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+Neptune presents through the X11 drawable associated with an HWND. Allow
+the experimental guest-side Dozen tool to select that swapchain in place
+of the default DirectComposition path.
+
+diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win32.cpp
+--- a/src/vulkan/wsi/wsi_common_win32.cpp
++++ b/src/vulkan/wsi/wsi_common_win32.cpp
+@@ -32,6 +32,7 @@
+ #include "vk_util.h"
+ #include "wsi_common_entrypoints.h"
+ #include "wsi_common_private.h"
++#include "util/u_debug.h"
+
+ #define D3D12_IGNORE_SDK_LAYERS
+ #include <dxgi1_4.h>
+@@ -207,10 +208,12 @@
+    caps->currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    caps->maxImageArrayLayers = 1;
+
+-   caps->supportedCompositeAlpha =
+-      VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR |
+-      VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR |
+-      VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
++   const struct wsi_win32 *wsi =
++      (const struct wsi_win32 *)wsi_device->wsi[VK_ICD_WSI_PLATFORM_WIN32];
++   caps->supportedCompositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
++   if (!wsi->dxgi.factory || wsi->dxgi.dcomp)
++      caps->supportedCompositeAlpha |= VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR |
++                                       VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
+
+    caps->supportedUsageFlags = wsi_caps_get_image_usage();
+
+@@ -708,7 +711,7 @@
+       break;
+    }
+
+-   if (chain->surface->current_swapchain != chain) {
++   if (chain->surface->visual && chain->surface->current_swapchain != chain) {
+       chain->surface->visual->SetContent(chain->dxgi);
+       chain->wsi->dxgi.dcomp->Commit();
+       chain->surface->current_swapchain = chain;
+@@ -802,12 +805,25 @@
+       desc.BufferUsage |= DXGI_USAGE_RENDER_TARGET_OUTPUT;
+
+    IDXGISwapChain1 *swapchain1;
+-   if (FAILED(factory->CreateSwapChainForComposition(queue, &desc, NULL, &swapchain1)) ||
+-       FAILED(swapchain1->QueryInterface(&chain->dxgi)))
++   HRESULT hr;
++   if (wsi->dxgi.dcomp) {
++      hr = factory->CreateSwapChainForComposition(queue, &desc, NULL, &swapchain1);
++   } else {
++      desc.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
++      hr = factory->CreateSwapChainForHwnd(queue, surface->base.hwnd, &desc,
++                                           NULL, NULL, &swapchain1);
++   }
++   if (FAILED(hr))
+       return VK_ERROR_INITIALIZATION_FAILED;
+
++   hr = swapchain1->QueryInterface(&chain->dxgi);
+    swapchain1->Release();
++   if (FAILED(hr))
++      return VK_ERROR_INITIALIZATION_FAILED;
+
++   if (!wsi->dxgi.dcomp)
++      return VK_SUCCESS;
++
+    if (!surface->target &&
+        FAILED(wsi->dxgi.dcomp->CreateTargetForHwnd(surface->base.hwnd, false, &surface->target)))
+       return VK_ERROR_INITIALIZATION_FAILED;
+@@ -858,9 +874,7 @@
+       { WSI_IMAGE_TYPE_CPU },
+    };
+
+-   bool supports_dxgi = wsi->dxgi.factory &&
+-                        wsi->dxgi.dcomp &&
+-                        wsi->wsi->win32.get_d3d12_command_queue;
++   bool supports_dxgi = wsi->dxgi.factory && wsi->wsi->win32.get_d3d12_command_queue;
+    struct wsi_base_image_params *image_params = supports_dxgi ?
+       &dxgi_image_params.base : &cpu_image_params.base;
+
+@@ -995,11 +1009,14 @@
+          result = VK_ERROR_INITIALIZATION_FAILED;
+          goto fail;
+       }
+-      wsi->dxgi.dcomp = dcomp_get_device();
+-      if (!wsi->dxgi.dcomp) {
+-         wsi->dxgi.factory->Release();
+-         vk_free(alloc, wsi);
+-         result = VK_ERROR_INITIALIZATION_FAILED;
+-         goto fail;
++      /* Neptune presents through the Win32 window's X11 drawable. */
++      if (!debug_get_bool_option("STEAMAC_DOZEN_HWND", false)) {
++         wsi->dxgi.dcomp = dcomp_get_device();
++         if (!wsi->dxgi.dcomp) {
++            wsi->dxgi.factory->Release();
++            vk_free(alloc, wsi);
++            result = VK_ERROR_INITIALIZATION_FAILED;
++            goto fail;
++         }
+       }
+    }
