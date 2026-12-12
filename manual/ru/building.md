@@ -271,8 +271,8 @@ SSH включён у dev-лаунчера (`work/out/steamac-vm`, `./run.sh`, �
 
 Для эксперимента нужны Rosetta, своя копия `D3DMetal.framework` из Apple Game Porting Toolkit,
 свежие гостевые артефакты и выключенная ВМ SteamOS с установленным Proton 11.0 (ARM64).
-Укажите каталог LLVM-MinGW в `LLVM_MINGW` и sysroot Linux ARM64 с glibc,
-libdrm, libxcb, xcb-dri3 и xcb-present в `STEAMAC_AARCH64_SYSROOT`.
+Задайте `LLVM_MINGW` и `STEAMAC_AARCH64_SYSROOT` по [инструкции](../../guest/neptune/dozen/README.md).
+Для D3D11/12 собирать Dozen и задавать `DOZEN_DIR` не нужно.
 
 ```sh
 ./build.sh host
@@ -281,8 +281,8 @@ D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
   sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
 ```
 
-Для D3D11/12 выберите **SteamMac D3DMetal** в настройках совместимости игры в Steam.
-Для D3D10 оставьте штатный Proton. У каждого инструмента свой префикс:
+В настройках совместимости игры в Steam выберите **SteamMac D3DMetal**, для Windows Vulkan и D3D9 —
+**SteamMac D3DMetal (Dozen)**. Для D3D10 оставьте штатный Proton. У каждого инструмента свой префикс:
 перед переключением сделайте копию локальных сохранений. При обычной загрузке или ошибке установки
 выбранного инструмента запустится штатный Proton с исходным префиксом.
 

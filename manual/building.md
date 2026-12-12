@@ -269,10 +269,10 @@ status.
 
 ## D3DMetal (GPTK)
 
-You need Rosetta, a local copy of `D3DMetal.framework` from Apple’s Game Porting Toolkit,
-current guest artifacts and a stopped SteamOS VM with Proton 11.0 (ARM64) installed.
-Set `LLVM_MINGW` to your LLVM-MinGW directory and `STEAMAC_AARCH64_SYSROOT` to an
-ARM64 Linux sysroot with glibc, libdrm, libxcb, xcb-dri3 and xcb-present.
+For this experiment you need Rosetta, your own `D3DMetal.framework` from Apple's Game Porting Toolkit,
+current guest artifacts, and a stopped SteamOS VM with Proton 11.0 (ARM64) installed. Set `LLVM_MINGW`
+and `STEAMAC_AARCH64_SYSROOT` as in the [build instructions](../guest/neptune/dozen/README.md).
+For D3D11/12 alone, skip the Dozen build and leave `DOZEN_DIR` unset.
 
 ```sh
 ./build.sh host
@@ -281,9 +281,10 @@ D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
   sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
 ```
 
-Select **SteamMac D3DMetal** for D3D11/12 in the game's Steam compatibility settings.
-Use stock Proton for D3D10. Back up local saves before switching, as the tool uses a
-separate prefix. Normal boots and failed staging use stock Proton with the original prefix.
+In the game's Steam compatibility settings select **SteamMac D3DMetal** or, for Windows Vulkan and
+D3D9, **SteamMac D3DMetal (Dozen)**. Use stock Proton for D3D10. Each tool uses a separate prefix:
+back up local saves before switching. On normal boots or if the selected tool failed to stage, it
+runs stock Proton with the original prefix.
 
 ## Creating the SteamOS disk without Docker
 
