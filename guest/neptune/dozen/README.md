@@ -39,7 +39,7 @@ DOZEN_TEST=1 sh scripts/test/run-d3dmetal-vm.sh "$DISK" work/out
 sh scripts/test/run-d3dmetal-vm.sh "$DISK" work/out
 ```
 
-The first boot uses a disposable prefix, checks both Vulkan drivers, D3D9 presentation and direct D3D11/12, then shuts down. Look for `Dozen probe status 0` in the run's `share/guest.log`. The second boot registers the compatibility tools for Steam. Omitting `DOZEN_DIR` on subsequent boots disables Dozen. A saved Dozen selection then falls back to stock Proton.
+The first boot uses a disposable prefix, checks both Vulkan drivers, D3D9 rendering and direct D3D11/12, then shuts down. The D3D9 probe switches from a triangle strip to a triangle list, changes the blend factor and checks both pixel colours before presenting 120 frames. Look for `Dozen probe status 0` in the run's `share/guest.log`. The second boot registers the compatibility tools for Steam. Omitting `DOZEN_DIR` on subsequent boots disables Dozen. A saved Dozen selection then falls back to stock Proton.
 
 Dozen uses a separate prefix ending in `-steamac-dozen`. Switching tools may change which local saves and settings the game sees. The tool registers Dozen in both Windows registry views inside that prefix and leaves the installed game and stock Proton files alone.
 

@@ -1,0 +1,170 @@
+Subject: [PATCH] dozen: skip unchanged graphics state over Neptune
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+Repeated pipeline binds in DXVK send millions of redundant commands
+through Neptune. Track topology, blend constants and graphics system
+values per command list. Internal draws also set topology. Invalidate
+the saved root arguments on signature changes, internal draws and
+indirect draws. Only native view instancing uses the view mask.
+
+diff --git a/src/microsoft/vulkan/dzn_private.h b/src/microsoft/vulkan/dzn_private.h
+--- a/src/microsoft/vulkan/dzn_private.h
++++ b/src/microsoft/vulkan/dzn_private.h
+@@ -588,6 +588,7 @@
+ #define MAX_RTS D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT
+
+ struct dzn_cmd_buffer_state {
++   D3D_PRIMITIVE_TOPOLOGY topology;
+    const struct dzn_pipeline *pipeline;
+    struct dzn_descriptor_heap *heaps[NUM_POOL_TYPES];
+    struct dzn_graphics_pipeline_variant_key pipeline_variant;
+@@ -621,6 +622,7 @@
+    } zsa;
+    struct {
+       float constants[4];
++      bool valid;
+    } blend;
+    D3D12_VIEWPORT viewports[MAX_VP];
+    D3D12_RECT scissors[MAX_SCISSOR];
+@@ -638,6 +640,8 @@
+       struct dxil_spirv_vertex_runtime_data gfx;
+       struct dxil_spirv_compute_runtime_data compute;
+    } sysvals;
++   bool gfx_sysvals_valid;
++   struct dxil_spirv_vertex_runtime_data emitted_gfx_sysvals;
+    struct {
+       uint32_t num_views;
+       uint32_t view_mask;
+diff --git a/src/microsoft/vulkan/dzn_cmd_buffer.c b/src/microsoft/vulkan/dzn_cmd_buffer.c
+--- a/src/microsoft/vulkan/dzn_cmd_buffer.c
++++ b/src/microsoft/vulkan/dzn_cmd_buffer.c
+@@ -2825,6 +2825,7 @@
+       cmdbuf->state.bindpoint[VK_PIPELINE_BIND_POINT_GRAPHICS].root_sig = ctx->root_sig;
+       ID3D12GraphicsCommandList1_SetGraphicsRootSignature(cmdbuf->cmdlist, ctx->root_sig);
+    }
++   cmdbuf->state.gfx_sysvals_valid = false;
+    ID3D12GraphicsCommandList1_SetPipelineState(cmdbuf->cmdlist, ctx->pipeline_state);
+ }
+
+@@ -3175,6 +3176,15 @@
+ }
+
+ static void
++dzn_cmd_buffer_set_topology(struct dzn_cmd_buffer *cmdbuf, D3D_PRIMITIVE_TOPOLOGY topology)
++{
++   if (cmdbuf->state.topology != topology) {
++      ID3D12GraphicsCommandList1_IASetPrimitiveTopology(cmdbuf->cmdlist, topology);
++      cmdbuf->state.topology = topology;
++   }
++}
++
++static void
+ dzn_cmd_buffer_update_pipeline(struct dzn_cmd_buffer *cmdbuf, uint32_t bindpoint)
+ {
+    const struct dzn_pipeline *pipeline = cmdbuf->state.bindpoint[bindpoint].pipeline;
+@@ -3211,20 +3221,19 @@
+             }
+          }
+
+-         if (bindpoint == VK_PIPELINE_BIND_POINT_GRAPHICS)
++         if (bindpoint == VK_PIPELINE_BIND_POINT_GRAPHICS) {
++            cmdbuf->state.gfx_sysvals_valid = false;
+             ID3D12GraphicsCommandList1_SetGraphicsRootSignature(cmdbuf->cmdlist, pipeline->root.sig);
+-         else
++         } else
+             ID3D12GraphicsCommandList1_SetComputeRootSignature(cmdbuf->cmdlist, pipeline->root.sig);
+       }
+       if (bindpoint == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+          struct dzn_graphics_pipeline *gfx =
+             (struct dzn_graphics_pipeline *)pipeline;
+-         ID3D12GraphicsCommandList1_IASetPrimitiveTopology(cmdbuf->cmdlist, gfx->ia.topology);
++         dzn_cmd_buffer_set_topology(cmdbuf, gfx->ia.topology);
+          dzn_graphics_pipeline_get_state(gfx, &cmdbuf->state.pipeline_variant);
+          if (gfx->multiview.native_view_instancing)
+             view_instance_mask = gfx->multiview.view_mask;
+-         else
+-            view_instance_mask = 1;
+
+          if (gfx->zsa.dynamic_depth_bias && gfx->use_gs_for_polygon_mode_point)
+             cmdbuf->state.bindpoint[bindpoint].dirty |= DZN_CMD_BINDPOINT_DIRTY_SYSVALS;
+@@ -3436,9 +3445,15 @@
+    uint32_t sysval_cbv_param_idx = pipeline->root.sysval_cbv_param_idx;
+
+    if (bindpoint == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+-      ID3D12GraphicsCommandList1_SetGraphicsRoot32BitConstants(cmdbuf->cmdlist, sysval_cbv_param_idx,
+-                                                     sizeof(cmdbuf->state.sysvals.gfx) / 4,
+-                                                     &cmdbuf->state.sysvals.gfx, 0);
++      struct dzn_cmd_buffer_state *state = &cmdbuf->state;
++      if (!state->gfx_sysvals_valid ||
++          memcmp(&state->emitted_gfx_sysvals, &state->sysvals.gfx, sizeof(state->sysvals.gfx))) {
++         ID3D12GraphicsCommandList1_SetGraphicsRoot32BitConstants(cmdbuf->cmdlist, sysval_cbv_param_idx,
++                                                                  sizeof(state->sysvals.gfx) / 4,
++                                                                  &state->sysvals.gfx, 0);
++         state->emitted_gfx_sysvals = state->sysvals.gfx;
++         state->gfx_sysvals_valid = true;
++      }
+    } else {
+       ID3D12GraphicsCommandList1_SetComputeRoot32BitConstants(cmdbuf->cmdlist, sysval_cbv_param_idx,
+                                                     sizeof(cmdbuf->state.sysvals.compute) / 4,
+@@ -4085,6 +4100,8 @@
+                                                  max_draw_count,
+                                                  draw_buf, draw_buf_offset,
+                                                  count_buf, count_buf_offset);
++      /* ExecuteIndirect may reset the root arguments it writes. */
++      cmdbuf->state.gfx_sysvals_valid = false;
+    }
+
+    /* Restore the old IB view if we modified it during the triangle fan lowering */
+@@ -4390,7 +4407,7 @@
+    if (result != VK_SUCCESS)
+       return;
+
+-   ID3D12GraphicsCommandList1_IASetPrimitiveTopology(cmdbuf->cmdlist, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
++   dzn_cmd_buffer_set_topology(cmdbuf, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+
+    for (uint32_t r = 0; r < info->regionCount; r++)
+       dzn_cmd_buffer_blit_region(cmdbuf, info, heap, &heap_slot, sampler_heap, sampler_heap_slot, r);
+@@ -4426,7 +4443,7 @@
+    if (result != VK_SUCCESS)
+       return;
+
+-   ID3D12GraphicsCommandList1_IASetPrimitiveTopology(cmdbuf->cmdlist, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
++   dzn_cmd_buffer_set_topology(cmdbuf, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+
+    for (uint32_t r = 0; r < info->regionCount; r++)
+       dzn_cmd_buffer_resolve_region(cmdbuf, info, VK_RESOLVE_MODE_AVERAGE_BIT, heap, &heap_slot, sampler_heap, sampler_heap_slot, r);
+@@ -4662,7 +4679,7 @@
+    if (result != VK_SUCCESS)
+       return;
+
+-   ID3D12GraphicsCommandList1_IASetPrimitiveTopology(cmdbuf->cmdlist, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
++   dzn_cmd_buffer_set_topology(cmdbuf, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+
+    VkImageResolve2 region = {
+       .sType = VK_STRUCTURE_TYPE_IMAGE_RESOLVE_2,
+@@ -5133,11 +5150,8 @@
+          cmdbuf->state.dirty |= DZN_CMD_DIRTY_DEPTH_BOUNDS;
+       }
+
+-      if (!gfx->blend.dynamic_constants) {
+-         memcpy(cmdbuf->state.blend.constants, gfx->blend.constants,
+-                sizeof(cmdbuf->state.blend.constants));
+-         cmdbuf->state.dirty |= DZN_CMD_DIRTY_BLEND_CONSTANTS;
+-      }
++      if (!gfx->blend.dynamic_constants)
++         dzn_CmdSetBlendConstants(commandBuffer, gfx->blend.constants);
+
+       for (uint32_t vb = 0; vb < gfx->vb.count; vb++)
+          cmdbuf->state.vb.views[vb].StrideInBytes = gfx->vb.strides[vb];
+@@ -5934,6 +5948,11 @@
+ {
+    VK_FROM_HANDLE(dzn_cmd_buffer, cmdbuf, commandBuffer);
+
++   if (cmdbuf->state.blend.valid &&
++       !memcmp(cmdbuf->state.blend.constants, blendConstants, sizeof(cmdbuf->state.blend.constants)))
++      return;
++
++   cmdbuf->state.blend.valid = true;
+    memcpy(cmdbuf->state.blend.constants, blendConstants,
+           sizeof(cmdbuf->state.blend.constants));
+    cmdbuf->state.dirty |= DZN_CMD_DIRTY_BLEND_CONSTANTS;
