@@ -1,0 +1,17 @@
+Subject: [PATCH] neptune: request shareable display buffers without a CPU map
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+The guest exports these swapchain images to X11 as PRIME fds. The host
+provides no CPU mapping for them. Keep the ordinary shared heaps mappable.
+
+diff --git a/src/virtio/neptune/npt_renderer_virtgpu_wine.c b/src/virtio/neptune/npt_renderer_virtgpu_wine.c
+--- a/src/virtio/neptune/npt_renderer_virtgpu_wine.c
++++ b/src/virtio/neptune/npt_renderer_virtgpu_wine.c
+@@ -278,7 +278,6 @@
+    uint32_t bo_handle, res_handle;
+    if (unixlib_virtgpu_create_blob(gpu->drm_fd,
+                                    VIRTGPU_BLOB_MEM_HOST3D,
+-                                   VIRTGPU_BLOB_FLAG_USE_MAPPABLE |
+                                    VIRTGPU_BLOB_FLAG_USE_SHAREABLE,
+                                    size, blob_id,
+                                    &bo_handle, &res_handle)) {
