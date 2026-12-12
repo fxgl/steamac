@@ -15,7 +15,12 @@ MIT (LICENSES/MIT.txt) - patches for MIT-licensed projects, so they can go upstr
   host/virglrenderer/neptune-patches/ (virglrenderer)
   guest/mesa/                   (Mesa)
   guest/neptune/patches/        (UTM's virtio-win-mesa)
+  guest/neptune/dozen/patches/  (Mesa and Neptune, revision in guest/neptune/source.env)
   Copyright 2026 FX GAMES FZ LLC and the patch authors
+
+zlib/libpng (LICENSES/DXVK.txt) - guest/neptune/dozen/dxvk/patches/:
+  Local changes to DXVK v1.10.3 (https://github.com/doitsujin/dxvk).
+  Copyright (c) 2017-2021 Philip Rebohle and (c) 2019-2021 Joshua Ashton.
 
 MIT (LICENSES/MIT.txt) - host/virglrenderer/d3dmetal-patches/:
   Adaptations to UTM's d3dmetal-native from Zagrios/Voile. The source revision is

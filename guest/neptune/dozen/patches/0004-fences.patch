@@ -1,0 +1,102 @@
+Subject: [PATCH] neptune: keep synthetic fence tokens full width on x86
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+diff --git a/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12fence.h b/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12fence.h
+--- a/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12fence.h
++++ b/src/virtio/neptune/neptune-protocol/npt_protocol_guest_id3d12fence.h
+@@ -157,7 +157,7 @@
+ };
+
+ static inline size_t
+-npt_sizeof_ID3D12Fence_SetEventOnCompletion(const UINT64 Value,const HANDLE hEvent)
++npt_sizeof_ID3D12Fence_SetEventOnCompletion(const UINT64 Value,const uint64_t hEvent)
+ {
+     /* Command sizing walks caller-supplied input data, so the active
+      * discriminator picks the union arm -- max_mode=0. */
+@@ -174,7 +174,7 @@
+                                             uint32_t cmd_flags,
+                                             npt_object_id object_id,
+                                             UINT64 Value,
+-                                            HANDLE hEvent)
++                                            uint64_t hEvent)
+ {
+     const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12Fence_SetEventOnCompletion(Value,hEvent);
+     struct npt_command_header _hdr = {
+@@ -186,11 +186,11 @@
+     };
+     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+     npt_encode_UINT64(enc, &Value);
+-    npt_encode_win32_handle(enc, npt_win32_handle_get_id((const void *)(uintptr_t)hEvent));
+-}
+-
+-static inline size_t
+-npt_sizeof_ID3D12Fence_SetEventOnCompletion_reply(const UINT64 Value,const HANDLE hEvent)
++    npt_encode_win32_handle(enc, hEvent);
++}
++
++static inline size_t
++npt_sizeof_ID3D12Fence_SetEventOnCompletion_reply(const UINT64 Value,const uint64_t hEvent)
+ {
+     /* Reply sizing reserves an upper bound before the host has filled
+      * the data, so union arms size as max-of-arms regardless of the
+@@ -233,7 +233,7 @@
+                                             uint32_t cmd_flags,
+                                             npt_object_id object_id,
+                                             UINT64 Value,
+-                                            HANDLE hEvent,
++                                            uint64_t hEvent,
+                                             struct npt_ring_submit_command *submit)
+ {
+     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
+@@ -261,7 +261,7 @@
+ npt_async_ID3D12Fence_SetEventOnCompletion(struct npt_ring *ring,
+                                            npt_object_id object_id,
+                                            UINT64 Value,
+-                                           HANDLE hEvent)
++                                           uint64_t hEvent)
+ {
+     struct npt_ring_submit_command submit;
+     npt_submit_ID3D12Fence_SetEventOnCompletion(ring, 0, object_id, Value, hEvent, &submit);
+@@ -274,7 +274,8 @@
+                                           HANDLE hEvent)
+ {
+     struct npt_ring_submit_command submit;
+-    npt_submit_ID3D12Fence_SetEventOnCompletion(ring, NPT_CMD_FLAG_REPLY, object_id, Value, hEvent, &submit);
++    npt_submit_ID3D12Fence_SetEventOnCompletion(ring, NPT_CMD_FLAG_REPLY, object_id, Value,
++                                                npt_win32_handle_get_id(hEvent), &submit);
+     struct npt_cs_decoder *dec = npt_ring_get_command_reply(ring, &submit);
+     if (dec) {
+         HRESULT _ret;
+diff --git a/src/virtio/neptune/npt_overrides_d3d12_fence.c b/src/virtio/neptune/npt_overrides_d3d12_fence.c
+--- a/src/virtio/neptune/npt_overrides_d3d12_fence.c
++++ b/src/virtio/neptune/npt_overrides_d3d12_fence.c
+@@ -216,7 +216,7 @@
+    struct npt_device *dev = npt_com_self_device(self);
+    npt_async_ID3D12Fence_SetEventOnCompletion(
+       npt_device_method_ring(dev), npt_com_self_id(self), value,
+-      (HANDLE)(uintptr_t)token);
++      token);
+ }
+
+ static const struct npt_event_block_ops fence12_block_ops = {
+@@ -268,7 +268,7 @@
+     * resolves it to this arm's proxy. */
+    npt_async_ID3D12Fence_SetEventOnCompletion(
+       npt_device_method_ring(dev), npt_com_self_id(self), Value,
+-      (HANDLE)(uintptr_t)token);
++      token);
+    return NPT_S_OK;
+ }
+
+diff --git a/src/virtio/neptune/npt_swapchain12.c b/src/virtio/neptune/npt_swapchain12.c
+--- a/src/virtio/neptune/npt_swapchain12.c
++++ b/src/virtio/neptune/npt_swapchain12.c
+@@ -682,7 +682,7 @@
+        * worker fires immediately if the value is already reached. */
+       npt_async_ID3D12Fence_SetEventOnCompletion(
+          npt_device_method_ring(dev), s->fence_id, value,
+-         (HANDLE)(uintptr_t)token);
++         token);
+       /* Dup for the latency ring before the worker consumes the
+        * original; a token can't be re-armed, so dup rather than
+        * re-arm. */
