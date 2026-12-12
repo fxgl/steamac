@@ -2,7 +2,7 @@
 # Build the host virglrenderer (Venus over MoltenVK or KosmicKrisp) that libkrun links against.
 #
 #   host/virglrenderer/build.sh        build/refresh work/out/host/{lib,include}/virgl...
-#   host/virglrenderer/build.sh --neptune  also build the experimental Intel render worker
+#   host/virglrenderer/build.sh --neptune  also build the Intel render worker for D3DMetal
 #   host/virglrenderer/build.sh clean  drop the source/build tree (next build is from scratch)
 #
 # Source: UTM's virglrenderer fork (github.com/utmapp/virglrenderer, branch macos-next) at its
