@@ -1,0 +1,199 @@
+/* Verify optional D3D12 resource outputs and fence feedback across Neptune.
+ * Build with x86_64-w64-mingw32-clang neptune-d3d12.c -ld3d12 -o neptune-d3d12.exe.
+ * Run under the D3DMetal Proton tool or pass the executable to run-d3dmetal-vm.sh.
+ */
+#define COBJMACROS
+#include <windows.h>
+#include <initguid.h>
+#include <d3d12.h>
+#include <inttypes.h>
+#include <stdio.h>
+
+int main(void)
+{
+    if (!freopen("d3d12-windowless.log", "w", stdout)) {
+        perror("d3d12-windowless.log");
+        return 1;
+    }
+    ID3D12Device *device = NULL;
+    ID3D12Device4 *device4 = NULL;
+    ID3D12CommandQueue *queue = NULL;
+    ID3D12Fence *fence = NULL;
+    HANDLE event = NULL;
+    int status = 1;
+    const char *operation = "D3D12CreateDevice";
+    HRESULT hr = D3D12CreateDevice(NULL, D3D_FEATURE_LEVEL_12_0,
+                                   &IID_ID3D12Device, (void **)&device);
+    if (FAILED(hr))
+        goto done;
+    puts("D3D12 device created");
+    fflush(stdout);
+
+    const D3D12_RESOURCE_DESC texture = {
+        .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        .Width = 64,
+        .Height = 64,
+        .DepthOrArraySize = 1,
+        .MipLevels = 2,
+        .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
+        .SampleDesc = { .Count = 1 },
+    };
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[2] = {0};
+    UINT rows[2] = {0};
+    UINT64 row_sizes[2] = {0};
+    UINT64 full_size = 0;
+    UINT64 size_only = 0;
+    ID3D12Device_GetCopyableFootprints(device, &texture, 0, 2, 0, layouts,
+                                      rows, row_sizes, &full_size);
+    ID3D12Device_GetCopyableFootprints(device, &texture, 0, 2, 0, NULL,
+                                      NULL, NULL, &size_only);
+    if (!full_size || full_size == UINT64_MAX || size_only != full_size ||
+        layouts[0].Footprint.Width != 64 || layouts[1].Footprint.Width != 32 ||
+        rows[0] != 64 || rows[1] != 32 || row_sizes[0] != 256 || row_sizes[1] != 128) {
+        printf("Copyable footprints failed: full size %" PRIu64 ", size only %" PRIu64 "\n",
+               full_size, size_only);
+        goto done;
+    }
+    row_sizes[0] = row_sizes[1] = 0;
+    ID3D12Device_GetCopyableFootprints(device, &texture, 0, 2, 0, NULL,
+                                      NULL, row_sizes, NULL);
+    if (row_sizes[0] != 256 || row_sizes[1] != 128) {
+        puts("Copyable footprints failed with only row sizes requested");
+        goto done;
+    }
+    puts("D3D12 copyable footprints passed with optional outputs omitted");
+    fflush(stdout);
+
+    operation = "QueryInterface(ID3D12Device4)";
+    hr = ID3D12Device_QueryInterface(device, &IID_ID3D12Device4, (void **)&device4);
+    if (FAILED(hr))
+        goto done;
+    /* 510 records leave less than one full reply at the end of the 1 MiB pool
+     * after 85 pairs if the guest reserves only the total for the second call. */
+    enum { count = 510 };
+    D3D12_RESOURCE_DESC textures[count];
+    D3D12_RESOURCE_ALLOCATION_INFO1 details[count] = {0};
+    for (unsigned i = 0; i < count; ++i)
+        textures[i] = texture;
+    for (unsigned i = 0; i < 100; ++i) {
+        D3D12_RESOURCE_ALLOCATION_INFO full = {0}, total = {0};
+        details[count - 1].SizeInBytes = 0;
+        device4->lpVtbl->GetResourceAllocationInfo1(device4, &full, 0, count, textures, details);
+        device4->lpVtbl->GetResourceAllocationInfo1(device4, &total, 0, count, textures, NULL);
+        if (!full.SizeInBytes || full.SizeInBytes == UINT64_MAX || !details[count - 1].SizeInBytes ||
+            total.SizeInBytes != full.SizeInBytes || total.Alignment != full.Alignment) {
+            printf("Allocation query %u failed: full %" PRIu64 ", size only %" PRIu64 "\n",
+                   i, full.SizeInBytes, total.SizeInBytes);
+            goto done;
+        }
+    }
+    puts("D3D12 resource allocation passed with optional details omitted");
+    fflush(stdout);
+
+    D3D12_FEATURE_DATA_D3D12_OPTIONS options = {0};
+    operation = "CheckFeatureSupport";
+    hr = ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+    if (FAILED(hr))
+        goto done;
+    if (options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED) {
+        D3D12_RESOURCE_DESC desc = texture;
+        desc.Width = desc.Height = 512;
+        desc.MipLevels = 1;
+        desc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
+        ID3D12Resource *resource = NULL;
+        operation = "CreateReservedResource";
+        hr = ID3D12Device_CreateReservedResource(device, &desc, D3D12_RESOURCE_STATE_COMMON,
+                                                  NULL, &IID_ID3D12Resource, (void **)&resource);
+        if (FAILED(hr))
+            goto done;
+        D3D12_TILE_SHAPE full = {0}, shape = {0};
+        D3D12_PACKED_MIP_INFO packed = {0};
+        UINT tiles = 0, capacity = 2;
+        D3D12_SUBRESOURCE_TILING tilings[2] = {0};
+        ID3D12Device_GetResourceTiling(device, resource, &tiles, &packed, &full, NULL, 0, NULL);
+        ID3D12Device_GetResourceTiling(device, resource, NULL, NULL, &shape, NULL, 0, NULL);
+        ID3D12Device_GetResourceTiling(device, resource, NULL, NULL, NULL, &capacity, 0, tilings);
+        ID3D12Resource_Release(resource);
+        if (!full.WidthInTexels || shape.WidthInTexels != full.WidthInTexels ||
+            shape.HeightInTexels != full.HeightInTexels || shape.DepthInTexels != full.DepthInTexels ||
+            capacity != 1 || !tiles || tilings[0].WidthInTiles * tilings[0].HeightInTiles != tiles) {
+            printf("Tile query failed: %ux%u vs %ux%u, %u subresources, %u tiles\n",
+                   full.WidthInTexels, full.HeightInTexels, shape.WidthInTexels, shape.HeightInTexels,
+                   capacity, tiles);
+            goto done;
+        }
+        puts("D3D12 tiling passed with preceding outputs omitted");
+    }
+
+    D3D12_COMMAND_QUEUE_DESC desc = { .Type = D3D12_COMMAND_LIST_TYPE_DIRECT };
+    operation = "CreateCommandQueue";
+    hr = ID3D12Device_CreateCommandQueue(device, &desc, &IID_ID3D12CommandQueue,
+                                         (void **)&queue);
+    if (FAILED(hr))
+        goto done;
+
+    operation = "CreateFence";
+    hr = ID3D12Device_CreateFence(device, 0, D3D12_FENCE_FLAG_NONE,
+                                 &IID_ID3D12Fence, (void **)&fence);
+    if (FAILED(hr))
+        goto done;
+
+    operation = "CreateEvent";
+    event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!event) {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        goto done;
+    }
+
+    const UINT64 signals = 512;
+    unsigned stale_reads = 0;
+    for (UINT64 value = 1; value <= signals; value++) {
+        operation = "SetEventOnCompletion";
+        hr = ID3D12Fence_SetEventOnCompletion(fence, value, event);
+        if (FAILED(hr))
+            goto done;
+
+        operation = "Queue signal";
+        hr = ID3D12CommandQueue_Signal(queue, fence, value);
+        if (FAILED(hr))
+            goto done;
+
+        DWORD wait = WaitForSingleObject(event, 10000);
+        if (wait != WAIT_OBJECT_0) {
+            printf("Fence %" PRIu64 " wait returned %#lx\n", value, (unsigned long)wait);
+            goto done;
+        }
+
+        UINT64 completed = ID3D12Fence_GetCompletedValue(fence);
+        if (completed == UINT64_MAX) {
+            puts("Device removed while reading the fence");
+            goto done;
+        }
+        if (completed < value && ++stale_reads == 1)
+            printf("Fence woke at %" PRIu64 " with completed value %" PRIu64 "\n",
+                   value, completed);
+    }
+    printf("Fence feedback: %u stale reads after %" PRIu64 " event wakes\n",
+           stale_reads, signals);
+    if (stale_reads) {
+        status = 2;
+        goto done;
+    }
+    puts("D3D12 queue fence signalled");
+    status = 0;
+
+done:
+    if (FAILED(hr))
+        printf("%s failed with HRESULT %#lx\n", operation, (unsigned long)hr);
+    if (event)
+        CloseHandle(event);
+    if (fence)
+        ID3D12Fence_Release(fence);
+    if (queue)
+        ID3D12CommandQueue_Release(queue);
+    if (device4)
+        ID3D12Device4_Release(device4);
+    if (device)
+        ID3D12Device_Release(device);
+    return status;
+}

@@ -1,0 +1,29 @@
+Subject: [PATCH] neptune: check pending D3D12 fence values on the host
+
+The completion event can reach Wine before the shared snapshot updates.
+Consult the host while a known signal is ahead of that snapshot.
+
+diff --git a/src/virtio/neptune/npt_overrides_d3d12_fence.c b/src/virtio/neptune/npt_overrides_d3d12_fence.c
+--- a/src/virtio/neptune/npt_overrides_d3d12_fence.c
++++ b/src/virtio/neptune/npt_overrides_d3d12_fence.c
+@@ -177,10 +177,16 @@
+        * sync read. */
+       return npt_id3d12fence_default_GetCompletedValue(self);
+    }
+-   /* Acquire pairs with the host's release store.  Monotonic fence:
+-    * the snapshot is a valid lower bound, matching the API contract. */
+-   return atomic_load_explicit(&slot->completed_value,
+-                               memory_order_acquire);
++   /* Fence events can wake the guest before the host poll publishes its
++    * latest completion. Read the host value while the snapshot trails a
++    * signal. Once it catches up, subsequent reads stay local. */
++   const uint64_t signalled = atomic_load_explicit(&aux->signal_high,
++                                                   memory_order_relaxed);
++   const uint64_t completed = atomic_load_explicit(&slot->completed_value,
++                                                   memory_order_acquire);
++   if (completed < signalled)
++      return npt_id3d12fence_default_GetCompletedValue(self);
++   return completed;
+ }
+
+ static bool
