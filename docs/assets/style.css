@@ -233,7 +233,31 @@ code { font-family: var(--mono); font-size: .88em; background: var(--bg3); borde
 .milestone h3 { font-size: 15px; margin-bottom: 8px; }
 .milestone p { font-size: 14px; color: var(--text2); }
 
-.supported-games { margin-bottom: 80px; }
+.supported-games, .engine-section { margin-bottom: 80px; }
+.engine-picker { display: grid; gap: 6px; margin-bottom: 12px; color: var(--muted); font-size: 13px; grid-template-columns: minmax(0, 1fr); }
+.engine-comparison { color: var(--text2); font-size: 14px; }
+.engine-comparison strong { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+.engine-picker select, .engine-comparison select { display: block; width: 100%; min-width: 0; height: 44px; padding: 0 12px; font: 15px var(--sans); background: var(--bg2); border: 1px solid var(--line2); border-radius: 8px; color: var(--text); text-overflow: ellipsis; }
+.engine-results { container-type: inline-size; margin-top: 16px; }
+.engine-table { width: 100%; border-collapse: collapse; text-align: right; color: var(--text); font: 500 15px/1.35 var(--mono); }
+.engine-table th, .engine-table td { padding: 12px 0 12px 12px; border-bottom: 1px solid var(--line); }
+.engine-table th { font: 500 15px/1.4 var(--sans); }
+.engine-table th:first-child { padding-left: 0; text-align: left; }
+.engine-table small, .engine-table thead th, .engine-table td::before { font: 400 13px/1.4 var(--sans); color: var(--muted); }
+.engine-table small { display: block; margin-top: 2px; }
+.engine-table td:nth-child(2) { width: 32%; }
+.engine-table .fps-bar { display: block; margin-top: 6px; height: 4px; border-radius: 2px; }
+.engine-comparison .note { margin-top: 12px; font-size: 13px; }
+@container (max-width: 540px) {
+  .engine-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .engine-table tbody, .engine-table { display: block; }
+  .engine-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; padding: 14px 0; border-top: 1px solid var(--line2); }
+  .engine-table tbody th { grid-column: 1 / -1; }
+  .engine-table small { display: inline-block; margin-left: 10px; }
+  .engine-table tbody :is(th, td) { padding: 0; border: 0; text-align: left; }
+  .engine-table td:nth-child(2) { width: auto; }
+  .engine-table td::before { display: block; content: attr(data-label); margin-bottom: 3px; }
+}
 .sub-head { display: flex; align-items: end; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 20px; }
 .sub-head h3 { font-size: 24px; letter-spacing: -.03em; margin-bottom: 6px; }
 

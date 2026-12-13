@@ -24,6 +24,7 @@
 </script>
 <script src="assets/stats-api.js" defer></script>
 <script src="assets/list.js" defer></script>
+<script src="assets/engine-comparison.js" defer></script>
 <script src="assets/games.js" defer></script>
 </head>
 <body class="stats-page">
@@ -42,7 +43,7 @@
     <div class="wrap">
       <p class="kicker"><span lang="en">Community sessions</span><span lang="es">Sesiones de la comunidad</span><span lang="ru">Сеансы сообщества</span><span lang="zh">社区会话</span></p>
       <h1><span lang="en">Game <em>statistics</em></span><span lang="es">Estadísticas <em>de juegos</em></span><span lang="ru">Статистика <em>игр</em></span><span lang="zh">游戏<em>统计</em></span></h1>
-      <p class="lede"><span lang="en">Real sessions shared by players, aggregated. Search a game, compare with your Mac and open it for the recommended profile.</span><span lang="es">Sesiones reales que comparten los jugadores, agregadas. Busca un juego, compáralo con tu Mac y ábrelo para ver el perfil recomendado.</span><span lang="ru">Реальные сеансы, которыми поделились игроки, в агрегированном виде. Найдите игру, сравните со своим Mac и откройте её, чтобы увидеть рекомендуемый профиль.</span><span lang="zh">玩家分享的真实会话，汇总统计。搜索游戏、与你的 Mac 比较，打开即可查看推荐配置。</span></p>
+      <p class="lede"><span lang="en">Open a game to compare FPS across graphics engines on similar Macs and see the recommended profile. Based on sessions shared by players.</span><span lang="es">Abre un juego para comparar los FPS de los motores gráficos en Mac similares y ver el perfil recomendado. Datos compartidos por jugadores.</span><span lang="ru">Откройте игру, чтобы сравнить FPS разных движков на похожих Mac и посмотреть рекомендуемый профиль. Данные собраны из сеансов, которыми поделились игроки.</span><span lang="zh">打开游戏，比较不同图形引擎在相似 Mac 上的帧率，查看推荐配置。数据来自玩家分享的会话。</span></p>
       <dl class="stats-totals" id="totals" aria-live="polite">
         <div><dt><span lang="en">Games</span><span lang="es">Juegos</span><span lang="ru">Игры</span><span lang="zh">游戏</span></dt><dd data-total="games">—</dd></div>
         <div><dt data-label="sessions"></dt><dd data-total="sessions">—</dd></div>
@@ -120,6 +121,8 @@
       <div id="detail-content" hidden>
         <div id="detail-summary" class="detail-tiles"></div>
         <div id="detail-ratings" class="detail-ratings"></div>
+        <h3><span lang="en">Graphics engine comparison</span><span lang="es">Comparación de motores gráficos</span><span lang="ru">Сравнение графических движков</span><span lang="zh">图形引擎对比</span></h3>
+        <div id="detail-engines" class="engine-comparison"></div>
         <h3><span lang="en">Recommended profile</span><span lang="es">Perfil recomendado</span><span lang="ru">Рекомендуемый профиль</span><span lang="zh">推荐配置</span></h3>
         <div id="recommended-profile" class="profile"></div>
         <p class="note">

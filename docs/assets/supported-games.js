@@ -18,6 +18,9 @@
     sessions: ["sessions", "sesiones", "сеансов", "次会话"],
     prev: ["Previous page", "Página anterior", "Предыдущая страница", "上一页"],
     next: ["Next page", "Página siguiente", "Следующая страница", "下一页"],
+    loading: ["Loading measurements…", "Cargando mediciones…", "Загружаем замеры…", "正在加载测量数据…"],
+    unavailable: ["Measurements unavailable.", "Mediciones no disponibles.", "Замеры недоступны.", "暂无测量数据。"],
+    retry: ["Retry", "Reintentar", "Повторить", "重试"],
   });
   const ruPlural = new Intl.PluralRules("ru");
   const ruSessions = { one: "сеанс", few: "сеанса", many: "сеансов", other: "сеанса" };
@@ -83,19 +86,63 @@
     list.hidden = !supported.length; empty.hidden = Boolean(supported.length); error.hidden = true;
     if (animate) L.reveal([...list.querySelectorAll(".game-row")]);
   }
-  window.addEventListener("langchange", () => render(false));
+  const picker = document.getElementById("engine-game");
+  const preview = document.getElementById("engine-preview");
+  let previewRequest, previewConfigs;
+  async function loadPreview() {
+    previewRequest?.abort();
+    const request = previewRequest = new AbortController();
+    previewConfigs = null;
+    preview.replaceChildren(tr("loading"));
+    try {
+      const response = await fetch(`${window.steamacStats.baseURL()}/v1/games/${picker.value}`, { signal: request.signal });
+      if (!response.ok) throw new Error("Measurements unavailable");
+      const game = await response.json();
+      if (request.signal.aborted) return;
+      previewConfigs = game.configs;
+      window.steamacEngineComparison(preview, previewConfigs);
+    } catch {
+      if (request.signal.aborted) return;
+      const retry = document.createElement("button");
+      retry.type = "button"; retry.className = "btn btn-ghost btn-sm stats-retry";
+      retry.append(tr("retry")); retry.addEventListener("click", loadPreview);
+      preview.replaceChildren(tr("unavailable"), retry);
+    }
+  }
+  function initPreview() {
+    // The list API is ordered by sessions. Fetch only the selected game's aggregates.
+    for (const game of games) {
+      if (game.fps_avg_median === null) continue;
+      picker.add(new Option(L.gameName(game), game.appid));
+      if (picker.length === MAX) break;
+    }
+    if (!picker.length) { preview.replaceChildren(tr("unavailable")); return; }
+    picker.parentElement.hidden = false;
+    picker.addEventListener("change", loadPreview);
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) { observer.disconnect(); loadPreview(); }
+    }, { rootMargin: "400px" });
+    observer.observe(picker);
+  }
+  window.addEventListener("langchange", () => {
+    render(false);
+    if (previewConfigs) window.steamacEngineComparison(preview, previewConfigs);
+  });
   (async () => {
     try {
       all.href = window.steamacStats.gamesURL();
+      document.getElementById("engine-all").href = all.href;
       const response = await fetch(`${window.steamacStats.baseURL()}/v1/games`);
       if (!response.ok) throw new Error("Statistics unavailable");
       games = (await response.json()).games;
       render(false);
+      initPreview();
       // Animate the first page when it scrolls into view.
       const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { io.disconnect(); L.reveal([...list.querySelectorAll(".game-row")]); } }, { rootMargin: "0px 0px -10% 0px" });
       io.observe(list);
     } catch {
       list.hidden = true; nav.hidden = true; empty.hidden = true; error.hidden = false;
+      preview.replaceChildren(tr("unavailable"));
     }
   })();
 })();

@@ -132,6 +132,21 @@
       <p id="supported-games-error" class="muted" hidden><span lang="en">Statistics are temporarily unavailable.</span><span lang="es">Las estadísticas no están disponibles ahora mismo.</span><span lang="ru">Статистика временно недоступна.</span><span lang="zh">统计暂时不可用。</span></p>
     </section>
 
+    <section id="engines" class="engine-section" aria-labelledby="engines-title">
+      <div class="sub-head">
+        <div>
+          <h3 id="engines-title"><span lang="en">Graphics engine comparison</span><span lang="es">Comparación de motores gráficos</span><span lang="ru">Сравнение графических движков</span><span lang="zh">图形引擎对比</span></h3>
+          <p class="muted"><span lang="en">Player sessions with the same chip, RAM and launch options.</span><span lang="es">Sesiones con el mismo chip, RAM y opciones de lanzamiento.</span><span lang="ru">Сеансы игроков с одинаковыми чипом, объёмом ОЗУ и параметрами запуска.</span><span lang="zh">比较芯片、内存和启动参数相同的玩家会话。</span></p>
+        </div>
+        <a href="games.html" class="btn btn-ghost" id="engine-all"><span lang="en">Find another game →</span><span lang="es">Buscar otro juego →</span><span lang="ru">Найти другую игру →</span><span lang="zh">查找其他游戏 →</span></a>
+      </div>
+      <label class="engine-picker" hidden>
+        <span><span lang="en">Popular games</span><span lang="es">Juegos populares</span><span lang="ru">Популярные игры</span><span lang="zh">热门游戏</span></span>
+        <select id="engine-game"></select>
+      </label>
+      <div id="engine-preview" class="engine-comparison" aria-live="polite"></div>
+    </section>
+
     <div class="gallery" data-reveal-group>
       <figure class="g-main"><img src="media/shot-stellar-blade.jpg" alt="Stellar Blade Demo gameplay in the VM: DirectX 12 through vkd3d-proton" loading="lazy" width="960" height="600"><figcaption><span lang="en">DirectX 12: Stellar Blade Demo via vkd3d-proton</span><span lang="es">DirectX 12: Stellar Blade Demo con vkd3d-proton</span><span lang="ru">DirectX 12: Stellar Blade Demo через vkd3d-proton</span><span lang="zh">DirectX 12：经 vkd3d-proton 的 Stellar Blade 试玩版</span></figcaption></figure>
       <figure><img src="media/shot-boot.jpg" alt="FX Steam Launcher boot overlay: Starting Steam" loading="lazy" width="960" height="600"><figcaption><span lang="en">Boot: the launcher overlay follows SteamOS startup</span><span lang="es">Arranque: la capa del launcher sigue el inicio de SteamOS</span><span lang="ru">Загрузка: оверлей лаунчера следит за стартом SteamOS</span><span lang="zh">启动：启动器叠加层跟随 SteamOS 启动</span></figcaption></figure>
@@ -580,6 +595,7 @@ cd steamac
 <script src="assets/motion.js" defer></script>
 <script src="assets/matrix.js" defer></script>
 <script src="assets/list.js" defer></script>
+<script src="assets/engine-comparison.js" defer></script>
 <script src="assets/supported-games.js" defer></script>
 </body>
 </html>

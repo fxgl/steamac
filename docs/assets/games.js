@@ -301,6 +301,7 @@
     const ratings = $("detail-ratings"); ratings.replaceChildren();
     const rh = el("span", "detail-label"); rh.append(translated("ratings"));
     ratings.append(rh, ratingBar(game.ratings));
+    window.steamacEngineComparison($("detail-engines"), game.configs);
     const recommendation = $("recommended-profile"); recommendation.replaceChildren();
     const profile = game.recommended;
     if (!profile) { recommendation.classList.add("empty"); recommendation.append(translated("no_recommendation")); }
@@ -392,7 +393,7 @@
   });
   drawer.addEventListener("keydown", (e) => {
     if (e.key !== "Tab") return;
-    const stops = [...drawer.querySelectorAll("a[href], button:not(:disabled), [tabindex='0']")]
+    const stops = [...drawer.querySelectorAll("a[href], button:not(:disabled), select, [tabindex='0']")]
       .filter((el) => el.getClientRects().length);
     const [first] = stops, last = stops.at(-1);
     if (e.shiftKey ? document.activeElement === first : document.activeElement === last) {
