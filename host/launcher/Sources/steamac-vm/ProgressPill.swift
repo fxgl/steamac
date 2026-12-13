@@ -8,7 +8,7 @@ import QuartzCore
 /// no-picture guard. Input passes through everywhere except on the pill itself, where a click
 /// (when `clickable`) calls `onClick` (expand back to the full overlay). When hidden it is
 /// `isHidden` with every animation removed.
-final class ProgressPillView: NSView {
+final class ProgressPillView: OverlayCardView {
     struct Content: Equatable {
         var title: String
         var detail: String
@@ -33,49 +33,23 @@ final class ProgressPillView: NSView {
         }
     }
 
-    private let card = CALayer()
-    private let spinTrack = CAShapeLayer()
-    private let arc = CAShapeLayer()
+    private let spinner = OverlaySpinner()
     private let titleLayer = CATextLayer()
     private let percentLayer = CATextLayer()
     private let detailLayer = CATextLayer()
     private let barTrack = CALayer()
     private let barFill = CAGradientLayer()
     private(set) var content = Content(title: "", detail: "", fraction: nil)
-    private(set) var shown = false
-    private var fading = false
     /// Click on the pill (only while `clickable` says so).
     var onClick: (() -> Void)?
     var clickable: () -> Bool = { false }
 
-    /// The pill, in view coordinates (self-test pixel checks, control clicks).
-    var cardFrame: CGRect { card.frame }
     /// The bar track, in view coordinates; empty without a bar.
     var barFrame: CGRect { barTrack.isHidden ? .zero : barTrack.frame.offsetBy(dx: card.frame.minX, dy: card.frame.minY) }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer = CALayer()
-        autoresizingMask = [.width, .height]
-        card.backgroundColor = OverlayView.color(0x171a21, 0.9)
-        card.borderColor = OverlayView.color(0x66c0f4, 0.22)
-        card.borderWidth = 1
-        card.shadowColor = OverlayView.color(0x000000)
-        card.shadowOpacity = 0.5
-        card.shadowOffset = CGSize(width: 0, height: -2)
-        spinTrack.fillColor = nil
-        spinTrack.strokeColor = OverlayView.color(0xffffff, 0.1)
-        arc.fillColor = nil
-        arc.strokeColor = OverlayView.color(0x66c0f4)
-        arc.lineCap = .round
-        arc.strokeEnd = 0.7
-        for t in [titleLayer, percentLayer, detailLayer] {
-            t.alignmentMode = .left
-            t.truncationMode = .end
-            t.isWrapped = false
-            card.addSublayer(t)
-        }
+    init(frame: NSRect) {
+        super.init(frame: frame, fillAlpha: 0.9)
+        addTextLayers([titleLayer, percentLayer, detailLayer])
         percentLayer.alignmentMode = .right
         barTrack.backgroundColor = OverlayView.color(0xffffff, 0.08)
         barTrack.masksToBounds = true
@@ -85,16 +59,10 @@ final class ProgressPillView: NSView {
         barFill.anchorPoint = CGPoint(x: 0, y: 0.5)
         barTrack.addSublayer(barFill)
         card.addSublayer(barTrack)
-        card.addSublayer(spinTrack)
-        card.addSublayer(arc)
-        layer!.addSublayer(card)
-        alphaValue = 0
-        isHidden = true
+        spinner.add(to: card)
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    override var isOpaque: Bool { false }
 
     private var acceptsClick: Bool { shown && onClick != nil && clickable() }
 
@@ -117,53 +85,18 @@ final class ProgressPillView: NSView {
 
     // MARK: visibility
 
-    /// Fade in (0.25 s) and start the spinner.
     func show() {
-        guard !shown || fading else { return }
-        shown = true
-        fading = false
-        isHidden = false
-        needsLayout = true
-        layoutSubtreeIfNeeded()
-        startAnimations()
-        window?.invalidateCursorRects(for: self)
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.25
-            animator().alphaValue = 1
+        showCard {
+            spinner.start()
+            updateIndeterminate()
+            window?.invalidateCursorRects(for: self)
         }
     }
 
-    /// Fade out (0.5 s), then hide and drop every animation.
     func hide() {
-        guard shown, !fading else { return }
-        shown = false
-        fading = true
+        guard shown else { return }
+        hideCard(duration: 0.5)
         window?.invalidateCursorRects(for: self)
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.5
-            animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            guard let self else { return }
-            self.fading = false
-            guard !self.shown else { return }
-            self.isHidden = true
-            self.allLayers.forEach { $0.removeAllAnimations() }
-        })
-    }
-
-    private var allLayers: [CALayer] { [layer!, card, spinTrack, arc, titleLayer, percentLayer, detailLayer, barTrack, barFill] }
-
-    /// True when hidden and idle (no layer animations running).
-    var isIdle: Bool { isHidden && allLayers.allSatisfy { ($0.animationKeys() ?? []).isEmpty } }
-
-    private func startAnimations() {
-        let a = CABasicAnimation(keyPath: "transform.rotation.z")
-        a.fromValue = 0
-        a.toValue = -2 * Double.pi
-        a.duration = 0.9
-        a.repeatCount = .infinity
-        arc.add(a, forKey: "spin")
-        updateIndeterminate()
     }
 
     // MARK: content
@@ -182,20 +115,14 @@ final class ProgressPillView: NSView {
         if c.indeterminate != old.indeterminate { updateIndeterminate() }
     }
 
-    private var scaleFactor: CGFloat { max(0.85, min(1.5, min(bounds.width / 1280, bounds.height / 800))) }
-
-    private func text(_ s: String, size: CGFloat, weight: NSFont.Weight, color: UInt32, digits: Bool = false) -> NSAttributedString {
-        let font = digits ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight) : NSFont.systemFont(ofSize: size, weight: weight)
-        return NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: OverlayView.color(color)])
-    }
+    override var scaleFactor: CGFloat { min(1.5, super.scaleFactor) }
 
     private func applyText() {
-        let k = scaleFactor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        titleLayer.string = text(content.title, size: 13.5 * k, weight: .semibold, color: 0xc7d5e0)
-        percentLayer.string = text(content.percentText, size: 13 * k, weight: .medium, color: 0x66c0f4, digits: true)
-        detailLayer.string = text(content.detail, size: 12 * k, weight: .regular, color: 0x8f98a0, digits: true)
+        titleLayer.string = styledText(content.title, size: 13.5, weight: .semibold, color: 0xc7d5e0)
+        percentLayer.string = styledText(content.percentText, size: 13, weight: .medium, color: 0x66c0f4, digits: true)
+        detailLayer.string = styledText(content.detail, size: 12, weight: .regular, color: 0x8f98a0, digits: true)
         CATransaction.commit()
     }
 
@@ -231,16 +158,6 @@ final class ProgressPillView: NSView {
         CATransaction.commit()
     }
 
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        needsLayout = true
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        needsLayout = true
-    }
-
     override func layout() {
         super.layout()
         let b = bounds
@@ -256,18 +173,11 @@ final class ProgressPillView: NSView {
         let barH = max(2, (3 * k).rounded())
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        allLayers.forEach { $0.contentsScale = scale }
-        card.frame = CGRect(x: ((b.width - width) / 2).rounded(), y: (22 * k).rounded(), width: width, height: height)
-        card.cornerRadius = 14 * k
-        card.shadowRadius = 16 * k
-        card.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: card.cornerRadius, cornerHeight: card.cornerRadius, transform: nil)
-        let line = max(2, 2.4 * k)
-        let circle = CGPath(ellipseIn: CGRect(x: line / 2, y: line / 2, width: spin - line, height: spin - line), transform: nil)
-        for s in [spinTrack, arc] {
-            s.frame = CGRect(x: pad, y: ((height - spin) / 2).rounded(), width: spin, height: spin)
-            s.path = circle
-            s.lineWidth = line
-        }
+        for l in [layer!, card, titleLayer, percentLayer, detailLayer, barTrack, barFill] { l.contentsScale = scale }
+        let frame = CGRect(x: ((b.width - width) / 2).rounded(), y: (22 * k).rounded(), width: width, height: height)
+        placeCard(frame, shadowRadius: 16)
+        let spinFrame = CGRect(x: pad, y: ((height - spin) / 2).rounded(), width: spin, height: spin)
+        spinner.layout(in: spinFrame, lineWidth: max(2, 2.4 * k), scale: scale)
         let hasBar = content.fraction != nil
         let titleH = 18 * k, detailH = 16 * k
         let titleY = hasBar ? height - 10 * k - titleH : height / 2 + 1 * k

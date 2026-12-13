@@ -7,12 +7,11 @@ import QuartzCore
 /// window controller, which swallows the resuming click (WindowController.pointerButton).
 /// Style `.sleeping`: "SteamOS is sleeping" with a moon while the guest sleeps (the VM is paused,
 /// SuspendController); the controller turns the first click, key or controller button into a wake.
-final class PauseOverlayView: NSView {
+final class PauseOverlayView: OverlayCardView {
     enum Style { case gamePaused, sleeping }
 
     let style: Style
     private let dim = CALayer()
-    private let card = CALayer()
     private let barLeft = CALayer()
     private let barRight = CALayer()
     private let moon = CAShapeLayer()
@@ -20,8 +19,6 @@ final class PauseOverlayView: NSView {
     private let nameLayer = CATextLayer()
     private let detailLayer = CATextLayer()
     private var name: String?
-    private(set) var shown = false
-    private var fading = false
 
     static let dimAlpha: CGFloat = 0.35
     /// Steam has usually dimmed its UI already; the frame stays recognisable but clearly asleep.
@@ -29,17 +26,9 @@ final class PauseOverlayView: NSView {
 
     init(frame: NSRect, style: Style = .gamePaused) {
         self.style = style
-        super.init(frame: frame)
-        wantsLayer = true
-        layer = CALayer()
-        autoresizingMask = [.width, .height]
+        super.init(frame: frame, fillAlpha: 0.88)
+        layer!.insertSublayer(dim, below: card)
         dim.backgroundColor = OverlayView.color(0x000000, style == .sleeping ? PauseOverlayView.sleepDimAlpha : PauseOverlayView.dimAlpha)
-        card.backgroundColor = OverlayView.color(0x171a21, 0.88)
-        card.borderColor = OverlayView.color(0x66c0f4, 0.22)
-        card.borderWidth = 1
-        card.shadowColor = OverlayView.color(0x000000)
-        card.shadowOpacity = 0.5
-        card.shadowOffset = CGSize(width: 0, height: -2)
         switch style {
         case .gamePaused:
             for b in [barLeft, barRight] {
@@ -51,26 +40,11 @@ final class PauseOverlayView: NSView {
             moon.fillRule = .evenOdd
             card.addSublayer(moon)
         }
-        for t in [titleLayer, nameLayer, detailLayer] {
-            t.alignmentMode = .center
-            t.truncationMode = .end
-            t.isWrapped = false
-            card.addSublayer(t)
-        }
-        layer!.addSublayer(dim)
-        layer!.addSublayer(card)
-        alphaValue = 0
-        isHidden = true
+        addTextLayers([titleLayer, nameLayer, detailLayer], alignment: .center)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Clicks go to the VM view (the controller decides what to swallow).
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override var isOpaque: Bool { false }
-
-    /// The card, in view coordinates (self-test pixel checks).
-    var cardFrame: CGRect { card.frame }
     var currentName: String? { name }
 
     func show(gameName: String?) {
@@ -78,55 +52,11 @@ final class PauseOverlayView: NSView {
             name = gameName
             needsLayout = true
         }
-        guard !shown || fading else { return }
-        shown = true
-        fading = false
-        isHidden = false
-        needsLayout = true
-        layoutSubtreeIfNeeded()
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.2
-            animator().alphaValue = 1
-        }
+        showCard(duration: 0.2)
     }
 
-    /// Fade out (0.25 s), then hide.
     func hide(animated: Bool = true) {
-        guard shown else { return }
-        shown = false
-        guard animated else {
-            fading = false
-            alphaValue = 0
-            isHidden = true
-            return
-        }
-        fading = true
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.25
-            animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            guard let self else { return }
-            self.fading = false
-            if !self.shown { self.isHidden = true }
-        })
-    }
-
-    private var scaleFactor: CGFloat { max(0.85, min(1.6, min(bounds.width / 1280, bounds.height / 800))) }
-
-    private func text(_ s: String, size: CGFloat, weight: NSFont.Weight, color: UInt32) -> NSAttributedString {
-        NSAttributedString(string: s, attributes: [
-            .font: NSFont.systemFont(ofSize: size * scaleFactor, weight: weight),
-            .foregroundColor: OverlayView.color(color)])
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        needsLayout = true
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        needsLayout = true
+        hideCard(duration: animated ? 0.25 : 0)
     }
 
     override func layout() {
@@ -139,13 +69,13 @@ final class PauseOverlayView: NSView {
         let title, detail: NSAttributedString
         switch style {
         case .gamePaused:
-            title = text(String(localized: "Game paused"), size: 20, weight: .semibold, color: 0xc7d5e0)
-            detail = text(String(localized: "Click to resume"), size: 12, weight: .regular, color: 0x8f98a0)
+            title = styledText(String(localized: "Game paused"), size: 20, weight: .semibold, color: 0xc7d5e0)
+            detail = styledText(String(localized: "Click to resume"), size: 12, weight: .regular, color: 0x8f98a0)
         case .sleeping:
-            title = text(String(localized: "SteamOS is sleeping"), size: 20, weight: .semibold, color: 0xc7d5e0)
-            detail = text(String(localized: "Click or press a key or controller button to wake it"), size: 12, weight: .regular, color: 0x8f98a0)
+            title = styledText(String(localized: "SteamOS is sleeping"), size: 20, weight: .semibold, color: 0xc7d5e0)
+            detail = styledText(String(localized: "Click or press a key or controller button to wake it"), size: 12, weight: .regular, color: 0x8f98a0)
         }
-        let nameText = name.map { text($0, size: 13, weight: .regular, color: 0xc7d5e0) }
+        let nameText = name.map { styledText($0, size: 13, weight: .regular, color: 0xc7d5e0) }
         let pad = 22 * s, iconH = 34 * s, gap = 12 * s
         let lines = [title, nameText, detail].compactMap { $0 }
         let maxTextW = min(bounds.width * 0.6, lines.map { ceil($0.size().width) }.max() ?? 0)
