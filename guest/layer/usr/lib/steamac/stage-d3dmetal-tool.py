@@ -61,12 +61,28 @@ refresh=0
 want=$(grep -m1 '^CURRENT_PREFIX_VERSION=' "$here/proton" | cut -d'"' -f2)
 have=$(cat "$STEAM_COMPAT_DATA_PATH/version" 2>/dev/null || :)
 if [ ! -d "$system32" ] || [ -z "$want" ] || [ "$have" != "$want" ]; then
+    # Proton updates the version before registration. Retry after an interrupted upgrade.
+    rm -f "$marker"
     "$here/proton" getcompatpath / >/dev/null
     refresh=1
 fi
+# Repeated Proton verbs normally see identical DLLs. Check both sides in one
+# metadata pass. A missing file, symlink or changed inode time forces a recheck.
+driver_current() {
+    for src in "$@"; do
+        set -- "$@" "$dest/${src##*/}"
+    done
+    changed=$(find "$@" -prune \
+        \( ! -type f -o -cnewer "$stamp" -o -newer "$stamp" \) -print 2>/dev/null) || return 1
+    [ -z "$changed" ]
+}
 install_driver() {
     dest=$1
     shift
+    stamp=$STEAM_COMPAT_DATA_PATH/.gptk-checked-${dest##*/}
+    if [ "$refresh" = 0 ] && [ -f "$stamp" ] && driver_current "$@"; then
+        return 0
+    fi
     for src in "$@"; do
         target=$dest/${src##*/}
         if [ -L "$target" ] || ! cmp -s "$src" "$target"; then
@@ -75,12 +91,13 @@ install_driver() {
             mv -f "$entry" "$target"
         fi
     done
+    mv -f "$(mktemp "$stamp.XXXXXX")" "$stamp"
 }
 if [ -d "$here/driver" ]; then
     install_driver "$system32" "$here/driver/x86_64-windows/"* "$here/transport/x86_64-windows/nptunix.dll"
     install_driver "${system32%/*}/syswow64" "$here/driver/i386-windows/"* "$here/transport/i386-windows/nptunix.dll"
     # The Windows loader can ignore VK_DRIVER_FILES for elevated Wine processes.
-    if [ "$refresh" = 1 ] || ! cmp -s "$system32/register-dozen.bat" "$marker"; then
+    if ! cmp -s "$system32/register-dozen.bat" "$marker"; then
         "$here/proton" runinprefix cmd.exe /d /c C:\\windows\\system32\\register-dozen.bat
         cp "$system32/register-dozen.bat" "$marker"
     fi
