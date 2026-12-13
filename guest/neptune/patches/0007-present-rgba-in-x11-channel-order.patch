@@ -1,0 +1,36 @@
+Subject: [PATCH] neptune: present RGBA swapchains in X11 channel order
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+The Wine WSI uses DRI3 PixmapFromBuffer with depth 24 and 32 bpp.
+It cannot communicate the exporter's channel order to gamescope. A raw
+copy of an RGBA backbuffer displays red as blue and blue as red.
+
+Use the existing D3D11 and D3D12 present conversion paths to draw into
+BGRA images. Keep sRGB encoding on both ends of the conversion. Do not
+change application backbuffers, other shared resources or BGRA presents.
+
+diff --git a/src/virtio/neptune/npt_swapchain_common.c b/src/virtio/neptune/npt_swapchain_common.c
+--- a/src/virtio/neptune/npt_swapchain_common.c
++++ b/src/virtio/neptune/npt_swapchain_common.c
+@@ -363,6 +363,9 @@
+ npt_gsc_pool_format(uint32_t backbuffer_format)
+ {
+    switch (backbuffer_format) {
++   case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
++      return DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
++   case DXGI_FORMAT_R8G8B8A8_UNORM:
+    case DXGI_FORMAT_R10G10B10A2_UNORM:
+       return DXGI_FORMAT_B8G8R8A8_UNORM;
+    default:
+diff --git a/src/virtio/neptune/npt_swapchain_common.h b/src/virtio/neptune/npt_swapchain_common.h
+--- a/src/virtio/neptune/npt_swapchain_common.h
++++ b/src/virtio/neptune/npt_swapchain_common.h
+@@ -177,7 +177,7 @@
+ /* Pool format for a backbuffer format.  The WSI shows the pool through
+- * depth-24 X pixmaps, so a backbuffer whose bits are not 8-bit BGRA/RGBA
++ * depth-24 X pixmaps, so a backbuffer whose bits are not 8-bit BGRA
+  * gets a BGRA8 pool and is converted into it by a draw
+  * (npt_gsc_needs_convert): a copy cannot change format. */
+ uint32_t
+ npt_gsc_pool_format(uint32_t backbuffer_format);
+ 
