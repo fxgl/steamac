@@ -1,0 +1,57 @@
+; All operands come from the storage buffer. Bitcasts keep the FP16 inputs
+; and products exact, without needing 16-bit storage or integer arithmetic.
+OpCapability Shader
+OpCapability Float16
+OpCapability DenormPreserve
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %buffer
+OpExecutionMode %main LocalSize 1 1 1
+OpExecutionMode %main DenormPreserve 16
+OpDecorate %words ArrayStride 4
+OpDecorate %block Block
+OpMemberDecorate %block 0 Offset 0
+OpDecorate %buffer DescriptorSet 0
+OpDecorate %buffer Binding 0
+
+%void = OpTypeVoid
+%func = OpTypeFunction %void
+%uint = OpTypeInt 32 0
+%half = OpTypeFloat 16
+%half2 = OpTypeVector %half 2
+%zero = OpConstant %uint 0
+%one = OpConstant %uint 1
+%two = OpConstant %uint 2
+%three = OpConstant %uint 3
+%four = OpConstant %uint 4
+%five = OpConstant %uint 5
+%six = OpConstant %uint 6
+%words = OpTypeArray %uint %six
+%block = OpTypeStruct %words
+%ptr_block = OpTypePointer StorageBuffer %block
+%ptr_uint = OpTypePointer StorageBuffer %uint
+%buffer = OpVariable %ptr_block StorageBuffer
+
+%main = OpFunction %void None %func
+%entry = OpLabel
+%ptr_a = OpAccessChain %ptr_uint %buffer %zero %zero
+%ptr_b = OpAccessChain %ptr_uint %buffer %zero %one
+%ptr_c = OpAccessChain %ptr_uint %buffer %zero %two
+%ptr_d = OpAccessChain %ptr_uint %buffer %zero %three
+%bits_a = OpLoad %uint %ptr_a
+%bits_b = OpLoad %uint %ptr_b
+%bits_c = OpLoad %uint %ptr_c
+%bits_d = OpLoad %uint %ptr_d
+%a = OpBitcast %half2 %bits_a
+%b = OpBitcast %half2 %bits_b
+%c = OpBitcast %half2 %bits_c
+%d = OpBitcast %half2 %bits_d
+%normal = OpFMul %half2 %a %b
+%subnormal = OpFMul %half2 %c %d
+%normal_bits = OpBitcast %uint %normal
+%subnormal_bits = OpBitcast %uint %subnormal
+%ptr_normal = OpAccessChain %ptr_uint %buffer %zero %four
+%ptr_subnormal = OpAccessChain %ptr_uint %buffer %zero %five
+OpStore %ptr_normal %normal_bits
+OpStore %ptr_subnormal %subnormal_bits
+OpReturn
+OpFunctionEnd

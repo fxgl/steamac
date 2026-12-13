@@ -13,6 +13,7 @@
 #                                                       LINEAR remains a sharing control.
 #   REPRO_CASE=sentry-94-uploads ...                    compressed mip upload + sync stress only
 #   REPRO_CASE=sentry-g-brackets ...                    deep KK control flow + ALU control only
+#   REPRO_CASE=fp16-denorm ...                          KK FP16 denormal properties + arithmetic only
 # 1. gamescope_cs.c: fetches gamescope 3.16.28 (pinned), compiles src/shaders/cs_*.comp with
 #    glslang like gamescope's meson build (glslangValidator -V) and creates every pipeline
 #    variant; cs_composite_blit must write the expected pixels from s_samplers[0] and from
@@ -259,6 +260,9 @@
 # pipeline cache whose cached MSL has zeroed bytes (a damaged cache file) must drop that entry ("[mvk-cache] dropped")
 # instead of compiling the source cut off at the zero byte ("Shader library compile failed"); a pipeline created with
 # the cache still writes its value. The unmodified cache is the control.
+# fp16_denorm.c (KosmicKrisp only, #174): check advertised FP16 denorm preservation and 32-bit-only
+# independence, and dispatch an explicit DenormPreserve 16 compute shader. Subnormal inputs must
+# produce exact normal results, and normal inputs must produce exact subnormal results.
 # All run with Metal API validation in assert mode (MTL_DEBUG_LAYER), so a Metal validation error
 # fails the run instead of aborting a VM later.
 # All applicable tests must pass on MoltenVK. On KosmicKrisp all but 5 and 10 must pass (1 sizes the descriptor pool with
@@ -549,6 +553,19 @@ if [ "${REPRO_CASE:-}" = device-lost ]; then
 	[ "$driver" = kosmickrisp ] || { echo "device-lost requires KosmicKrisp" >&2; exit 2; }
 	build device_lost
 	"$work/device_lost"
+	exit
+fi
+run_fp16_denorm() {
+	spv_path=$work/fp16_denorm.comp.spv
+	spirv-as --target-env vulkan1.3 "$here/shaders/fp16_denorm/preserve.comp.spvasm" -o "$spv_path"
+	spirv-val --target-env vulkan1.3 "$spv_path"
+	build fp16_denorm
+	"$work/fp16_denorm" "$spv_path"
+}
+
+if [ "${REPRO_CASE:-}" = fp16-denorm ]; then
+	[ "$driver" = kosmickrisp ] || { echo "fp16-denorm requires KosmicKrisp" >&2; exit 2; }
+	run_fp16_denorm
 	exit
 fi
 if [ "${REPRO_CASE:-}" = sentry-dn-statistics ]; then
@@ -849,6 +866,7 @@ fi
 if [ "$driver" = kosmickrisp ]; then
 	build device_lost
 	"$work/device_lost"
+	run_fp16_denorm
 fi
 
 build host_memory

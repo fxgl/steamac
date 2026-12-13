@@ -548,6 +548,9 @@
 #              REPRO_CASE=attachmentless.
 #   0124       steamac: accumulate occlusion results until Vulkan resets the query,
 #              including across MSAA encoder restarts. REPRO_CASE=split-queries.
+#   0125       steamac (#174): report FP16 denormal preservation with 32_BIT_ONLY
+#              independence. vkd3d-proton needs both for Native16BitShaderOpsSupported
+#              (The Witcher 3 GTAO drew blocks). REPRO_CASE=fp16-denorm.
 #
 # Two meson builds: (1) the host compiler tools mesa_clc + vtn_bindgen2 against Homebrew LLVM
 # (shared) and SPIRV-LLVM-Translator, installed into work/build/host-kosmickrisp/clc; (2) the driver
@@ -821,6 +824,7 @@ mv -f "$lib.tmp.$$" "$lib"
 	echo "  0122 = steamac: isolate push descriptors during blits and resolves"
 	echo "  0123 = steamac: preserve sample count and render area bounds without attachments"
 	echo "  0124 = steamac: accumulate occlusion queries across Metal encoders"
+	echo "  0125 = steamac: report FP16 denormal preservation for native 16-bit D3D12 shaders (#174)"
 	echo
 	echo "Known gaps (host/moltenvk/repro/run.sh): transform feedback with strip geometry shaders and"
 	echo "the overflow counter (draft !44928)."
