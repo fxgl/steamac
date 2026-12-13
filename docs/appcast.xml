@@ -6,6 +6,54 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>FX Steam Launcher</title>
         <item>
+            <title>1.10.2</title>
+            <pubDate>Sun, 13 Dec 2026 02:42:45 +0300</pubDate>
+            <link>https://fxgl.github.io/steamac/</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
+            <sparkle:version>1.10.2</sparkle:version>
+            <sparkle:shortVersionString>1.10.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[New since 1.10.1.
+
+- **Lower memory use in KosmicKrisp.** Games that compile many shaders need less memory to save large pipeline caches. With disk caching enabled, each cache keeps up to 64 MiB of shader data plus keys for the rest. Clearing the disk cache may cause some shaders to compile again.
+- **Less memory held after loading.** Idle command pools now share a 256 MiB budget for Metal command storage. Games that issue many GPU timestamps also use less command memory when hardware counters run out.
+- **Graphics stability.** Fixed crashes when games release resources while Metal is finishing work. MoltenVK also handles more shader layouts and passes the correct draw index to vertex shaders.
+- **New app icon.** Look for the blue controller in the Dock.
+
+**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and DirectX 12 feature level 12_0 need macOS 26+). Signed with a Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later, choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL (DXMT) sources: `FX-Steam-Launcher-1.10.2-gpl-sources.tar`.
+
+---
+
+Новое с 1.10.1.
+
+- **KosmicKrisp расходует меньше памяти.** Играм, которые компилируют много шейдеров, нужно меньше памяти для сохранения больших кешей пайплайнов. При включённом дисковом кеше каждый такой кеш хранит до 64 МиБ данных шейдеров, а для остальных — только ключи. После очистки дискового кеша часть шейдеров может скомпилироваться заново.
+- **После загрузки освобождается больше памяти.** Для пустых пулов команд Metal действует общий лимит в 256 МиБ. Игры, которые часто запрашивают временные метки GPU, также расходуют меньше памяти после исчерпания аппаратных счётчиков.
+- **Стабильность графики.** Исправлены вылеты при освобождении ресурсов игрой до завершения работы Metal. MoltenVK теперь поддерживает больше вариантов шейдеров и правильно передаёт индекс отрисовки в вершинные шейдеры.
+- **Новая иконка приложения.** Ищите синий геймпад в Dock.
+
+**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и DirectX 12 уровня 12_0 нужна macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов (DXMT) — в `FX-Steam-Launcher-1.10.2-gpl-sources.tar`.
+
+---
+
+1.10.1 以来的新内容。
+
+- **KosmicKrisp 内存占用更低。** 需要编译大量着色器的游戏在保存大型管线缓存时所需的内存更少。启用磁盘缓存后，每个管线缓存最多保留 64 MiB 的着色器数据，其余只存储键。清空磁盘缓存后，部分着色器可能需要重新编译。
+- **加载后释放更多内存。** 所有空闲命令池共用 256 MiB 的 Metal 命令存储预算。对于频繁请求 GPU 时间戳的游戏，硬件计数器耗尽后的命令内存占用也有所降低。
+- **图形稳定性。** 修复了游戏在 Metal 完成工作前释放资源时可能导致的崩溃。MoltenVK 还支持更多着色器布局，并能向顶点着色器传递正确的绘制索引。
+- **全新应用图标。** 在程序坞中找蓝色手柄即可。
+
+**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 与 DirectX 12 功能级别 12_0 需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL（DXMT）源码见 `FX-Steam-Launcher-1.10.2-gpl-sources.tar`。
+
+]]></description>
+            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.2/FX-Steam-Launcher-1.10.2.dmg" length="99745729" type="application/octet-stream" sparkle:edSignature="hi3kNBVkMm254MD5CEvdN9psgyY9xWv45apWmZ0NlEbMLlnTK/KgHnRhCyiu1EVvX5DsgKrPfcS66rD+ENqVCg=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.2/FX.Steam.Launcher1.10.2-1.10.1.delta" sparkle:deltaFrom="1.10.1" length="5432014" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="uAUfGOlotgq1wXYham+ZTfGbgFIxvoKKpaXqwRhE02VUmJRW9/StP4ZdnQbf2QI+iFIgptowVFnDtTJeQ+GHCQ=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.2/FX.Steam.Launcher1.10.2-1.10.0.delta" sparkle:deltaFrom="1.10.0" length="5294874" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="rsnU8Un4MGFaDh9FLuHPa9qoCrfCjQbRtHws34yvozHCKUurOnQ3q41PpJgEW/ykOCQEXoAgVwaCg8XjWBUvAA=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.2/FX.Steam.Launcher1.10.2-1.9.17.delta" sparkle:deltaFrom="1.9.17" length="8240622" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="wuwMYHitlT86F4WcYAvHAwAlxLpljfdO8zLZ9hhQzcAORtp3cLFd/TYPOelLyjYa43A+iYHXTv2nT/ppQlZEBw=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.10.1</title>
             <pubDate>Sat, 05 Dec 2026 22:32:02 +0300</pubDate>
             <link>https://fxgl.github.io/steamac/</link>
@@ -14,29 +62,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
             <sparkle:shortVersionString>1.10.1</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[New since 1.10.0.
-
-- **DXMT games exit again.** Quitting a game on DXMT (seen with Death's Door) often left it running with a frozen picture until SteamOS was restarted. DXMT now wakes its rendering threads until they stop, so the game closes.
-
-**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and DirectX 12 feature level 12_0 need macOS 26+). Signed with a Developer ID (FX GAMES FZ LLC) and notarized by Apple. If you run 1.9.11 or later, this version also arrives through **FX Steam Launcher → Check for Updates…**. The GPL and LGPL (DXMT) sources for this build are in `FX-Steam-Launcher-1.10.1-gpl-sources.tar`.
-
----
-
-Новое с 1.10.0.
-
-- **Игры на DXMT снова закрываются.** После выхода из игры на DXMT (замечено в Death's Door) она часто оставалась запущенной с застывшей картинкой, пока не перезапустить SteamOS. Теперь DXMT будит свои потоки отрисовки, пока они не остановятся, и игра закрывается.
-
-**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и DirectX 12 уровня 12_0 нужна macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. Если у вас 1.9.11 или новее, эта версия приходит и через **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов (DXMT) этой сборки — в `FX-Steam-Launcher-1.10.1-gpl-sources.tar`.
-
----
-
-1.10.0 以来的新内容。
-
-- **DXMT 游戏可以正常退出了。** 退出使用 DXMT 的游戏（见于《死亡之门》）后，游戏常常仍在运行、画面冻结，直到重启 SteamOS。现在 DXMT 会持续唤醒其渲染线程直到它们停止，游戏得以关闭。
-
-**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 与 DirectX 12 功能级别 12_0 需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。若你在用 1.9.11 或更新版本，也可通过 **FX Steam Launcher → 检查更新…** 获得此版本。本构建的 GPL 与 LGPL（DXMT）源码见 `FX-Steam-Launcher-1.10.1-gpl-sources.tar`。
-
-]]></description>
             <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.1/FX-Steam-Launcher-1.10.1.dmg" length="97199059" type="application/octet-stream" sparkle:edSignature="hdYM33/d+nGv3VwAJZobvZsOX6nZMlbSplNY2J5+AgpHUDQn6I6GraKyGqFOSW1tafg2XhHYoWhJ2rizd07ICg=="/>
             <sparkle:deltas>
                 <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.1/FX.Steam.Launcher1.10.1-1.10.0.delta" sparkle:deltaFrom="1.10.0" length="183046" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="8CeTSoE1OL7pwXuRFOn/0E6K0r0QkiQJ82MNUcXRcrI5WI7OuFbZL84ytpiYch1Kgq7pz/pOQsN5/bqTBmK5Bg=="/>
@@ -53,53 +78,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
             <sparkle:shortVersionString>1.10.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[New since 1.9.17.
-
-- **SteamOS setup assistant.** The first run is now a guided setup instead of an alert and a form: install SteamOS or use an existing disk, pick where it goes (with the free space and the ~27 GB it needs), accept Valve's agreements, then follow Preparing → Downloading → Writing → Finishing with time left, stop, resume and try again. Settings › Advanced › *Create New Disk…* opens the same assistant.
-- **New boot screen.** An animated backdrop and an intro while SteamOS starts, with the steps Virtual Machine → SteamOS → Steam. *Reduce Motion* keeps it still.
-- **Far fewer shader freezes.** While no game runs, SteamOS now pre-compiles the shaders of installed games, and an upper-left card shows when shaders compile. With KosmicKrisp, a draw or compute pass whose Metal program is still compiling is left out of that one frame instead of freezing the whole VM, and the programs a frame waits for compile first, smallest first, ahead of Steam's background pre-compilation. In Boltgun's first minute with empty caches, frames went from 1,595 to over 3,400 and the longest freeze from 28 s to about a second.
-- **One shader cache, and a Shaders tab.** Shaders that KosmicKrisp and DXMT compile go to one cache (4 GB by default) that drops the least recently used ones when full; the old cache dropped the shaders Steam uses on every start first, so they compiled again. Settings › Shaders shows its size and what each game and graphics path takes, clears one game or everything, and has the compiling card, an option to leave Steam's background pre-compilation out of it, and an option to make draws wait for their shaders instead. The old Mesa cache in `~/.cache/mesa_shader_cache` is removed once.
-- **Memory goes back to macOS.** RAM that SteamOS frees is returned to macOS instead of staying charged to the VM, guest RAM is no longer counted twice, and while the Mac is short of memory and no game runs, SteamOS drops its file cache. If a game closes after a short session or under memory pressure, the launcher offers **Report…**; a game start warns when the Mac is low on memory.
-- **Smoother picture.** Each game frame stays on screen for whole display refreshes, so a 60 FPS game on a 120 Hz display no longer micro-stutters, and the virtual display supports variable refresh.
-- **Noita.** Fixed a freeze in Venus presentation, and the cursor no longer jumps to the window's top-left corner while playing.
-- **DXMT.** The x86-64 DXMT tool sits on top of Proton 10.0 without changing any Proton in place, and games on other Protons keep DXVK; a game whose prefix an earlier Proton or the ARM64EC tool made starts on it the first time. DXMT games now show their FPS in game statistics; after a GPU fault their picture recovers instead of freezing for good; the launcher no longer keeps the shaders of games that have exited (Overwatch 2: ~8.6 GB); quitting no longer hangs. Overwatch's camera no longer turns to the sky after alt-tab or a pause.
-- **Fixes.** BeamNG.drive no longer crashes on a vertex buffer past Metal's limit; Counter-Strike 2 no longer fails on a damaged pipeline cache; disk creation works on volumes whose name contains a tab, `%`, `#` or `?`. PRAGMATA gets launch defaults. KosmicKrisp keeps less memory for compiled shader sources.
-
-**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and DirectX 12 feature level 12_0 need macOS 26+). Signed with a Developer ID (FX GAMES FZ LLC) and notarized by Apple. If you run 1.9.11 or later, this version also arrives through **FX Steam Launcher → Check for Updates…**. The GPL and LGPL (DXMT) sources for this build are in `FX-Steam-Launcher-1.10.0-gpl-sources.tar`.
-
----
-
-Новое с 1.9.17.
-
-- **Помощник установки SteamOS.** Первый запуск теперь проводит по шагам вместо окна с предупреждением и формы: установить SteamOS или выбрать готовый диск, указать, куда его поставить (со свободным местом и нужными ~27 ГБ), принять соглашения Valve и следить за этапами «Подготовка → Загрузка → Запись → Завершение» с оставшимся временем, остановкой, продолжением и повтором. Настройки › Дополнительно › *Создать новый диск…* открывает тот же помощник.
-- **Новый экран загрузки.** Анимированный фон и заставка при запуске SteamOS, шаги «Виртуальная машина → SteamOS → Steam». С *Уменьшением движения* экран остаётся неподвижным.
-- **Гораздо меньше фризов из-за шейдеров.** Пока игра не запущена, SteamOS заранее компилирует шейдеры установленных игр, а карточка в левом верхнем углу показывает, что шейдеры компилируются. С KosmicKrisp отрисовка или вычисление, чья программа Metal ещё компилируется, пропускается в одном кадре вместо того, чтобы замораживать всю VM, а программы, которых ждёт кадр, компилируются первыми, начиная с самых маленьких, раньше фоновой предкомпиляции Steam. В первую минуту Boltgun с пустыми кешами кадров стало больше 3 400 вместо 1 595, а самый долгий фриз сократился с 28 с примерно до секунды.
-- **Единый кеш шейдеров и вкладка «Шейдеры».** Шейдеры, которые компилируют KosmicKrisp и DXMT, хранятся в одном кеше (по умолчанию 4 ГБ); когда он заполнен, первыми удаляются те, что давно не использовались. Старый кеш первыми выбрасывал шейдеры, которые Steam использует при каждом запуске, и они компилировались заново. Настройки › Шейдеры показывают размер кеша и сколько занимает каждая игра и графический движок, очищают одну игру или всё, а также включают карточку компиляции, позволяют не учитывать в ней фоновую предкомпиляцию Steam и заставить отрисовку ждать свои шейдеры. Старый кеш Mesa в `~/.cache/mesa_shader_cache` удаляется один раз.
-- **Память возвращается macOS.** Освобождённая SteamOS память возвращается macOS, а не остаётся за VM; память гостя больше не учитывается дважды; когда Mac не хватает памяти и игра не запущена, SteamOS сбрасывает файловый кеш. Если игра закрылась после короткой сессии или при нехватке памяти, лаунчер предлагает **Сообщить…**; при запуске игры появляется предупреждение, если у Mac мало памяти.
-- **Плавнее картинка.** Каждый кадр игры держится на экране целое число обновлений дисплея, поэтому игра на 60 FPS на дисплее 120 Гц больше не подёргивается; виртуальный дисплей поддерживает переменную частоту обновления.
-- **Noita.** Исправлено зависание при выводе кадров Venus, и курсор больше не прыгает в левый верхний угол окна во время игры.
-- **DXMT.** x86-64 инструмент DXMT работает поверх Proton 10.0, ничего не меняя внутри Proton, а игры на других Proton остаются на DXVK; игра, чей префикс создал более ранний Proton или инструмент ARM64EC, запускается на нём с первого раза. Игры DXMT теперь показывают FPS в статистике игр; после сбоя GPU их картинка восстанавливается, а не замирает навсегда; лаунчер больше не хранит шейдеры завершившихся игр (Overwatch 2: ~8,6 ГБ); выход больше не зависает. Камера в Overwatch больше не уходит в небо после alt-tab или паузы.
-- **Исправления.** BeamNG.drive больше не падает на вершинном буфере за пределом Metal; Counter-Strike 2 больше не ломается на повреждённом кеше конвейеров; создание диска работает на томах, в имени которых есть табуляция, `%`, `#` или `?`. Для PRAGMATA добавлены параметры запуска. KosmicKrisp держит меньше памяти под исходники скомпилированных шейдеров.
-
-**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и DirectX 12 уровня 12_0 нужна macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. Если у вас 1.9.11 или новее, эта версия приходит и через **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов (DXMT) этой сборки — в `FX-Steam-Launcher-1.10.0-gpl-sources.tar`.
-
----
-
-1.9.17 以来的新内容。
-
-- **SteamOS 安装助手。** 首次运行改为分步引导，取代原来的提示框和表单：安装 SteamOS 或使用已有磁盘，选择安装位置（显示可用空间及所需的约 27 GB），接受 Valve 的协议，然后按“准备 → 下载 → 写入 → 完成”查看进度、剩余时间，并可停止、继续和重试。设置 › 高级 › *创建新磁盘…* 打开同一助手。
-- **全新启动画面。** SteamOS 启动时显示动画背景和开场动画，步骤为“虚拟机 → SteamOS → Steam”。开启*减弱动态效果*时画面保持静止。
-- **着色器卡顿大幅减少。** 没有游戏运行时，SteamOS 会预先编译已安装游戏的着色器，左上角的卡片会显示着色器编译进度。使用 KosmicKrisp 时，Metal 程序仍在编译的绘制或计算会在该帧中跳过，而不再冻结整个虚拟机；画面正在等待的程序优先编译、从小到大，先于 Steam 的后台预编译。在缓存为空的 Boltgun 第一分钟里，帧数从 1,595 增加到 3,400 以上，最长卡顿从 28 秒缩短到约 1 秒。
-- **统一的着色器缓存与“着色器”设置页。** KosmicKrisp 与 DXMT 编译的着色器存入同一个缓存（默认 4 GB），满了以后先移除最久未使用的；旧缓存会先丢掉 Steam 每次启动都要用的着色器，导致它们重新编译。设置 › 着色器显示缓存大小以及各游戏和各图形路径的占用，可清除单个游戏或全部，还可开关编译卡片、在卡片中不计 Steam 的后台预编译，或让绘制等待其着色器。`~/.cache/mesa_shader_cache` 中的旧 Mesa 缓存会被删除一次。
-- **内存归还 macOS。** SteamOS 释放的内存会归还给 macOS，而不再计入虚拟机；客户机内存不再重复计算；当 Mac 内存紧张且没有游戏运行时，SteamOS 会释放文件缓存。若游戏在短时间运行后或内存压力下关闭，启动器会提供**报告…**；游戏启动时若 Mac 内存不足会给出警告。
-- **画面更流畅。** 每个游戏帧在屏幕上停留整数个显示刷新周期，60 FPS 的游戏在 120 Hz 显示器上不再微卡顿；虚拟显示器支持可变刷新率。
-- **Noita。** 修复了 Venus 呈现中的卡死，游戏中光标不再跳到窗口左上角。
-- **DXMT。** x86-64 DXMT 工具基于 Proton 10.0 运行，不再就地修改任何 Proton，使用其他 Proton 的游戏继续使用 DXVK；前缀由更早的 Proton 或 ARM64EC 工具创建的游戏也能首次即在其上启动。DXMT 游戏现在会在游戏统计中显示 FPS；GPU 故障后画面会恢复，而不是永久卡住；启动器不再保留已退出游戏的着色器（Overwatch 2：约 8.6 GB）；退出不再卡住。Overwatch 在切换窗口或暂停后视角不再转向天空。
-- **修复。** BeamNG.drive 不再因超出 Metal 限制的顶点缓冲而崩溃；Counter-Strike 2 不再因损坏的管线缓存而失败；卷名包含制表符、`%`、`#` 或 `?` 时也能创建磁盘。为 PRAGMATA 添加了启动参数。KosmicKrisp 为已编译着色器源码占用的内存更少。
-
-**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 与 DirectX 12 功能级别 12_0 需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。若你在用 1.9.11 或更新版本，也可通过 **FX Steam Launcher → 检查更新…** 获得此版本。本构建的 GPL 与 LGPL（DXMT）源码见 `FX-Steam-Launcher-1.10.0-gpl-sources.tar`。
-
-]]></description>
             <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.0/FX-Steam-Launcher-1.10.0.dmg" length="97224628" type="application/octet-stream" sparkle:edSignature="duMWtrW3Yrfcy03zs5Ety9Xw2s5gGHA3Jr3/lLFmxAOJfL3C6uH017T3zuQodnHIDmXVPmyymSEvUyhqhOXrAg=="/>
             <sparkle:deltas>
                 <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.0/FX.Steam.Launcher1.10.0-1.9.17.delta" sparkle:deltaFrom="1.9.17" length="5342446" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="gxB3KtFDQYJGT5tbO8gzSS7umoDNtUqycgSKSiivtQGxW2JRgxrR7u9byxslMGf0B1a1KjfS43ghEB45uUmwCw=="/>
@@ -107,48 +85,9 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
                 <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.0/FX.Steam.Launcher1.10.0-1.9.15.delta" sparkle:deltaFrom="1.9.15" length="6008482" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="5258pp8s/KECRJuMkfxgQxOIIlCs9WYm+8u35XuuN7OPxo/fmrUlyylIyP/rtppSgZDueLq6Gf/4w7PYHxnuDQ=="/>
             </sparkle:deltas>
         </item>
-        <item>
-            <title>1.9.17</title>
-            <pubDate>Sun, 29 Nov 2026 16:53:14 +0300</pubDate>
-            <link>https://fxgl.github.io/steamac/</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
-            <sparkle:version>1.9.17</sparkle:version>
-            <sparkle:shortVersionString>1.9.17</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[New since 1.9.16.
-
-- **Crash fixed (KosmicKrisp).** 1.9.16 crashed the whole VM when a game started a query type that KosmicKrisp does not support, such as the pipeline statistics that DirectX 11 games request through DXVK (seen in Sonic Frontiers). These queries now return zero counters, and the game keeps running.
-
-**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and DirectX 12 feature level 12_0 need macOS 26+). Signed with a Developer ID (FX GAMES FZ LLC) and notarized by Apple. If you run 1.9.11 or later, this version also arrives through **FX Steam Launcher → Check for Updates…**. The GPL and LGPL (DXMT) sources for this build are in `FX-Steam-Launcher-1.9.17-gpl-sources.tar`.
-
----
-
-Новое с 1.9.16.
-
-- **Исправлен сбой (KosmicKrisp).** В 1.9.16 вся VM падала, когда игра запускала запрос, который KosmicKrisp не поддерживает, например статистику конвейера, которую игры на DirectX 11 запрашивают через DXVK (замечено в Sonic Frontiers). Теперь такие запросы возвращают нулевые счётчики, и игра продолжает работать.
-
-**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и DirectX 12 уровня 12_0 нужна macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. Если у вас 1.9.11 или новее, эта версия приходит и через **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов (DXMT) этой сборки — в `FX-Steam-Launcher-1.9.17-gpl-sources.tar`.
-
----
-
-1.9.16 以来的新内容。
-
-- **修复崩溃（KosmicKrisp）。** 在 1.9.16 中，当游戏发起 KosmicKrisp 不支持的查询类型时（例如 DirectX 11 游戏通过 DXVK 请求的管线统计），整个虚拟机会崩溃（见于《索尼克 未知边境》）。现在这类查询返回零计数，游戏可继续运行。
-
-**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 与 DirectX 12 功能级别 12_0 需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。若你在用 1.9.11 或更新版本，也可通过 **FX Steam Launcher → 检查更新…** 获得此版本。本构建的 GPL 与 LGPL（DXMT）源码见 `FX-Steam-Launcher-1.9.17-gpl-sources.tar`。
-
-]]></description>
-            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.17/FX-Steam-Launcher-1.9.17.dmg" length="96065824" type="application/octet-stream" sparkle:edSignature="WDAuouoatR+VsKcbn3AWu/V5G7JyEfrthl/LsymgmOCIOr18AMOSsPsucp8rqIc0PFxzmNsdXLkCCJTFKOFfDA=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.17/FX.Steam.Launcher1.9.17-1.9.16.delta" sparkle:deltaFrom="1.9.16" length="116718" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="nC4eM+wB1N63K6BvAIqqGLm8ogm8T37JEKM8IuFVH4N6APk3DCfvT2+jBsxCdORoKTNhVmsfN0CNGtKyEGGADA=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.17/FX.Steam.Launcher1.9.17-1.9.15.delta" sparkle:deltaFrom="1.9.15" length="1630462" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="sPTRXNO3ypfkXuXvL8mo/rzFm0+xyxAXGe8+piGl2Va9D/r8c6R+/PhrsWF2vPz8w1TOpp+YLsbbOyvJPu/AAw=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.9.17/FX.Steam.Launcher1.9.17-1.9.14.delta" sparkle:deltaFrom="1.9.14" length="1625054" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="0w0edmCuidiOKwh3bPxOU1hTEDv9YYlk/jgGuagdsh2PXDol/lFbDdDTOv1Zfq8v4vBQuvQ4k0Qpwvp2VRyQAQ=="/>
-            </sparkle:deltas>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: d/yC2SyyIaZmrqBrTuz4yFnxA68NAJ3Zs0ZMkLK3iOC11wHbgt94QRnv6IqniS/LIwUWmn6B5cYIvoyJaHapCw==
-length: 25872
+edSignature: XkMrlE3pQe8g7ZF+IUQcLSpQ2AMaezloRPPkoPNxG0OUDslozs3KC2S2u/uq2WtgwQUzWCVDAdO4UfZZfJXNDA==
+length: 11329
 -->
