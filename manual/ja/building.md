@@ -255,6 +255,25 @@ SSH は 1 つのスイッチで切り替えます: **Settings → Advanced → E
 パスワードはありません。ターミナルからは、`steamac-vm --ssh-password <disk>` でユーザー、パスワード、
 状態を表示できます。
 
+## D3DMetal (GPTK)
+
+この実験には Rosetta、各自で用意した Apple Game Porting Toolkit の `D3DMetal.framework`、最新のゲスト成果物、
+Proton 11.0 (ARM64) をインストール済みで停止中の SteamOS VM が必要です。
+`LLVM_MINGW` に LLVM-MinGW のディレクトリ、`STEAMAC_AARCH64_SYSROOT` に glibc、
+libdrm、libxcb、xcb-dri3、xcb-present を含む ARM64 Linux の sysroot を設定します。
+
+```sh
+./build.sh host
+./build.sh d3dmetal
+D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
+  sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
+```
+
+D3D11/12 では Steam のゲームごとの互換性設定で **SteamMac D3DMetal** を選びます。
+D3D10 には標準の Proton を使ってください。ツールごとに
+別のプレフィックスを使うため、切り替える前にローカルのセーブデータをバックアップしてください。
+通常起動時や選択したツールの配置に失敗した場合は、標準の Proton と元のプレフィックスが使われます。
+
 ## Docker を使わない SteamOS ディスクの作成
 
 アプリのユーザーは Docker を必要としません: ランチャー自身がディスクを作成します — 初回起動時の

@@ -267,6 +267,24 @@ in the dev launcher, the password is generated only via the button (Docker-built
 password. From the terminal, `steamac-vm --ssh-password <disk>` prints the user, password, and
 status.
 
+## D3DMetal (GPTK)
+
+You need Rosetta, a local copy of `D3DMetal.framework` from Apple’s Game Porting Toolkit,
+current guest artifacts and a stopped SteamOS VM with Proton 11.0 (ARM64) installed.
+Set `LLVM_MINGW` to your LLVM-MinGW directory and `STEAMAC_AARCH64_SYSROOT` to an
+ARM64 Linux sysroot with glibc, libdrm, libxcb, xcb-dri3 and xcb-present.
+
+```sh
+./build.sh host
+./build.sh d3dmetal
+D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
+  sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
+```
+
+Select **SteamMac D3DMetal** for D3D11/12 in the game's Steam compatibility settings.
+Use stock Proton for D3D10. Back up local saves before switching, as the tool uses a
+separate prefix. Normal boots and failed staging use stock Proton with the original prefix.
+
 ## Creating the SteamOS disk without Docker
 
 The app user does not need Docker: the launcher creates the disk itself — through the setup
