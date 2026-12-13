@@ -184,6 +184,7 @@ enum SettingsSelfTest {
             + sharedLibrarySelfCheck() + gptkSelfCheck()
             + GameSessionTracker.selfCheck()
             + MemoryReclaim.selfCheck()
+        failures += CrashReporting.graphicsSelfCheck()
         var lowDPI = Options()
         lowDPI.dpi = 50
         lowDPI.displayWidth = 8192

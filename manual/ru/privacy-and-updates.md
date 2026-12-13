@@ -84,8 +84,10 @@
   любой другой `.app` (`bundle.sh`, ad-hoc/переподписанные копии, `dist.sh --no-notarize`),
   `development` — `work/out/steamac-vm` вне бандла; macOS, модель Mac, GPU, vCPU/RAM, режим дисплея,
   UUID сборок libkrun / virglrenderer / MoltenVK, `MVK_PATCH_REVISION`, версия ядра, BUILD_ID SteamOS
-  и релиз слоя (из строк initramfs), `appid` игры в фокусе гостя (пока она в фокусе), случайный ID
-  установки.
+  и релиз слоя (из строк initramfs), `appid` игры в фокусе гостя и её графический путь, если известен
+  (`game_gfx`: `vulkan`, `dxmt` или `gptk`), разрешён ли GPTK при этой загрузке (`gptk`: `allowed`
+  или `off`), случайный ID установки. Разрешение GPTK не означает, что игра его использует.
+  Путь к фреймворку в теги не попадает.
 
 Не отправляется: консоль гостя (hvc0), имя пользователя и компьютера (`/Users/<имя>` → `~`, имя и
 hostname вырезаются), IP (`sendDefaultPii=false`, сервер не выводит IP), локаль/часовой пояс,

@@ -85,7 +85,9 @@ What is sent:
   `development` — `work/out/steamac-vm` outside the bundle; macOS, Mac model, GPU, vCPU/RAM, display
   mode, build UUIDs of libkrun / virglrenderer / MoltenVK, `MVK_PATCH_REVISION`, kernel version,
   SteamOS BUILD_ID and layer release (from initramfs lines), the `appid` of the game in guest focus
-  (while it is in focus), and a random installation ID.
+  (while it is in focus), its reported graphics path (`game_gfx`: `vulkan`, `dxmt` or `gptk`) when
+  known, whether this boot allows GPTK (`gptk`: `allowed` or `off`), and a random installation ID.
+  Allowing GPTK does not mean the game uses it. The framework path is not a tag.
 
 Not sent: guest console (hvc0), user and computer names (`/Users/<name>` → `~`, name and hostname are
 redacted), IP address (`sendDefaultPii=false`, the server does not expose IP addresses), locale/time

@@ -49,7 +49,8 @@ SDK 根本不启动、不联网（已落盘报告保留在原处、不发送）�
   `source-build` ——其他 `.app`（`bundle.sh`、ad-hoc/重签拷贝、`dist.sh --no-notarize`），
   `development` ——包外 `work/out/steamac-vm`；macOS、Mac 机型、GPU、vCPU/内存、显示模式、libkrun / virglrenderer / MoltenVK 构建 UUID、`MVK_PATCH_REVISION`、内核版本、
   SteamOS BUILD_ID 与层 release（initramfs 行）、焦点游戏 `appid`
-  （有焦点期间）与随机安装 ID。
+  （有焦点期间）及已知的实际图形路径（`game_gfx`：`vulkan`、`dxmt` 或 `gptk`）、本次启动是否允许 GPTK
+  （`gptk`：`allowed` 或 `off`）与随机安装 ID。允许 GPTK 不代表游戏正在使用它。标签中不含框架路径。
 
 不发送：客户机控制台（hvc0）、用户与电脑名（`/Users/<name>` → `~`，名与主机名脱敏）、IP 地址（`sendDefaultPii=false`，服务器不暴露 IP）、locale/时区、Steam 账号、游戏标题（仅 App ID）或文件。监管器经通道转发两进程 stderr（终端/日志中照常出现），故崩溃虚拟机进程的末尾行它也能看到。
 

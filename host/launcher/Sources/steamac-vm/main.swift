@@ -413,11 +413,10 @@ do {
         log("guest is rebooting: the VM will be restarted")
     }
     progress.onGameName = { id, name in settings.setGameName(name, for: id) }
-    // `appid` tag of crash/error reports (the window and GamePause chain their handlers after this).
     progress.onFocus = { focus in
-        CrashReporting.focusedGame(focus)
         if case .game(let appid) = focus { ShaderStore.setApp(appid) } else { ShaderStore.setApp(nil) }
     }
+    CrashReporting.trackGameContext(progress)
     lifecycle.gameProfiles = GameProfileController(settings: settings, progress: progress, port: progressPort,
         options: options, window: { lifecycle.window?.window }, restart: { lifecycle.requestRestart() })
     progress.onProvision = { ok, reason in Provision.finished(ok: ok, reason: reason, payload: options.provisionPayload) }

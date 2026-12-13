@@ -133,6 +133,7 @@ enum Supervisor {
         var boot = 1
         var frame: String?
         while true {
+            CrashReporting.supervisorClearBoot(runDir: dir)
             var o: Options
             do {
                 o = try resolve()

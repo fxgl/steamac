@@ -93,6 +93,8 @@ enum CrashReporting {
     // MARK: state
 
     private static let lock = NSLock()
+    /// Serialize VM scope changes and their file publication (focus, kernel scan, memory timer).
+    private static let vmContextLock = NSLock()
     nonisolated(unsafe) private static var role = Role.launcher
     nonisolated(unsafe) private static var configured = false
     nonisolated(unsafe) private(set) static var running = false
@@ -215,6 +217,8 @@ enum CrashReporting {
             memoryWatch.start()
         }
         if let reason = runOverride {
+            // The local problem-report bundle still uses the VM's snapshots when sending is off.
+            if role == .vm { vmContext(bootTags(cmdline: options.cmdline, boot: Supervisor.bootNumber)) }
             log("crash reporting: off for this run (\(reason))")
             return
         }
@@ -300,11 +304,8 @@ enum CrashReporting {
     /// (only reports call this).
     static func tagSnapshot(runDir dir: String?) -> [String: String] {
         var t = locked { tags }
-        if let dir, let data = FileManager.default.contents(atPath: dir + "/sentry-tags.json"),
-           let vm = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] {
-            t.merge(vm) { old, _ in old }
-        }
-        return t.mapValues(scrub)
+        if role == .launcher, let boot = t["boot"] { mergeVMContext(into: &t, from: dir, boot: boot) }
+        return scrubTags(t)
     }
 
     /// The last event either process of this session sent (run dir file), else this process's.
@@ -329,10 +330,33 @@ enum CrashReporting {
     /// Tags are kept as given (none carries user data by construction) and scrubbed where they
     /// leave the process: beforeSend (scope tags included), report() and tagSnapshot. Scrubbing
     /// here would build the identity patterns on every boot, reporting off included.
-    private static func setTags(_ new: [String: String]) {
+    private static func setTags(_ new: [String: String], removing: [String] = []) {
         let clean = new.filter { !$0.value.isEmpty }.mapValues { String($0.prefix(200)) }
-        locked { tags.merge(clean) { $1 } }
-        if locked({ running }) { SentrySDK.configureScope { $0.setTags(clean) } }
+        let (removed, running) = locked {
+            let removed = removing.filter { tags.removeValue(forKey: $0) != nil }
+            tags.merge(clean) { $1 }
+            return (removed, self.running)
+        }
+        if running, !removed.isEmpty || !clean.isEmpty {
+            SentrySDK.configureScope { scope in
+                for key in removed { scope.removeTag(key: key) }
+                if !clean.isEmpty { scope.setTags(clean) }
+            }
+        }
+    }
+
+    private enum GPTKPermission: String {
+        case allowed, off
+
+        init(cmdline: String) {
+            // The guest stages its GPTK tool only when opted in on this boot. The resolved
+            // command line excludes unavailable runtimes and respects an explicit =0.
+            self = cmdline.split(whereSeparator: \.isWhitespace).contains("steamac.gptk=1") ? .allowed : .off
+        }
+    }
+
+    private static func bootTags(cmdline: String, boot: Int) -> [String: String] {
+        ["boot": String(boot), "gptk": GPTKPermission(cmdline: cmdline).rawValue]
     }
 
     private static func hostTags(options: Options) {
@@ -366,7 +390,6 @@ enum CrashReporting {
     /// VM process: boot settings, kernel version (scanned from the Image in the background).
     private static func vmTags(options: Options) {
         var context = [
-            "boot": String(Supervisor.bootNumber),
             "display_mode": options.headless ? "headless"
                 : "\(options.guestSize.0)x\(options.guestSize.1)@\(options.refreshRate) \(options.fullscreen ? "fullscreen" : "windowed")"
                     + (options.pixelScale > 1 ? " retina \(options.pixelScale)x" : ""),
@@ -375,6 +398,7 @@ enum CrashReporting {
             "sound": options.sound ? "on" : "off",
             "metal_cache": MetalCompilerCache.outcome,
         ]
+        context.merge(bootTags(cmdline: options.cmdline, boot: Supervisor.bootNumber)) { _, new in new }
         context.merge(MetalHUD.diagnostics(requested: LauncherSettings.shared.metalHUD)) { _, new in new }
         context["metal_instrumentation"] = MetalInstrumentation.current().tag
         vmContext(context)
@@ -385,20 +409,44 @@ enum CrashReporting {
         }
     }
 
+    private static let vmTagsFile = "/sentry-tags.json"
+    private static let vmTagKeys: Set<String> = [
+        "boot", "display_mode", "kernel", "steamos_build", "layer", "network", "sound", "mouse", "appid",
+        "game_gfx", "gptk", "metal_cache", "metal_hud", "metal_hud_injected", "metal_hud_requested",
+        "metal_hud_driver", "metal_instrumentation",
+    ]
+
     /// VM-process tags the supervisor's reports carry too (run dir file, read at report time).
-    private static func vmContext(_ new: [String: String], removing: String? = nil) {
-        setTags(new)
-        if let key = removing {
-            let had = locked { tags.removeValue(forKey: key) != nil }
-            if had && locked({ running }) { SentrySDK.configureScope { $0.removeTag(key: key) } }
-        }
+    private static func vmContext(_ new: [String: String], removing: [String] = []) {
+        vmContextLock.lock()
+        defer { vmContextLock.unlock() }
+        setTags(new, removing: removing)
         guard role == .vm, let dir = Supervisor.runDir else { return }
-        let keys = ["boot", "display_mode", "kernel", "steamos_build", "layer", "network", "sound", "mouse", "appid", "metal_cache",
-                    "metal_hud", "metal_hud_injected", "metal_hud_requested", "metal_hud_driver", "metal_instrumentation"]
-        let snapshot = locked { tags.filter { keys.contains($0.key) } }
-        if let data = try? JSONSerialization.data(withJSONObject: snapshot) {
-            try? data.write(to: URL(fileURLWithPath: dir + "/sentry-tags.json"), options: .atomic)
+        let snapshot = locked { tags }
+        writeVMContext(snapshot, to: dir)
+    }
+
+    private static func writeVMContext(_ snapshot: [String: String], to dir: String) {
+        do {
+            let data = try JSONSerialization.data(withJSONObject: snapshot.filter { vmTagKeys.contains($0.key) })
+            try data.write(to: URL(fileURLWithPath: dir + vmTagsFile), options: .atomic)
+        } catch {
+            // Prefer no child context to stale focus tags if the run dir can no longer be written.
+            discardVMContext(in: dir)
         }
+    }
+
+    private static func discardVMContext(in dir: String) {
+        try? FileManager.default.removeItem(atPath: dir + vmTagsFile)
+    }
+
+    private static func mergeVMContext(into tags: inout [String: String], from dir: String?, boot: String) {
+        guard let dir, let data = FileManager.default.contents(atPath: dir + vmTagsFile),
+              var vm = (try? JSONSerialization.jsonObject(with: data)) as? [String: String], vm["boot"] == boot
+        else { return }
+        // The child's resolved boot options supersede the supervisor's pre-spawn options.
+        if let permission = vm.removeValue(forKey: "gptk") { tags["gptk"] = permission }
+        tags.merge(vm) { old, _ in old }
     }
 
     /// Persist independently of the breadcrumb ring: shader/encoder logs can evict the HUD
@@ -414,14 +462,64 @@ enum CrashReporting {
         vmContext(["metal_instrumentation": summary])
     }
 
-    /// VM process: the game that has the guest's focus (`appid` tag of both processes' events
-    /// while it has; Steam, the desktop or an unknown app id clear it).
-    static func focusedGame(_ focus: GuestFocus) {
+    /// VM process: focus selects a running game's actual path, never its configured preference.
+    static func trackGameContext(_ progress: BootProgress) {
         guard configured, role == .vm else { return }
-        if case .game(let id) = focus, id > 0 {
-            vmContext(["appid": String(id)])
-        } else {
-            vmContext([:], removing: "appid")
+        observeGameContext(progress) { vmContext($0, removing: $1) }
+    }
+
+    private struct FocusedGame {
+        struct Run { var path: GuestGraphicsPath? }
+        var appid: Int?
+        var runs: [Int: Run] = [:]
+        var path: GuestGraphicsPath? { appid.flatMap { runs[$0]?.path } }
+
+        mutating func focus(_ focus: GuestFocus) {
+            if case .game(let id) = focus, id > 0 {
+                appid = id
+            } else {
+                appid = nil
+                if focus == .sessionEnded { runs.removeAll() }
+            }
+        }
+
+        mutating func receive(_ event: GuestGameEvent) {
+            switch event {
+            case .start(let id): runs[id] = Run(path: nil)
+            case .gfx(let id, let path): runs[id]?.path = path
+            case .exit(let id): runs.removeValue(forKey: id)
+            case .memory, .proton: break
+            }
+        }
+    }
+
+    private static func observeGameContext(_ progress: BootProgress, publish: @escaping ([String: String], [String]) -> Void) {
+        var game = FocusedGame()
+        func update(_ change: (inout FocusedGame) -> Void) {
+            let (oldID, oldPath) = (game.appid, game.path)
+            change(&game)
+            let (id, path) = (game.appid, game.path)
+            guard oldID != id || oldPath != path else { return }
+            var new: [String: String] = [:]
+            var removing: [String] = []
+            if oldPath != path {
+                if let path { new["game_gfx"] = path.rawValue } else { removing.append("game_gfx") }
+            }
+            if oldID != id {
+                if let id { new["appid"] = String(id) } else { removing.append("appid") }
+            }
+            publish(new, removing)
+        }
+
+        let previousFocus = progress.onFocus
+        progress.onFocus = { focus in update { $0.focus(focus) }; previousFocus?(focus) }
+        let previousGameEvent = progress.onGameEvent
+        progress.onGameEvent = { event in
+            switch event {
+            case .start, .gfx, .exit: update { $0.receive(event) }
+            case .memory, .proton: break
+            }
+            previousGameEvent?(event)
         }
     }
 
@@ -440,19 +538,30 @@ enum CrashReporting {
 
     // MARK: supervisor hooks
 
+    /// Drop the previous boot's diagnostics before resolving options or launching helpers for
+    /// the next one. First-run handoff can also start a new child without incrementing `boot`.
+    static func supervisorClearBoot(runDir dir: String) {
+        guard configured, role == .launcher else { return }
+        discardVMContext(in: dir)
+        setTags([:], removing: ["gptk", "boot"])
+    }
+
     /// Before each boot: follow the setting, remember the run dir, give the VM process the run id.
     static func supervisorBoot(_ o: Options, boot: Int, runDir dir: String, env: inout [String: String]) {
         guard configured, role == .launcher else { return }
-        runDir = dir
         try? FileManager.default.removeItem(atPath: dir + "/user-exit")
-        try? FileManager.default.removeItem(atPath: dir + "/sentry-tags.json")
         try? FileManager.default.removeItem(atPath: dir + "/gpu-history.txt")
-        locked { lineScanner.resetExitDiagnostics() }
+        locked {
+            runDir = dir
+            lineScanner.resetExitDiagnostics()
+        }
         let run = locked { tags["run"] } ?? String(format: "%08x", arc4random())
         env[runIdEnv] = run
-        setTags(["run": run, "boot": String(boot), "vm_cpus": String(o.cpus), "vm_mem_mib": String(o.memMiB),
-                 "vm_cpus_auto": String(o.cpusSource == .auto), "vm_mem_auto": String(o.memSource == .auto),
-                 "vulkan_driver": o.vulkanDriver.rawValue, "wmtr": o.wmtrLibrary == nil ? "off" : "on"])
+        var current = bootTags(cmdline: o.cmdline, boot: boot)
+        current.merge(["run": run, "vm_cpus": String(o.cpus), "vm_mem_mib": String(o.memMiB),
+                       "vm_cpus_auto": String(o.cpusSource == .auto), "vm_mem_auto": String(o.memSource == .auto),
+                       "vulkan_driver": o.vulkanDriver.rawValue, "wmtr": o.wmtrLibrary == nil ? "off" : "on"]) { _, new in new }
+        setTags(current)
         memoryWatch.reset()
         followSetting()
     }
@@ -761,7 +870,8 @@ enum CrashReporting {
             let limit = kind == .pipelineCompile ? FailedShaderAttachments.extraLimit : 8000
             event.extra = extra.mapValues { String(scrub($0).prefix(limit)) }
         }
-        if kind == .gpuContextFatal || kind == .vmKilled, let dir = role == .launcher ? runDir : Supervisor.runDir,
+        let (dir, boot) = role == .launcher ? locked { (runDir, tags["boot"]) } : (Supervisor.runDir, nil)
+        if kind == .gpuContextFatal || kind == .vmKilled, let dir,
            let snapshot = try? String(contentsOfFile: dir + "/gpu-history.txt", encoding: .utf8),
            let history = gpuHistory(snapshot, now: CACurrentMediaTime()) {
             var diagnostics = event.extra ?? [:]
@@ -774,12 +884,10 @@ enum CrashReporting {
         if kind == .gpuContextFatal, let outcome = LineScanner.metalOutcome(message) {
             t["metal_outcome"] = outcome
         }
-        if role == .launcher, let dir = runDir,
-           let data = FileManager.default.contents(atPath: dir + "/sentry-tags.json"),
-           let vm = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] {
-            t.merge(vm) { old, _ in old }
+        if let boot {
+            mergeVMContext(into: &t, from: dir, boot: boot)
         }
-        let scoped = t.mapValues { String(scrub($0).prefix(200)) }
+        let scoped = scrubTags(t, limit: 200)
         let attachments = kind == .pipelineCompile ? locked { failedShaderAttachments.claim(extra: extra, scrub: scrub) } : []
         let id = SentrySDK.capture(event: event) { scope in
             scope.setTags(scoped)
@@ -787,7 +895,7 @@ enum CrashReporting {
             if kind == .installationIncomplete { scope.clearBreadcrumbs() }
         }.sentryIdString
         locked { lastEvent = id }
-        if let dir = role == .launcher ? runDir : Supervisor.runDir {
+        if let dir {
             try? id.write(toFile: dir + "/last-event-id", atomically: true, encoding: .utf8)
         }
         log("crash reporting: sent \(kind.rawValue) report (\(id.prefix(8)))")
@@ -1026,6 +1134,69 @@ enum CrashReporting {
         }
         log("selftest-settings: exit check: force quit, crash report, disk image: "
             + (failures.isEmpty ? "ok" : failures.joined(separator: "; ")))
+        return failures
+    }
+
+    /// Settings self-test: drive the real progress parser and the supervisor's boot-file handoff,
+    /// without starting the SDK or a VM.
+    static func graphicsSelfCheck() -> [String] {
+        let dir = NSTemporaryDirectory() + "steamac-graphics-check-\(UUID().uuidString)"
+        do {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        } catch { return ["graphics tags: cannot make fixture directory: \(error)"] }
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+
+        var failures: [String] = []
+        let progress = BootProgress()
+        var vm = bootTags(cmdline: "rootwait steamac.gptk=1", boot: 1)
+        writeVMContext(vm, to: dir)
+        observeGameContext(progress) { new, removing in
+            for key in removing { vm.removeValue(forKey: key) }
+            vm.merge(new) { $1 }
+            writeVMContext(vm, to: dir)
+        }
+        func step(_ label: String, _ lines: [String], appid: String?, gfx: String?) {
+            for line in lines { progress.guestLine(line) }
+            var launcher = ["boot": "1", "gptk": "off"]
+            mergeVMContext(into: &launcher, from: dir, boot: "1")
+            if vm["gptk"] != "allowed" || vm["appid"] != appid || vm["game_gfx"] != gfx || vm != launcher {
+                failures.append("graphics tags: \(label)")
+            }
+        }
+        step("focus alone does not select a path", ["focus game 101"], appid: "101", gfx: nil)
+        step("late GPTK report", ["game-start 101", "game-gfx 101 gptk"], appid: "101", gfx: "gptk")
+        step("background game does not replace focused path", ["game-start 202", "game-gfx 202 vulkan"], appid: "101", gfx: "gptk")
+        step("allowed GPTK can fall back to Vulkan", ["focus game 202"], appid: "202", gfx: "vulkan")
+        step("last game's path does not follow focus", ["focus game 303", "game-start 303"], appid: "303", gfx: nil)
+        step("DXMT report", ["game-gfx 303 dxmt"], appid: "303", gfx: "dxmt")
+        step("Steam clears both tags", ["focus steam"], appid: nil, gfx: nil)
+        step("returning focus restores a running game's path", ["focus game 303"], appid: "303", gfx: "dxmt")
+        step("unknown path clears the known value", ["game-gfx 303 /Users/private/path"], appid: "303", gfx: nil)
+        step("exit drops path even before focus catches up", ["game-gfx 303 dxmt", "game-exit 303", "game-gfx 303 gptk"],
+             appid: "303", gfx: nil)
+        step("new run of the same app has no inherited path", ["game-start 303"], appid: "303", gfx: nil)
+        step("desktop clears focus", ["focus desktop 1280x720"], appid: nil, gfx: nil)
+        step("unknown app id clears focus", ["focus game 101", "focus game 0"], appid: nil, gfx: nil)
+        step("session end invalidates cached runs", ["focus desktop", "focus game 101"], appid: "101", gfx: nil)
+
+        // Leave the previous boot's file in place: even if unlinking failed, its tags must
+        // not be used by a later boot, including before the new child publishes anything.
+        step("new session reports its own path", ["game-start 101", "game-gfx 101 gptk"], appid: "101", gfx: "gptk")
+        var restart = bootTags(cmdline: "rootwait steamac.gptk=0", boot: 2)
+        mergeVMContext(into: &restart, from: dir, boot: "2")
+        if restart != ["boot": "2", "gptk": "off"] || GPTKPermission(cmdline: "rootwait") != .off {
+            failures.append("graphics tags: restart inherited old permission or game")
+        }
+        discardVMContext(in: dir)
+        var sameNumber = bootTags(cmdline: "rootwait", boot: 1)
+        mergeVMContext(into: &sameNumber, from: dir, boot: "1")
+        if sameNumber != ["boot": "1", "gptk": "off"] {
+            failures.append("graphics tags: missing child snapshot resurrected the previous boot")
+        }
+        let unsafe = ["gptk": "/Users/private/framework", "game_gfx": "A Private Game"]
+        if !scrubTags(unsafe).isEmpty {
+            failures.append("graphics tags: private strings accepted as graphics diagnostics")
+        }
         return failures
     }
 
@@ -1303,6 +1474,22 @@ enum CrashReporting {
         return out
     }
 
+    private static func scrubTags(_ source: [String: String], limit: Int? = nil) -> [String: String] {
+        var clean: [String: String] = [:]
+        clean.reserveCapacity(source.count)
+        for (key, value) in source {
+            // Fixed vocabularies need no text scrubbing; never pass through an unknown value.
+            switch key {
+            case "gptk": clean[key] = GPTKPermission(rawValue: value)?.rawValue
+            case "game_gfx": clean[key] = GuestGraphicsPath(rawValue: value)?.rawValue
+            default:
+                let value = scrub(value)
+                clean[key] = limit.map { String(value.prefix($0)) } ?? value
+            }
+        }
+        return clean
+    }
+
     private static func scrubAny(_ v: Any) -> Any {
         switch v {
         case let s as String: return scrub(s)
@@ -1354,7 +1541,7 @@ enum CrashReporting {
         if var device = e.context?["device"] { device.removeValue(forKey: "name"); e.context?["device"] = device }
         e.context?.removeValue(forKey: "culture")   // locale and time zone
         e.extra = e.extra.map { $0.mapValues(scrubAny) }
-        e.tags = e.tags.map { $0.mapValues(scrub) }
+        e.tags = e.tags.map { scrubTags($0) }
         return e
     }
 

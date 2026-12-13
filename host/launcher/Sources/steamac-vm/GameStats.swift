@@ -538,8 +538,8 @@ final class GameSessionTracker {
             live[id] = s
         case .proton(let id, let version):
             live[id]?.proton = String(version.prefix(64))
-        case .gfx(let id, let gfx):
-            live[id]?.gfx = gfx
+        case .gfx(let id, let path):
+            live[id]?.gfx = path?.rawValue
         case .exit(let id):
             end(id, .exit)
         }

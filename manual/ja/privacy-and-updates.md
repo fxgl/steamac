@@ -83,7 +83,9 @@ SDK はまったく起動せず、ネットワーク接続も一切行いませ�
   `development` はバンドル外の `work/out/steamac-vm` です。さらに macOS、Mac のモデル、GPU、vCPU/RAM、ディスプレイ
   モード、libkrun / virglrenderer / MoltenVK のビルド UUID、`MVK_PATCH_REVISION`、カーネルのバージョン、
   SteamOS の BUILD_ID とレイヤーのリリース (initramfs の行から)、ゲストでフォーカスされているゲームの `appid`
-  (フォーカスされている間)、ランダムなインストール ID。
+  (フォーカスされている間) と判明している場合の実際の描画経路 (`game_gfx`: `vulkan`、`dxmt`、`gptk`)、
+  今回の起動で GPTK を許可しているか (`gptk`: `allowed` または `off`)、ランダムなインストール ID。
+  GPTK の許可はゲームでの使用を意味しません。フレームワークのパスはタグに含まれません。
 
 送信されないもの: ゲストのコンソール (hvc0)、ユーザー名とコンピューター名 (`/Users/<name>` → `~`、名前とホスト名は
 伏せられます)、IP アドレス (`sendDefaultPii=false`、サーバーは IP アドレスを公開しません)、ロケール/タイム
