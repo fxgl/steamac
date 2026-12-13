@@ -399,12 +399,10 @@ final class StallMonitor {
 /// frame (FX overlay colors), in the lower third (GPU idle) or the upper left corner (shader
 /// compiles, ShaderCompileMonitor). Never takes mouse events, except on its "Report…" link while
 /// it says SteamOS is not responding; when hidden it is `isHidden` with every animation removed.
-final class StallIndicatorView: NSView {
+final class StallIndicatorView: OverlayCardView {
     enum Placement { case lowerThird, topLeft }
     let placement: Placement
-    private let card = CALayer()
-    private let track = CAShapeLayer()
-    private let arc = CAShapeLayer()
+    private let spinner = OverlaySpinner()
     private let titleLayer = CATextLayer()
     private let detailLayer = CATextLayer()
     private let linkLayer = CATextLayer()
@@ -412,20 +410,12 @@ final class StallIndicatorView: NSView {
     private let barFill = CALayer()
     private var title = ""
     private var detail = ""
-    private(set) var shown = false
-    private var fading = false
-    /// Shown or hidden (after the fade-out), and the "Report…" link placed or removed on a card
-    /// already shown: the window hides the Mac cursor over the picture and shows it over the
-    /// link, so it re-decides then.
-    var onVisibilityChange: (() -> Void)?
-
     var currentTitle: String { title }
     var currentDetail: String { detail }
-    /// The card and the spinner, in view coordinates (self-test pixel checks).
-    var cardFrame: CGRect { card.frame }
-    var spinnerFrame: CGRect { arc.frame.offsetBy(dx: card.frame.minX, dy: card.frame.minY) }
+    /// The spinner in view coordinates (self-test pixel checks).
+    var spinnerFrame: CGRect { spinner.frame.offsetBy(dx: card.frame.minX, dy: card.frame.minY) }
     /// "Report…" on the card (Report a Problem), in view coordinates; empty when not shown.
-    var reportLinkFrame: CGRect {
+    override var linkFrame: CGRect {
         showsReportLink && onReport != nil ? linkLayer.frame.offsetBy(dx: card.frame.minX, dy: card.frame.minY) : .zero
     }
     /// Opens Report a Problem (the link is shown only when this is set).
@@ -451,109 +441,28 @@ final class StallIndicatorView: NSView {
 
     init(frame: NSRect, placement: Placement = .lowerThird) {
         self.placement = placement
-        super.init(frame: frame)
-        wantsLayer = true
-        layer = CALayer()
-        autoresizingMask = [.width, .height]
-        card.backgroundColor = OverlayView.color(0x171a21, 0.86)
-        card.borderColor = OverlayView.color(0x66c0f4, 0.22)
-        card.borderWidth = 1
-        card.shadowColor = OverlayView.color(0x000000)
-        card.shadowOpacity = 0.5
-        card.shadowOffset = CGSize(width: 0, height: -2)
-        track.fillColor = nil
-        track.strokeColor = OverlayView.color(0xffffff, 0.1)
-        arc.fillColor = nil
-        arc.strokeColor = OverlayView.color(0x66c0f4)
-        arc.lineCap = .round
-        arc.strokeEnd = 0.7
-        for t in [titleLayer, detailLayer, linkLayer] {
-            t.alignmentMode = .left
-            t.truncationMode = .end
-            t.isWrapped = false
-            card.addSublayer(t)
-        }
+        super.init(frame: frame, fillAlpha: 0.86)
+        addTextLayers([titleLayer, detailLayer, linkLayer])
         barTrack.backgroundColor = OverlayView.color(0xffffff, 0.1)
         barFill.backgroundColor = OverlayView.color(0x66c0f4)
         barTrack.isHidden = true
         barFill.isHidden = true
         card.addSublayer(barTrack)
         card.addSublayer(barFill)
-        card.addSublayer(track)
-        card.addSublayer(arc)
-        layer!.addSublayer(card)
-        alphaValue = 0
-        isHidden = true
+        spinner.add(to: card)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isHidden, alphaValue > 0, let superview else { return nil }
-        return reportLinkFrame.contains(convert(point, from: superview)) ? self : nil
-    }
-
     override func mouseDown(with event: NSEvent) {
-        guard reportLinkFrame.contains(convert(event.locationInWindow, from: nil)) else { return }
+        guard linkFrame.contains(convert(event.locationInWindow, from: nil)) else { return }
         log("stall: Report… clicked")
         onReport?()
     }
 
-    override func resetCursorRects() {
-        if !reportLinkFrame.isEmpty { addCursorRect(reportLinkFrame, cursor: .pointingHand) }
-    }
+    func show() { showCard { spinner.start() } }
 
-    override var isOpaque: Bool { false }
-
-    // MARK: visibility
-
-    /// Fade in (0.25 s) and start the spinner.
-    func show() {
-        guard !shown || fading else { return }
-        shown = true
-        fading = false
-        isHidden = false
-        needsLayout = true
-        layoutSubtreeIfNeeded()
-        startSpinner()
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.25
-            animator().alphaValue = 1
-        }
-        onVisibilityChange?()
-    }
-
-    /// Fade out (0.2 s), then hide and drop every animation.
-    func hide() {
-        guard shown, !fading else { return }
-        shown = false
-        fading = true
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.2
-            animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            guard let self else { return }
-            self.fading = false
-            guard !self.shown else { return }
-            self.isHidden = true
-            for l in [self.layer!, self.card, self.track, self.arc, self.titleLayer, self.detailLayer, self.linkLayer] { l.removeAllAnimations() }
-            self.onVisibilityChange?()
-        })
-    }
-
-    /// True when hidden and idle (no layer animations running).
-    var isIdle: Bool {
-        isHidden && [layer!, card, track, arc, titleLayer, detailLayer, linkLayer].allSatisfy { ($0.animationKeys() ?? []).isEmpty }
-    }
-
-    private func startSpinner() {
-        let a = CABasicAnimation(keyPath: "transform.rotation.z")
-        a.fromValue = 0
-        a.toValue = -2 * Double.pi
-        a.duration = 0.9
-        a.repeatCount = .infinity
-        arc.add(a, forKey: "spin")
-    }
+    func hide() { hideCard(duration: 0.2) }
 
     // MARK: content
 
@@ -566,25 +475,16 @@ final class StallIndicatorView: NSView {
         if resize { needsLayout = true } else { applyText() }
     }
 
-    private var scaleFactor: CGFloat { max(0.85, min(1.6, min(bounds.width / 1280, bounds.height / 800))) }
-
     private var titleString: NSAttributedString {
-        NSAttributedString(string: title, attributes: [
-            .font: NSFont.systemFont(ofSize: 15 * scaleFactor, weight: .semibold),
-            .foregroundColor: OverlayView.color(0xc7d5e0)])
+        styledText(title, size: 15, weight: .semibold, color: 0xc7d5e0)
     }
 
     private var detailString: NSAttributedString {
-        NSAttributedString(string: detail, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 12 * scaleFactor, weight: .regular),
-            .foregroundColor: OverlayView.color(0x8f98a0)])
+        styledText(detail, size: 12, weight: .regular, color: 0x8f98a0, digits: true)
     }
 
     private var linkString: NSAttributedString {
-        NSAttributedString(string: String(localized: "Report…", comment: "Link to report an unresponsive VM to the developer"), attributes: [
-            .font: NSFont.systemFont(ofSize: 13 * scaleFactor, weight: .semibold),
-            .foregroundColor: OverlayView.color(0x66c0f4),
-            .underlineStyle: NSUnderlineStyle.single.rawValue])
+        linkText(String(localized: "Report…", comment: "Link to report an unresponsive VM to the developer"))
     }
 
     private func applyText() {
@@ -593,16 +493,6 @@ final class StallIndicatorView: NSView {
         titleLayer.string = titleString
         detailLayer.string = detailString
         CATransaction.commit()
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        needsLayout = true
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        needsLayout = true
     }
 
     override func layout() {
@@ -623,21 +513,12 @@ final class StallIndicatorView: NSView {
         let lift = bar ? 5 * k : 0
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for l in [layer!, card, track, arc, titleLayer, detailLayer, linkLayer] { l.contentsScale = scale }
+        for l in [layer!, card, titleLayer, detailLayer, linkLayer] { l.contentsScale = scale }
         let x = placement == .topLeft ? 16 * k : (b.width - width) / 2
         let y = placement == .topLeft ? b.height - height - 16 * k : (b.height * 0.26 - height / 2).rounded()
-        card.frame = CGRect(x: x, y: y, width: width, height: height).integral
-        card.cornerRadius = 14 * k
-        card.shadowRadius = 18 * k
-        card.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: card.cornerRadius, cornerHeight: card.cornerRadius, transform: nil)
+        placeCard(CGRect(x: x, y: y, width: width, height: height).integral)
         let spinFrame = CGRect(x: pad, y: (height - spin) / 2, width: spin, height: spin)
-        let line = max(2, 2.6 * k)
-        let circle = CGPath(ellipseIn: CGRect(x: line / 2, y: line / 2, width: spin - line, height: spin - line), transform: nil)
-        for s in [track, arc] {
-            s.frame = spinFrame
-            s.path = circle
-            s.lineWidth = line
-        }
+        spinner.layout(in: spinFrame, lineWidth: max(2, 2.6 * k), scale: scale)
         let textX = pad + spin + gap
         let textW = max(0, width - textX - pad - linkSpace)
         titleLayer.frame = CGRect(x: textX, y: height / 2 + 1 * k + lift, width: textW, height: 20 * k)
