@@ -1,0 +1,18 @@
+Subject: [PATCH] dxvk: start host-visible pools with a smaller chunk
+Source: doitsujin/dxvk v1.10.3
+
+Each host-visible chunk maps a shared heap across the VM. Start with
+the existing 32-bit size for small requests. Keep the dedicated threshold
+and the normal chunk size for large requests and subsequent chunks.
+
+diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
+--- a/src/dxvk/dxvk_memory.cpp
++++ b/src/dxvk/dxvk_memory.cpp
+@@ -367,2 +367,7 @@
+       if (!memory) {
++        constexpr VkDeviceSize firstChunk = 16u << 20;
++        if (type->chunks.empty() && (type->memType.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
++         && size <= firstChunk && chunkSize > firstChunk)
++          chunkSize = firstChunk;
++
+         DxvkDeviceMemory devMem;
