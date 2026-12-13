@@ -24,13 +24,18 @@ with tempfile.TemporaryDirectory() as tmp:
         (payload / path).write_text("payload")
     (stock / "toolmanifest.vdf").write_text(dxmt["COMMANDLINE"])
     proton = stock / "proton"
-    proton.write_text("""#!/bin/sh
+    proton.write_text(r"""#!/bin/sh
 set -eu
 # Proton(os.path.dirname(sys.argv[0]))
 if [ "$1" = stock ]; then
     test "$STEAM_COMPAT_DATA_PATH" = "$2"
+    test "$WINEDLLOVERRIDES" = 'mscoree,mshtml='
     exit
 fi
+case ";$WINEDLLOVERRIDES;" in
+    *";d3d10core=;"*) ;;
+    *) exit 1 ;;
+esac
 CURRENT_PREFIX_VERSION="11.0-100"
 p=$STEAM_COMPAT_DATA_PATH
 s=$p/pfx/drive_c/windows/system32
@@ -40,18 +45,17 @@ if [ "$(cat "$p/version" 2>/dev/null)" != "$CURRENT_PREFIX_VERSION" ]; then
     echo "$CURRENT_PREFIX_VERSION" > "$p/version"
 fi
 echo "$1" >> "$p/calls"
-[ "$1" = getcompatpath ] || grep -qx payload "$s/nptunix.dll"
+if [ "$1" != getcompatpath ]; then
+    grep -qx payload "$s/nptunix.dll"
+fi
 """)
     proton.chmod(0o755)
-    bundle = stage["stage_tool"](steam, payload, dxmt)
+    boot = steam / "boot_id"
+    boot.write_text("22465e19-b338-4182-b8cf-c9c70c323fa5\n")
+    bundle = stage["stage_tool"](steam, payload, dxmt, boot_file=boot)
     launcher = bundle / "tool/run"
-    env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(steam / "game"))
+    env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(steam / "game"), WINEDLLOVERRIDES="mscoree,mshtml=")
     prefix = steam / "game-steamac-d3dmetal"
-    script = launcher.read_text()
-    launcher.write_text(script.replace("cat /proc/cmdline", "echo ordinary-boot"))
-    subprocess.run([launcher, "stock", env["STEAM_COMPAT_DATA_PATH"]], env=env, check=True)
-    assert not prefix.exists()
-    launcher.write_text(script.replace("cat /proc/cmdline", "echo steamac.d3dmetal=1"))
     for version in (None, "11.0-100", "10.0-1"):
         if version:
             (prefix / "version").write_text(version)
@@ -59,6 +63,19 @@ echo "$1" >> "$p/calls"
     assert (prefix / "calls").read_text().splitlines() == ["getcompatpath", "run", "run", "getcompatpath", "run"]
     assert (stock / "transport/x86_64-windows/nptunix.dll").read_text() == "stock"
     assert (stock / "run").read_text() == "stock"
+
+    # A failed update on the next boot must use the original prefix.
+    boot.write_text("6de05df6-7dc6-4197-9e97-e74980c120c1\n")
+    (payload / "aarch64-unix/nptunix.so").unlink()
+    try:
+        stage["stage_tool"](steam, payload, dxmt, boot_file=boot)
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError("accepted an incomplete payload")
+    subprocess.run([launcher, "stock", env["STEAM_COMPAT_DATA_PATH"]], env=env, check=True)
+    boot.unlink()
+    subprocess.run([launcher, "stock", env["STEAM_COMPAT_DATA_PATH"]], env=env, check=True)
 
     # A Proton that resolves symlinks would load the stock DLLs through our tool.
     proton.write_text("unsupported Proton")
@@ -68,4 +85,3 @@ echo "$1" >> "$p/calls"
         pass
     else:
         raise AssertionError("accepted an incompatible Proton")
-    assert "echo steamac.d3dmetal=1" in launcher.read_text()
