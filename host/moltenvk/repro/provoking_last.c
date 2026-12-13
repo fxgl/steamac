@@ -25,6 +25,8 @@
  *      buffer in the record (with one per render pass, Steam's web helper's command buffer of 77 blits took twice the
  *      GPU time). The indexed draws of 2. and 3. take 2 Metal command buffers: the update and the unrolls, the render
  *      pass.
+ *   6. UINT32_MAX is an index when restart is off. With restart enabled, preserve both triangles
+ *      across runs of markers spanning several workgroups' worth of indices and ignore a culled draw.
  * The GPU times come from the records.
  */
 #include <stdio.h>
@@ -40,7 +42,7 @@
 
 static VkDevice dev;
 static VkPipelineLayout pl;
-static VkPipeline pipes[4];
+static VkPipeline pipes[5];
 
 static VkShaderModule load_shader(const char *dir, const char *name)
 {
@@ -84,6 +86,9 @@ static const uint16_t index_sets[2][10] = {
 	{ 0, 1, 2, 3, 0, 1, 2, 3, 4, 5 },
 	{ 4, 5, 6, 7, 0, 1, 2, 3, 4, 5 },
 };
+
+enum { RESTART_PAD = 4097, STRIP_INDICES = 2 * RESTART_PAD + 6 };
+#define EXTRA_OFFSET (4 * sizeof(index_sets[0]))
 
 /* the window buffer: LINEAR B8G8R8A8 in imported host memory, as virglrenderer gives zink */
 struct target {
@@ -160,7 +165,17 @@ static void draw_cells(VkCommandBuffer cmd, const struct target *t, int index_se
 		int gs = indirect_buf && cell == 2;
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipes[gs ? 3 : t]);
 		vkCmdPushConstants(cmd, pl, VK_SHADER_STAGE_VERTEX_BIT, 0, 4, &t);
-		if (gs)
+		if (index_set == 2 && cell == 0) {
+			/* -1, 0, 1, 2 with base vertex 1 address vertices 0 through 3. */
+			vkCmdBindIndexBuffer(cmd, index_buf, EXTRA_OFFSET, VK_INDEX_TYPE_UINT32);
+			vkCmdDrawIndexed(cmd, 4, 1, 0, 1, 0);
+		} else if (index_set == 2 && cell == 1) {
+			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipes[4]);
+			vkCmdDrawIndexedIndirect(cmd, indirect_buf, sizeof(VkDrawIndexedIndirectCommand), 1,
+						 sizeof(VkDrawIndexedIndirectCommand));
+			vkCmdDrawIndexed(cmd, STRIP_INDICES, 1, 4, 8, 0);
+			vkCmdBindIndexBuffer(cmd, index_buf, index_offset, VK_INDEX_TYPE_UINT16);
+		} else if (gs)
 			vkCmdDraw(cmd, count, instances, cell * 8, 0);
 		else if (indirect_buf)
 			vkCmdDrawIndexedIndirect(cmd, indirect_buf, cell * sizeof(VkDrawIndexedIndirectCommand), 1,
@@ -184,7 +199,7 @@ static void record_cells(VkCommandBuffer cmd, const struct target *t, int index_
 	CK(vkBeginCommandBuffer(cmd, &bi));
 	VkDeviceSize index_offset = index_set > 0 ? sizeof(index_sets[0]) * 2 : 0;
 	if (index_set >= 0) {
-		vkCmdUpdateBuffer(cmd, index_buf, index_offset, sizeof(index_sets[0]), index_sets[index_set]);
+		vkCmdUpdateBuffer(cmd, index_buf, index_offset, sizeof(index_sets[0]), index_sets[index_set == 2 ? 0 : index_set]);
 		VkBufferMemoryBarrier ib = { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
 			.dstAccessMask = VK_ACCESS_INDEX_READ_BIT, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
 			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .buffer = index_buf, .offset = index_offset,
@@ -307,7 +322,7 @@ static int child(const char *spv_dir)
 	make_target(&targets[1], pd);
 
 	/* host-visible index memory, zeros until a command buffer writes its index set */
-	VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(index_sets[0]) * 4,
+	VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = EXTRA_OFFSET + (4 + STRIP_INDICES) * 4,
 		.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT };
 	VkBuffer index_buf;
 	CK(vkCreateBuffer(dev, &bci, NULL, &index_buf));
@@ -327,6 +342,11 @@ static int child(const char *spv_dir)
 	void *bmap;
 	CK(vkMapMemory(dev, bmem, 0, VK_WHOLE_SIZE, 0, &bmap));
 	memset(bmap, 0, breq.size);
+	uint32_t *extra = (uint32_t *)((char *)bmap + EXTRA_OFFSET);
+	memset(extra, 0xff, (4 + STRIP_INDICES) * sizeof(*extra));
+	extra[1] = 0; extra[2] = 1; extra[3] = 2;
+	extra[4] = 0; extra[5] = 1; extra[6] = 2;
+	extra[7 + RESTART_PAD] = 2; extra[8 + RESTART_PAD] = 1; extra[9 + RESTART_PAD] = 3;
 
 	/* 4.: one indexed indirect draw per cell */
 	VkBufferCreateInfo ibci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 12 * sizeof(VkDrawIndexedIndirectCommand),
@@ -357,12 +377,12 @@ static int child(const char *spv_dir)
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main" },
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_GEOMETRY_BIT, .module = gs, .pName = "main" },
 	};
-	/* strips, fans, lists, strips through the geometry shader */
-	for (uint32_t p = 0; p < 4; p++) {
-		uint32_t t = p == 3 ? 0 : p;
+	/* strips, fans, lists, strips through the geometry shader, strips with restart */
+	for (uint32_t p = 0; p < 5; p++) {
+		uint32_t t = p >= 3 ? 0 : p;
 		VkPipelineVertexInputStateCreateInfo vi = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
 		VkPipelineInputAssemblyStateCreateInfo ia = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-			.topology = topologies[t].topology };
+			.topology = topologies[t].topology, .primitiveRestartEnable = p == 4 };
 		VkViewport vp = { 0, 0, W, H, 0, 1 };
 		VkRect2D sc = { { 0, 0 }, { W, H } };
 		VkPipelineViewportStateCreateInfo vps = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
@@ -391,8 +411,8 @@ static int child(const char *spv_dir)
 	VkCommandPool pool;
 	CK(vkCreateCommandPool(dev, &cpci, NULL, &pool));
 	VkCommandBufferAllocateInfo cbai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
-		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 6 };
-	VkCommandBuffer cmds[6];
+		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 7 };
+	VkCommandBuffer cmds[7];
 	CK(vkAllocateCommandBuffers(dev, &cbai, cmds));
 	int fails = 0;
 
@@ -466,6 +486,15 @@ static int child(const char *spv_dir)
 	CK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
 	CK(vkQueueWaitIdle(queue));
 	fails += check_cells(&targets[0], -1, "direct draws after blits");
+
+	/* One invisible indirect strip with the same restart padding, then the visible one. */
+	indirect[1] = (VkDrawIndexedIndirectCommand){ .indexCount = STRIP_INDICES, .firstIndex = 4 };
+	memset(targets[0].host, 0, targets[0].layout.offset + targets[0].layout.size);
+	record_cells(cmds[6], &targets[0], 2, index_buf, indirect_buf);
+	si.pCommandBuffers = &cmds[6];
+	CK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
+	CK(vkQueueWaitIdle(queue));
+	fails += check_cells(&targets[0], 0, "restart disabled, long restart runs and culled indirect draw");
 	fflush(stdout);
 	/* KosmicKrisp logs the records when the command buffers' feedback comes, the device's destruction waits for it */
 	vkDestroyDevice(dev, NULL);

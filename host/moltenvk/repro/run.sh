@@ -469,6 +469,18 @@ if [ "${REPRO_CASE:-}" = meta-push ]; then
 	exit 0
 fi
 
+if [ "${REPRO_CASE:-}" = provoking-last ]; then
+	[ "$driver" = kosmickrisp ] || { echo "provoking-last requires KosmicKrisp" >&2; exit 2; }
+	dir=$work/provoking-last-spv
+	mkdir -p "$dir"
+	for s in flat_last.vert flat_last.frag flat_last.geom; do
+		glslangValidator -V --quiet "$here/shaders/$s" -o "$dir/$s.spv"
+	done
+	build provoking_last
+	"$work/provoking_last" "$dir"
+	exit 0
+fi
+
 if [ "${REPRO_CASE:-}" = msaa-resolve ]; then
 	[ "$driver" = kosmickrisp ] || { echo "msaa-resolve requires KosmicKrisp" >&2; exit 2; }
 	build residency

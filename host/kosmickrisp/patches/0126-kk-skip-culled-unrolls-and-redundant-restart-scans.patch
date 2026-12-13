@@ -1,0 +1,124 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: skip culled unrolls and redundant restart scans
+
+STEAMAC-G includes hl2_linux (zink) batches with unroll_geometry and
+many indirect draws. A single workgroup handles a whole draw. It scanned
+all indices for a disabled restart, treated UINT32_MAX as a cut, and ran
+a workgroup ballot per marker in runs of restart padding. Even a draw
+culled by zeroing its instance count allocated and unrolled the whole mesh.
+
+Pass restart enable explicitly, skip runs with a parallel search for the
+next non-marker, and write an empty indirect command for culled geometry.
+The GS restart path always searches for markers. Exercise both cases
+with provoking_last.c. The reports don't identify the offending draw.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1933,8 +1933,8 @@
+       .in_draw = data->indirect_command.addr,
+       .out_draw = out_draws.gpu,
+       .in_draw_stride_el = data->indirect_command.stride / sizeof(uint32_t),
+-      /* Handle primitive restart disable by forcing index to UINT32_MAX */
+-      .restart_index = !data->restart ? UINT32_MAX : data->restart_index,
++      .restart = data->indexed && data->restart,
++      .restart_index = data->restart_index,
+       .index_buffer_size_el =
+          data->indexed ? data->index_buffer.range / data->index_buffer_el_size_B
+                        : 0u,
+diff --git a/src/kosmickrisp/libkk/kk_draws.cl b/src/kosmickrisp/libkk/kk_draws.cl
+--- a/src/kosmickrisp/libkk/kk_draws.cl
++++ b/src/kosmickrisp/libkk/kk_draws.cl
+@@ -91,7 +91,7 @@
+ libkk_unroll_geometry(
+    uint64_t index_buffer, global struct poly_heap *heap,
+    constant uint32_t *in_draw, global uint32_t *out_draw,
+-   uint32_t in_draw_stride_el, uint32_t restart_index,
++   uint32_t in_draw_stride_el, uint32_t restart, uint32_t restart_index,
+    uint32_t index_buffer_size_el, uint32_t in_el_size_B,
+    uint32_t out_el_size_B, uint32_t flatshade_first, uint32_t mode)
+ {
+@@ -99,10 +99,20 @@
+    in_draw += gid * in_draw_stride_el;
+    out_draw += gid * 5;
+ 
++   /* A culled indirect draw can retain an arbitrarily large mesh. It
++    * consumes no indices and must not allocate from the geometry heap. */
++   if (in_draw[1] == 0) {
++      if (cl_local_id.x == 0) {
++         for (uint i = 0; i < 5; i++)
++            out_draw[i] = 0;
++      }
++      return;
++   }
++
+    POLY_DECL_UNROLL_RESTART_SCRATCH(scratch, 1024);
+    poly_unroll_geometry(out_draw, heap, in_draw, index_buffer,
+                         index_buffer_size_el, in_el_size_B, out_el_size_B,
+-                        restart_index, flatshade_first, true, mode, scratch);
++                        restart, restart_index, flatshade_first, true, mode, scratch);
+ }
+ 
+ /* Unrolls restart without reordering vertices for a GS input. */
+diff --git a/src/poly/cl/restart.h b/src/poly/cl/restart.h
+--- a/src/poly/cl/restart.h
++++ b/src/poly/cl/restart.h
+@@ -171,6 +171,7 @@
+                      uint32_t index_buffer_range_el,
+                      uint32_t in_index_size_B,
+                      uint32_t out_index_size_B,
++                     bool restart_enabled,
+                      uint32_t restart_index,
+                      uint32_t flatshade_first,
+                      uint32_t emulate_flatshade_last,
+@@ -205,16 +206,24 @@
+    uint needle = 0;
+    uint per_prim = mesa_vertices_per_prim(mode);
+    while (needle < count) {
+-      /* Search for next restart or the end. Lanes load in parallel. */
+-      uint next_restart = needle;
+-      for (;;) {
++      /* With restart off every index is data, including UINT32_MAX.
++       * Do not scan the whole draw with a workgroup ballot per block. */
++      uint next_restart = restart_enabled ? needle : count;
++      while (next_restart < count) {
+          uint idx = next_restart + tid;
+          bool restart =
+-            idx >= count || poly_load_index(in_ptr, in_range_el, idx,
+-                                            in_index_size_B) == restart_index;
++            tid >= count - next_restart ||
++            poly_load_index(in_ptr, in_range_el, idx, in_index_size_B) == restart_index;
+ 
+          uint next_offs = poly_work_group_first_true(restart, scratch);
+-
++         if (next_offs == 0 && next_restart == needle) {
++            /* Skip padding in blocks instead of synchronizing all lanes
++             * once per consecutive restart. */
++            uint skip = poly_work_group_first_true(!restart, scratch);
++            needle += min(skip, count - needle);
++            next_restart = needle;
++            continue;
++         }
+          next_restart += next_offs;
+          if (next_offs < cl_local_size.x)
+             break;
+@@ -241,6 +250,8 @@
+       }
+ 
+       out_prims += subprims;
++      if (next_restart == count)
++         break;
+       needle = next_restart + 1;
+    }
+ 
+@@ -262,7 +273,7 @@
+ {
+    poly_unroll_geometry(out_draw, heap, in_draw, index_buffer,
+                         index_buffer_range_el, index_size_B, index_size_B,
+-                        restart_index, flatshade_first, false, mode, scratch);
++                        true, restart_index, flatshade_first, false, mode, scratch);
+ }
+ 
+ static inline uint32_t
