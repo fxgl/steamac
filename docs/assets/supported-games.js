@@ -89,44 +89,46 @@
   const picker = document.getElementById("engine-game");
   const preview = document.getElementById("engine-preview");
   let previewRequest, previewConfigs;
-  async function loadPreview() {
+  async function loadPreview(appid) {
     previewRequest?.abort();
     const request = previewRequest = new AbortController();
     previewConfigs = null;
     preview.replaceChildren(tr("loading"));
     try {
-      const response = await fetch(`${window.steamacStats.baseURL()}/v1/games/${picker.value}`, { signal: request.signal });
+      const response = await fetch(`${window.steamacStats.baseURL()}/v1/games/${appid}`, { signal: request.signal });
       if (!response.ok) throw new Error("Measurements unavailable");
       const game = await response.json();
       if (request.signal.aborted) return;
       previewConfigs = game.configs;
-      window.steamacEngineComparison(preview, previewConfigs);
+      window.steamacEngineComparison.render(preview, previewConfigs);
     } catch {
       if (request.signal.aborted) return;
       const retry = document.createElement("button");
       retry.type = "button"; retry.className = "btn btn-ghost btn-sm stats-retry";
-      retry.append(tr("retry")); retry.addEventListener("click", loadPreview);
+      retry.append(tr("retry")); retry.addEventListener("click", () => loadPreview(appid));
       preview.replaceChildren(tr("unavailable"), retry);
     }
   }
   function initPreview() {
     // The list API is ordered by sessions. Fetch only the selected game's aggregates.
+    const popular = [];
     for (const game of games) {
       if (game.fps_avg_median === null) continue;
-      picker.add(new Option(L.gameName(game), game.appid));
-      if (picker.length === MAX) break;
+      popular.push(game);
+      if (popular.length === MAX) break;
     }
-    if (!picker.length) { preview.replaceChildren(tr("unavailable")); return; }
-    picker.parentElement.hidden = false;
-    picker.addEventListener("change", loadPreview);
+    if (!popular.length) { preview.replaceChildren(tr("unavailable")); return; }
+    window.steamacEngineComparison.gamePicker(picker, popular, loadPreview);
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) { observer.disconnect(); loadPreview(); }
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      if (!previewRequest) loadPreview(popular[0].appid);
     }, { rootMargin: "400px" });
     observer.observe(picker);
   }
   window.addEventListener("langchange", () => {
     render(false);
-    if (previewConfigs) window.steamacEngineComparison(preview, previewConfigs);
+    if (previewConfigs) window.steamacEngineComparison.render(preview, previewConfigs);
   });
   (async () => {
     try {

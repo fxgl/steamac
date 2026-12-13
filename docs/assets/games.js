@@ -301,7 +301,7 @@
     const ratings = $("detail-ratings"); ratings.replaceChildren();
     const rh = el("span", "detail-label"); rh.append(translated("ratings"));
     ratings.append(rh, ratingBar(game.ratings));
-    window.steamacEngineComparison($("detail-engines"), game.configs);
+    window.steamacEngineComparison.render($("detail-engines"), game.configs);
     const recommendation = $("recommended-profile"); recommendation.replaceChildren();
     const profile = game.recommended;
     if (!profile) { recommendation.classList.add("empty"); recommendation.append(translated("no_recommendation")); }
@@ -341,6 +341,7 @@
       $("detail-close").focus({ preventScroll: true });
     }
     $("detail-content").hidden = true;
+    $("detail-engines").replaceChildren();
     $("detail-art").replaceChildren();
     $("detail-title").textContent = /^\d+$/.test(hash) ? `Steam · ${hash}` : "Steam";
     if (!/^[1-9]\d*$/.test(hash) || Number(hash) > 4294967295) {
@@ -393,7 +394,7 @@
   });
   drawer.addEventListener("keydown", (e) => {
     if (e.key !== "Tab") return;
-    const stops = [...drawer.querySelectorAll("a[href], button:not(:disabled), select, [tabindex='0']")]
+    const stops = [...drawer.querySelectorAll("a[href], button:not(:disabled), input:checked, [tabindex='0']")]
       .filter((el) => el.getClientRects().length);
     const [first] = stops, last = stops.at(-1);
     if (e.shiftKey ? document.activeElement === first : document.activeElement === last) {

@@ -3,7 +3,10 @@
 (function () {
   "use strict";
   const { translator, number } = window.steamacList;
-  const { text } = translator({
+  const { text, tr } = translator({
+    games: ["Popular games", "Juegos populares", "Популярные игры", "热门游戏"],
+    back: ["Scroll left", "Desplazar a la izquierda", "Прокрутить влево", "向左滚动"],
+    forward: ["Scroll right", "Desplazar a la derecha", "Прокрутить вправо", "向右滚动"],
     mac: ["Mac configuration", "Configuración del Mac", "Конфигурация Mac", "Mac 配置"],
     engine: ["Graphics engine", "Motor gráfico", "Движок", "图形引擎"],
     vm: ["VM", "MV", "ВМ", "虚拟机"],
@@ -48,6 +51,79 @@
     if (value !== undefined) node.textContent = value;
     return node;
   }
+  function picker(key, items, selected, onChange) {
+    const group = element("div"), head = element("div"), heading = element("span"), current = element("b");
+    const rail = element("div");
+    group.className = `engine-picker engine-${key}`;
+    head.className = "engine-picker-head";
+    heading.id = `engine-${key}-label`;
+    heading.append(tr(key));
+    head.append(heading, current);
+    rail.className = "engine-rail";
+    rail.setAttribute("role", "radiogroup");
+    rail.setAttribute("aria-labelledby", heading.id);
+    group.append(head, rail);
+
+    const cards = items.map(({ title, icon, caption }, i) => {
+      const card = element("label"), radio = element("input");
+      card.className = "engine-card"; card.title = title;
+      radio.type = "radio"; radio.name = `engine-${key}`; radio.value = i;
+      radio.setAttribute("aria-label", title);
+      radio.checked = i === selected;
+      radio.addEventListener("change", () => {
+        current.textContent = title;
+        card.scrollIntoView({ block: "nearest", inline: "nearest" });
+        onChange(i);
+      });
+      card.append(radio, icon, element("span", caption));
+      rail.append(card);
+      return card;
+    });
+    current.textContent = items[selected].title;
+    if (items.length > 1) {
+      function arrow(direction, label) {
+        const button = element("button", direction < 0 ? "‹" : "›");
+        button.type = "button";
+        const hint = element("span"); hint.className = "visually-hidden"; hint.append(tr(label));
+        button.append(hint);
+        button.addEventListener("click", () => rail.scrollBy({ left: direction * (rail.clientWidth - 32) }));
+        head.append(button);
+        return button;
+      }
+      const back = arrow(-1, "back"), forward = arrow(1, "forward");
+      function updateArrows() {
+        const end = rail.scrollWidth - rail.clientWidth;
+        back.hidden = forward.hidden = end <= 1;
+        back.disabled = rail.scrollLeft <= 1;
+        forward.disabled = rail.scrollLeft >= end - 1;
+      }
+      rail.addEventListener("scroll", updateArrows, { passive: true });
+      new ResizeObserver(updateArrows).observe(rail);
+      // A language change rebuilds the labels; keep the chosen Mac in view.
+      if (selected) requestAnimationFrame(() => { rail.scrollLeft = cards[selected].offsetLeft; });
+    }
+    return group;
+  }
+  function gamePicker(box, games, choose) {
+    const items = games.map((game) => {
+      const title = window.steamacList.gameName(game), icon = window.steamacList.art(game);
+      // Steam doesn't publish a standard capsule URL for every title.
+      icon.style.setProperty("--cover-hue", game.appid % 360);
+      return { title, icon, caption: title };
+    });
+    box.replaceChildren(picker("games", items, 0, (i) => choose(games[i].appid)));
+  }
+  function macItem({ rows: [c] }) {
+    const model = c.chip.replace(/^Apple /, "");
+    const [chip, ...tier] = model.split(" ");
+    const icon = element("span"), badge = element("b", chip);
+    icon.className = "engine-chip";
+    if (tier.length) badge.append(element("small", tier.join(" ")));
+    icon.append(badge);
+    const ram = `${number(c.ram_gb)} GB`;
+    const caption = c.env ? `${ram} · ${c.env}` : ram;
+    return { title: `${model} · ${caption}`, icon, caption };
+  }
   function results(rows) {
     const table = element("table");
     table.className = "engine-table";
@@ -73,20 +149,17 @@
     }
     return table;
   }
-  window.steamacEngineComparison = function (box, configs) {
+  function render(box, configs) {
     const groups = matchedGroups(configs);
     if (!groups.length) { box.replaceChildren(element("p", text("missing"))); return; }
-    const select = element("select"), output = element("div"), note = element("p", text("note"));
-    select.setAttribute("aria-label", text("mac"));
-    for (const { rows: [c] } of groups) {
-      select.add(new Option(`${c.chip} · ${number(c.ram_gb)} GB${c.env ? ` · ${c.env}` : ""}`));
-    }
-    select.hidden = groups.length === 1;
-    const config = select.hidden ? element("strong", select.value) : select;
+    const output = element("div"), note = element("p", text("note"));
     output.className = "engine-results"; output.setAttribute("aria-live", "polite");
     note.className = "note";
-    const show = () => output.replaceChildren(results(groups[select.selectedIndex].rows));
-    select.addEventListener("change", show); show();
-    box.replaceChildren(config, output, note);
-  };
+    const show = (i) => output.replaceChildren(results(groups[i].rows));
+    const selected = Number(box.querySelector("input:checked")?.value) || 0;
+    const index = selected < groups.length ? selected : 0;
+    box.replaceChildren(picker("mac", groups.map(macItem), index, show), output, note);
+    show(index);
+  }
+  window.steamacEngineComparison = Object.freeze({ gamePicker, render });
 })();
