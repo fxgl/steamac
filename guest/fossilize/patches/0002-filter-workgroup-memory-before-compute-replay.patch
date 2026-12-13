@@ -1,0 +1,156 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] replay: filter compute entry points that exceed shared memory
+
+STEAMAC-57: replaying a compute pipeline from a different GPU on MoltenVK
+reaches Metal with float2[2752] and float[2752]: 33024 bytes on a 32768-byte
+device. Check an entry-specific lower bound in the existing device filter,
+not the module as a whole. Leave ambiguous footprints to the driver.
+
+Generated-by: LLM
+---
+diff --git a/cli/fossilize_feature_filter.cpp b/cli/fossilize_feature_filter.cpp
+--- a/cli/fossilize_feature_filter.cpp
++++ b/cli/fossilize_feature_filter.cpp
+@@ -731,6 +731,7 @@
+ 		spv::ExecutionModel execution_model;
+ 		uint32_t max_vertices;
+ 		uint32_t max_primitives;
++		bool exceeds_shared_memory;
+ 	};
+ 
+ 	struct ModuleInfo
+@@ -2924,6 +2925,7 @@
+ 	// We've already validated the module, now parse information which is related to API limits.
+ 	auto num_words = unsigned(size >> 2);
+ 	spv::Id global_workgroup_size_id = 0;
++	bool has_shared_memory = false;
+ 
+ 	struct Constant
+ 	{
+@@ -2964,6 +2966,8 @@
+ 			// We're now declaring code, so just stop parsing, there cannot be any capability ops after this.
+ 			break;
+ 		}
++		else if (op == spv::OpVariable && count >= 4 && data[offset + 3] == spv::StorageClassWorkgroup)
++			has_shared_memory = true;
+ 		else if (op == spv::OpEntryPoint && count >= 4)
+ 		{
+ 			// Must come first.
+@@ -3075,9 +3079,108 @@
+ 		}
+ 	}
+ 
++	// Replay archives include pipelines recorded on devices with larger shared memory.
++	// Only count known payload bytes: no alignment guesses, explicitly laid out
++	// (possibly aliased) blocks, or array dimensions that specialization can change.
++	const uint32_t limit = props2.properties.limits.maxComputeSharedMemorySize;
++	if (has_shared_memory && limit && !info.deferred_entry_points.empty())
++	{
++		std::unordered_map<spv::Id, uint32_t> sizes;
++		std::unordered_map<spv::Id, uint32_t> shared;
++		uint64_t total = 0;
++		for (unsigned i = 5; i < offset; i += data[i] >> 16)
++		{
++			const auto *w = data + i;
++			unsigned count = w[0] >> 16;
++			auto op = spv::Op(w[0] & 0xffff);
++			if ((op == spv::OpTypeInt || op == spv::OpTypeFloat) && count >= 3)
++				sizes[w[1]] = w[2] / 8;
++			else if ((op == spv::OpTypeVector || op == spv::OpTypeArray) && count == 4)
++			{
++				auto elem = sizes.find(w[2]);
++				if (elem == sizes.end())
++					continue;
++
++				uint32_t length = w[3];
++				if (op == spv::OpTypeArray)
++				{
++					auto c = find_constant(w[3]);
++					if (c == constants.end() || c->has_constant_id)
++						continue;
++					length = c->literal;
++				}
++				uint64_t bytes = uint64_t(elem->second) * length;
++				if (bytes <= UINT32_MAX)
++					sizes[w[1]] = uint32_t(bytes);
++			}
++			else if (op == spv::OpTypePointer && count == 4 && w[2] == spv::StorageClassWorkgroup)
++			{
++				auto type = sizes.find(w[3]);
++				if (type != sizes.end())
++					sizes[w[1]] = type->second;
++			}
++			else if (op == spv::OpVariable && count >= 4 && w[3] == spv::StorageClassWorkgroup)
++			{
++				auto type = sizes.find(w[1]);
++				if (type != sizes.end())
++				{
++					shared[w[2]] = type->second;
++					total += type->second;
++				}
++			}
++		}
++
++		// Declarations may be unused or belong to a different entry point. Only
++		// inspect code when the declarations could exceed the limit. Count direct
++		// uses once per entry; leave unproven cases to the driver.
++		if (total > limit)
++		{
++			DeferredEntryPoint *entry = nullptr;
++			std::unordered_set<spv::Id> used;
++			uint64_t bytes = 0;
++			for (unsigned i = offset; i < num_words; )
++			{
++				const auto *w = data + i;
++				unsigned count = w[0] >> 16;
++				if (!count || count > num_words - i)
++					return false;
++				i += count;
++				auto op = spv::Op(w[0] & 0xffff);
++				if (op == spv::OpFunction && count >= 5)
++				{
++					entry = nullptr;
++					for (auto &candidate : info.deferred_entry_points)
++						if (candidate.execution_model == spv::ExecutionModelGLCompute && candidate.id == w[2])
++							entry = &candidate;
++					used.clear();
++					bytes = 0;
++				}
++				else if (entry && !entry->exceeds_shared_memory)
++				{
++					spv::Id base;
++					if ((op == spv::OpAccessChain || op == spv::OpInBoundsAccessChain || op == spv::OpLoad) && count >= 4)
++						base = w[3];
++					else if (op == spv::OpStore && count >= 3)
++						base = w[1];
++					else
++						continue;
++					auto var = shared.find(base);
++					if (var != shared.end() && used.insert(base).second)
++					{
++						bytes += var->second;
++						entry->exceeds_shared_memory = bytes > limit;
++					}
++				}
++			}
++		}
++	}
++
+ 	// If we can statically pass an entry point now, go ahead. Remove it from consideration to save on storage.
+ 	auto itr = std::remove_if(info.deferred_entry_points.begin(), info.deferred_entry_points.end(), [&](const DeferredEntryPoint &e)
+ 	{
++		if (e.exceeds_shared_memory)
++			return false;
++
+ 		// We have no control over workgroup limits.
+ 		if (e.has_constant_id[0] || e.has_constant_id[1] || e.has_constant_id[2])
+ 			return false;
+@@ -4089,6 +4192,8 @@
+ 	{
+ 		auto &entry = *deferred_entry_point;
+ 		uint32_t wg_size[3] = {};
++		if (entry.exceeds_shared_memory)
++			return false;
+ 
+ 		if (entry.execution_model == spv::ExecutionModelMeshEXT)
+ 		{
