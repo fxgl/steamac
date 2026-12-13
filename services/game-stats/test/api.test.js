@@ -336,7 +336,7 @@ describe("per-game profile statistics", () => {
       quotaBefore: 2, quotaAfter: 2, game: "Cyberpunk 2077",
     });
   });
-  it("preserves v1 and v2 graphics reports, names, quotas and cached responses while applying 0004", () => {
+  it("preserves v1 and v2 graphics reports, names, quotas and cached responses through the graphics migrations", () => {
     expect(gptkMigration.after).toEqual(gptkMigration.before);
   });
   it("accepts v2 for both reports and canonicalizes safe assignments", async () => {
@@ -376,6 +376,19 @@ describe("per-game profile statistics", () => {
     expect(game.configs.find((c) => !c.wmtr)).toMatchObject({ gfx: "vulkan", env: null, sessions: 1, ratings: { well: 1 } });
     expect(game.configs.find((c) => c.wmtr)).toMatchObject({ gfx: null, env: null, sessions: 1, ratings: { well: 1 } });
     expect(game.recommended).toBeNull();
+  });
+  it("keeps v2 reports without a graphics path out of Vulkan profiles when wmtr is off", async () => {
+    for (const gfx of [undefined, undefined, "vulkan"]) {
+      const body = sample({ v: 2, gfx });
+      expect((await request("/v1/sessions", body)).status).toBe(201);
+      expect((await request("/v1/ratings", { ...body, rating: "well" })).status).toBe(200);
+    }
+    const game = await (await request("/v1/games/1091500")).json();
+    expect(game.recommended).toBeNull();
+    expect(game.configs).toMatchObject([
+      { gfx: null, sessions: 2, ratings: { well: 2 } },
+      { gfx: "vulkan", sessions: 1, ratings: { well: 1 } },
+    ]);
   });
   it("groups by chip, RAM, driver, effective gfx and canonical env, not wmtr", async () => {
     for (const [gfx, envWords, wmtr, chip, ram, driver] of [

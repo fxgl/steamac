@@ -192,8 +192,8 @@ function reportScope(appid, filters) {
   }
   return { where: `WHERE ${clauses.join(" AND ")}`, bindings };
 }
-// Legacy wmtr advertised a context, not a game's graphics path: only wmtr=0 proves Vulkan.
-const EFFECTIVE_GFX = "coalesce(gfx, CASE WHEN vm_wmtr = 0 THEN 'vulkan' END)";
+// Infer Vulkan only for v1. A v2 game can use GPTK with wmtr off.
+const EFFECTIVE_GFX = "coalesce(gfx, CASE WHEN v = 1 AND vm_wmtr = 0 THEN 'vulkan' END)";
 const CONFIG_GROUP = "appid, mac_chip, mac_ram_gb, vm_driver, effective_gfx, env";
 function normalizedReports(table, scope) {
   return `SELECT *, ${EFFECTIVE_GFX} AS effective_gfx FROM ${table} ${scope.where}`;
@@ -358,7 +358,7 @@ export default {
       if (!isGet || request.method !== "GET") return json({ error: "Method not allowed" }, 405, { Allow: isGet ? "GET, OPTIONS" : "POST, OPTIONS" });
       // Version aggregate answers so a deploy never serves a cached answer from the previous rules.
       const filters = hardwareFilters(url.searchParams);
-      const key = `${url.origin}${path}?${new URLSearchParams({ aggregates: "5", ...filters })}`;
+      const key = `${url.origin}${path}?${new URLSearchParams({ aggregates: "6", ...filters })}`;
       const now = Date.now(), expired = now - CACHE_TTL_S * 1000;
       const hit = await env.DB.prepare("SELECT body FROM responses WHERE key = ? AND created > ?").bind(key, expired).first("body");
       if (hit !== null) return cachedJSON(hit);

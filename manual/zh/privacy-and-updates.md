@@ -158,8 +158,8 @@ download|skip|later|ok|releases|cancel|hide|install|quit`（`install` / `quit`�
 服务仅将客户端地址用作临时限流键，绝不保存。
 
 页面只公布聚合数据，绝不公布单次会话，并列出每款游戏已测试的芯片。配置按芯片、内存、Vulkan 驱动、
-图形路径和启动选项分组（`gfx`/`env`；保留 `wmtr` 以兼容旧版）。旧行的 NULL `gfx` 在 `wmtr=0`
-时表示 `vulkan`，在 `wmtr=1` 时仍未知：允许 DXMT 不等于游戏确实使用了它。
+图形路径和启动选项分组（`gfx`/`env`；保留 `wmtr` 以兼容旧版）。缺少 `gfx` 时，只有 `wmtr=0`
+的 v1 报告才会计入 Vulkan。对于 v2 报告，即使已关闭 DXMT，图形路径也仍然未知，因为游戏可能使用了 GPTK。
 **我的 Mac** 筛选器仅保留配置不高于访问者 Mac 的报告（GPU 核心数、内存与性能核心数均不超过给定值；
 API 参数为 `max_gpu_cores`、`max_ram_gb`、`max_pcores`）：能在那里运行的游戏，应该也能在这里运行。
 启动器中的**打开统计页面**会传入本 Mac 的参数（`?chip=…&gpu=…&ram=…&pcores=…`）
@@ -186,6 +186,7 @@ npx wrangler deploy                            # prints https://steamac-game-sta
 ```
 更新已有部署时，迁移 `0002_profiles.sql` 为会话和评价添加 `gfx`/`env` 并更新分组索引，保留 v1 数据；
 `0003_responses.sql` 添加响应缓存表。`0004_gptk.sql` 允许会话和评价使用 `gptk`，不改动历史报告的标签。
+`0005_unknown_gfx.sql` 更新分组索引，以处理未记录图形路径的报告。
 务必**先**运行 `npx wrangler d1 migrations apply steamac-game-stats --remote`，
 **再**运行 `npx wrangler deploy`。
 

@@ -234,8 +234,8 @@ RAM 容量、GPU コア数、パフォーマンスコア数が統計サービス
 
 このページは集計値のみを公開し、個々のセッションは公開しません。また、各ゲームがテストされたチップを一覧表示します。
 構成は、チップ、RAM、Vulkan ドライバー、グラフィックス経路、起動ワードでグループ化されます (`gfx`/`env`。
-`wmtr` は互換性のために保持されています)。古い行では、NULL の `gfx` は `wmtr=0` のときは `vulkan` を意味しますが、
-`wmtr=1` のときは不明です: DXMT の使用が許可されていても、ゲームが実際にそれを使ったことの証明にはなりません。
+`wmtr` は互換性のために保持されています)。`gfx` がない場合、`wmtr=0` の v1 レポートだけを Vulkan として集計します。
+v2 では、DXMT が無効でもゲームが GPTK を使用した可能性があるため、経路は不明のままです。
 **My Mac** フィルターは、訪問者の Mac より性能が高くない Mac からのレポートだけを残します (GPU コア数、
 RAM、パフォーマンスコア数がそれぞれ指定値以下。API の `max_gpu_cores`、`max_ram_gb`、
 `max_pcores`): そこで動くものはここでも動くはずです。ランチャーの **Open Statistics Page** はこの
@@ -267,6 +267,7 @@ npx wrangler deploy                            # prints https://steamac-game-sta
 既存のデプロイでは、マイグレーション `0002_profiles.sql` がセッションと評価に `gfx`/`env` を追加し、
 v1 のデータを保持したままグループ化のインデックスを更新します。`0003_responses.sql` はレスポンス
 キャッシュのテーブルを追加します。`0004_gptk.sql` は過去のレポートを変更せず、セッションと評価で `gptk` を許可します。
+`0005_unknown_gfx.sql` はグラフィックス経路が記録されていないレポートに対応するため、グループ化用のインデックスを更新します。
 `npx wrangler d1 migrations apply steamac-game-stats --remote` は
 `npx wrangler deploy` の**前に**実行してください。
 
