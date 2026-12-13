@@ -44,5 +44,4 @@ FxLauncherLogoLayout::FxLauncherLogoLayout(CGSize size, CGRect wordmark, const u
     desc.haloRy = 230 / ReferencePitch;
     desc.seed = seed;
     desc.style = style;
-    desc.gpuFields = 1;
 }

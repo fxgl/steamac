@@ -1,9 +1,5 @@
 // Source: dnl-client/DnL/Assets/GamesShared/LaunchLogo/Plugins/iOS/FxLaunchLogoGpuSimMetal.mm @ d67dbcc60e
-// Клеточные поля анимации логотипа на видеокарте iOS. Описание — FxLaunchLogoGpuSimMetal.h.
-//
-// Формулы — те же, что у ядра на CPU (FxLaunchLogoSim.cpp: WaveRow, SparkStepOnce, BuildFrame) и у GLES-версии
-// Android (Native~/Android/FxLaunchLogoGpuSimGl.cpp); постоянные приходят из FxLogoSimGpuConstants и вставляются
-// в текст шейдера. Правка формулы делается во всех трёх местах. Клетка (x, y) — тексель (x, y), строка 0 — верх
+// Постоянные из FxLogoSimGpuConstants вставляются в текст шейдера. Клетка (x, y) — тексель (x, y), строка 0 — верх
 // экрана; соседи за краем сетки равны самой клетке (условие Неймана). Поля — пары текстур, которые меняются ролями
 // после прохода: ядро читает соседей прошлого состояния, пока другие нити пишут новое.
 #import "FxLaunchLogoGpuSimMetal.h"
@@ -18,12 +14,6 @@ namespace
 {
 constexpr int MaxBlastsPerPass = 8;
 constexpr int Group = 16;
-// Буфер замера: энергия клеток (float), затем пулы (float4). Смещение float4-массива в буфере
-// Metal должно быть кратно 16 (валидация Metal падала на 294980 при нечётном числе клеток).
-size_t PooledOffset(int nx, int ny)
-{
-    return ((size_t)nx * ny * sizeof(float) + 15) & ~(size_t)15;
-}
 
 const char* const KernelSource = R"METAL(
 
@@ -171,8 +161,6 @@ inline float GasLevel(float env)
     return pow(GasMax * k / (GasGammaSteps - 1.0), GasGamma);
 }
 
-// Сборка кадра (BuildFrame ядра) в текстуры композита; флаг буквы: 0 — не проявлена, 2 — проявилась в этом кадре
-// (его считает замер), 1 — проявилась раньше.
 kernel void Frame(texture2d<float, access::read> obs [[texture(0)]],
                   texture2d<float, access::read> trail [[texture(1)]],
                   texture2d<float, access::read> disp [[texture(2)]],
@@ -189,7 +177,6 @@ kernel void Frame(texture2d<float, access::read> obs [[texture(0)]],
     if (!Inside(c, grid)) return;
     float4 o = obs.read(gid);
     float2 s = statics.read(gid).xy;
-    float2 d = disp.read(gid).xy;
     float ex = o.z;
     if (p.crystallize > 0.0 && s.x > 0.5
         && (Grown(obs, c + int2(-1, 0), grid) || Grown(obs, c + int2(1, 0), grid)
@@ -202,60 +189,27 @@ kernel void Frame(texture2d<float, access::read> obs [[texture(0)]],
         float level = e1 * e1 * (3.0 - 2.0 * e1) * LetterMaxBrightness * (1.0 - p.merge);
         outA.write(float4(0.0), gid);
         outB.write(float4(level, level * LetterBloom, 0.0, 0.0) / ValueScale, gid);
-        float flag = d.y;
-        if (ex >= 1.0 && flag < 0.5)
-            flag = 2.0;
-        else if (flag > 1.5)
-            flag = 1.0;
-        outDisp.write(float4(d.x, flag, 0.0, 0.0), gid);
         return;
     }
-    float display = max(GasLevel(o.x) * p.fade, d.x * p.displayDecay);
+    float display = max(GasLevel(o.x) * p.fade, disp.read(gid).x * p.displayDecay);
     float spark = clamp(trail.read(gid).x, 0.0, SparkMaxBrightness) * p.fade;
     outA.write(float4(display, clamp(0.5 + 1.5 * o.y, 0.0, 1.0), o.w, spark) / ValueScale, gid);
     outB.write(float4(0.0, max(display - 0.5, 0.0) + spark * 0.5, display * GasCloud, 0.0) / ValueScale, gid);
     outDisp.write(float4(display, 0.0, 0.0, 0.0), gid);
 }
 
-// Замер: энергия волны каждой клетки (для опорной амплитуды — та же гистограмма, что у ядра) и по квадратам
-// Pool×Pool — впервые проявившиеся буквы, сумма их x/nx и сумма газа вне букв.
 kernel void Measure(texture2d<float, access::read> wave [[texture(0)]],
-                    texture2d<float, access::read> disp [[texture(1)]],
-                    texture2d<float, access::read> statics [[texture(2)]],
-                    device float* energy [[buffer(0)]],
-                    device float4* pooled [[buffer(1)]],
-                    constant int2& grid [[buffer(2)]],
-                    constant int2& poolSize [[buffer(3)]],
+                    texture2d<float, access::read> statics [[texture(1)]],
+                    constant int2& grid [[buffer(0)]],
+                    device float* energy [[buffer(1)]],
                     uint2 gid [[thread_position_in_grid]])
 {
-    int2 p = int2(gid);
-    if (p.x >= poolSize.x || p.y >= poolSize.y) return;
-    float lit = 0.0, litX = 0.0, gas = 0.0;
-    for (int dy = 0; dy < Pool; dy++)
-    {
-        for (int dx = 0; dx < Pool; dx++)
-        {
-            int2 c = p * Pool + int2(dx, dy);
-            if (!Inside(c, grid))
-                continue;
-            float letter = statics.read(uint2(c)).x;
-            float2 w = wave.read(uint2(c)).xy;
-            float vel = w.x - w.y;
-            energy[c.y * grid.x + c.x] = sqrt(w.x * w.x + vel * vel / C2(letter));
-            float2 d = disp.read(uint2(c)).xy;
-            if (letter > 0.5)
-            {
-                if (d.y > 1.5)
-                {
-                    lit += 1.0;
-                    litX += float(c.x) / float(grid.x);
-                }
-            }
-            else
-                gas += d.x;
-        }
-    }
-    pooled[p.y * poolSize.x + p.x] = float4(lit, litX, gas, 0.0);
+    int2 c = int2(gid);
+    if (!Inside(c, grid)) return;
+    float letter = statics.read(gid).x;
+    float2 w = wave.read(gid).xy;
+    float vel = w.x - w.y;
+    energy[c.y * grid.x + c.x] = sqrt(w.x * w.x + vel * vel / C2(letter));
 }
 )METAL";
 
@@ -282,7 +236,7 @@ std::string Prelude()
         + FloatConstant("SparkMaxBrightness", k.sparkMaxBrightness) + FloatConstant("GasThreshold", k.gasThreshold)
         + FloatConstant("GasRange", k.gasRange) + FloatConstant("GasMax", k.gasMax) + FloatConstant("GasGamma", k.gasGamma)
         + FloatConstant("GasGammaSteps", k.gasGammaSteps) + FloatConstant("GasCloud", k.gasCloud)
-        + FloatConstant("ValueScale", k.valueScale) + "constant int Pool = " + std::to_string(FxLogoGpuPool) + ";\n";
+        + FloatConstant("ValueScale", k.valueScale);
 }
 
 /// Текстура поля float в общей с CPU памяти: начальное состояние пишется сразу, без копий на видеокарте
@@ -325,16 +279,14 @@ bool FxLogoGpuSimMetal::Pipelines::Compile(id<MTLDevice> device)
     deposit_ = make(@"ScatterDeposit");
     spark_ = make(@"Spark");
     frame_ = make(@"Frame");
-    pool_ = make(@"Measure");
-    return wave_ && observe_ && blast_ && clear_ && deposit_ && spark_ && frame_ && pool_;
+    measure_ = make(@"Measure");
+    return wave_ && observe_ && blast_ && clear_ && deposit_ && spark_ && frame_ && measure_;
 }
 
 void FxLogoGpuSimMetal::Attach(int nx, int ny, const uint8_t* letter, const float* haloKeep, id<MTLTexture> cellsA, id<MTLTexture> cellsB)
 {
     nx_ = nx;
     ny_ = ny;
-    poolX_ = (nx + FxLogoGpuPool - 1) / FxLogoGpuPool;
-    poolY_ = (ny + FxLogoGpuPool - 1) / FxLogoGpuPool;
     cellsA_ = cellsA;
     cellsB_ = cellsB;
     id<MTLDevice> device = pipelines_.device_;
@@ -346,20 +298,19 @@ void FxLogoGpuSimMetal::Attach(int nx, int ny, const uint8_t* letter, const floa
         statics[i * 2 + 1] = haloKeep[i];
     }
     static_ = FieldTexture(device, MTLPixelFormatRG32Float, nx, ny, statics.data(), 8);
-    // Поля стартуют с нуля, как массивы ядра.
     const std::vector<float> zeros((size_t)nx * ny * 4, 0.0f);
     for (int k = 0; k < 2; k++)
     {
         waveTex_[k] = FieldTexture(device, MTLPixelFormatRG32Float, nx, ny, zeros.data(), 8);
         obsTex_[k] = FieldTexture(device, MTLPixelFormatRGBA32Float, nx, ny, zeros.data(), 16);
         trailTex_[k] = FieldTexture(device, MTLPixelFormatR32Float, nx, ny, zeros.data(), 4);
-        dispTex_[k] = FieldTexture(device, MTLPixelFormatRG32Float, nx, ny, zeros.data(), 8);
+        dispTex_[k] = FieldTexture(device, MTLPixelFormatR32Float, nx, ny, zeros.data(), 4);
     }
     depositTex_ = FieldTexture(device, MTLPixelFormatRG32Float, nx, ny, nullptr, 8);
     for (int s = 0; s < Slots; s++)
     {
-        pooled_[s] = [device newBufferWithLength:(NSUInteger)(PooledOffset(nx, ny) + (size_t)poolX_ * poolY_ * 4 * sizeof(float))
-                                          options:MTLResourceStorageModeShared];
+        energy_[s] = [device newBufferWithLength:(NSUInteger)nx * ny * sizeof(float)
+                                         options:MTLResourceStorageModeShared];
         (*ready_)[s] = false;
     }
 }
@@ -469,15 +420,10 @@ void FxLogoGpuSimMetal::Encode(id<MTLCommandBuffer> commands, const FxLogoGpuWor
         if (requested_ - consumed_ < Slots)
         {
             const int slot = (int)(requested_ % Slots);
-            const int poolSize[2] = { poolX_, poolY_ };
             [encoder setTexture:waveTex_[waveIndex_] atIndex:0];
-            [encoder setTexture:dispTex_[dispIndex_] atIndex:1];
-            [encoder setTexture:static_ atIndex:2];
-            [encoder setBuffer:pooled_[slot] offset:0 atIndex:0];
-            [encoder setBuffer:pooled_[slot] offset:(NSUInteger)PooledOffset(nx_, ny_) atIndex:1];
-            [encoder setBytes:grid length:sizeof(grid) atIndex:2];
-            [encoder setBytes:poolSize length:sizeof(poolSize) atIndex:3];
-            Dispatch(encoder, pipelines_.pool_, poolX_, poolY_);
+            [encoder setTexture:static_ atIndex:1];
+            [encoder setBuffer:energy_[slot] offset:0 atIndex:1];
+            Dispatch(encoder, pipelines_.measure_, nx_, ny_);
             requested_++;
             const auto ready = ready_;
             [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
@@ -499,20 +445,7 @@ bool FxLogoGpuSimMetal::PollFeedback(FxLogoGpuFeedback& feedback)
     consumed_++;
 
     // Слот снова пишется лишь кодированием следующего кадра, после того как ядро забрало замер.
-    const float* energy = (const float*)pooled_[slot].contents;
-    const size_t cells = (size_t)nx_ * ny_;
-    const float* pooled = (const float*)((const char*)pooled_[slot].contents + PooledOffset(nx_, ny_));
-    float lit = 0, litX = 0, gas = 0;
-    for (size_t i = 0; i < (size_t)poolX_ * poolY_; i++)
-    {
-        lit += pooled[i * 4];
-        litX += pooled[i * 4 + 1];
-        gas += pooled[i * 4 + 2];
-    }
-    feedback.energy = energy;
-    feedback.energyCount = (int32_t)cells;
-    feedback.lettersLit = lit;
-    feedback.lettersLitX = litX;
-    feedback.displaySum = gas;
+    feedback.energy = (const float*)energy_[slot].contents;
+    feedback.energyCount = nx_ * ny_;
     return true;
 }
