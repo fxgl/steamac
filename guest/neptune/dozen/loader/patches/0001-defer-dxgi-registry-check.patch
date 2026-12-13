@@ -1,0 +1,41 @@
+Subject: [PATCH] loader: defer DXGI until registry driver verification needs it
+Source: KhronosGroup/Vulkan-Loader v1.4.328
+
+Creating a factory starts a remote Neptune worker. Only the vendor-specific
+manifest names need a DXGI adapter check. Keep those checks and the existing
+factory release, but avoid starting a worker for Dozen discovery.
+
+diff --git a/loader/loader_windows.c b/loader/loader_windows.c
+--- a/loader/loader_windows.c
++++ b/loader/loader_windows.c
+@@ -415,17 +415,6 @@
+
+     assert(reg_data != NULL && "windows_get_registry_files: reg_data is a NULL pointer");
+
+-    if (is_driver) {
+-        HRESULT hres = fpCreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&dxgi_factory);
+-        if (hres != S_OK) {
+-            loader_log(inst, VULKAN_LOADER_WARN_BIT | log_target_flag, 0,
+-                       "windows_get_registry_files: Failed to create dxgi factory for ICD registry verification. No ICDs will be "
+-                       "added from "
+-                       "legacy registry locations");
+-            goto out;
+-        }
+-    }
+-
+     while (*loc) {
+         next = loader_get_next_path(loc);
+         access_flags = KEY_QUERY_VALUE;
+@@ -478,6 +467,12 @@
+                             loader_log(inst, VULKAN_LOADER_INFO_BIT | log_target_flag, 0,
+                                        "Driver %s is not recognized as a known driver. It will be assumed to be active", name);
+                         } else {
++                            if (dxgi_factory == NULL &&
++                                fpCreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&dxgi_factory) != S_OK) {
++                                loader_log(inst, VULKAN_LOADER_WARN_BIT | log_target_flag, 0,
++                                           "Cannot verify DXGI adapter for %s, skipping driver", name);
++                                continue;
++                            }
+                             bool found_gpu = false;
+                             for (int j = 0;; ++j) {
+                                 IDXGIAdapter1 *adapter;
