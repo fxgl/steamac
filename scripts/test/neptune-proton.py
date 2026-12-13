@@ -60,6 +60,9 @@ if [ "$(cat "$p/version" 2>/dev/null)" != "$CURRENT_PREFIX_VERSION" ]; then
     echo "$CURRENT_PREFIX_VERSION" > "$p/version"
 fi
 echo "$1" >> "$p/calls"
+if [ "$1" = runinprefix ] && [ -n "${FAIL_REGISTER:-}" ]; then
+    exit 42
+fi
 if [ "$1" != getcompatpath ]; then
     if [ "${STEAMAC_DOZEN_HWND:-}" != 1 ]; then
         cmp "$s/nptunix.dll" "$(dirname "$0")/transport/x86_64-windows/nptunix.dll"
@@ -112,10 +115,45 @@ fi
     assert (work / "calls").read_text().splitlines() == [
         "getcompatpath", "runinprefix", "run", "run", "getcompatpath", "runinprefix", "run"
     ]
+    # Proton can finish the upgrade before driver registration fails.
+    (work / "version").write_text("10.0-1")
+    failed = subprocess.run([run, "run"], env=dict(env, FAIL_REGISTER="1"))
+    assert failed.returncode == 42
+    subprocess.run([run, "run"], env=env, check=True)
+    assert (work / "calls").read_text().splitlines()[-4:] == [
+        "getcompatpath", "runinprefix", "runinprefix", "run"
+    ]
     assert (stock / "transport/x86_64-windows/nptunix.dll").read_text() == "stock"
     assert (stock / "run").read_text() == "stock"
     for dll in stage["OVERLAYS"].values():
         assert (stock / dll).read_text() == "stock"
+
+    # An unchanged launch shouldn't read both architectures' driver files.
+    windows = work / "pfx/drive_c/windows"
+    stamp = work / ".gptk-checked-system32"
+    checked = stamp.stat().st_ino
+    subprocess.run([run, "run"], env=env, check=True)
+    assert stamp.stat().st_ino == checked
+
+    # The fast path must invalidate on deletion, updates to either side and
+    # symlinks to stock files. Preserve mtime to exercise the ctime check.
+    driver = windows / "system32/vulkan_dzn.dll"
+    previous_time = driver.stat().st_mtime_ns
+    driver.write_bytes(b"X" * driver.stat().st_size)
+    os.utime(driver, ns=(previous_time, previous_time))
+    carrier = windows / "syswow64/nptunix.dll"
+    carrier.unlink()
+    link = windows / "syswow64/d3d10.dll"
+    link.unlink()
+    link.symlink_to(stock / "run")
+    subprocess.run([run, "run"], env=env, check=True)
+    assert driver.read_text() == "x86_64-windows/vulkan_dzn.dll"
+    assert carrier.read_text() == "i386-windows/nptunix.dll"
+    assert not link.is_symlink() and link.read_text() == "i386-windows/d3d10.dll"
+    assert (stock / "run").read_text() == "stock"
+    (bundle / "tool/driver/x86_64-windows/vulkan_dzn.dll").write_text("updated")
+    subprocess.run([run, "run"], env=env, check=True)
+    assert driver.read_text() == "updated"
 
     # Reuse old saves. When both prefixes exist the direct one takes precedence.
     previous = steam / "game-steamac-dozen"
