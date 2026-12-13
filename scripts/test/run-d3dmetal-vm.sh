@@ -70,9 +70,7 @@ run=$(mktemp -d "$root/work/d3dmetal-vm.XXXXXXXX")
 share=$run/share
 mkdir "$share"
 cp "$here/stage-d3dmetal-tool.py" "$share/"
-dozen_boot=
 if [ -n "${DOZEN_DIR:-}" ]; then
-    dozen_boot='steamac.dozen=1 '
     mkdir -p "$share/dozen/aarch64-unix"
     cp "$DOZEN_DIR/register.bat" "$share/dozen/"
     cp "$DOZEN_DIR/aarch64-unix/nptunix.so" "$share/dozen/aarch64-unix/"
@@ -106,20 +104,20 @@ if [ -f /mnt/test-dozen.sh ]; then
     systemctl --no-block poweroff
     exit "$status"
 fi
-if ! bundle=$(runuser -u steamos -- env HOME=/home/steamos python3 /mnt/stage-d3dmetal-tool.py /mnt/payload); then
+tool=
+if bundle=$(runuser -u steamos -- env HOME=/home/steamos python3 /mnt/stage-d3dmetal-tool.py /mnt/payload); then
+    tool=$bundle/tool
+    printf 'Staged D3DMetal Proton tool %s\n' "$tool"
+else
     printf 'Could not stage the D3DMetal Proton tool\n'
-    systemctl --no-block start graphical.target
-    exit 0
 fi
 if [ -d /mnt/dozen ]; then
     if ! runuser -u steamos -- env HOME=/home/steamos python3 /mnt/stage-d3dmetal-tool.py /mnt/dozen --dozen; then
         echo 'Could not stage the Dozen Proton tool'
     fi
 fi
-tool=$bundle/tool
-printf 'Staged D3DMetal Proton tool %s\n' "$tool"
 systemctl --no-block start graphical.target
-if [ -f /mnt/probe.exe ]; then
+if [ -n "$tool" ] && [ -f /mnt/probe.exe ]; then
     tmp=$(mktemp -d /tmp/steamac-d3dmetal-probe.XXXXXXXX)
     cp /mnt/probe.exe "$tmp/probe.exe"
     mkdir "$tmp/runtime" "$tmp/compat"
@@ -162,7 +160,7 @@ fi
 
 # The only writable VM disk is the caller's disk. The launcher's disk lock
 # handles concurrent launches.
-cmdline='console=hvc0 loglevel=4 rootwait steamac.d3dmetal=1 '"$dozen_boot"'systemd.run="/usr/bin/mount -t virtiofs macshare /mnt" systemd.run="/bin/sh /mnt/run.sh" systemd.run_success_action=none systemd.run_failure_action=none'
+cmdline='console=hvc0 loglevel=4 rootwait systemd.run="/usr/bin/mount -t virtiofs macshare /mnt" systemd.run="/bin/sh /mnt/run.sh" systemd.run_success_action=none systemd.run_failure_action=none'
 echo "D3DMetal run logs: $run"
 set -- "$out/steamac-vm" --kernel "$guest/Image" --initrd "$guest/initramfs.cpio.gz" \
     --cmdline "$cmdline" --disk "$disk" --disk "$guest/steamac-layer.img:ro" \

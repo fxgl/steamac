@@ -7,6 +7,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+import uuid
 
 
 TOOL = "steamac_d3dmetal_test"
@@ -24,13 +25,14 @@ OVERLAYS = {
 RUN = r"""#!/bin/sh
 set -eu
 here=${0%/*}
-case " $(cat /proc/cmdline) " in
-    *" steamac.@MODE@=1 "*) ;;
-    *) exec @STOCK@ "$@" ;;
-esac
+# A previous boot's tool may still be selected in Steam even if staging failed.
+if [ "$(cat @BOOT_FILE@ 2>/dev/null)" != "@BOOT_ID@" ]; then
+    exec @STOCK@ "$@"
+fi
 export STEAM_COMPAT_DATA_PATH="${STEAM_COMPAT_DATA_PATH:?}-steamac-@MODE@"
 export WINEDLLPATH="$here/transport${WINEDLLPATH:+:$WINEDLLPATH}"
-export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}d3d11,dxgi,d3d12=n;nptunix=b"
+# DXVK's d3d10core imports D3D11CoreCreateDevice, which Neptune doesn't export.
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}d3d11,dxgi,d3d12=n;d3d10core=;nptunix=b"
 system32=$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32
 mkdir -p "$STEAM_COMPAT_DATA_PATH"
 # Proton can remove untracked DLLs when rebuilding a prefix after an update.
@@ -69,7 +71,8 @@ exec "$here/proton" "$@"
 """
 
 
-def stage_tool(steam, payload, dxmt, *, dozen=False, scratch_root=None):
+def stage_tool(steam, payload, dxmt, *, dozen=False, scratch_root=None,
+               boot_file=Path("/proc/sys/kernel/random/boot_id")):
     stock = (steam / "steamapps/common" / PROTON).resolve()
     # Both tools rely on Proton resolving DLLs relative to the staged entry point.
     if dxmt["ARGV0_BASE"] not in (stock / "proton").read_text():
@@ -121,7 +124,8 @@ def stage_tool(steam, payload, dxmt, *, dozen=False, scratch_root=None):
                 for dll in ("vulkan-1.dll", "vulkan_dzn.dll", "DXIL.dll", "dzn_icd.json"):
                     shutil.copyfile(payload / arch / dll, driver / dll)
             register = tool / "dozen/x86_64-windows/register-dozen.bat"
-            register.write_text((payload / "register.bat").read_text(), newline="\r\n")
+            with register.open("w", newline="\r\n") as batch:
+                batch.write((payload / "register.bat").read_text())
         for arch in carriers:
             dll = "nptunix.so" if arch == "aarch64-unix" else "nptunix.dll"
             source = "x86_64-windows" if dozen and arch == "aarch64-windows" else arch
@@ -131,7 +135,10 @@ def stage_tool(steam, payload, dxmt, *, dozen=False, scratch_root=None):
         dxmt["apply_fixups"](stock, tool)
 
         launcher = tool / "run"
-        launcher.write_text(RUN.replace("@MODE@", mode).replace("@STOCK@", shlex.quote(str(stock / "proton"))))
+        boot_id = uuid.UUID(boot_file.read_text().strip())
+        launcher.write_text(RUN.replace("@MODE@", mode).replace("@BOOT_ID@", str(boot_id))
+                            .replace("@BOOT_FILE@", shlex.quote(str(boot_file)))
+                            .replace("@STOCK@", shlex.quote(str(stock / "proton"))))
         launcher.chmod(0o755)
         (tool / "toolmanifest.vdf").write_text(manifest.replace(command, '"/run %verb%"'))
         (bundle / "compatibilitytool.vdf").write_text(

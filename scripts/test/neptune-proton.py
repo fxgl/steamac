@@ -29,8 +29,13 @@ set -eu
 # Proton(os.path.dirname(sys.argv[0]))
 if [ "$1" = stock ]; then
     test "$STEAM_COMPAT_DATA_PATH" = "$2"
+    test "$WINEDLLOVERRIDES" = 'mscoree,mshtml='
     exit
 fi
+case ";$WINEDLLOVERRIDES;" in
+    *";d3d10core=;"*) ;;
+    *) exit 1 ;;
+esac
 CURRENT_PREFIX_VERSION="11.0-100"
 p=$STEAM_COMPAT_DATA_PATH
 s=$p/pfx/drive_c/windows/system32
@@ -51,15 +56,12 @@ if [ "$1" != getcompatpath ]; then
 fi
 """)
     proton.chmod(0o755)
-    bundle = stage["stage_tool"](steam, payload, dxmt)
+    boot = steam / "boot_id"
+    boot.write_text("22465e19-b338-4182-b8cf-c9c70c323fa5\n")
+    bundle = stage["stage_tool"](steam, payload, dxmt, boot_file=boot)
     launcher = bundle / "tool/run"
-    env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(steam / "game"))
+    env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(steam / "game"), WINEDLLOVERRIDES="mscoree,mshtml=")
     prefix = steam / "game-steamac-d3dmetal"
-    script = launcher.read_text()
-    launcher.write_text(script.replace("cat /proc/cmdline", "echo ordinary-boot"))
-    subprocess.run([launcher, "stock", env["STEAM_COMPAT_DATA_PATH"]], env=env, check=True)
-    assert not prefix.exists()
-    launcher.write_text(script.replace("cat /proc/cmdline", "echo steamac.d3dmetal=1"))
     for version in (None, "11.0-100", "10.0-1"):
         if version:
             (prefix / "version").write_text(version)
@@ -77,16 +79,11 @@ fi
     for lib in ("DXVK", "VKD3D"):
         (stock / stage[lib].with_name("i386-windows")).mkdir()
     (payload / "register.bat").write_text("reg add")
-    dozen = stage["stage_tool"](steam, payload, dxmt, dozen=True)
+    dozen = stage["stage_tool"](steam, payload, dxmt, dozen=True, boot_file=boot)
     assert dozen != bundle
     assert "SteamMac D3DMetal (Dozen)" in (dozen / "compatibilitytool.vdf").read_text()
     run = dozen / "tool/run"
-    cmd = run.read_text()
-    run.write_text(cmd.replace("cat /proc/cmdline", "echo steamac.d3dmetal=1"))
-    subprocess.run([run, "stock", env["STEAM_COMPAT_DATA_PATH"]], env=env, check=True)
     work = steam / "game-steamac-dozen"
-    assert not work.exists()
-    run.write_text(cmd.replace("cat /proc/cmdline", "echo steamac.dozen=1"))
     for version in (None, "11.0-100", "10.0-1"):
         if version:
             (work / "version").write_text(version)
@@ -104,6 +101,24 @@ fi
     ]
     assert not (prefix / "pfx/drive_c/windows/system32/vulkan_dzn.dll").exists()
 
+    # Neither saved selection may activate on an ordinary boot.
+    boot.write_text("6de05df6-7dc6-4197-9e97-e74980c120c1\n")
+    for entry in (launcher, run):
+        subprocess.run([entry, "stock", env["STEAM_COMPAT_DATA_PATH"]], env=env, check=True)
+
+    # The direct tool stages, but the new Dozen payload is incomplete.
+    stage["stage_tool"](steam, payload, dxmt, boot_file=boot)
+    (payload / "i386-windows/DXIL.dll").unlink()
+    try:
+        stage["stage_tool"](steam, payload, dxmt, dozen=True, boot_file=boot)
+    except FileNotFoundError as error:
+        assert Path(error.filename).name == "DXIL.dll"
+    else:
+        raise AssertionError("accepted an incomplete Dozen payload")
+    subprocess.run([run, "stock", env["STEAM_COMPAT_DATA_PATH"]], env=env, check=True)
+    boot.unlink()
+    subprocess.run([launcher, "stock", env["STEAM_COMPAT_DATA_PATH"]], env=env, check=True)
+
     # A Proton that resolves symlinks would load the stock DLLs through our tool.
     proton.write_text("unsupported Proton")
     try:
@@ -112,4 +127,3 @@ fi
         pass
     else:
         raise AssertionError("accepted an incompatible Proton")
-    assert "echo steamac.d3dmetal=1" in launcher.read_text()
