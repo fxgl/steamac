@@ -1,22 +1,10 @@
 Subject: [PATCH] neptune: spawn an Intel worker on macOS
 
 Keep Venus in the VM process and spawn an Intel worker only for opted-
-in Neptune contexts. Build the helper without the OpenGL renderer and
-treat a clean socket EOF as normal teardown.
-
-diff --git a/server/render_client.c b/server/render_client.c
---- a/server/render_client.c
-+++ b/server/render_client.c
-@@ -117,6 +117,10 @@
- render_client_worker_thread(void *thread_data)
- {
-    const struct render_context_args *ctx_args = thread_data;
-+#if defined(__APPLE__) && defined(ENABLE_NEPTUNE)
-+   if (ctx_args->init_flags & VIRGL_RENDERER_NEPTUNE)
-+      return render_worker_run_neptune_process(ctx_args);
-+#endif
-    return render_context_main(ctx_args) ? 0 : -1;
- }
+in Neptune contexts. The server owns each child PID, reaps it on exit
+and kills it on teardown without joining a thread waiting on the child.
+Build the helper without the OpenGL renderer and treat a clean socket
+EOF as normal teardown.
 
 diff --git a/server/render_context.c b/server/render_context.c
 --- a/server/render_context.c
@@ -63,68 +51,211 @@ diff --git a/server/render_socket.h b/server/render_socket.h
 diff --git a/server/render_worker.c b/server/render_worker.c
 --- a/server/render_worker.c
 +++ b/server/render_worker.c
-@@ -452,7 +452,7 @@
+@@ -28,6 +28,10 @@
+ #endif
+
++#if defined(__APPLE__) && defined(ENABLE_NEPTUNE) && defined(ENABLE_RENDER_SERVER_WORKER_THREAD)
++#define ENABLE_DARWIN_NEPTUNE_WORKER
++#endif
++
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <signal.h>
+ #include <sys/types.h>
+@@ -52,7 +56,8 @@
+ struct render_worker {
+ #ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
+    thrd_t thread;
+-#else
++#endif
++#if !defined(ENABLE_RENDER_SERVER_WORKER_THREAD) || defined(ENABLE_DARWIN_NEPTUNE_WORKER)
+    pid_t pid;
+ #endif
+    bool destroyed;
+@@ -167,5 +172,5 @@
+ #endif /* ENABLE_RENDER_SERVER_WORKER_MINIJAIL */
+
+-#ifndef ENABLE_RENDER_SERVER_WORKER_THREAD
++#if !defined(ENABLE_RENDER_SERVER_WORKER_THREAD) || defined(ENABLE_DARWIN_NEPTUNE_WORKER)
+
+ #ifdef __APPLE__
+@@ -189,6 +194,7 @@
+       return -1;
+    }
+
++#ifndef ENABLE_RENDER_SERVER_WORKER_THREAD
+    /* Block SIGCHLD so it's only handled through kqueue */
+    sigset_t set;
+    sigemptyset(&set);
+@@ -199,5 +205,6 @@
+       return -1;
+    }
++#endif
+
+    return kq;
+ }
+@@ -240,5 +247,5 @@
+ #endif /* __APPLE__ */
+
+-#endif /* !ENABLE_RENDER_SERVER_WORKER_THREAD */
++#endif /* subprocess workers */
+
+ static void
+@@ -260,9 +267,43 @@
+ }
+
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++static bool
++render_worker_reap_neptune(struct render_worker *worker, bool block)
++{
++   int status;
++   pid_t waited;
++   do {
++      waited = waitpid(worker->pid, &status, block ? 0 : WNOHANG);
++   } while (waited < 0 && errno == EINTR);
++
++   if (!waited)
++      return false;
++
++   worker->reaped = true;
++   if (waited < 0) {
++      render_log("cannot reap Neptune worker %d: %s", worker->pid, strerror(errno));
++   } else if (WIFSIGNALED(status)) {
++      if (!worker->destroyed || WTERMSIG(status) != SIGKILL)
++         render_log("Neptune worker %d died on signal %d", worker->pid, WTERMSIG(status));
++   } else if (WIFEXITED(status) && WEXITSTATUS(status)) {
++      render_log("Neptune worker %d exited with status %d", worker->pid, WEXITSTATUS(status));
++   }
++   return true;
++}
++#endif
++
+ static struct render_worker *
+ render_worker_jail_reap_any_worker(struct render_worker_jail *jail, bool block)
+ {
+ #ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++   /* The render server shares a process with the VMM. Only wait for our own children. */
++   list_for_each_entry (struct render_worker, worker, &jail->workers, head) {
++      if (worker->pid > 0 && !worker->reaped && render_worker_reap_neptune(worker, block))
++         return worker;
++   }
++#else
+    (void)jail;
+    (void)block;
++#endif
+    return NULL;
+@@ -319,7 +360,7 @@
+    jail->sigchld_fd = -1;
+    list_inithead(&jail->workers);
+
+-#ifndef ENABLE_RENDER_SERVER_WORKER_THREAD
++#if !defined(ENABLE_RENDER_SERVER_WORKER_THREAD) || defined(ENABLE_DARWIN_NEPTUNE_WORKER)
+    jail->sigchld_fd = create_sigchld_fd();
+    if (jail->sigchld_fd < 0)
+       goto fail;
+@@ -339,5 +380,7 @@
+    return jail;
+
+ fail:
++   if (jail->sigchld_fd >= 0)
++      close(jail->sigchld_fd);
+    free(jail);
+    return NULL;
+@@ -452,7 +495,8 @@
        render_worker_jail_remove_worker(jail, worker);
  }
 
 -#if defined(ENABLE_RENDER_SERVER_WORKER_PROCESS) && defined(__APPLE__)
-+#if defined(__APPLE__) && (defined(ENABLE_RENDER_SERVER_WORKER_PROCESS) || defined(ENABLE_NEPTUNE))
++#if defined(ENABLE_DARWIN_NEPTUNE_WORKER) || \
++    (defined(__APPLE__) && defined(ENABLE_RENDER_SERVER_WORKER_PROCESS))
 
  #include <crt_externs.h>
  #include <mach/machine.h>
-@@ -548,7 +548,35 @@
+@@ -548,7 +592,7 @@
     return pid;
  }
 
 -#endif /* ENABLE_RENDER_SERVER_WORKER_PROCESS && __APPLE__ */
-+#if defined(ENABLE_RENDER_SERVER_WORKER_THREAD) && defined(ENABLE_NEPTUNE)
-+int
-+render_worker_run_neptune_process(const struct render_context_args *ctx_args)
-+{
-+   /* D3DMetal needs an Intel process, while Venus shares memory with the VM process. */
-+   pid_t pid = render_worker_spawn(ctx_args);
-+   close(ctx_args->ctx_fd);
-+   if (pid < 0)
-+      return -1;
-+
-+   int status;
-+   pid_t waited;
-+   do {
-+      waited = waitpid(pid, &status, 0);
-+   } while (waited < 0 && errno == EINTR);
-+
-+   if (waited < 0) {
-+      render_log("cannot reap Neptune worker %d: %s", pid, strerror(errno));
-+      return -1;
-+   }
-+   if (!WIFEXITED(status) || WEXITSTATUS(status)) {
-+      render_log("Neptune worker %d exited abnormally (status %#x)", pid, status);
-+      return -1;
-+   }
-+   return 0;
-+}
-+#endif
-+
 +#endif /* Darwin subprocess workers */
 
  struct render_worker *
  render_worker_create(struct render_worker_jail *jail,
-diff --git a/server/render_worker.h b/server/render_worker.h
---- a/server/render_worker.h
-+++ b/server/render_worker.h
-@@ -35,6 +35,12 @@
- void
- render_worker_jail_detach_workers(struct render_worker_jail *jail);
+@@ -561,10 +605,18 @@
+       return NULL;
+    }
 
-+#if defined(__APPLE__) && defined(ENABLE_NEPTUNE) && defined(ENABLE_RENDER_SERVER_WORKER_THREAD)
-+struct render_context_args;
-+int
-+render_worker_run_neptune_process(const struct render_context_args *ctx_args);
+-   struct render_worker *worker = calloc(1, sizeof(*worker) + thread_data_size);
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++   const struct render_context_args *ctx_args = thread_data;
++   const bool neptune = ctx_args->init_flags & VIRGL_RENDERER_NEPTUNE;
++   if (neptune)
++      thread_data_size = 0;
 +#endif
 +
- struct render_worker *
- render_worker_create(struct render_worker_jail *jail,
-                      int (*thread_func)(void *thread_data),
++   struct render_worker *worker = calloc(1, sizeof(*worker) + thread_data_size);
+    if (!worker)
+       return NULL;
+
+-   memcpy(worker->thread_data, thread_data, thread_data_size);
++   if (thread_data_size)
++      memcpy(worker->thread_data, thread_data, thread_data_size);
+
+    bool ok;
+@@ -582,7 +634,18 @@
+ #endif
+    (void)thread_func;
+ #elif defined(ENABLE_RENDER_SERVER_WORKER_THREAD)
+-   ok = thrd_create(&worker->thread, thread_func, worker->thread_data) == thrd_success;
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++   if (neptune) {
++      /* D3DMetal needs an Intel process; Venus still shares memory with the VM. */
++      worker->pid = render_worker_spawn(ctx_args);
++      ok = worker->pid > 0;
++      if (ok)
++         close(ctx_args->ctx_fd); /* taken over by the child */
++   } else
++#endif
++   {
++      ok = thrd_create(&worker->thread, thread_func, worker->thread_data) == thrd_success;
++   }
+ #elif defined(ENABLE_RENDER_SERVER_WORKER_MINIJAIL)
+    worker->pid = fork_minijail(jail->minijail);
+    ok = worker->pid >= 0;
+@@ -604,9 +667,19 @@
+    assert(render_worker_is_record(worker));
+
+ #ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
+-   /* we trust the thread to clean up and exit in finite time */
+-   thrd_join(worker->thread, NULL);
+-   worker->reaped = true;
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++   if (worker->pid > 0) {
++      /* The server is the sole waiter for this child. Never signal a reaped PID.
++       * Leave the killed child's record in the jail until SIGCHLD is drained. */
++      if (!worker->reaped && !render_worker_reap_neptune(worker, false))
++         kill(worker->pid, SIGKILL);
++   } else
++#endif
++   {
++      /* we trust the thread to clean up and exit in finite time */
++      thrd_join(worker->thread, NULL);
++      worker->reaped = true;
++   }
+ #else
+    /* kill to make sure the worker exits in finite time */
+    if (!worker->reaped)
+@@ -624,6 +697,10 @@
+ {
+    /* return false if called from the worker itself */
+ #ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++   if (worker->pid > 0)
++      return true;
++#endif
+    return !thrd_equal(worker->thread, thrd_current());
+ #else
+    return worker->pid > 0;
 diff --git a/src/meson.build b/src/meson.build
 --- a/src/meson.build
 +++ b/src/meson.build
