@@ -11,26 +11,7 @@ import json
 from pathlib import Path
 import sys
 
-from steam_vdf import atomic_write, vdf_entries, vdf_quote
-
-
-def vdf_set(text, path, value):
-    values, blocks, _ = vdf_entries(text)
-    key = tuple(part.lower() for part in path)
-    if key in values:
-        _, _, start, end = values[key]
-        return text[:start] + vdf_quote(value) + text[end:]
-    # Add only missing containers, inside the deepest existing ancestor.
-    depth = len(key) - 1
-    while depth and key[:depth] not in blocks:
-        depth -= 1
-    if not depth:
-        raise ValueError("no UserLocalConfigStore block")
-    addition = "\n" + "\t" * depth + vdf_quote(path[-1]) + "\t\t" + vdf_quote(value) + "\n"
-    for level in range(len(key) - 2, depth - 1, -1):
-        addition = "\n" + "\t" * level + vdf_quote(path[level]) + "\n" + "\t" * level + "{" + addition + "\t" * level + "}\n"
-    pos = blocks[key[:depth]]
-    return text[:pos] + addition + text[pos:]
+from steam_vdf import atomic_write, vdf_entries, vdf_set
 
 
 def follows(marker, current):
