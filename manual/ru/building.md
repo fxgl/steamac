@@ -267,6 +267,25 @@ SSH включён у dev-лаунчера (`work/out/steamac-vm`, `./run.sh`, �
 созданные в приложении, получают пароль только так — пароля по умолчанию у них нет. Из терминала:
 `steamac-vm --ssh-password <диск>` печатает пользователя, пароль и статус.
 
+## D3DMetal (GPTK)
+
+Для эксперимента нужны Rosetta, своя копия `D3DMetal.framework` из Apple Game Porting Toolkit,
+свежие гостевые артефакты и выключенная ВМ SteamOS с установленным Proton 11.0 (ARM64).
+Укажите каталог LLVM-MinGW в `LLVM_MINGW` и sysroot Linux ARM64 с glibc,
+libdrm, libxcb, xcb-dri3 и xcb-present в `STEAMAC_AARCH64_SYSROOT`.
+
+```sh
+./build.sh host
+./build.sh d3dmetal
+D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
+  sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
+```
+
+Для D3D11/12 выберите **SteamMac D3DMetal** в настройках совместимости игры в Steam.
+Для D3D10 оставьте штатный Proton. У каждого инструмента свой префикс:
+перед переключением сделайте копию локальных сохранений. При обычной загрузке или ошибке установки
+выбранного инструмента запустится штатный Proton с исходным префиксом.
+
 ## Создание диска SteamOS без Docker (Creating the SteamOS disk without Docker)
 
 Пользователю приложения Docker не нужен: диск создаёт сам лаунчер — помощник настройки
