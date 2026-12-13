@@ -267,6 +267,56 @@ in the dev launcher, the password is generated only via the button (Docker-built
 password. From the terminal, `steamac-vm --ssh-password <disk>` prints the user, password, and
 status.
 
+## Experimental: CPU-side tuning for games bound by one thread
+
+A game translated by FEX under Proton is often limited by one thread that hands work to others
+thousands of times a second. The measurements below are from one Mac (M5 Ultra, 8 vCPUs,
+KosmicKrisp) and one game (Schedule I: Unity, x86-64, Proton Experimental ARM64), whose frame rate
+was bound by its main thread; treat them as a starting point, not as general results.
+
+**Idle polling (guest kernel patch 0009).** An idle vCPU that executes WFI leaves the guest and its
+host thread sleeps; waking it costs an IPI and a host thread wakeup. With the patch an idle CPU
+polls for `idle_poll_us` microseconds first (default 0: off), and a wakeup that arrives meanwhile
+costs neither. In the game the rescheduling IPIs fell from about 44,000 to 4,700 a second and a
+`perf bench sched pipe` round trip across two CPUs from 16.0 to 6.7 µs. The price is host CPU
+time: vCPUs that are woken more often than the window is long hardly ever sleep.
+
+| `idle_poll_us` | Host CPU of the VM in the game | Main thread's time in the kernel |
+|---|---|---|
+| 200 | 731–757 % | 5–6 % |
+| 100 | 649–672 % | 6 % |
+| 50 | 542–615 % | 7–8 % |
+| 0 (sleep at once, default) | 458 % | 14 % |
+
+The guest itself was busy on 2.9–3.5 of its 8 CPUs in every row. The rows come from 7, 2, 5 and 1
+windows of 12–20 s in one session; 25 µs (one window) gave 527 % and 9 %. Set the window with
+`idle_poll_us=N` on the kernel command line, or at run time as root in
+`/sys/module/kernel/parameters/idle_poll_us`; `0` is the default and sleeps at once, as before. At 200 µs the
+vCPUs the guest counted as idle still used about 40 % of a host core each, and the M5 Ultra's
+performance cluster ran at about 4.24 GHz instead of its 4.61 GHz top state; whether 100 µs lifts
+that has not been measured. The cost with an idle guest and the effect on battery power have not
+been measured either.
+
+**The kernel's own scheduler instead of `scx_lavd`.** SteamOS starts a sched_ext scheduler
+(`scx.service`). `systemd.mask=scx.service` on the kernel command line keeps it from starting, and
+the kernel's EEVDF scheduler stays in charge. Alternating between the two in one session, both
+with patch 0009 at 200 µs: the game's main thread spent 9.7–10.7 % instead of 17.7–19.7 % of its
+time in the kernel, the pipe round trip took 3.43 instead of 7.15 µs and the rescheduling IPIs
+fell from 4,200–4,500 to 520–750 a second.
+
+**Transparent huge pages.** The guest kernel's default is `madvise`, and of the game's 3.2 GB of
+anonymous memory only 174 MB were in huge pages. `transparent_hugepage=always` changes that; the
+player noticed a little difference, and the effect on returning free memory to macOS has not been
+measured.
+
+None of the three words is added by the launcher. `--cmdline` replaces its default
+`console=hvc0 loglevel=4 rootwait`; the launcher still adds `fsck.repair=yes` and the `steamac.*`
+words unless the string sets them. A test start is:
+
+```sh
+./run.sh --cmdline "console=hvc0 loglevel=4 rootwait systemd.mask=scx.service transparent_hugepage=always idle_poll_us=100"
+```
+
 ## Creating the SteamOS disk without Docker
 
 The app user does not need Docker: the launcher creates the disk itself — through the setup
