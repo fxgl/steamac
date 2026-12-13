@@ -6,6 +6,54 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>FX Steam Launcher</title>
         <item>
+            <title>1.11.0</title>
+            <pubDate>Sun, 13 Dec 2026 20:09:44 +0300</pubDate>
+            <link>https://fxgl.github.io/steamac/</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
+            <sparkle:version>1.11.0</sparkle:version>
+            <sparkle:shortVersionString>1.11.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[New since 1.10.4.
+
+- **Experimental GPTK for Direct3D 11 and 12.** Selected Windows games can now render through Apple’s D3DMetal on your Mac. Off by default. Tested with Death’s Door and BALL x PIT (D3D11); D3D12 was verified with a graphics test, not a full game. Thanks to @thorinf for the Neptune integration (#167).
+- **To try it:** install Rosetta on the Mac and Proton 11.0 (ARM64) in SteamOS. In **Settings → Advanced → Allow GPTK**, select your own `D3DMetal.framework` from [Apple’s Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) and restart the VM. Apple’s framework is not bundled. Only enable GPTK for a trusted VM: games send graphics commands to a process running as your Mac user.
+- **Back up local saves first.** GPTK uses a separate Proton prefix. In Steam, open the game’s **Properties → Compatibility**, force a compatibility tool and choose **SteamMac D3DMetal**. Other games keep their settings. To switch back, clear the override or disable GPTK and restart the VM.
+- **Game statistics** now distinguish GPTK, DXMT and Vulkan. Settings → Games shows the last session’s graphics path. Shared sessions and ratings appear separately for each path.
+
+**Requirements:** Apple silicon Mac, macOS 15+. Signed with Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL sources: `FX-Steam-Launcher-1.11.0-gpl-sources.tar`.
+
+---
+
+Новое с 1.10.4.
+
+- **Экспериментальная поддержка GPTK для Direct3D 11 и 12.** Отдельные игры Windows могут выводить графику через Apple D3DMetal на Mac. По умолчанию выключено. Проверили Death’s Door и BALL x PIT на D3D11. D3D12 проверили графическим тестом, не полноценной игрой. Спасибо @thorinf за интеграцию Neptune (#167).
+- **Как включить:** установите Rosetta на Mac и Proton 11.0 (ARM64) в SteamOS. В **Настройки → Дополнительно → Разрешить GPTK** выберите свой `D3DMetal.framework` из [Apple Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) и перезапустите ВМ. Фреймворк Apple в комплект не входит. Включайте GPTK только для доверенной ВМ: игры передают графические команды процессу, который работает с вашими правами на Mac.
+- **Сначала скопируйте локальные сохранения.** GPTK использует отдельный префикс Proton. В Steam откройте **Свойства игры → Совместимость**, включите принудительный выбор инструмента и выберите **SteamMac D3DMetal**. Настройки остальных игр не изменятся. Чтобы вернуться к штатному Proton, снимите принудительный выбор или отключите GPTK и перезапустите ВМ.
+- **Статистика игр** различает GPTK, DXMT и Vulkan. В «Настройки → Игры» виден графический путь последнего сеанса. На сайте сеансы и оценки сгруппированы отдельно для каждого пути.
+
+**Требования:** Mac на Apple Silicon, macOS 15+. Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов — в `FX-Steam-Launcher-1.11.0-gpl-sources.tar`.
+
+---
+
+自 1.10.4 以来的更新。
+
+- **实验性 GPTK 支持 Direct3D 11 和 12。** 现在可让指定的 Windows 游戏通过 Mac 上的 Apple D3DMetal 渲染。默认关闭。已用《死亡之门》和 BALL x PIT 测试 D3D11；D3D12 仅通过图形测试验证，尚未验证完整游戏。感谢 @thorinf 集成 Neptune（#167）。
+- **如何启用：** 在 Mac 上安装 Rosetta，在 SteamOS 中安装 Proton 11.0（ARM64）。前往**设置 → 高级 → 允许 GPTK**，选择你从 [Apple Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) 获取的 `D3DMetal.framework`，然后重启虚拟机。应用不包含 Apple 的框架。请仅对可信的虚拟机启用 GPTK：游戏会向以你的 Mac 用户身份运行的进程发送图形指令。
+- **请先备份本地存档。** GPTK 使用独立的 Proton 前缀。在 Steam 的**游戏属性 → 兼容性**中强制使用指定兼容工具并选择 **SteamMac D3DMetal**。其他游戏的设置不变。要恢复原来的 Proton，请取消强制选择，或关闭 GPTK 并重启虚拟机。
+- **游戏统计**现在区分 GPTK、DXMT 和 Vulkan。“设置 → 游戏”显示上次会话的图形路径。网站按图形路径分别汇总共享的会话和评价。
+
+**系统要求：** Apple 芯片 Mac，macOS 15+。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL 源码见 `FX-Steam-Launcher-1.11.0-gpl-sources.tar`。
+
+]]></description>
+            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.11.0/FX-Steam-Launcher-1.11.0.dmg" length="102714233" type="application/octet-stream" sparkle:edSignature="+U6aa1kwTyaFXochxf2bOKjh7ci7RlugGPQK02U2YqQAK0oflbBvxomrRM/y/V4McClGU4MFUXCN/hWJTm4PBg=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.11.0/FX.Steam.Launcher1.11.0-1.10.4.delta" sparkle:deltaFrom="1.10.4" length="2694894" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="VJ34Bjyl+o6Y+M3DHlJX9g9GM823g8nu9mFy/tA57mVoFqt0AoYm1NcoJjs9etGFd0JLSYiSBxWZXSymE+xBBg=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.11.0/FX.Steam.Launcher1.11.0-1.10.2.delta" sparkle:deltaFrom="1.10.2" length="2926494" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="f6zADLBpJowf4K8FPjWn6g6LHpvMUj+18ArlS9PkySLoJdHVpsS667PuNKRhJRBMsLnA2OuUV/oLGAQ9zbV/Bg=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.11.0/FX.Steam.Launcher1.11.0-1.10.1.delta" sparkle:deltaFrom="1.10.1" length="7499694" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="A46NbFNKKI7IZ2UgNSAxwYBRuKCKPBYXaAxDC1htBMlKpQKqJp4EXOnwJ9Ty3THrU4AVo+jSu8ug99vdNovLAA=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.10.4</title>
             <pubDate>Sun, 13 Dec 2026 15:25:45 +0300</pubDate>
             <link>https://fxgl.github.io/steamac/</link>
@@ -104,25 +152,9 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
                 <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.2/FX.Steam.Launcher1.10.2-1.9.17.delta" sparkle:deltaFrom="1.9.17" length="8240622" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="wuwMYHitlT86F4WcYAvHAwAlxLpljfdO8zLZ9hhQzcAORtp3cLFd/TYPOelLyjYa43A+iYHXTv2nT/ppQlZEBw=="/>
             </sparkle:deltas>
         </item>
-        <item>
-            <title>1.10.1</title>
-            <pubDate>Sat, 05 Dec 2026 22:32:02 +0300</pubDate>
-            <link>https://fxgl.github.io/steamac/</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
-            <sparkle:version>1.10.1</sparkle:version>
-            <sparkle:shortVersionString>1.10.1</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.1/FX-Steam-Launcher-1.10.1.dmg" length="97199059" type="application/octet-stream" sparkle:edSignature="hdYM33/d+nGv3VwAJZobvZsOX6nZMlbSplNY2J5+AgpHUDQn6I6GraKyGqFOSW1tafg2XhHYoWhJ2rizd07ICg=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.1/FX.Steam.Launcher1.10.1-1.10.0.delta" sparkle:deltaFrom="1.10.0" length="183046" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="8CeTSoE1OL7pwXuRFOn/0E6K0r0QkiQJ82MNUcXRcrI5WI7OuFbZL84ytpiYch1Kgq7pz/pOQsN5/bqTBmK5Bg=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.1/FX.Steam.Launcher1.10.1-1.9.17.delta" sparkle:deltaFrom="1.9.17" length="5473434" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="jDnbHKyBcdq4UUMEn/pGUWCznh/bWls9LoPPEWAngVOAWOIgyff2hiz3uzhSihUyFaSNKzWDVM+FJBdYLCOVBA=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.1/FX.Steam.Launcher1.10.1-1.9.16.delta" sparkle:deltaFrom="1.9.16" length="5485250" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="7pCY4nUR/dtEYqEtsCZBysodNiY+r5hpJJVPlBoheB+P8F/c4bOUjt7LbTktaCxPf9WL08Nt4u10q3Fn8oSIDA=="/>
-            </sparkle:deltas>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: atI/5+KIvwl/DaPJ4FR60KZei6Pnf5nzwK/N6uLw9+r+szPvO6o6F4Lt4gTNk3L12Oamrl94WcZ02BcES/YVDg==
-length: 15696
+edSignature: QDYRX8D+5dsyWkR0duMtRtTgPkVSVgM2xTQnLAUIBvb97zlsF0J8Zk6UwSGy4vN2gJXJGG6XvQDj1uMWU6WkCA==
+length: 21259
 -->
