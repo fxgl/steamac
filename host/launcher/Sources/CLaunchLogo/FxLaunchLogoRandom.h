@@ -1,5 +1,5 @@
 // Source: dnl-client/DnL/Assets/GamesShared/LaunchLogo/Plugins/iOS/FxLaunchLogoRandom.h @ d67dbcc60e
-// Генератор случайных чисел анимации логотипа: общий для симуляции и звука (FxLaunchLogoSim, FxLaunchLogoSound).
+// Генератор случайных чисел анимации логотипа.
 #pragma once
 
 #include <stdint.h>

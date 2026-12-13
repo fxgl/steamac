@@ -1,6 +1,6 @@
 // Source: dnl-client/DnL/Assets/GamesShared/LaunchLogo/Plugins/iOS/FxLaunchLogoSim.h @ d67dbcc60e
 // Симуляция анимации логотипа при запуске: взрыв пиксельного газа на сетке точек логотипа.
-// Чистый C/C++ без зависимостей от Apple: собирается и на macOS, чтобы проверять кадры вне устройства.
+// Ядро ведёт расписание, подрывы и искры. Клеточные поля считает Metal.
 //
 // Алгоритм (концепт согласован 26.11.2026):
 //   * волна давления — дискретное волновое уравнение на сетке точек, края экрана отражают
@@ -57,42 +57,10 @@ typedef struct FxLogoSimDesc
     uint64_t seed;
     /// Как движутся искры.
     FxLogoSparkStyle style;
-    /// Не 0 — клеточные поля считает видеокарта (FxLogoGpuWork), ядро ведёт только расписание, подрывы, искры
-    /// и события; кадр тогда без cellsA/cellsB.
-    int32_t gpuFields;
 } FxLogoSimDesc;
 
 /// Значения в байтах кадра: 0..255 соответствует 0..FxLogoSimValueScale.
 #define FxLogoSimValueScale 1.5f
-
-/// Что произошло в симуляции между двумя кадрами — для процедурного звука (FxLaunchLogoSound).
-typedef enum FxLogoSimEventKind
-{
-    /// Сейчас рванёт главный подрыв (начало вспышки).
-    FxLogoSimEventCharge = 0,
-    /// Подрыв; strength — его сила относительно главного (главный — 1).
-    FxLogoSimEventBlast = 1,
-    /// Бифуркации искр за кадр; strength — сколько их.
-    FxLogoSimEventSplit = 2,
-    /// Дробления искр на субчастицы за кадр; strength — сколько субчастиц.
-    FxLogoSimEventShatter = 3,
-    /// Проявившиеся за кадр пиксели букв; strength — сколько их.
-    FxLogoSimEventLetter = 4,
-    /// Буквы начали сливаться в цельный логотип.
-    FxLogoSimEventMerge = 5,
-} FxLogoSimEventKind;
-
-typedef struct FxLogoSimEvent
-{
-    FxLogoSimEventKind kind;
-    /// Средняя позиция по горизонтали, 0 — левый край экрана, 1 — правый (стереопанорама).
-    float x;
-    float strength;
-} FxLogoSimEvent;
-
-/// Работа видеокарты за кадр при FxLogoSimDesc.gpuFields. Клеточные поля — те же, что считает ядро на CPU:
-/// волна (u, прошлое u), наблюдение (огибающая, знак, экспозиция, ореол), след искр, отображение газа и флаг
-/// проявления буквы. Порядок как у ядра: все шаги волны, затем все шаги искр, затем сборка кадра.
 
 /// Шаг волны 400 Гц. observe — шаг наблюдения (огибающая, знак, экспозиция, ореол), остальные — только поле.
 typedef struct FxLogoGpuWaveStep
@@ -133,6 +101,7 @@ typedef struct FxLogoGpuSparkStep
     float trailDecay;
 } FxLogoGpuSparkStep;
 
+/// За кадр выполняются все шаги волны, затем шаги искр, затем сборка кадра.
 typedef struct FxLogoGpuWork
 {
     const FxLogoGpuWaveStep* waveSteps;
@@ -152,7 +121,7 @@ typedef struct FxLogoGpuWork
     float crystallize;
 } FxLogoGpuWork;
 
-/// Постоянные клеточных формул: одни и те же для ядра на CPU и шейдеров, чтобы не дублировать их в шейдерах.
+/// Постоянные клеточных формул для шейдеров.
 typedef struct FxLogoGpuConstants
 {
     float c2Air;
@@ -174,33 +143,16 @@ typedef struct FxLogoGpuConstants
     float valueScale;
 } FxLogoGpuConstants;
 
-/// Сторона квадрата клеток, который замер видеокарты сводит в одну сумму букв и газа.
-#define FxLogoGpuPool 4
-
-/// Замер кадра видеокарты, прочитанный обратно (с опозданием на кадр-два). energy — энергия волны каждой клетки
-/// (energyCount = nx·ny, построчно сверху вниз) для опорной амплитуды; lettersLit и lettersLitX — число впервые
-/// проявившихся пикселей букв и сумма их x/nx; displaySum — сумма отображения газа по клеткам вне букв.
+/// Энергия волны по клеткам для расчёта опорной амплитуды (nx × ny, построчно сверху вниз).
 typedef struct FxLogoGpuFeedback
 {
     const float* energy;
     int32_t energyCount;
-    float lettersLit;
-    float lettersLitX;
-    float displaySum;
 } FxLogoGpuFeedback;
 
-/// Состояние кадра для композита. Оба массива — RGBA8 по точкам сетки, построчно сверху вниз,
-/// их можно сразу грузить в текстуры nx×ny.
+/// Состояние кадра для композита.
 typedef struct FxLogoSimFrame
 {
-    /// R — яркость газа, G — теплота его цвета (0 — холодный, 1 — тёплый), B — ореол, A — яркость искр.
-    /// У пикселей букв все нули.
-    const uint8_t* cellsA;
-    /// R — яркость пикселя буквы до слияния в цельный логотип, G — источник свечения (bloom),
-    /// B — источник мягкого облака вокруг газа. Композит размывает G и B мип-уровнями текстуры.
-    /// При FxLogoSimDesc.gpuFields оба массива пустые: кадр собирает видеокарта по gpu.
-    const uint8_t* cellsB;
-    /// Работа видеокарты за кадр; при счёте на CPU — нет.
     const FxLogoGpuWork* gpu;
     /// 0..1: доля цельного логотипа поверх точек.
     float merge;
@@ -210,10 +162,6 @@ typedef struct FxLogoSimFrame
     float flashY;
     /// Не 0, когда анимация пришла в конечный кадр и дальше не меняется.
     int32_t finished;
-    /// События с прошлого кадра и средняя яркость газа 0..1 — для звука.
-    const FxLogoSimEvent* events;
-    int32_t eventCount;
-    float gas;
 } FxLogoSimFrame;
 
 typedef struct FxLogoSim FxLogoSim;
@@ -235,7 +183,7 @@ FxLogoGpuConstants FxLogoSimGpuConstants(void);
 /// запомнить (nx*ny float), построчно сверху вниз. Живут, пока жива симуляция.
 void FxLogoSimGpuStatic(const FxLogoSim* sim, const uint8_t** letter, const float** haloKeep);
 
-/// Замер видеокарты: опорная амплитуда волны, проявившиеся буквы и яркость газа для звука.
+/// Учитывает последний готовый замер энергии волны.
 void FxLogoSimGpuFeedback(FxLogoSim* sim, const FxLogoGpuFeedback* feedback);
 
 #ifdef __cplusplus

@@ -1,8 +1,5 @@
 // Source: dnl-client/DnL/Assets/GamesShared/LaunchLogo/Plugins/iOS/FxLaunchLogoGpuSimMetal.h @ d67dbcc60e
-// Клеточные поля анимации логотипа на видеокарте iOS (Metal, вычислительные ядра): то же, что ядро FxLaunchLogoSim
-// считает на CPU, — волна, наблюдение, след искр, отображение. Ядро ведёт расписание, подрывы и искры и отдаёт работу
-// кадра (FxLogoGpuWork); здесь она кодируется в буфер команд кадра перед композитом, а замер для опорной амплитуды
-// и звука читается после исполнения буфера. Пара для Android — Native~/Android/FxLaunchLogoGpuSimGl.cpp.
+// Metal выполняет шаги симуляции перед композитом и возвращает энергию волны после завершения кадра.
 #pragma once
 
 #import <Metal/Metal.h>
@@ -31,7 +28,7 @@ public:
         id<MTLComputePipelineState> deposit_ = nil;
         id<MTLComputePipelineState> spark_ = nil;
         id<MTLComputePipelineState> frame_ = nil;
-        id<MTLComputePipelineState> pool_ = nil;
+        id<MTLComputePipelineState> measure_ = nil;
     };
 
     static constexpr int Slots = 3;
@@ -53,8 +50,6 @@ private:
 
     int nx_ = 0;
     int ny_ = 0;
-    int poolX_ = 0;
-    int poolY_ = 0;
     id<MTLTexture> static_ = nil;
     // Пары полей: текущая половина — [index], следующая пишется в [1 - index].
     id<MTLTexture> waveTex_[2] = { nil, nil };
@@ -74,7 +69,7 @@ private:
     int depositSlot_ = 0;
 
     // Замеры: кольцо общих с CPU буферов; ready_ ставит обработчик исполнения буфера команд.
-    id<MTLBuffer> pooled_[Slots] = { nil, nil, nil };
+    id<MTLBuffer> energy_[Slots] = { nil, nil, nil };
     // A submitted command buffer may complete after the overlay drops the simulation.
     using ReadyFlags = std::array<std::atomic<bool>, Slots>;
     const std::shared_ptr<ReadyFlags> ready_ = std::make_shared<ReadyFlags>();
