@@ -13,6 +13,8 @@ from unittest.mock import patch
 path = Path(__file__).resolve().parents[2] / "guest/layer/usr/lib/steamac/mac-clock-format"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(path.parent))
+from steam_vdf import vdf_quote
+
 loader = importlib.machinery.SourceFileLoader("mac_clock_format", str(path))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 clock = importlib.util.module_from_spec(spec)
@@ -31,7 +33,7 @@ class ClockFormatTests(unittest.TestCase):
 
     def test_existing_json_keeps_other_settings(self):
         prefs = {"b24HourClock": False, "name": 'quoted "name" \\ path', "other": 3}
-        text = '"UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "FriendsUI" { "FriendsUIJSON" ' + clock.vdf_quote(json.dumps(prefs)) + ' } } } } } // retained\n'
+        text = '"UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "FriendsUI" { "FriendsUIJSON" ' + vdf_quote(json.dumps(prefs)) + ' } } } } } // retained\n'
         values, _, _ = clock.vdf_entries(text)
         prefs = json.loads(values[tuple(k.lower() for k in KEY)][0])
         prefs["b24HourClock"] = True

@@ -64,6 +64,31 @@ def vdf_entries(text, *, strict=False):
     return values, blocks, starts
 
 
+def vdf_set(text, path, value):
+    values, blocks, _ = vdf_entries(text)
+    key = tuple(part.lower() for part in path)
+    if key in values:
+        _, key_start, start, end = values[key]
+        if value is None:
+            # The key is the token immediately before its scalar value. Include its
+            # span so reverting an originally absent setting does not leave a key behind.
+            return text[:key_start] + text[end:]
+        return text[:start] + vdf_quote(value) + text[end:]
+    if value is None:
+        return text
+    # Add only missing containers, inside the deepest existing ancestor.
+    depth = len(key) - 1
+    while depth and key[:depth] not in blocks:
+        depth -= 1
+    if not depth:
+        raise ValueError("no " + path[0] + " block")
+    addition = "\n" + "\t" * depth + vdf_quote(path[-1]) + "\t\t" + vdf_quote(value) + "\n"
+    for level in range(len(key) - 2, depth - 1, -1):
+        addition = "\n" + "\t" * level + vdf_quote(path[level]) + "\n" + "\t" * level + "{" + addition + "\t" * level + "}\n"
+    pos = blocks[key[:depth]]
+    return text[:pos] + addition + text[pos:]
+
+
 def atomic_write(path, text, *, mode=0o600):
     """Replace a file atomically, preserving its mode if it already exists."""
     path.parent.mkdir(parents=True, exist_ok=True)
