@@ -56,5 +56,5 @@ case ${1:-all} in
         host/virglrenderer/build.sh --neptune
         ;;
     all) guest; host ;;  # Launcher packaging requires current guest artifacts.
-    *) echo "usage: $0 [all|host|guest|dxmt|d3dmetal]" >&2; exit 64 ;;
+    *) echo "usage: $0 [all|host|guest|guest-artifacts|dxmt|d3dmetal]" >&2; exit 64 ;;
 esac
