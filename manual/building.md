@@ -267,6 +267,22 @@ in the dev launcher, the password is generated only via the button (Docker-built
 password. From the terminal, `steamac-vm --ssh-password <disk>` prints the user, password, and
 status.
 
+**A pool for anonymous semaphore handles closed unused (guest/proton-fx, Wine patch).** Unity
+creates and closes about 4,845 anonymous semaphore handles a second, mostly unused, and each create
+and each close is a wineserver round trip: in Schedule I the wineserver handled about 10,000
+requests a second, 8,744 of them these creates and closes. `guest/proton-fx/patches/0001` keeps
+handles that were closed without ever being used and hands them out again: the server then made
+630–1,400 read syscalls a second (about one per request) and about 1 % of a core, against 10–20 %
+before; an unused create+close went from 19,300 ns to 85 ns. `WINE_SEM_POOL=0 %command%` in a game's
+launch options turns the pool off.
+
+`guest/proton-fx/build.sh` builds the patched `ntdll.so` in Valve's SDK container from Valve's
+pinned Wine; it first rebuilds the unpatched file and stops unless the result is Valve's shipped
+file byte for byte, so the patched file differs from the shipped one by the patches alone, and the
+`proton-fx` tool replaces only an `ntdll.so` with exactly that hash. `test/semtest.c` is a Windows
+program (any `x86_64-w64-mingw32` compiler) whose output must be the same on the stock and on the
+patched tool, apart from lines that start with `INFO` or `TIMING`.
+
 ## Creating the SteamOS disk without Docker
 
 The app user does not need Docker: the launcher creates the disk itself — through the setup
