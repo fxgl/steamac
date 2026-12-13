@@ -176,9 +176,10 @@ staged=$stage$out
 
 if [ "$neptune" = true ]; then
 	# The ARM64 VM keeps Venus in process. D3DMetal runs in an Intel worker.
+	# Install only the executable: the host libvirglrenderer.dylib is ARM64.
 	PKG_CONFIG_PATH='' PKG_CONFIG_LIBDIR='' PATH="$work/venv/bin:$PATH" \
 		meson setup "$worker" "$src" --cross-file "$here/neptune-x86_64.ini" \
-		--buildtype=release --force-fallback-for=directx-native \
+		--buildtype=release --default-library=static --force-fallback-for=directx-native \
 		-Dvrend=false -Dvenus=false -Dneptune=true \
 		-Drender-server-mode=process -Drender-server-worker=process \
 		-Dvtest=false -Dtests=false -Dvideo=false
@@ -186,6 +187,10 @@ if [ "$neptune" = true ]; then
 	install -d "$staged/libexec"
 	install -m 755 "$worker/server/virgl_render_server" "$staged/libexec/virgl_render_server"
 	codesign --force -s - "$staged/libexec/virgl_render_server"
+	if otool -L "$staged/libexec/virgl_render_server" | grep -q 'libvirglrenderer.*\.dylib'; then
+		echo "Intel render worker requires an uninstalled libvirglrenderer dylib" >&2
+		exit 1
+	fi
 fi
 
 lib=$staged/lib/libvirglrenderer.1.dylib

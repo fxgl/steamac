@@ -59,6 +59,8 @@
 # rate, as macOS gives an app without microphone access. 0019's IO_ERR put PipeWire's node
 # into an error state, crashed WirePlumber and dropped the game's playback.
 # STEAMAC_SND_CAPTURE_SILENCE=0 restores IO_ERR.
+# Patch 0027 routes Neptune contexts to virglrenderer and advertises capset 7
+# only when the experimental renderer supports it.
 #
 # Output (work/out/host):
 #   lib/libkrun.1.dylib      install_name @rpath/libkrun.1.dylib, ad-hoc signed
