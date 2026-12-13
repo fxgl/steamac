@@ -7,6 +7,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+import uuid
 
 
 TOOL = "steamac_d3dmetal_test"
@@ -24,13 +25,14 @@ OVERLAYS = {
 RUN = """#!/bin/sh
 set -eu
 here=${0%/*}
-case " $(cat /proc/cmdline) " in
-    *" steamac.d3dmetal=1 "*) ;;
-    *) exec @STOCK@ "$@" ;;
-esac
+# A previous boot's tool may still be selected in Steam even if staging failed.
+if [ "$(cat @BOOT_FILE@ 2>/dev/null)" != "@BOOT_ID@" ]; then
+    exec @STOCK@ "$@"
+fi
 export STEAM_COMPAT_DATA_PATH="${STEAM_COMPAT_DATA_PATH:?}-steamac-d3dmetal"
 export WINEDLLPATH="$here/transport${WINEDLLPATH:+:$WINEDLLPATH}"
-export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}d3d11,dxgi,d3d12=n;nptunix=b"
+# DXVK's d3d10core imports D3D11CoreCreateDevice, which Neptune doesn't export.
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}d3d11,dxgi,d3d12=n;d3d10core=;nptunix=b"
 system32=$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32
 mkdir -p "$STEAM_COMPAT_DATA_PATH"
 # Proton can remove untracked DLLs when rebuilding a prefix after an update.
@@ -48,7 +50,7 @@ exec "$here/proton" "$@"
 """
 
 
-def stage_tool(steam, payload, dxmt):
+def stage_tool(steam, payload, dxmt, *, boot_file=Path("/proc/sys/kernel/random/boot_id")):
     stock = (steam / "steamapps/common" / PROTON).resolve()
     # Both tools rely on Proton resolving DLLs relative to the staged entry point.
     if dxmt["ARGV0_BASE"] not in (stock / "proton").read_text():
@@ -88,7 +90,10 @@ def stage_tool(steam, payload, dxmt):
         dxmt["apply_fixups"](stock, tool)
 
         launcher = tool / "run"
-        launcher.write_text(RUN.replace("@STOCK@", shlex.quote(str(stock / "proton"))))
+        boot_id = uuid.UUID(boot_file.read_text().strip())
+        launcher.write_text(RUN.replace("@BOOT_ID@", str(boot_id))
+                            .replace("@BOOT_FILE@", shlex.quote(str(boot_file)))
+                            .replace("@STOCK@", shlex.quote(str(stock / "proton"))))
         launcher.chmod(0o755)
         (tool / "toolmanifest.vdf").write_text(manifest.replace(command, '"/run %verb%"'))
         (bundle / "compatibilitytool.vdf").write_text(

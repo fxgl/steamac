@@ -120,7 +120,7 @@ fi
 
 # The only writable VM disk is the caller's disk. The launcher's disk lock
 # handles concurrent launches.
-cmdline='console=hvc0 loglevel=4 rootwait steamac.d3dmetal=1 systemd.run="/usr/bin/mount -t virtiofs macshare /mnt" systemd.run="/bin/sh /mnt/run.sh" systemd.run_success_action=none systemd.run_failure_action=none'
+cmdline='console=hvc0 loglevel=4 rootwait systemd.run="/usr/bin/mount -t virtiofs macshare /mnt" systemd.run="/bin/sh /mnt/run.sh" systemd.run_success_action=none systemd.run_failure_action=none'
 echo "D3DMetal run logs: $run"
 exec "$out/steamac-vm" --kernel "$guest/Image" --initrd "$guest/initramfs.cpio.gz" \
     --cmdline "$cmdline" --disk "$disk" --disk "$guest/steamac-layer.img:ro" \
