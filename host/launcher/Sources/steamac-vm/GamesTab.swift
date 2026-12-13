@@ -175,6 +175,15 @@ private struct GameStatsRow: View {
                 Text(verbatim: game.title)
                 Text(verbatim: totals).font(.caption).foregroundStyle(.secondary)
                 if let last = lastSession { Text(verbatim: last).font(.caption).foregroundStyle(.secondary) }
+                if game.ratingRejected == true {
+                    HStack {
+                        if game.wantedRating == nil { Text("Couldn’t withdraw your rating.") }
+                        else { Text("Couldn’t share your rating.") }
+                        Button("Retry Rating Change") { store.retryRating(for: game.appid) }
+                            .disabled(!sharingOn || GameStatsStore.serviceURL == nil)
+                    }
+                    .font(.caption)
+                }
             }
             Spacer(minLength: 8)
             Picker(selection: Binding(get: { game.rating }, set: { store.setRating($0, for: game.appid) })) {

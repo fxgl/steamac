@@ -154,6 +154,30 @@ enum SettingsSelfTest {
         return failures
     }
 
+    private static func ratingSelfCheck() -> [String] {
+        let install = UUID().uuidString
+        var game = GameStatsStore.Game(appid: 42, name: String(repeating: "x", count: 129), sharing: false,
+                                       rating: .well, sentRating: .well)
+        let session = GameSessionReport(sid: UUID().uuidString, install: install, launcher: "1", appid: 42, mac: .current,
+                                        vm: GameStatsVM(driver: "moltenvk", wmtr: false), gfx: "vulkan", env: "DXVK_HUD=1",
+                                        launched: true, end: .exit, runS: 60, playS: 60)
+        game.sessions = [.init(report: session, ended: Date(), state: .sent)]
+        guard let removal = game.ratingReport(install: install), removal.rating == "none", removal.game == nil,
+              removal.gfx == nil, removal.env == nil else { return ["rating: withdrawal includes game metadata"] }
+        game.finishRating(nil, accepted: false)
+        guard game.sentRating == .well, game.ratingRejected == true, game.ratingReport(install: install) == nil
+        else { return ["rating: refused withdrawal forgotten or retried immediately"] }
+        game.ratingRejected = nil
+        guard game.ratingReport(install: install)?.rating == "none" else { return ["rating: cannot retry withdrawal"] }
+        game.finishRating(nil, accepted: true)
+        guard game.sentRating == nil, game.ratingReport(install: install) == nil else { return ["rating: withdrawal pending"] }
+        game.sharing = true
+        game.finishRating(.issues, accepted: false)
+        guard let next = game.ratingReport(install: install), next.rating == "well", next.gfx == session.gfx,
+              next.env == session.env else { return ["rating: stale refusal blocked or changed a new rating"] }
+        return []
+    }
+
     static func run(_ o: Options, overrides: [LauncherSettings.Key: String]) -> Never {
         let settings = LauncherSettings.shared
         let profileID = 2147483646
@@ -182,7 +206,7 @@ enum SettingsSelfTest {
             + SteamControllerRouting.selfCheck() + GenericHIDRouting.selfCheck() + PadPort.coalesceSelfCheck()
             + Ext4Probe.selfCheck() + DiskShrinker.selfCheck() + CreateDiskWindowController.firstRunSelfCheck() + CreateDiskModel.phaseSelfCheck()
             + sharedLibrarySelfCheck() + gptkSelfCheck()
-            + GameSessionTracker.selfCheck()
+            + GameSessionTracker.selfCheck() + ratingSelfCheck()
             + MemoryReclaim.selfCheck()
         failures += CrashReporting.graphicsSelfCheck()
         var lowDPI = Options()
