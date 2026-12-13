@@ -20,13 +20,17 @@ its rate until the guest stops it. The pump thread paces the silence
 the capture worker holds while a permission prompt is open. The worker,
 its deadline and the cancellation of late starts are unchanged.
 
+Pace a whole virtio period even when it spans descriptors. A descriptor
+may end mid-frame, so fill each byte of a due period and account only
+bytes actually written to guest memory.
+
 STEAMAC_SND_CAPTURE_SILENCE=0 restores the IO_ERR behavior.
 ---
- src/devices/src/virtio/snd/audio_backends.rs  |  2 +
- .../snd/audio_backends/capture_silence.rs     | 98 +++++++++++++++++++
- .../virtio/snd/audio_backends/coreaudio.rs    | 78 ++++++++++++++-
- src/devices/tests/macos_capture_silence.rs    |  8 ++
- 4 files changed, 181 insertions(+), 5 deletions(-)
+ src/devices/src/virtio/snd/audio_backends.rs  |   2 +
+ .../snd/audio_backends/capture_silence.rs     | 122 ++++++++++++++++++++
+ .../virtio/snd/audio_backends/coreaudio.rs    |  79 ++++++++++++-
+ src/devices/tests/macos_capture_silence.rs    |   7 ++
+ 4 files changed, 205 insertions(+), 5 deletions(-)
  create mode 100644 src/devices/src/virtio/snd/audio_backends/capture_silence.rs
  create mode 100644 src/devices/tests/macos_capture_silence.rs
 
@@ -45,10 +49,10 @@ index 58cc9fef..fd31418d 100644
  mod control_watchdog;
 diff --git a/src/devices/src/virtio/snd/audio_backends/capture_silence.rs b/src/devices/src/virtio/snd/audio_backends/capture_silence.rs
 new file mode 100644
-index 00000000..fd96d693
+index 00000000..07e01cf7
 --- /dev/null
 +++ b/src/devices/src/virtio/snd/audio_backends/capture_silence.rs
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,122 @@
 +// SPDX-License-Identifier: Apache-2.0 or BSD-3-Clause
 +// Silent capture: a started capture stream the host cannot record into (microphone permission
 +// denied or restricted, the permission prompt still open, no input device) completes the
@@ -60,7 +64,7 @@ index 00000000..fd96d693
 +    since: Instant,
 +    rate: u64,
 +    frame_bytes: u64,
-+    fill: u8,
++    silence: &'static [u8],
 +    /// Bytes handed to the guest since `since`.
 +    delivered: u64,
 +}
@@ -69,40 +73,42 @@ index 00000000..fd96d693
 +    pub(super) fn new(since: Instant, rate: u32, frame_bytes: u32, fill: u8) -> Self {
 +        Self {
 +            since,
-+            rate: u64::from(rate.max(1)),
-+            frame_bytes: u64::from(frame_bytes.max(1)),
-+            fill,
++            rate: u64::from(rate),
++            frame_bytes: u64::from(frame_bytes),
++            // U8 uses the midpoint; the other supported PCM formats use zero.
++            silence: if fill == 0x80 { &[0x80; 4096] } else { &[0; 4096] },
 +            delivered: 0,
 +        }
 +    }
 +
-+    pub(super) fn fill(&self) -> u8 {
-+        self.fill
-+    }
-+
-+    /// Whole frames' worth of bytes due by `now`.
-+    fn due(&self, now: Instant) -> u64 {
-+        let nanos = now.saturating_duration_since(self.since).as_nanos();
-+        let frames = nanos * u128::from(self.rate) / 1_000_000_000;
-+        (frames as u64).saturating_mul(self.frame_bytes)
-+    }
-+
-+    /// Takes up to `max` bytes (whole frames) of the silence due by `now`.
-+    pub(super) fn take(&mut self, now: Instant, max: u64) -> u64 {
-+        let available = self.due(now).saturating_sub(self.delivered);
-+        let n = available.min(max) / self.frame_bytes * self.frame_bytes;
-+        self.delivered += n;
-+        n
-+    }
-+
-+    /// Time from `now` until `bytes` more are due.
++    /// Time from `now` until `bytes` more are due. Round the total stream position,
++    /// not the length of an individual descriptor or the unwritten tail of a frame.
 +    pub(super) fn until(&self, now: Instant, bytes: u64) -> Duration {
-+        let target = self.delivered + bytes.div_ceil(self.frame_bytes) * self.frame_bytes;
-+        let frames = u128::from(target / self.frame_bytes);
++        let target = u128::from(self.delivered) + u128::from(bytes);
++        let frames = target.div_ceil(u128::from(self.frame_bytes));
 +        let at = Duration::from_nanos(
 +            (frames * 1_000_000_000).div_ceil(u128::from(self.rate)) as u64,
 +        );
 +        (self.since + at).saturating_duration_since(now)
++    }
++
++    /// Fill a descriptor in a period that is already due. Charge only bytes the guest
++    /// received, even when the descriptor is only partially writable.
++    pub(super) fn write_descriptor(
++        &mut self,
++        mut left: usize,
++        mut write: impl FnMut(&[u8]) -> u32,
++    ) -> bool {
++        while left > 0 {
++            let n = left.min(self.silence.len());
++            let written = write(&self.silence[..n]);
++            self.delivered += u64::from(written);
++            if (written as usize) < n {
++                return false;
++            }
++            left -= n;
++        }
++        true
 +    }
 +}
 +
@@ -111,44 +117,66 @@ index 00000000..fd96d693
 +    use super::*;
 +
 +    const MS: Duration = Duration::from_millis(1);
++    // One 8 kHz frame takes exactly 125 us.
++    const FRAME: Duration = Duration::from_micros(125);
 +
 +    #[test]
 +    fn silence_follows_the_stream_rate_in_whole_frames() {
 +        let t0 = Instant::now();
 +        // 48 kHz, S16 stereo: 192 bytes per millisecond.
 +        let mut clock = SilentClock::new(t0, 48_000, 4, 0);
-+        assert_eq!(clock.take(t0, 1 << 20), 0);
-+        assert_eq!(clock.take(t0 + 10 * MS, 1 << 20), 1920);
-+        // Nothing more is due until time passes; a limit is honored in whole frames.
-+        assert_eq!(clock.take(t0 + 10 * MS, 1 << 20), 0);
-+        assert_eq!(clock.take(t0 + 20 * MS, 1001), 1000);
-+        assert_eq!(clock.take(t0 + 20 * MS, 1 << 20), 920);
-+        // Over a long run nothing drifts: exactly rate x frame bytes per second.
-+        assert_eq!(clock.take(t0 + Duration::from_secs(10), u64::MAX), 1_920_000 - 3840);
++        assert_eq!(clock.until(t0, 1920), 10 * MS);
++        assert!(clock.write_descriptor(768, |data| data.len() as u32));
++        assert_eq!(clock.until(t0 + 4 * MS, 1920 - 768), 6 * MS);
++        assert_eq!(clock.until(t0 + 4 * MS, 1), Duration::from_nanos(20_834));
++        assert_eq!(clock.until(t0 + 50 * MS, 1920), Duration::ZERO);
++        assert_eq!(clock.until(t0, 1_920_000 - 768), Duration::from_secs(10));
 +    }
 +
 +    #[test]
-+    fn until_names_when_the_rest_of_a_buffer_is_due() {
++    fn period_can_split_one_frame_across_descriptors() {
 +        let t0 = Instant::now();
-+        let mut clock = SilentClock::new(t0, 48_000, 4, 0);
-+        // A 10 ms period of S16 stereo is due 10 ms after START.
-+        assert_eq!(clock.until(t0, 1920), 10 * MS);
-+        assert_eq!(clock.take(t0 + 4 * MS, 1920), 768);
-+        assert_eq!(clock.until(t0 + 4 * MS, 1920 - 768), 6 * MS);
-+        // A partial frame rounds up to the whole frame.
-+        assert_eq!(clock.until(t0 + 4 * MS, 1), Duration::from_nanos(4_020_834) - 4 * MS);
-+        // Overdue silence is due now.
-+        assert_eq!(clock.until(t0 + 50 * MS, 1920), Duration::ZERO);
++        let mut clock = SilentClock::new(t0, 8_000, 4, 0);
++        let mut head = [0xff; 3];
++        let mut tail = [0xff; 5];
++        let now = t0 + 2 * FRAME;
++        assert_eq!(clock.until(t0 + FRAME, 8), FRAME);
++        assert_eq!(clock.until(now, 8), Duration::ZERO);
++        assert!(clock.write_descriptor(head.len(), |data| {
++            head.copy_from_slice(data);
++            data.len() as u32
++        }));
++        assert_eq!(clock.until(now, 5), Duration::ZERO);
++        assert!(clock.write_descriptor(tail.len(), |data| {
++            tail.copy_from_slice(data);
++            data.len() as u32
++        }));
++        assert_eq!((head, tail), ([0; 3], [0; 5]));
++        assert_eq!(clock.until(now, 4), FRAME);
++    }
++
++    #[test]
++    fn unwritten_bytes_do_not_use_up_the_clock() {
++        let t0 = Instant::now();
++        let mut clock = SilentClock::new(t0, 8_000, 4, 0);
++        assert!(!clock.write_descriptor(8, |_| 3));
++        // The next byte still fits in the first frame; five more fit in two.
++        assert_eq!(clock.until(t0 + FRAME, 1), Duration::ZERO);
++        assert_eq!(clock.until(t0 + FRAME, 5), FRAME);
++        assert_eq!(clock.until(t0 + 2 * FRAME, 5), Duration::ZERO);
 +    }
 +
 +    #[test]
 +    fn unsigned_8_bit_silence_is_the_midpoint() {
-+        let clock = SilentClock::new(Instant::now(), 8000, 1, 0x80);
-+        assert_eq!(clock.fill(), 0x80);
++        let mut clock = SilentClock::new(Instant::now(), 8000, 1, 0x80);
++        assert!(clock.write_descriptor(1, |data| {
++            assert_eq!(data, &[0x80]);
++            1
++        }));
 +    }
 +}
 diff --git a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
-index 212f0f69..6331259d 100644
+index 212f0f69..ac76a26a 100644
 --- a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
 +++ b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
 @@ -18,8 +18,11 @@
@@ -203,38 +231,39 @@ index 212f0f69..6331259d 100644
              scratch: UnsafeCell::new(scratch),
              mixer: UnsafeCell::new(Mixer::default()),
              wake,
-@@ -2415,6 +2428,38 @@ extern "C" fn route_listener(
+@@ -2415,6 +2428,39 @@ extern "C" fn route_listener(
      0
  }
  
-+/// Silent capture: complete the stream's queued guest buffers with the silence due by now.
-+/// Returns how long until the front buffer is full, if one is waiting.
++/// Silent capture: complete the stream's queued guest periods with the silence due by now.
++/// Returns how long until the next period is due, if one is waiting.
 +fn pump_silence(inner: &Inner, id: usize) -> Option<Duration> {
 +    let mut silent = inner.shared[id].silent.lock().unwrap();
 +    let clock = silent.as_mut()?;
 +    let mut streams = inner.streams.write().unwrap();
-+    let guest = &mut streams[id];
++    let buffers = &mut streams[id].buffers;
 +    let now = Instant::now();
-+    let mut out = Vec::new();
-+    while let Some(buf) = guest.buffers.front_mut() {
-+        let space = (buf.desc_len() as usize).saturating_sub(buf.pos) as u64;
-+        let n = clock.take(now, space) as usize;
-+        if n > 0 {
-+            out.clear();
-+            out.resize(n, clock.fill());
-+            if buf.write_input(&out).is_err() {
++    let remaining = |buf: &Buffer| (buf.desc_len() as usize).saturating_sub(buf.pos);
++    while let Some(front) = buffers.front() {
++        // One period may span descriptors, including in the middle of a frame. Wait for
++        // the whole chain so STOP followed by a real START never inherits a partial write.
++        let (count, bytes) = buffers
++            .iter()
++            .take_while(|buf| Arc::ptr_eq(&front.message, &buf.message))
++            .fold((0, 0), |(count, bytes), buf| {
++                (count + 1, bytes + remaining(buf) as u64)
++            });
++        let wait = clock.until(now, bytes);
++        if !wait.is_zero() {
++            return Some(wait.max(Duration::from_micros(500)));
++        }
++        for mut buf in buffers.drain(..count) {
++            if !clock.write_descriptor(remaining(&buf), |data| buf.write_input(data).unwrap_or(0)) {
 +                log::error!("snd: stream {id}: unwritable capture buffer");
 +                buf.message.status.store(VIRTIO_SND_S_IO_ERR, Ordering::SeqCst);
-+                buf.pos = buf.desc_len() as usize;
 +            }
++            buf.message.latency_bytes.store(0, Ordering::Relaxed);
 +        }
-+        // take() handed over all the silence due: what is left of this buffer is not due yet.
-+        let left = (buf.desc_len() as usize).saturating_sub(buf.pos) as u64;
-+        if left > 0 {
-+            return Some(clock.until(now, left).max(Duration::from_micros(500)));
-+        }
-+        let buf = guest.buffers.pop_front().unwrap();
-+        buf.message.latency_bytes.store(0, Ordering::Relaxed);
 +    }
 +    None
 +}
@@ -242,7 +271,7 @@ index 212f0f69..6331259d 100644
  fn pump_thread(inner: Arc<Inner>) {
      utils::macos::set_thread_qos_user_interactive();
      let mut last = Instant::now();
-@@ -2425,6 +2470,13 @@ fn pump_thread(inner: Arc<Inner>) {
+@@ -2425,6 +2471,13 @@ fn pump_thread(inner: Arc<Inner>) {
          // Capture's worker may be inside a TCC/device call: never wait for it here.
          let recheck =
              inner.route_changed.swap(false, Ordering::AcqRel) || last.elapsed() >= HOUSEKEEPING;
@@ -256,7 +285,7 @@ index 212f0f69..6331259d 100644
          for (id, lock) in inner.hosts.iter().enumerate() {
              let Ok(mut host) = lock.try_lock() else { continue };
              if inner.capture[id].is_none() {
-@@ -2663,6 +2715,7 @@ impl AudioBackend for CoreAudioBackend {
+@@ -2663,6 +2716,7 @@ impl AudioBackend for CoreAudioBackend {
          self.transition(stream_id, "prepare", PCMState::Prepare, PCMState::prepare)?;
          if let Some(capture) = &self.inner.capture[stream_id as usize] {
              self.inner.shared[stream_id as usize].running.store(false, Ordering::Release);
@@ -264,7 +293,7 @@ index 212f0f69..6331259d 100644
              capture.stop();
              self.inner.streams.write().unwrap()[stream_id as usize].buffers.clear();
              return Ok(());
-@@ -2710,6 +2763,7 @@ impl AudioBackend for CoreAudioBackend {
+@@ -2710,6 +2764,7 @@ impl AudioBackend for CoreAudioBackend {
          self.transition(stream_id, "release", PCMState::Release, PCMState::release)?;
          if let Some(capture) = &self.inner.capture[stream_id as usize] {
              self.inner.shared[stream_id as usize].running.store(false, Ordering::Release);
@@ -272,7 +301,7 @@ index 212f0f69..6331259d 100644
              capture.stop();
              self.inner.streams.write().unwrap()[stream_id as usize].buffers.clear();
              return Ok(());
-@@ -2732,9 +2786,22 @@ impl AudioBackend for CoreAudioBackend {
+@@ -2732,9 +2787,22 @@ impl AudioBackend for CoreAudioBackend {
              let fmt = Format::from_params(
                  &self.inner.streams.read().unwrap()[stream_id as usize].params,
              ).ok_or(Error::UnexpectedAudioBackendConfiguration)?;
@@ -298,7 +327,7 @@ index 212f0f69..6331259d 100644
              self.inner.wake.signal();
              return Ok(());
          }
-@@ -2772,6 +2839,7 @@ impl AudioBackend for CoreAudioBackend {
+@@ -2772,6 +2840,7 @@ impl AudioBackend for CoreAudioBackend {
          self.transition(stream_id, "stop", PCMState::Stop, PCMState::stop)?;
          if let Some(capture) = &self.inner.capture[stream_id as usize] {
              self.inner.shared[stream_id as usize].running.store(false, Ordering::Release);
@@ -308,13 +337,12 @@ index 212f0f69..6331259d 100644
          }
 diff --git a/src/devices/tests/macos_capture_silence.rs b/src/devices/tests/macos_capture_silence.rs
 new file mode 100644
-index 00000000..7f9aa574
+index 00000000..65f7827b
 --- /dev/null
 +++ b/src/devices/tests/macos_capture_silence.rs
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,7 @@
 +#![cfg(all(target_os = "macos", feature = "snd"))]
-+// The silent capture clock (paced silence for a capture START the host cannot honor),
-+// without CoreAudio, TCC or a microphone.
++// Exercise silent period timing and writes without CoreAudio, TCC or a microphone.
 +mod audio_backends {
 +    mod capture_silence {
 +        include!("../src/virtio/snd/audio_backends/capture_silence.rs");
