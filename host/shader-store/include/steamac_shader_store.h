@@ -47,6 +47,7 @@ int32_t steamac_store_open(const char *dir, uint64_t budget_bytes);
 void steamac_store_close(void);
 void steamac_store_set_app(uint32_t steam_app_id);
 void steamac_store_set_budget(uint64_t budget_bytes);
+/* Both clears return 0 on commit, -1 on failure or without a store. */
 int32_t steamac_store_clear(void);
 int32_t steamac_store_clear_app(uint32_t steam_app_id);
 int32_t steamac_store_stats(struct steamac_store_stats *out);

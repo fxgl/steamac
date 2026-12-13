@@ -132,10 +132,9 @@ enum Op {
         _permit: PutPermit,
     },
     Delete { id: i64 },
-    Clear,
-    ClearApp(u32),
+    Clear(Option<u32>, Sender<bool>),
     Evict,
-    Flush(Sender<()>),
+    Flush(Sender<bool>),
 }
 
 struct PutLimits {
@@ -513,9 +512,14 @@ impl Store {
         }
     }
 
-    pub fn clear(&self) {
-        self.queue.send(Op::Clear);
-        self.flush();
+    pub fn clear(&self) -> bool {
+        self.clear_entries(None)
+    }
+
+    fn clear_entries(&self, app: Option<u32>) -> bool {
+        // A separate flush can land in a later batch and miss the clear's failure.
+        let (tx, rx) = mpsc::channel();
+        self.queue.send(Op::Clear(app, tx)) && rx.recv().unwrap_or(false)
     }
 
     pub fn stats(&self) -> Stats {
@@ -570,9 +574,8 @@ impl Store {
     }
 
     /// Removes the entries a game used last (0: those used outside a game)
-    pub fn clear_app(&self, app: u32) {
-        self.queue.send(Op::ClearApp(app));
-        self.flush();
+    pub fn clear_app(&self, app: u32) -> bool {
+        self.clear_entries(Some(app))
     }
 
     pub fn close(&self) {
@@ -630,18 +633,19 @@ impl Writer {
     }
 
     fn process(&mut self, ops: &mut Vec<Op>) {
-        if let Err(e) = self.batch(ops) {
+        let result = self.batch(ops);
+        if let Err(e) = &result {
             eprintln!("shader-store: write batch failed: {e}");
         }
 
-        // Return all put permits even after a failed transaction, before waking a flush caller.
+        // Return all put permits even after a failed transaction, before waking callers.
         let mut evict = false;
         ops.retain(|op| match op {
             Op::Evict => {
                 evict = true;
                 false
             }
-            Op::Flush(_) => true,
+            Op::Flush(_) | Op::Clear(..) => true,
             _ => false,
         });
         if evict || self.shared.bytes.load(Ordering::Relaxed) > self.shared.budget.load(Ordering::Relaxed) {
@@ -650,8 +654,8 @@ impl Writer {
             }
         }
         for op in ops.drain(..) {
-            if let Op::Flush(waiter) = op {
-                let _ = waiter.send(());
+            if let Op::Flush(waiter) | Op::Clear(_, waiter) = op {
+                let _ = waiter.send(result.is_ok());
             }
         }
     }
@@ -680,19 +684,9 @@ impl Writer {
                 match op {
                     Op::Put { ns, key, value, at, app, .. } => put(&tx, &shared, &mut files, ns, key, value, *at, *app)?,
                     Op::Delete { id } => delete(&tx, &shared, &mut files, *id)?,
-                    Op::Clear => {
+                    Op::Clear(app, _) => {
                         let ids: Vec<i64> = {
-                            let mut stmt = tx.prepare_cached("SELECT id FROM entries")?;
-                            let rows = stmt.query_map([], |r| r.get(0))?;
-                            rows.collect::<rusqlite::Result<_>>()?
-                        };
-                        for id in ids {
-                            delete(&tx, &shared, &mut files, id)?;
-                        }
-                    }
-                    Op::ClearApp(app) => {
-                        let ids: Vec<i64> = {
-                            let mut stmt = tx.prepare_cached("SELECT id FROM entries WHERE app = ?1")?;
+                            let mut stmt = tx.prepare_cached("SELECT id FROM entries WHERE ?1 IS NULL OR app = ?1")?;
                             let rows = stmt.query_map(params![app], |r| r.get(0))?;
                             rows.collect::<rusqlite::Result<_>>()?
                         };
@@ -869,11 +863,9 @@ mod tests {
             paused.recv_timeout(WAIT).unwrap();
             ops.extend(rx.try_iter());
             writer.process(&mut ops);
-            // Hold the jumbo put after it leaves the channel, until clear_app queues its
-            // clear and flush at full put capacity.
+            // Hold the jumbo put until clear_app queues its clear at full put capacity.
             ops.push(rx.recv_timeout(WAIT).unwrap());
             held.send(()).unwrap();
-            ops.push(rx.recv_timeout(WAIT).unwrap());
             ops.push(rx.recv_timeout(WAIT).unwrap());
             writer.process(&mut ops);
             writer.run(rx);
@@ -898,7 +890,7 @@ mod tests {
         store.put("n", b"j", b"12345678901").unwrap();
         holding.recv_timeout(WAIT).unwrap();
         assert!(matches!(store.put("n", b"c", b""), Err(Error::Busy)));
-        store.clear_app(0);
+        assert!(store.clear_app(0));
         assert_eq!(store.get("n", b"a").unwrap(), None);
         assert_eq!(store.get("n", b"b").unwrap(), None);
         assert_eq!(store.get("n", b"j").unwrap().as_deref(), Some(&b"12345678901"[..]));
@@ -987,6 +979,8 @@ mod tests {
         assert_eq!(store.queue.state.lock().unwrap().puts, 0);
         assert!(matches!(store.put("n", b"b", b""), Err(Error::Closed)));
         assert_eq!(store.stats().puts, 0);
+        assert!(!store.clear());
+        assert!(!store.clear_app(0));
         store.flush();
         store.close();
     }
