@@ -139,6 +139,17 @@ it("upserts ratings per installation/game, clears them and validates reduced VM 
   expect((await request("/v1/ratings", { ...rating, rating: "none" })).status).toBe(200);
   expect(await env.DB.prepare("SELECT count(*) AS n FROM ratings").first("n")).toBe(0);
 });
+it("allows a withdrawal after a rename without accepting invalid metadata on writes", async () => {
+  const rating = sample({ v: 2, rating: "well" });
+  const other = sample({ rating: "issues" });
+  for (const body of [rating, other]) expect((await request("/v1/ratings", body)).status).toBe(200);
+  const renamed = { ...rating, game: "x".repeat(129) };
+  expect((await request("/v1/ratings", renamed)).status).toBe(400);
+  const remove = { ...renamed, rating: "none" };
+  expect((await request("/v1/ratings", { ...remove, install: "" })).status).toBe(400);
+  expect((await request("/v1/ratings", remove)).status).toBe(200);
+  expect((await env.DB.prepare("SELECT install FROM ratings").all()).results).toEqual([{ install: other.install }]);
+});
 it("computes exact medians, launch and early-exit rates and config ratings without exposing individual sessions", async () => {
   const install = crypto.randomUUID();
   for (const [index, fps] of [20, 40, 60, 80].entries()) {

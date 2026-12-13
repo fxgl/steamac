@@ -75,6 +75,7 @@ SteamOS から利用されます。Steam、Proton、FEX は Valve のハード�
 - **GitHub で**：[issue を作成](https://github.com/fxgl/steamac/issues/new/choose)し（不具合、ゲームの互換性、
   機能の提案）、レポートを送信した場合は Report ID を記載してください。
 - **お使いの Mac でのゲームの動作**：**Settings → Games** でゲーム統計を有効にし、ゲームを評価してください。
+  評価の取り下げが拒否された場合は、同じ画面で **Retry Rating Change** を押してください。以前の評価が公開されたままの可能性があります。
 
 ## 仕組み
 

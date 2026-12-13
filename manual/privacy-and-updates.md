@@ -216,8 +216,15 @@ once in a window beside the VM window that does not take the keyboard or the cap
 (**Share** / **Don't Share**); the switch in Settings → Games changes it at any time. While it is on,
 finished sessions and ratings go to the statistics service (`POST /v1/sessions`, `POST /v1/ratings`),
 sessions recorded earlier included. For a game whose **Share** box is off, no sessions are uploaded
-and any shared rating is withdrawn (`"rating": "none"`). Uploads go one at a time; HTTP 400/413
-drops a report, anything else is retried after 10 minutes, at the next session end or the next boot.
+and the launcher requests withdrawal of any shared rating (`"rating": "none"`). The request omits
+the title, graphics path and launch options. The service ignores optional fields on withdrawals
+from older launchers too.
+
+Uploads go one at a time. On HTTP 400 or 413 the launcher stops retrying that report. If a rating
+change or withdrawal fails this way, the previous rating can still be public. Use **Retry Rating
+Change** in **Settings → Games** with global sharing on. You can leave the game's **Share** box
+off to retry a withdrawal. Other failures are retried after 10 minutes, at the next session end
+or at the next boot.
 
 Recommendation lookups are separate from uploads. Opening **Settings → Games** never fetches
 recommendations. Clicking **Get Recommendation** or **Retry** sends the game's Steam App ID and

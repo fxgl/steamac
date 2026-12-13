@@ -72,6 +72,7 @@ FX Steam Launcher 是一款 macOS 应用：它下载 Valve 签名的 SteamOS 映
 - **在 GitHub 上**：[提交 issue](https://github.com/fxgl/steamac/issues/new/choose)（错误、游戏兼容性或
   功能建议），如已发送报告，请附上报告 ID。
 - **游戏在你的 Mac 上表现如何**：在 **设置 → 游戏** 中开启游戏统计并为游戏评分。
+  若服务拒绝撤回评价，原评价可能仍然公开。请在此处点击**重试更改评价**。
 
 ## 工作原理
 

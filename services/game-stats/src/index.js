@@ -70,6 +70,8 @@ export function validate(value, rating = false) {
     vm_driver: choice(vm.driver, "vm.driver", ["moltenvk", "kosmickrisp"]),
     vm_wmtr: boolean(vm.wmtr, "vm.wmtr"),
   };
+  // Older launchers attach optional session metadata even to a deletion. None of it is stored.
+  if (rating && b.rating === "none") return { ...row, rating: "none" };
   row.gfx = row.v === 2 && "gfx" in b ? choice(b.gfx, "gfx", ["vulkan", "dxmt", "gptk"]) : null;
   row.env = row.v === 2 && "env" in b ? profileEnv(b.env) : null;
   if ("game" in b) row.game = string(b.game, "game", 128, /^[^\p{Cc}\p{Cs}\p{Cf}]+$/u);
@@ -88,7 +90,7 @@ export function validate(value, rating = false) {
   }
   if ("steamos" in vm) row.vm_steamos = string(vm.steamos, "vm.steamos", 64, VERSION);
   if (rating) {
-    row.rating = choice(b.rating, "rating", [...RATING_KEYS, "none"]);
+    row.rating = choice(b.rating, "rating", RATING_KEYS);
     return row;
   }
   Object.assign(row, {

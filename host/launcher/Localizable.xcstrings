@@ -2341,6 +2341,38 @@
         }
       }
     },
+    "Couldn’t share your rating." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось опубликовать оценку."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能共享你的评价。"
+          }
+        }
+      }
+    },
+    "Couldn’t withdraw your rating." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось отозвать оценку."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能撤回你的评价。"
+          }
+        }
+      }
+    },
     "Crash reports and rare errors go to the FX Steam Launcher developers (Sentry). No personal data." : {
       "localizations" : {
         "ru" : {
@@ -6789,6 +6821,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重试"
+          }
+        }
+      }
+    },
+    "Retry Rating Change" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повторить изменение оценки"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试更改评价"
           }
         }
       }

@@ -77,6 +77,7 @@ More in [Status and limitations](manual/status.md).
 - **On GitHub**: [open an issue](https://github.com/fxgl/steamac/issues/new/choose) (bug, game
   compatibility or feature request) and include the Report ID, if you sent one.
 - **How a game runs on your Mac**: turn on game statistics in **Settings → Games** and rate the game.
+  If the service refuses a withdrawal, use **Retry Rating Change** there. The previous rating can still be public.
 
 ## How it works
 
