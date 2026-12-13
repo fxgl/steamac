@@ -103,11 +103,11 @@ static int check_buffer(VkPhysicalDevice physical_device, VkDevice device, VkQue
                         uint32_t family, enum buffer_mode mode)
 {
     const uint32_t expected = 0x13579bdf;
-    enum { WORDS = 512, BYTES = WORDS * sizeof(uint32_t) };
+    enum { FILL_BYTES = (8u << 20) + 12, WORDS = 512, BYTES = WORDS * sizeof(uint32_t) };
     const int persistent = mode != BASIC;
     VkBufferCreateInfo buffer_info = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = persistent ? 2 * BYTES : sizeof(expected),
+        .size = persistent ? 2 * BYTES : FILL_BYTES,
         .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | (persistent ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
     };
     VkBuffer buffer;
@@ -178,7 +178,9 @@ static int check_buffer(VkPhysicalDevice physical_device, VkDevice device, VkQue
         VkBufferCopy copy = { .srcOffset = 0, .dstOffset = BYTES, .size = BYTES };
         vkCmdCopyBuffer(command, buffer, buffer, 1, &copy);
     } else {
-        vkCmdFillBuffer(command, buffer, 0, VK_WHOLE_SIZE, expected);
+        /* A short prefix, two complete upload chunks and a partial tail. */
+        vkCmdFillBuffer(command, buffer, 0, sizeof(expected), ~expected);
+        vkCmdFillBuffer(command, buffer, sizeof(expected), VK_WHOLE_SIZE, expected);
     }
     VkMemoryBarrier barrier = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -221,12 +223,16 @@ static int check_buffer(VkPhysicalDevice physical_device, VkDevice device, VkQue
         CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
         CHECK(vkQueueWaitIdle(queue));
         CHECK(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &mapped));
-        uint32_t observed = *(const uint32_t *)mapped;
-        failed = observed != expected;
-        if (failed)
-            printf("Readback got %#" PRIx32 ", expected %#" PRIx32 "\n", observed, expected);
-        else
-            printf("Dozen Vulkan GPU readback passed (%#" PRIx32 ")\n", observed);
+        const uint32_t *words = mapped;
+        for (unsigned i = 0; i < FILL_BYTES / sizeof(*words); ++i) {
+            if (words[i] != (i ? expected : ~expected)) {
+                printf("Fill mismatch at word %u, got %#" PRIx32 "\n", i, words[i]);
+                failed = 1;
+                break;
+            }
+        }
+        if (!failed)
+            puts("Dozen Vulkan GPU readback passed");
     }
     vkUnmapMemory(device, memory);
     vkDestroyCommandPool(device, pool, NULL);

@@ -1,0 +1,83 @@
+Subject: [PATCH] dozen: bound upload memory for buffer fills
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+DXVK initializes buffers with vkCmdFillBuffer. Write the pattern once and
+reuse at most one 4 MiB chunk for the copies. Give small first uploads a
+single placement unit before switching to the usual batching size.
+
+diff --git a/src/microsoft/vulkan/dzn_cmd_buffer.c b/src/microsoft/vulkan/dzn_cmd_buffer.c
+--- a/src/microsoft/vulkan/dzn_cmd_buffer.c
++++ b/src/microsoft/vulkan/dzn_cmd_buffer.c
+@@ -1753,6 +1753,8 @@
+    }
+ }
+
++#define DZN_UPLOAD_CHUNK_SIZE (4u * 1024u * 1024u)
++
+ static VkResult
+ dzn_cmd_buffer_alloc_internal_buf(struct dzn_cmd_buffer *cmdbuf,
+                                   uint32_t size,
+@@ -1779,13 +1781,12 @@
+       cmdbuf->cur_upload_buf_offset = 0;
+    }
+
+-   uint32_t alloc_size = size;
+-   if (bucket == DZN_INTERNAL_BUF_UPLOAD)
+-      /* Walk through a 4MB upload buffer */
+-      alloc_size = ALIGN_POT(size, 4 * 1024 * 1024);
+-   else
+-      /* Align size on 64k (the default alignment) */
+-      alloc_size = ALIGN_POT(size, 64 * 1024);
++   /* Start small for short command buffers. Keep batching sustained uploads. */
++   uint64_t alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
++   if (bucket == DZN_INTERNAL_BUF_UPLOAD &&
++       (size > alignment || !list_is_empty(&cmdbuf->internal_bufs[bucket])))
++      alignment = DZN_UPLOAD_CHUNK_SIZE;
++   uint64_t alloc_size = ALIGN_POT(size, alignment);
+
+    D3D12_HEAP_PROPERTIES hprops = dzn_ID3D12Device4_GetCustomHeapProperties(device->dev, 0, heap_type);
+    D3D12_RESOURCE_DESC rdesc = {
+@@ -4523,10 +4524,15 @@
+
+    size &= ~3ULL;
+
++   if (!size)
++      return;
++
++   /* All copies can read the same pattern until the command buffer resets. */
++   const uint32_t chunk = MIN2(size, DZN_UPLOAD_CHUNK_SIZE);
+    ID3D12Resource *src_res;
+    uint64_t src_offset;
+    VkResult result =
+-      dzn_cmd_buffer_alloc_internal_buf(cmdbuf, size,
++      dzn_cmd_buffer_alloc_internal_buf(cmdbuf, chunk,
+                                         DZN_INTERNAL_BUF_UPLOAD,
+                                         D3D12_RESOURCE_STATE_GENERIC_READ,
+                                         4,
+@@ -4536,14 +4542,23 @@
+       return;
+
+    uint32_t *cpu_ptr;
+-   ID3D12Resource_Map(src_res, 0, NULL, (void **)&cpu_ptr);
++   if (FAILED(ID3D12Resource_Map(src_res, 0, NULL, (void **)&cpu_ptr))) {
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_MEMORY_MAP_FAILED);
++      return;
++   }
+    cpu_ptr += src_offset / sizeof(uint32_t);
+-   for (uint32_t i = 0; i < size / 4; i++)
++   for (uint32_t i = 0; i < chunk / 4; i++)
+       cpu_ptr[i] = data;
+
+    ID3D12Resource_Unmap(src_res, 0, NULL);
+
+-   ID3D12GraphicsCommandList1_CopyBufferRegion(cmdbuf->cmdlist, buf->res, dstOffset, src_res, src_offset, size);
++   while (size) {
++      const uint32_t bytes = MIN2(size, chunk);
++      ID3D12GraphicsCommandList1_CopyBufferRegion(cmdbuf->cmdlist, buf->res, dstOffset,
++                                                 src_res, src_offset, bytes);
++      dstOffset += bytes;
++      size -= bytes;
++   }
+ }
+
+ VKAPI_ATTR void VKAPI_CALL
