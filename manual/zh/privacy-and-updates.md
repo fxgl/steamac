@@ -36,7 +36,8 @@ SDK 根本不启动、不联网（已落盘报告保留在原处、不发送）�
   监管器的报告附上 macOS 自己的崩溃报告（`~/Library/Logs/DiagnosticReports/steamac-vm-*.ips`，按 pid 匹配）：
   标题与 `crash_site` 标签中的崩溃位置（报告按其分组），extra `macos_crash_report` 中的异常、Application Specific
   Information 行（堆损坏陷阱时 libmalloc 的消息）及崩溃线程前 16 帧（库名与符号名）；同一摘要也写入会话日志，因此即使关闭崩溃报告，崩溃后的“报告问题”也包含崩溃位置（STEAMAC-BC）；
-  报告分别列出内核的内存终止标志和退出原因（如有，以数字表示的类别和代码）。仅凭 SIGKILL 无法确定发送者。报告也给出峰值占用相对虚拟机与 Mac 内存的比例和采样到的最高内存压力，而不只是 macOS 通告过的等级（STEAMAC-S）。
+  报告分别列出内核的内存终止标志和退出原因（如有，以数字表示的类别和代码）。如果 macOS 记录了 SIGKILL 的发送者，报告只包含类别（如虚拟机自身、系统界面或其他进程），不包含 PID 或原始进程名。这不能说明发送动机。报告也给出峰值占用相对虚拟机与 Mac 内存的比例和采样到的最高内存压力，而不只是 macOS 通告过的等级（STEAMAC-S）。
+  GPU 致命错误和 SIGKILL 报告还会注明最后一次 GPU 轮询距报告的秒数。GPU 和心跳历史中的相对时间以该次轮询为准。
   `memory_history` 增加最多两分钟的退出前虚拟机 footprint 与宿主内存采样（每 10 秒一次）；
   报告时的独立快照标为退出后状态，因为虚拟机内存已释放。GPU 上下文 fatal 与 SIGKILL 报告附加虚拟机进程最近的 GPU/心跳历史，
   以及进程、Metal、Vulkan 分配与共享内存快照。使用 KosmicKrisp 时还包括着色器编译计数和采样到的 Metal 命令分配器对的最大内存占用。

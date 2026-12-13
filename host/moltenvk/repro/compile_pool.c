@@ -5,7 +5,11 @@
  *                and a program still queued is compiled by the thread that needs it
  *   frame        60 programs dispatched after a render pass from one-time-submit command buffers, frame
  *                after frame: a dispatch may be left out while its program compiles (0107), but every
- *                program must land within 30 s (urgent programs are compiled first, 0109)
+ *                program must land within 30 s (urgent programs are compiled first, 0109).
+ *                A fill and update after those dispatches must land in the very first frame.
+ *   clear        a transfer clear is not a frame: all subsequent compute work must land at once.
+ *   indirect     a cold producer replaces an indirect count of one with two. A warm consumer
+ *                must write both output slots in the same one-time-submit frame.
  *   teardown     300 programs created and destroyed at once, then the device destroyed while they are
  *                queued or compiling: destruction must return and nothing may compile into it afterwards
  *   restart      a device created after the last one went (the pool stopped and starts again)
@@ -82,7 +86,7 @@ memory_type(uint32_t bits, VkMemoryPropertyFlags want)
 }
 
 static void
-ctx_init(struct ctx *c, uint32_t slots)
+ctx_init(struct ctx *c, uint32_t slots, VkBufferUsageFlags usage)
 {
 	memset(c, 0, sizeof(*c));
 	VkPhysicalDeviceVulkan13Features v13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .dynamicRendering = VK_TRUE };
@@ -103,7 +107,8 @@ ctx_init(struct ctx *c, uint32_t slots)
 	VkShaderModuleCreateInfo smci = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = spv_size, .pCode = spv };
 	CK(vkCreateShaderModule(c->dev, &smci, NULL, &c->module));
 
-	VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = slots * 4, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT };
+	VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (slots + 2) * 4,
+		.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | usage };
 	CK(vkCreateBuffer(c->dev, &bci, NULL, &c->buf));
 	VkMemoryRequirements mr;
 	vkGetBufferMemoryRequirements(c->dev, c->buf, &mr);
@@ -131,7 +136,7 @@ ctx_init(struct ctx *c, uint32_t slots)
 	/* The 4x4 target of the render pass that makes a command buffer a frame (0107) */
 	VkImageCreateInfo ici = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM,
 		.extent = { 4, 4, 1 }, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
-		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
 	CK(vkCreateImage(c->dev, &ici, NULL, &c->image));
 	vkGetImageMemoryRequirements(c->dev, c->image, &mr);
 	VkMemoryAllocateInfo imai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
@@ -251,7 +256,7 @@ now_s(void)
 
 /* One-time-submit frames: a render pass, then the dispatches (left out while their program compiles) */
 static int
-case_frame(struct ctx *c, uint32_t base, uint32_t count, unsigned *frames_out, uint32_t *first_ok)
+case_frame(struct ctx *c, uint32_t base, uint32_t count, int clear_only)
 {
 	VkPipeline *pipes = calloc(count, sizeof(*pipes));
 	for (uint32_t i = 0; i < count; i++)
@@ -263,8 +268,10 @@ case_frame(struct ctx *c, uint32_t base, uint32_t count, unsigned *frames_out, u
 	CK(vkAllocateCommandBuffers(c->dev, &cbai, &cb));
 	const double deadline = now_s() + 30;
 	unsigned frames = 0;
-	uint32_t ok = 0;
-	*first_ok = UINT32_MAX;
+	uint32_t ok = 0, first = 0;
+	const uint32_t fill = 0x12563478, update = 0xabcdef01;
+	c->map[count] = c->map[count + 1] = 0;
+	int failed = 0;
 	do {
 		CK(vkResetCommandBuffer(cb, 0));
 		VkCommandBufferBeginInfo cbbi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -274,16 +281,28 @@ case_frame(struct ctx *c, uint32_t base, uint32_t count, unsigned *frames_out, u
 			.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
 			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
 			.image = c->image, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
-		vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
-			0, NULL, 0, NULL, 1, &imb);
-		VkRenderingAttachmentInfo att = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = c->view,
-			.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-			.storeOp = VK_ATTACHMENT_STORE_OP_STORE };
-		VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = { { 0, 0 }, { 4, 4 } }, .layerCount = 1,
-			.colorAttachmentCount = 1, .pColorAttachments = &att };
-		vkCmdBeginRendering(cb, &ri);
-		vkCmdEndRendering(cb);
+		if (clear_only) {
+			imb.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			imb.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+				0, NULL, 0, NULL, 1, &imb);
+			VkClearColorValue zero = {0};
+			vkCmdClearColorImage(cb, c->image, imb.newLayout, &zero, 1, &imb.subresourceRange);
+		} else {
+			vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+				0, NULL, 0, NULL, 1, &imb);
+			VkRenderingAttachmentInfo att = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = c->view,
+				.imageLayout = imb.newLayout, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+			VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = { { 0, 0 }, { 4, 4 } }, .layerCount = 1,
+				.colorAttachmentCount = 1, .pColorAttachments = &att };
+			vkCmdBeginRendering(cb, &ri);
+			vkCmdEndRendering(cb);
+		}
 		record_dispatches(c, cb, pipes, count);
+		if (!frames && !clear_only) {
+			vkCmdFillBuffer(cb, c->buf, count * 4, 4, fill);
+			vkCmdUpdateBuffer(cb, c->buf, (count + 1) * 4, 4, &update);
+		}
 		CK(vkEndCommandBuffer(cb));
 		submit_wait(c, cb);
 		frames++;
@@ -294,15 +313,74 @@ case_frame(struct ctx *c, uint32_t base, uint32_t count, unsigned *frames_out, u
 			return 1;
 		}
 		ok = now_ok;
-		if (*first_ok == UINT32_MAX)
-			*first_ok = ok;
-	} while (ok < count && now_s() < deadline);
-	*frames_out = frames;
+		if (frames == 1) {
+			first = ok;
+			if (!clear_only && (c->map[count] != fill || c->map[count + 1] != update)) {
+				printf("     first frame lost fill/update: %#x/%#x\n", c->map[count], c->map[count + 1]);
+				failed = 1;
+			}
+		}
+	} while (!clear_only && ok < count && now_s() < deadline);
+	printf("     %s: %u frame(s), %u of %u dispatches ran in the first\n", clear_only ? "clear" : "frame", frames, first, count);
 	vkFreeCommandBuffers(c->dev, c->cpool, 1, &cb);
 	for (uint32_t i = 0; i < count; i++)
 		vkDestroyPipeline(c->dev, pipes[i], NULL);
 	free(pipes);
-	return ok == count ? 0 : (printf("     %u/%u correct after %u frames (30 s)\n", ok, count, frames), 1);
+	return failed || ok != count;
+}
+
+static int
+case_indirect(void)
+{
+	struct ctx c;
+	ctx_init(&c, 5, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+	VkPipeline consumer = create_pipeline(&c, 0, 42);
+	VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+		.commandPool = c.cpool, .commandBufferCount = 1 };
+	VkCommandBuffer cb;
+	CK(vkAllocateCommandBuffers(c.dev, &ai, &cb));
+
+	/* Warm the consumer alone so a missing producer is observable, without
+	 * ever letting uninitialized counts reach the GPU. */
+	VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+	CK(vkBeginCommandBuffer(cb, &bi));
+	record_dispatches(&c, cb, &consumer, 1);
+	CK(vkEndCommandBuffer(cb));
+	submit_wait(&c, cb);
+	c.map[0] = c.map[1] = c.map[2] = 1;
+	c.map[3] = c.map[4] = 0;
+
+	VkPipeline backlog[24];
+	for (unsigned i = 0; i < 24; i++)
+		backlog[i] = create_pipeline(&c, prog_n(8, i) + 48, prog_seed(8, i));
+	bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	CK(vkResetCommandBuffer(cb, 0));
+	CK(vkBeginCommandBuffer(cb, &bi));
+	VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea.extent = { 4, 4 }, .layerCount = 1 };
+	vkCmdBeginRendering(cb, &ri);
+	vkCmdEndRendering(cb);
+	VkPipeline producer = create_pipeline(&c, 0, 2);
+	record_dispatches(&c, cb, &producer, 1);
+	VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+		.dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT };
+	vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+		0, 1, &mb, 0, NULL, 0, NULL);
+	vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, consumer);
+	uint32_t slot = 3;
+	vkCmdPushConstants(cb, c.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &slot);
+	vkCmdDispatchIndirect(cb, c.buf, 0);
+	CK(vkEndCommandBuffer(cb));
+	submit_wait(&c, cb);
+
+	int failed = c.map[0] != 2 || c.map[3] != 42 || c.map[4] != 42;
+	if (failed)
+		printf("     indirect groups=%u output=%u,%u (want 2 and 42,42)\n", c.map[0], c.map[3], c.map[4]);
+	for (unsigned i = 0; i < 24; i++)
+		vkDestroyPipeline(c.dev, backlog[i], NULL);
+	vkDestroyPipeline(c.dev, producer, NULL);
+	vkDestroyPipeline(c.dev, consumer, NULL);
+	ctx_finish(&c);
+	return failed;
 }
 
 /* Programs created and destroyed at once, then the device destroyed while they are queued */
@@ -310,7 +388,7 @@ static void
 churn_and_destroy(uint32_t base, uint32_t count)
 {
 	struct ctx c;
-	ctx_init(&c, 4);
+	ctx_init(&c, 4, 0);
 	for (uint32_t i = 0; i < count; i++)
 		vkDestroyPipeline(c.dev, create_pipeline(&c, prog_n(base, i) + 40, prog_seed(base, i)), NULL);
 	ctx_finish(&c);
@@ -345,7 +423,7 @@ case_background(uint32_t base, uint32_t count)
 		return 1;
 	}
 	struct ctx c;
-	ctx_init(&c, 4);
+	ctx_init(&c, 4, 0);
 	uint32_t pending, screen_pending;
 	uint64_t done0, done, screen_done0, screen_done;
 	activity(&pending, &done0);
@@ -388,7 +466,7 @@ static void *
 thread_reusable(void *arg)
 {
 	struct ctx c;
-	ctx_init(&c, 120);
+	ctx_init(&c, 120, 0);
 	*(int *)arg = case_reusable(&c, 7, 120);
 	ctx_finish(&c);
 	return NULL;
@@ -515,7 +593,7 @@ main(int argc, char **argv)
 	printf("     compile pool threads: %s\n", threads ? threads : "default");
 
 	struct ctx c;
-	ctx_init(&c, 200);
+	ctx_init(&c, 200, 0);
 	if (argc == 4) {
 		salt = 0; /* Replay identical programs across processes. */
 		report("pipeline cache", cache_case(&c, argv[2], argv[3]));
@@ -524,18 +602,16 @@ main(int argc, char **argv)
 		return failures != 0;
 	}
 	report("reusable command buffer, 200 programs", case_reusable(&c, 1, 200));
-	unsigned frames = 0;
-	uint32_t first = 0;
-	const int frame_failed = case_frame(&c, 2, 60, &frames, &first);
-	printf("     frame: %u frame(s), %u of 60 dispatches ran in the first\n", frames, first);
-	report("one-time-submit frames, 60 programs land", frame_failed);
+	report("one-time-submit frames, fill/update and 60 programs land", case_frame(&c, 2, 60, 0));
+	report("compute after a transfer clear, no skipped dispatches", case_frame(&c, 9, 12, 1));
 	ctx_finish(&c);
+	report("cold producer updates indirect group count before dispatch", case_indirect());
 
 	churn_and_destroy(3, 300);
 	report("device destroyed with 300 destroyed programs queued", 0);
 
 	/* The pool stopped with the last device: a new one starts it again */
-	ctx_init(&c, 40);
+	ctx_init(&c, 40, 0);
 	report("pool restarted for a new device", case_reusable(&c, 4, 40));
 
 	/* Two devices: one compiles and runs on a thread while the other is torn down with its queue */

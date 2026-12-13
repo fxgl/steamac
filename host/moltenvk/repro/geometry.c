@@ -213,11 +213,127 @@ static VkPipeline graphics(const char *vs, const char *gs, const char *fs, VkPri
 	return p;
 }
 
+/* Push green once. Blit or resolve red, then draw the left triangle without
+ * rebinding. It must sample green and add blue, leaving the right side red. */
+static int meta_push(VkCommandBuffer cmd, VkImage dst, VkImageView view, VkBuffer buf,
+                     const uint8_t *px, VkSampleCountFlagBits samples)
+{
+	const int ms = samples != VK_SAMPLE_COUNT_1_BIT;
+	VkImageCreateInfo ci = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+		.format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { W, H, 1 }, .mipLevels = 1, .arrayLayers = 1,
+		.samples = samples, .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+			VK_IMAGE_USAGE_SAMPLED_BIT };
+	VkImage src[2];
+	VkDeviceMemory mem[2];
+	for (int i = 0; i < 2; i++) {
+		CK(vkCreateImage(dev, &ci, NULL, &src[i]));
+		VkMemoryRequirements mr;
+		vkGetImageMemoryRequirements(dev, src[i], &mr);
+		mem[i] = alloc(mr, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+		CK(vkBindImageMemory(dev, src[i], mem[i], 0));
+	}
+	VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+	VkImageSubresourceLayers layer = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+	VkImageViewCreateInfo vi = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = src[0],
+		.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY, .format = ci.format, .subresourceRange = range };
+	VkImageView green;
+	CK(vkCreateImageView(dev, &vi, NULL, &green));
+	VkDescriptorSetLayoutBinding bindings[] = {
+		{ 0, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL },
+		{ 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL },
+	};
+	VkDescriptorSetLayoutCreateInfo di = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, .bindingCount = 2, .pBindings = bindings };
+	VkDescriptorSetLayout dsl;
+	CK(vkCreateDescriptorSetLayout(dev, &di, NULL, &dsl));
+	VkPipelineLayoutCreateInfo li = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &dsl };
+	VkPipelineLayout pl;
+	CK(vkCreatePipelineLayout(dev, &li, NULL, &pl));
+	VkPipeline pipe = graphics("v.vert.spv", NULL, ms ? "meta_push_ms.frag.spv" : "meta_push.frag.spv",
+	                           VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, pl);
+	if (!pipe)
+		return 1;
+	PFN_vkCmdPushDescriptorSetKHR push = (PFN_vkCmdPushDescriptorSetKHR)vkGetDeviceProcAddr(dev, "vkCmdPushDescriptorSetKHR");
+	VkDescriptorImageInfo ii = { .imageView = green, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
+	VkWriteDescriptorSet wr = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 1, .descriptorCount = 1,
+		.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &ii };
+	VkRenderingAttachmentInfo ca = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view,
+		.imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+	VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea.extent = { W, H }, .layerCount = 1,
+		.colorAttachmentCount = 1, .pColorAttachments = &ca };
+	VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+		.dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT };
+	const VkPipelineStageFlags all = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+	int failed = 0;
+	for (int uploaded = 0; uploaded <= 1; uploaded++) {
+		VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+		CK(vkResetCommandBuffer(cmd, 0));
+		CK(vkBeginCommandBuffer(cmd, &bi));
+		VkImageMemoryBarrier b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+			.newLayout = VK_IMAGE_LAYOUT_GENERAL, .dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.subresourceRange = range };
+		for (int i = 0; i < 2; i++) {
+			b.image = src[i];
+			vkCmdPipelineBarrier(cmd, all, all, 0, 0, NULL, 0, NULL, 1, &b);
+			VkClearColorValue color = { .float32 = { i, 1 - i, 0, 1 } };
+			vkCmdClearColorImage(cmd, src[i], VK_IMAGE_LAYOUT_GENERAL, &color, 1, &range);
+		}
+		b.image = dst;
+		vkCmdPipelineBarrier(cmd, all, all, 0, 1, &mb, 0, NULL, 1, &b);
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+		push(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &wr);
+		if (uploaded) {
+			ca.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+			vkCmdBeginRendering(cmd, &ri);
+			vkCmdDraw(cmd, 3, 1, 0, 0);
+			vkCmdEndRendering(cmd);
+			ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+			vkCmdPipelineBarrier(cmd, all, all, 0, 1, &mb, 0, NULL, 0, NULL);
+		}
+		if (ms) {
+			VkImageResolve r = { .srcSubresource = layer, .dstSubresource = layer, .extent = { W, H, 1 } };
+			vkCmdResolveImage(cmd, src[1], VK_IMAGE_LAYOUT_GENERAL, dst, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+		} else {
+			VkImageBlit r = { .srcSubresource = layer, .dstSubresource = layer,
+				.srcOffsets[1] = { W, H, 1 }, .dstOffsets[1] = { W, H, 1 } };
+			vkCmdBlitImage(cmd, src[1], VK_IMAGE_LAYOUT_GENERAL, dst, VK_IMAGE_LAYOUT_GENERAL, 1, &r, VK_FILTER_NEAREST);
+		}
+		vkCmdPipelineBarrier(cmd, all, all, 0, 1, &mb, 0, NULL, 0, NULL);
+		vkCmdBeginRendering(cmd, &ri);
+		vkCmdDraw(cmd, 3, 1, 0, 0);
+		vkCmdEndRendering(cmd);
+		vkCmdPipelineBarrier(cmd, all, all, 0, 1, &mb, 0, NULL, 0, NULL);
+		VkBufferImageCopy copy = { .imageSubresource = layer, .imageExtent = { W, H, 1 } };
+		vkCmdCopyImageToBuffer(cmd, dst, VK_IMAGE_LAYOUT_GENERAL, buf, 1, &copy);
+		CK(vkEndCommandBuffer(cmd));
+		VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };
+		CK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
+		CK(vkQueueWaitIdle(queue));
+		const int bad = memcmp(px, (uint8_t[]){ 0, 255, 255, 255 }, 4) ||
+		                memcmp(px + 4 * (W - 1), (uint8_t[]){ 255, 0, 0, 255 }, 4);
+		printf("%-4s %s after %s push: draw RGB=%u,%u,%u, background RGB=%u,%u,%u\n", bad ? "FAIL" : "OK",
+		       ms ? "4x resolve" : "blit", uploaded ? "uploaded" : "pending", px[0], px[1], px[2],
+		       px[4 * (W - 1)], px[4 * (W - 1) + 1], px[4 * (W - 1) + 2]);
+		failed |= bad;
+	}
+	vkDestroyPipeline(dev, pipe, NULL);
+	vkDestroyPipelineLayout(dev, pl, NULL);
+	vkDestroyDescriptorSetLayout(dev, dsl, NULL);
+	vkDestroyImageView(dev, green, NULL);
+	for (int i = 0; i < 2; i++) {
+		vkDestroyImage(dev, src[i], NULL);
+		vkFreeMemory(dev, mem[i], NULL);
+	}
+	return failed;
+}
+
 int main(int argc, char **argv)
 {
 	const int draw_index = argc == 3 && !strcmp(argv[2], "draw-index");
-	if (argc != 2 && !draw_index) {
-		fprintf(stderr, "usage: %s <spv dir> [draw-index]\n", argv[0]);
+	const int push_test = argc == 3 && !strcmp(argv[2], "meta-push");
+	if (argc != 2 && !draw_index && !push_test) {
+		fprintf(stderr, "usage: %s <spv dir> [draw-index|meta-push]\n", argv[0]);
 		return 2;
 	}
 	dir = argv[1];
@@ -322,7 +438,8 @@ int main(int argc, char **argv)
 	VkImageCreateInfo ici2 = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
 		.format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { W, H, 1 }, .mipLevels = 1, .arrayLayers = 1,
 		.samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
-		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT };
+		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+			(push_test ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0) };
 	VkImage img;
 	CK(vkCreateImage(dev, &ici2, NULL, &img));
 	VkMemoryRequirements mr;
@@ -346,6 +463,10 @@ int main(int argc, char **argv)
 		.commandPool = pool, .commandBufferCount = 1 };
 	VkCommandBuffer cmd;
 	CK(vkAllocateCommandBuffers(dev, &cai, &cmd));
+	if (push_test) {
+		int failed = meta_push(cmd, img, view, buf, px, VK_SAMPLE_COUNT_1_BIT);
+		return failed | meta_push(cmd, img, view, buf, px, VK_SAMPLE_COUNT_4_BIT);
+	}
 
 	/* Draw arguments for the firstVertex / vertexOffset / indirect cases (voff.vert: vertices 1..6).
 	 * Indirect buffer: VkDrawIndirectCommand at 0, VkDrawIndexedIndirectCommand at 64.

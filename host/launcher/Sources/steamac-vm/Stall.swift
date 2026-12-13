@@ -348,7 +348,7 @@ final class StallMonitor {
             readings[nextReading] = reading
         }
         nextReading = (nextReading + 1) % 32
-        CrashReporting.updateGPUHistory(diagnosticHistory(now: now) + "\n" + VMMemoryDiagnostics.shared.history())
+        CrashReporting.updateGPUHistory(at: now, diagnosticHistory(now: now) + "\n" + VMMemoryDiagnostics.shared.history())
     }
 
     // Unlabelled neighbouring counters can resemble a payment-card number to

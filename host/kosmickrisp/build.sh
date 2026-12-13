@@ -532,6 +532,22 @@
 #              of inline data (#107); release compute NIR after linking. REPRO_CASE=pipeline-cache.
 #   0118       steamac: bound idle Metal command heaps across pools and free them on trim
 #              or pool release; leave live siblings intact. REPRO_CASE=command-allocator.
+#   0119       steamac: skip empty MSAA passes after barriers and omit color resolves
+#              when suspending rendering. Include the Metal feedback
+#              outcome on the device-loss line (STEAMAC-G). REPRO_CASE=msaa-resolve.
+#   0120       steamac: never skip internal fills, updates, clears, blits or resolves for
+#              a frame's shader budget. Separate compile skips from encoded work in
+#              Metal diagnostics (STEAMAC-G). REPRO_CASE=compile-pool.
+#   0121       steamac: wait for cold programs with indirect buffers bound as storage.
+#              A skipped producer left a stale group count for the next dispatch
+#              (STEAMAC-G). REPRO_CASE=compile-pool.
+#   0122       steamac: isolate internal blit/resolve push descriptors from the game's
+#              pending and already uploaded set zero. REPRO_CASE=meta-push.
+#   0123       steamac: preserve the bound pipeline's sample count across meta passes
+#              and include render area offsets in attachmentless Metal targets.
+#              REPRO_CASE=attachmentless.
+#   0124       steamac: accumulate occlusion results until Vulkan resets the query,
+#              including across MSAA encoder restarts. REPRO_CASE=split-queries.
 #
 # Two meson builds: (1) the host compiler tools mesa_clc + vtn_bindgen2 against Homebrew LLVM
 # (shared) and SPIRV-LLVM-Translator, installed into work/build/host-kosmickrisp/clc; (2) the driver
@@ -799,6 +815,12 @@ mv -f "$lib.tmp.$$" "$lib"
 	echo "  0116 = steamac: sampled command allocator peak in VM memory history"
 	echo "  0117 = steamac: compact disk-backed pipeline caches and release compute NIR (#107)"
 	echo "  0118 = steamac: bound idle Metal command heaps and honor pool trim and release"
+	echo "  0119 = steamac: avoid empty MSAA restarts and report the Metal command outcome"
+	echo "  0120 = steamac: keep internal operations outside the frame shader budget"
+	echo "  0121 = steamac: wait for programs writing indirect command buffers"
+	echo "  0122 = steamac: isolate push descriptors during blits and resolves"
+	echo "  0123 = steamac: preserve sample count and render area bounds without attachments"
+	echo "  0124 = steamac: accumulate occlusion queries across Metal encoders"
 	echo
 	echo "Known gaps (host/moltenvk/repro/run.sh): transform feedback with strip geometry shaders and"
 	echo "the overflow counter (draft !44928)."

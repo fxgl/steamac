@@ -1,0 +1,75 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: keep sample count and absolute bounds for attachmentless rendering
+
+An attachmentless encoder takes its raster sample count from the bound VS.
+A meta clear between bind and draw restored that shader but left its own
+sample count in the command buffer. Metal rejected a 4x pipeline after a
+1x clear. Save and restore the count along with the graphics state.
+
+Metal also validates scissors against the absolute target bounds. Include
+the render area offset just as for rendering with attachments, otherwise
+even a scissor equal to the render area can exceed the target dimensions.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -365,13 +365,13 @@
+    bool no_framebuffer =
+       framebuffer_extent.width == 0u && framebuffer_extent.height == 0u;
+    render->framebufferless = no_framebuffer;
++   /* Scissors use absolute framebuffer coordinates even without attachments. */
++   mtl_render_pass_descriptor_set_render_target_width(
++      pass_descriptor, render->area.offset.x + render->area.extent.width);
++   mtl_render_pass_descriptor_set_render_target_height(
++      pass_descriptor, render->area.offset.y + render->area.extent.height);
+    if (no_framebuffer) {
+-      framebuffer_extent.width = render->area.extent.width;
+-      framebuffer_extent.height = render->area.extent.height;
+-      mtl_render_pass_descriptor_set_render_target_width(
+-         pass_descriptor, framebuffer_extent.width);
+-      mtl_render_pass_descriptor_set_render_target_height(
+-         pass_descriptor, framebuffer_extent.height);
++      framebuffer_extent = render->area.extent;
+       /* Applications may set maximal extents for attachment-less rendering, for
+        * example DXVK. This can cause device loss from exceeding memory limits.
+        * We can get around this by ignoring the layer count, without any known
+@@ -382,11 +382,6 @@
+       mtl_render_pass_descriptor_set_default_raster_sample_count(
+          pass_descriptor, 1u);
+    } else {
+-      mtl_render_pass_descriptor_set_render_target_width(
+-         pass_descriptor, render->area.extent.width + render->area.offset.x);
+-      mtl_render_pass_descriptor_set_render_target_height(
+-         pass_descriptor, render->area.extent.height + render->area.offset.y);
+-
+       /* Render targets are always arrays */
+       mtl_render_pass_descriptor_set_render_target_array_length(
+          pass_descriptor, layer_count ? layer_count : 1u);
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_meta.c b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_meta.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+@@ -73,7 +73,7 @@
+    struct {
+       union {
+          struct {
+-            mtl_render_pipeline_state *ps;
++            uint32_t sample_count;
+             mtl_depth_stencil_state *ds;
+             enum mtl_visibility_result_mode occlusion;
+             bool is_ds_dynamic;
+@@ -107,6 +107,7 @@
+          save->shaders[stage] = cmd->state.shaders[stage];
+       }
+ 
++      save->pipeline.gfx.sample_count = cmd->state.gfx.pipeline_sample_count;
+       save->pipeline.gfx.ds = cmd->state.gfx.depth_stencil_state;
+       save->pipeline.gfx.occlusion = cmd->state.gfx.occlusion.mode;
+       save->pipeline.gfx.is_ds_dynamic =
+@@ -193,6 +194,7 @@
+ 
+       if (cmd->state.gfx.is_depth_stencil_dynamic)
+          mtl_release(cmd->state.gfx.depth_stencil_state);
++      cmd->state.gfx.pipeline_sample_count = save->pipeline.gfx.sample_count;
+       cmd->state.gfx.depth_stencil_state = save->pipeline.gfx.ds;
+       cmd->state.gfx.is_depth_stencil_dynamic =
+          save->pipeline.gfx.is_ds_dynamic;

@@ -1,0 +1,145 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: skip empty MSAA passes after barriers
+
+STEAMAC-G: Hang feedback often includes MSAA. Eight consecutive barriers
+on an RGBA8 target produced nine full resolves. Still end and synchronize
+the encoder, but only restart for actual work and keep the attachment
+sample count. Metal requires resolving every pass with a resolve texture;
+leave it off suspended renderings, which only preserve the samples.
+
+Count native color resolves and retain the failing commit's outcome on
+its device-loss line. Metal 4 also reports unrelated victims as Timeout.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -618,9 +618,9 @@
+    struct kk_graphics_state *gfx = &cmd->state.gfx;
+ 
+    if (gfx->need_to_start_render_pass) {
+-      /* Rendering without attachments takes the pipeline's sample count. The
+-       * first start of one with attachments keeps theirs. */
+-      if (!gfx->render.first_start) {
++      /* An attachment-backed restart can precede any pipeline bind, e.g.
++       * a clear, a barrier and a final resolve without a draw. */
++      if (gfx->render.framebufferless) {
+          gfx->render.samples = gfx->pipeline_sample_count;
+          mtl_render_pass_descriptor_set_default_raster_sample_count(
+             cmd->state.gfx.render_pass_descriptor, gfx->render.samples);
+@@ -887,7 +887,14 @@
+           kk_barrier_requires_encoder_split(cmd, pDependencyInfo)) {
+          kk_apply_attachment_store_ops(cmd, true);
+          cs_end(cmd);
+-         cs_start_render(cmd);
++         /* end_encoder already chained all stages. Do not load and store
++          * the entire MSAA target between consecutive barriers. */
++         if (cmd->state.gfx.render.samples > 1) {
++            kk_cmd_buffer_dirty_all_gfx(cmd);
++            cmd->state.gfx.need_to_start_render_pass = true;
++         } else {
++            cs_start_render(cmd);
++         }
+       } else
+          mtl_barrier_after_encoder_stages(cmd->metal.render, MTL_STAGE_VERTEX,
+                                           MTL_STAGE_FRAGMENT);
+@@ -1359,6 +1366,9 @@
+             &render->color_att[i], force_store,
+             render->rendering_to_whole_framebuffer, VK_IMAGE_ASPECT_COLOR_BIT);
+ 
++         if (store_action == MTL_STORE_ACTION_MULTISAMPLE_RESOLVE ||
++             store_action == MTL_STORE_ACTION_STORE_AND_MULTISAMPLE_RESOLVE)
++            kk_cb_record_count(&cmd->record.color_resolves);
+          mtl_render_set_color_store_action(encoder, store_action,
+                                            logical_index);
+       }
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -136,6 +136,7 @@
+    VkSampleLocationEXT sample_locations[KK_MAX_SAMPLES];
+    bool force_attachment_store;
+    bool rendering_to_whole_framebuffer;
++   bool framebufferless;
+    /* The rendering has attachments and its first render encoder is yet to
+     * start (cs_start_render): that one takes the attachments' load actions
+     * and sample count. It starts at the first use when it would follow other
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -309,6 +309,13 @@
+    for (uint32_t i = 0; i < render->color_att_count; i++) {
+       kk_attachment_init(&render->color_att[i],
+                          &pRenderingInfo->pColorAttachments[i]);
++      /* Metal requires a resolve action whenever resolveTexture is set.
++       * A suspended rendering only stores samples; the resume supplies
++       * its own attachments. Omit the target before creating the encoder. */
++      if (render->flags & VK_RENDERING_SUSPENDING_BIT) {
++         render->color_att[i].resolve_mode = VK_RESOLVE_MODE_NONE;
++         render->color_att[i].resolve_iview = NULL;
++      }
+       kk_merge_render_iview(&framebuffer_extent, render->color_att[i].iview);
+       does_any_attachment_clear |=
+          (pRenderingInfo->pColorAttachments[i].loadOp ==
+@@ -356,6 +363,7 @@
+     * bound pipeline's sample count. */
+    bool no_framebuffer =
+       framebuffer_extent.width == 0u && framebuffer_extent.height == 0u;
++   render->framebufferless = no_framebuffer;
+    if (no_framebuffer) {
+       framebuffer_extent.width = render->area.extent.width;
+       framebuffer_extent.height = render->area.extent.height;
+@@ -644,11 +652,12 @@
+       .pStencilAttachment = &vk_stencil_att,
+    };
+ 
+-   /* A rendering whose render encoder never started still loads or clears,
+-    * stores and resolves its attachments */
++   /* The first encoder must load/clear even without a draw. After a
++    * barrier the last encoder already stored and resolved its attachments. */
+    if (render->first_start)
+       cs_get_render(cmd);
+    kk_apply_attachment_store_ops(cmd, false);
++   cmd->state.gfx.need_to_start_render_pass = false;
+ 
+    /* Clean up previous encoder */
+    cs_end(cmd);
+diff --git a/src/kosmickrisp/vulkan/kk_cb_record.c b/src/kosmickrisp/vulkan/kk_cb_record.c
+--- a/src/kosmickrisp/vulkan/kk_cb_record.c
++++ b/src/kosmickrisp/vulkan/kk_cb_record.c
+@@ -234,8 +234,8 @@
+ 
+    kk_out_printf(&out, "%u render passes", r->render_passes);
+    if (r->msaa_render_passes)
+-      kk_out_printf(&out, " (%u at %ux)", r->msaa_render_passes,
+-                    r->max_samples);
++      kk_out_printf(&out, " (%u MSAA, max %ux, color-resolves=%u)",
++                    r->msaa_render_passes, r->max_samples, r->color_resolves);
+    kk_out_printf(&out,
+                  ", %u compute encoders, %u draws (%u indirect), %u "
+                  "dispatches (%u indirect), %u Metal command buffers",
+diff --git a/src/kosmickrisp/vulkan/kk_cb_record.h b/src/kosmickrisp/vulkan/kk_cb_record.h
+--- a/src/kosmickrisp/vulkan/kk_cb_record.h
++++ b/src/kosmickrisp/vulkan/kk_cb_record.h
+@@ -70,6 +70,7 @@
+ struct kk_cb_record {
+    uint16_t render_passes;
+    uint16_t msaa_render_passes;
++   uint16_t color_resolves;
+    uint16_t compute_encoders;
+    uint16_t draws;
+    uint16_t indirect_draws;
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -427,9 +427,9 @@
+    if (failed) {
+       kk_queue_log_failure(queue, data, recorded ? &cb : NULL, outcome);
+       vk_device_set_lost(
+-         &dev->vk, "Command queue error %d (%s), with message \"%s\"",
++         &dev->vk, "Command queue error %d (%s), outcome=%s, with message \"%s\"",
+          (int)data->error, mtl_command_queue_error_to_string(data->error),
+-         data->error_message ? data->error_message : "");
++         outcome, data->error_message ? data->error_message : "");
+    } else if (KK_DEBUG(COMMITS)) {
+       kk_queue_log_slow_commit(queue, data);
+    }

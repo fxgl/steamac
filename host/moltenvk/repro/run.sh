@@ -392,23 +392,94 @@ run_pipeline_cache() (
 	"$work/compile_pool" "$work/compile_pool.spv" "$tmp/cache" cold
 )
 
-if [ "${REPRO_CASE:-}" = pipeline-cache ]; then
+build_compile_pool() {
 	glslangValidator -V --quiet "$here/shaders/compile_pool.comp" -o "$work/compile_pool.spv"
 	build compile_pool -lpthread
+}
+
+run_compile_pool() {
+	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= "$work/compile_pool" "$work/compile_pool.spv"
+	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= MESA_KK_COMPILE_THREADS=1 "$work/compile_pool" "$work/compile_pool.spv"
+}
+
+if [ "${REPRO_CASE:-}" = compile-pool ]; then
+	[ "$driver" = kosmickrisp ] || { echo "compile-pool requires KosmicKrisp" >&2; exit 2; }
+	build_compile_pool
+	run_compile_pool
+	exit 0
+fi
+
+if [ "${REPRO_CASE:-}" = pipeline-cache ]; then
+	build_compile_pool
 	run_pipeline_cache
 	exit 0
 fi
 
-if [ "${REPRO_CASE:-}" = queries ]; then
+run_split_queries() {
+	"$work/queries" "$1" 2x
+	"$work/queries" "$1" 4x
+}
+
+if [ "${REPRO_CASE:-}" = queries ] || [ "${REPRO_CASE:-}" = split-queries ]; then
 	for s in v.vert f.frag; do
 		glslangValidator -V --quiet "$here/shaders/$s" -o "$work/$s.spv"
 	done
 	build queries
+	if [ "$REPRO_CASE" = split-queries ]; then
+		[ "$driver" = kosmickrisp ] || { echo "split-queries requires KosmicKrisp" >&2; exit 2; }
+		run_split_queries "$work"
+		exit 0
+	fi
 	exec "$work/queries" "$work"
 fi
 if [ "${REPRO_CASE:-}" = command-allocator ]; then
 	[ "$driver" = kosmickrisp ] || { echo "command-allocator requires KosmicKrisp" >&2; exit 2; }
 	exec "$here/command-allocator.sh" "$kk"
+fi
+
+if [ "${REPRO_CASE:-}" = attachmentless ]; then
+	[ "$driver" = kosmickrisp ] || { echo "attachmentless requires KosmicKrisp" >&2; exit 2; }
+	dir=$work/attachmentless-spv
+	mkdir -p "$dir"
+	for s in msaa.vert msaa.frag; do
+		glslangValidator -V --quiet "$here/shaders/$s" -o "$dir/$s.spv"
+	done
+	build invalid_usage
+	exec "$work/invalid_usage" "$dir" attachmentless
+fi
+
+run_meta_push() {
+	glslangValidator -V --quiet -DMULTISAMPLE "$here/shaders/meta_push.frag" -o "$1/meta_push_ms.frag.spv"
+	"$work/geometry" "$1" meta-push
+}
+
+if [ "${REPRO_CASE:-}" = meta-push ]; then
+	[ "$driver" = kosmickrisp ] || { echo "meta-push requires KosmicKrisp" >&2; exit 2; }
+	dir=$work/meta-push-spv
+	mkdir -p "$dir"
+	for s in v.vert meta_push.frag; do
+		glslangValidator -V --quiet "$here/shaders/$s" -o "$dir/$s.spv"
+	done
+	build geometry
+	run_meta_push "$dir"
+	exit 0
+fi
+
+if [ "${REPRO_CASE:-}" = msaa-resolve ]; then
+	[ "$driver" = kosmickrisp ] || { echo "msaa-resolve requires KosmicKrisp" >&2; exit 2; }
+	build residency
+	residency_log=$work/msaa-resolve.log
+	MESA_KK_DEBUG=cbs MTL_DEBUG_LAYER_WARNING_MODE=nslog "$work/residency" > "$residency_log" 2>&1 ||
+		{ cat "$residency_log"; exit 1; }
+	# A bound resolve texture requires a resolve on every actual Metal pass.
+	# Barriers alone don't restart one; a clear does. Suspension stores samples only.
+	for shape in '1 2 1' '2 4 2' '2 4 1'; do
+		set -- $shape
+		grep -Fq ": $1 render passes ($1 MSAA, max ${2}x, color-resolves=$3)" "$residency_log" ||
+			{ grep 'MSAA' "$residency_log"; echo "FAIL ${2}x MSAA: expected $1 passes, $3 resolves"; exit 1; }
+	done
+	grep '^OK.*MSAA' "$residency_log"
+	exit 0
 fi
 if [ "${REPRO_CASE:-}" = sentry-g-views ]; then
 	[ "$driver" = kosmickrisp ] || { echo "sentry-g-views requires KosmicKrisp" >&2; exit 2; }
@@ -570,6 +641,9 @@ for s in "$here"/shaders/*.spvasm; do
 done
 build geometry
 "$work/geometry" "$gspv"
+if [ "$driver" = kosmickrisp ]; then
+	run_meta_push "$gspv"
+fi
 
 build depth_stencil
 "$work/depth_stencil"
@@ -600,6 +674,9 @@ build robust_access
 
 build invalid_usage
 "$work/invalid_usage" "$gspv"
+if [ "$driver" = kosmickrisp ]; then
+	"$work/invalid_usage" "$gspv" attachmentless
+fi
 if [ "$driver" = moltenvk ]; then
 	# Library errors happen before the failed-pipeline logger can run (STEAMAC-6V/87).
 	# Keep the complete small source, including helper templates, with unique line numbers.
@@ -691,6 +768,9 @@ build image_atomic64
 
 build queries
 "$work/queries" "$gspv"
+if [ "$driver" = kosmickrisp ]; then
+	run_split_queries "$gspv"
+fi
 
 build texel_buffer
 "$work/texel_buffer" "$gspv"
@@ -840,12 +920,10 @@ if [ "$driver" = kosmickrisp ]; then
 	build sentry-ah-no-vertex -I"$work"
 	"$work/sentry-ah-no-vertex"
 
-	# KK 0109: the process-wide compile pool (the order alone: host/kosmickrisp/test/compile_queue.c)
-	glslangValidator -V --quiet "$here/shaders/compile_pool.comp" -o "$work/compile_pool.spv"
-	build compile_pool -lpthread
+	# KK 0109/0120: the process-wide compile pool and internal commands under compile pressure
+	build_compile_pool
 	run_pipeline_cache
-	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= "$work/compile_pool" "$work/compile_pool.spv"
-	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= MESA_KK_COMPILE_THREADS=1 "$work/compile_pool" "$work/compile_pool.spv"
+	run_compile_pool
 
 	# STEAMAC-6H/6G: unused NULL sets and missing descriptor declarations.
 	build sentry_descriptors

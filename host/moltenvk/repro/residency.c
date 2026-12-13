@@ -175,8 +175,8 @@ static void barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspec
 			     1, &b);
 }
 
-/* color value of the first texel of layer of a single-sample color image (RGBA8/BGRA8: 4 bytes) */
-static uint32_t read_texel(VkImage image, uint32_t layer)
+/* Color value at (x, 0) in a single-sample color image (RGBA8/BGRA8: 4 bytes). */
+static uint32_t read_texel(VkImage image, uint32_t layer, int32_t x)
 {
 	VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 4, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT };
 	VkBuffer buf;
@@ -190,7 +190,8 @@ static uint32_t read_texel(VkImage image, uint32_t layer)
 	CK(vkAllocateMemory(dev, &ai, NULL, &mem));
 	CK(vkBindBufferMemory(dev, buf, mem, 0));
 	VkCommandBuffer cmd = begin();
-	VkBufferImageCopy copy = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1 }, .imageExtent = { 1, 1, 1 } };
+	VkBufferImageCopy copy = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1 },
+		.imageOffset = { x, 0, 0 }, .imageExtent = { 1, 1, 1 } };
 	vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &copy);
 	submit(cmd);
 	uint32_t *p;
@@ -212,6 +213,7 @@ struct rcase {
 	VkImageCreateFlags flags;
 	uint32_t layers, layer;     /* image layers, rendered layer */
 	int image_3d;               /* 3D image (depth 4), rendered slice through a 2D view */
+	enum { NO_SPLIT, BARRIERS, BARRIERS_CLEAR, SUSPEND } split;
 };
 
 static void finish_case(const char *name, int ok)
@@ -290,7 +292,26 @@ static void run_case(const struct rcase *c)
 		if (aspect & VK_IMAGE_ASPECT_STENCIL_BIT)
 			ri.pStencilAttachment = &att;
 	}
+	if (c->split == BARRIERS_CLEAR)
+		att.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	if (c->split == SUSPEND)
+		ri.flags = VK_RENDERING_SUSPENDING_BIT;
 	vkCmdBeginRendering(cmd, &ri);
+	if (c->split == SUSPEND) {
+		vkCmdEndRendering(cmd);
+		ri.flags = VK_RENDERING_RESUMING_BIT;
+		vkCmdBeginRendering(cmd, &ri);
+	} else if (c->split != NO_SPLIT) {
+		for (int i = 0; i < 8; ++i)
+			vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_DEPENDENCY_BY_REGION_BIT, 0, NULL, 0, NULL, 0, NULL);
+		if (c->split == BARRIERS_CLEAR) {
+			VkClearAttachment green = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+				.clearValue.color.float32 = { 0, 1, 0, 1 } };
+			VkClearRect pixel = { .rect.extent = { 1, 1 }, .layerCount = 1 };
+			vkCmdClearAttachments(cmd, 1, &green, 1, &pixel);
+		}
+	}
 	vkCmdEndRendering(cmd);
 	/* meta: a clear of the image (KosmicKrisp renders it through its own attachment views) */
 	if (ci.samples == VK_SAMPLE_COUNT_1_BIT) {
@@ -312,8 +333,13 @@ static void run_case(const struct rcase *c)
 	if (check) {
 		/* red: RGBA8 0xff0000ff, BGRA8 0xffff0000, R8 0xff (sRGB/UNORM views of 1.0 agree) */
 		const int r8 = c->format == VK_FORMAT_R8_UNORM;
-		const uint32_t want = r8 ? 0xffu : c->format == VK_FORMAT_B8G8R8A8_UNORM ? 0xffff0000u : 0xff0000ffu;
-		const uint32_t got = read_texel(check, check == img.image && !c->image_3d ? c->layer : 0) & (r8 ? 0xffu : ~0u);
+		const uint32_t want = c->split == BARRIERS_CLEAR ? 0xff00ff00u :
+			r8 ? 0xffu : c->format == VK_FORMAT_B8G8R8A8_UNORM ? 0xffff0000u : 0xff0000ffu;
+		const uint32_t got = read_texel(check, check == img.image && !c->image_3d ? c->layer : 0, 0) & (r8 ? 0xffu : ~0u);
+		if (c->split == BARRIERS_CLEAR && read_texel(check, 0, 1) != 0xff0000ffu) {
+			printf("FAIL attachment %s: neighboring red pixel lost across split\n", name);
+			ok = 0;
+		}
 		if (got != want) {
 			printf("FAIL attachment %s: texel 0x%08x, expected 0x%08x\n", name, got, want);
 			ok = 0;
@@ -380,7 +406,7 @@ static void run_shared_and_blit(void)
 	barrier(cmd, dst.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 		VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 1);
 	submit(cmd);
-	const uint32_t ga = read_texel(a, 0), gb = read_texel(b, 0), gd = read_texel(dst.image, 0);
+	const uint32_t ga = read_texel(a, 0, 0), gb = read_texel(b, 0, 0), gd = read_texel(dst.image, 0, 0);
 	const int ok = ga == 0xffff0000u && gb == 0xff00ff00u && gd == 0xff00ff00u;
 	if (!ok)
 		printf("FAIL attachment shared allocation + blit: texels 0x%08x 0x%08x 0x%08x, expected 0xffff0000 0xff00ff00 "
@@ -425,15 +451,17 @@ int main(void)
 	if (family == UINT32_MAX) { printf("FAIL no graphics queue with sparse binding\n"); return 1; }
 	if (!f.sparseBinding) { printf("FAIL no sparseBinding\n"); return 1; }
 
-	const char *exts[] = { VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME };
+	const char *exts[] = { VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME };
 	float prio = 1;
 	VkDeviceQueueCreateInfo qci = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = family,
 		.queueCount = 1, .pQueuePriorities = &prio };
 	VkPhysicalDeviceFeatures enabled = { .sparseBinding = VK_TRUE };
+	VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR local = {
+		VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR, .dynamicRenderingLocalRead = VK_TRUE };
 	VkPhysicalDeviceVulkan13Features f13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-		.dynamicRendering = VK_TRUE };
+		.pNext = &local, .dynamicRendering = VK_TRUE };
 	VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f13, .queueCreateInfoCount = 1,
-		.pQueueCreateInfos = &qci, .enabledExtensionCount = 1, .ppEnabledExtensionNames = exts,
+		.pQueueCreateInfos = &qci, .enabledExtensionCount = 2, .ppEnabledExtensionNames = exts,
 		.pEnabledFeatures = &enabled };
 	CK(vkCreateDevice(pd, &dci, NULL, &dev));
 	vkGetDeviceQueue(dev, family, 0, &queue);
@@ -452,6 +480,10 @@ int main(void)
 		{ "BGRA8 LINEAR input attachment (2D array view of a buffer texture)", MEM_HOST_IMPORT,
 		  VK_FORMAT_B8G8R8A8_UNORM, 0, LIN, .extra_usage = VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT },
 		{ "RGBA8 4x MSAA resolved", MEM_DEVICE_LOCAL, VK_FORMAT_R8G8B8A8_UNORM, 0, OPT, S4 },
+		{ "RGBA8 2x MSAA split then resolve", MEM_DEVICE_LOCAL, VK_FORMAT_R8G8B8A8_UNORM, 0, OPT,
+		  VK_SAMPLE_COUNT_2_BIT, .split = BARRIERS },
+		{ "RGBA8 4x MSAA split then clear", MEM_DEVICE_LOCAL, VK_FORMAT_R8G8B8A8_UNORM, 0, OPT, S4, .split = BARRIERS_CLEAR },
+		{ "RGBA8 4x MSAA suspend/resume", MEM_DEVICE_LOCAL, VK_FORMAT_R8G8B8A8_UNORM, 0, OPT, S4, .split = SUSPEND },
 		{ "RGBA8 4x MSAA resolved", MEM_HOST_IMPORT, VK_FORMAT_R8G8B8A8_UNORM, 0, OPT, S4 },
 		{ "R8 4x MSAA 2-layer array, layer 1", MEM_HOST_IMPORT, VK_FORMAT_R8_UNORM, 0, OPT, S4, .layers = 2, .layer = 1 },
 		{ "S8 4x MSAA", MEM_HOST_IMPORT, VK_FORMAT_S8_UINT, 0, OPT, S4 },

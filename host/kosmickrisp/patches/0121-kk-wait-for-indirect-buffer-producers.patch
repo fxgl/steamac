@@ -1,0 +1,226 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: wait for programs with indirect buffers bound as storage
+
+A frame can skip a cold producer and run the already compiled consumer
+of its arguments. A compute-to-indirect barrier orders the dispatches
+but cannot produce the missing data. In compile_pool.c that left one
+workgroup instead of two. Uninitialized or stale counts could also
+request excessive work (STEAMAC-G).
+
+Track potentially writable indirect buffers on descriptor writes and
+copies, then snapshot a mask at bind time. Treat update-after-bind storage
+as potentially indirect even if not populated yet. The flags can err on
+the side of waiting after a slot is overwritten. No readback of arguments,
+no change to cached shaders or the normal ready-pipeline path.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -69,6 +69,8 @@
+    uint32_t set_sizes[KK_MAX_SETS];
+    struct kk_descriptor_set *sets[KK_MAX_SETS];
+ 
++   /* Bound sets that can write arguments of a later indirect draw/dispatch. */
++   uint32_t indirect_sets;
+    uint32_t push_dirty;
+    struct kk_push_descriptor_set *push[KK_MAX_SETS];
+ };
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -909,6 +909,16 @@
+ }
+ 
+ static void
++kk_set_indirect_storage(struct kk_descriptor_state *desc, unsigned set,
++                        bool indirect)
++{
++   if (indirect)
++      desc->indirect_sets |= BITFIELD_BIT(set);
++   else
++      desc->indirect_sets &= ~BITFIELD_BIT(set);
++}
++
++static void
+ kk_bind_descriptor_sets(struct kk_descriptor_state *desc,
+                         const VkBindDescriptorSetsInfoKHR *info)
+ {
+@@ -936,6 +946,7 @@
+       unsigned s = i + info->firstSet;
+       VK_FROM_HANDLE(kk_descriptor_set, set, info->pDescriptorSets[i]);
+ 
++      kk_set_indirect_storage(desc, s, set && p_atomic_read(&set->indirect_storage));
+       if (desc->sets[s] != set) {
+          if (set != NULL) {
+             desc->root.sets[s] = set->addr;
+@@ -1035,6 +1046,7 @@
+ 
+    kk_push_descriptor_set_update(push_set, info->descriptorWriteCount,
+                                  info->pDescriptorWrites);
++   kk_set_indirect_storage(desc, info->set, push_set->indirect_storage);
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -1291,6 +1303,8 @@
+    kk_push_descriptor_set_update_template(
+       push_set, set_layout, template,
+       pPushDescriptorSetWithTemplateInfo->pData);
++   kk_set_indirect_storage(desc, pPushDescriptorSetWithTemplateInfo->set,
++                           push_set->indirect_storage);
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_meta.c b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_meta.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+@@ -82,6 +82,7 @@
+    } pipeline;
+    struct kk_conditional_rendering_state cond_render;
+    struct kk_descriptor_set *desc0;
++   uint32_t indirect_sets;
+    struct kk_push_descriptor_set *push_desc0;
+    struct kk_addr_range vb0;
+    struct kk_buffer_address desc0_set_addr;
+@@ -126,6 +127,7 @@
+    save->vb0 = cmd->state.gfx.vb.addr_range[0];
+ 
+    save->desc0 = desc->sets[0];
++   save->indirect_sets = desc->indirect_sets;
+    save->has_push_desc0 = desc->push[0];
+    if (save->has_push_desc0)
+       save->push_desc0 = desc->push[0];
+@@ -153,6 +155,7 @@
+       kk_CmdEndDebugUtilsLabelEXT(kk_cmd_buffer_to_handle(cmd));
+    }
+ 
++   desc->indirect_sets = save->indirect_sets;
+    if (save->desc0) {
+       desc->sets[0] = save->desc0;
+       desc->root.sets[0] = save->desc0->addr;
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set.h b/src/kosmickrisp/vulkan/kk_descriptor_set.h
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.h
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.h
+@@ -51,6 +51,9 @@
+     * set (never decremented): draws with such a set bound use their
+     * pipeline's min/max emulating program before Apple10. */
+    uint32_t reduction_samplers;
++   /* May contain writable indirect arguments. Sticky across partial writes
++    * and descriptor copies, like reduction_samplers. */
++   bool indirect_storage;
+ 
+    struct kk_buffer_address dynamic_buffers[];
+ };
+@@ -72,6 +75,7 @@
+    struct kk_descriptor_set_layout *layout;
+    /* As kk_descriptor_set::reduction_samplers */
+    uint32_t reduction_samplers;
++   bool indirect_storage;
+ };
+ 
+ void kk_push_descriptor_set_update(struct kk_push_descriptor_set *push_set,
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set.c b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.c
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+@@ -216,12 +216,31 @@
+    get_storage_image_view_desc(binding_layout, info, dst, dst_size);
+ }
+ 
++static bool
++may_write_buffer(VkDescriptorType type)
++{
++   return type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
++          type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC ||
++          type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER ||
++          type == VK_DESCRIPTOR_TYPE_MUTABLE_EXT;
++}
++
+ static void
++note_indirect_storage(struct kk_descriptor_set *set, uint32_t binding,
++                      const struct vk_buffer *buffer)
++{
++   if (buffer && (buffer->usage & VK_BUFFER_USAGE_2_INDIRECT_BUFFER_BIT) &&
++       may_write_buffer(set->layout->binding[binding].type))
++      p_atomic_set(&set->indirect_storage, true);
++}
++
++static void
+ write_buffer_desc(struct kk_descriptor_set *set,
+                   const VkDescriptorBufferInfo *const info, uint32_t binding,
+                   uint32_t elem)
+ {
+    VK_FROM_HANDLE(kk_buffer, buffer, info->buffer);
++   note_indirect_storage(set, binding, buffer ? &buffer->vk : NULL);
+ 
+    const struct kk_addr_range addr_range =
+       kk_buffer_addr_range(buffer, info->offset, info->range);
+@@ -240,6 +259,7 @@
+                           uint32_t binding, uint32_t elem)
+ {
+    VK_FROM_HANDLE(kk_buffer, buffer, info->buffer);
++   note_indirect_storage(set, binding, buffer ? &buffer->vk : NULL);
+    const struct kk_descriptor_set_binding_layout *binding_layout =
+       &set->layout->binding[binding];
+ 
+@@ -265,6 +285,7 @@
+     * (kk_CreateBufferView): null descriptors */
+    VK_FROM_HANDLE(kk_buffer_view, view, bufferView);
+    if (view != NULL && view->mtl_texel_buffer_handle != NULL) {
++      note_indirect_storage(set, binding, view->vk.buffer);
+       desc.image_gpu_resource_id = view->texel_buffer_gpu_id;
+       desc.texel_offset = view->texel_offset;
+       desc.residency_gpu_resource_id = view->residency_gpu_id;
+@@ -379,6 +400,10 @@
+          }
+       }
+ 
++      if (may_write_buffer(src_binding_layout->type) &&
++          p_atomic_read(&src->indirect_storage))
++         p_atomic_set(&dst->indirect_storage, true);
++
+       /* Copied reduction samplers count for the destination too. Mutable
+        * descriptors can't be told apart: count one if the source has any. */
+       if (src_binding_layout->stride > 0 &&
+@@ -475,6 +500,7 @@
+       }
+    }
+    push_set->reduction_samplers += set.reduction_samplers;
++   push_set->indirect_storage |= set.indirect_storage;
+ }
+ 
+ static void kk_descriptor_pool_free(struct kk_descriptor_pool *pool,
+@@ -670,6 +696,12 @@
+    set->layout = layout;
+ 
+    for (uint32_t b = 0; b < layout->binding_count; b++) {
++      /* An update-after-bind descriptor may acquire an indirect buffer
++       * after recording. One-time command buffers cannot be replayed. */
++      if ((layout->binding[b].flags & VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT) &&
++          may_write_buffer(layout->binding[b].type))
++         set->indirect_storage = true;
++
+       if (layout->binding[b].type != VK_DESCRIPTOR_TYPE_SAMPLER &&
+           layout->binding[b].type != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+          continue;
+@@ -888,4 +920,5 @@
+    };
+    kk_descriptor_set_write_template(&tmp_set, template, data);
+    push_set->reduction_samplers += tmp_set.reduction_samplers;
++   push_set->indirect_storage |= tmp_set.indirect_storage;
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -3560,9 +3560,11 @@
+       VkResult result;
+       /* Never skip the driver's own work. A fill/update may initialize a
+        * counter read by the very next dispatch. Only application shaders
+-       * of one-time frames get the compile budget (kk_compile_pool_init). */
++       * of one-time frames get the compile budget (kk_compile_pool_init).
++       * A storage descriptor of an indirect buffer may produce a later
++       * GPU command. A barrier cannot make up for a skipped producer. */
+       if (dev->draw_compile_budget_ns != 0 && cmd->one_time_submit &&
+-          !cmd->replay && !cmd->meta_depth &&
++          !cmd->replay && !cmd->meta_depth && !desc->indirect_sets &&
+           (shader->info.stage != MESA_SHADER_COMPUTE ||
+            (dev->async_dispatches && cmd->rendered))) {
+          result = kk_compile_wait_budget(dev, program, &cmd->compile_budget_ns);

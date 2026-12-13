@@ -341,7 +341,7 @@ enum Supervisor {
             close(kq)
         }
         // Like footprint, this is available only until waitpid reaps our child.
-        exit.reason = VMExit.KernelReason.read(pid: pid)
+        exit.reason = VMExit.KernelReason.read(pid: pid, includeSender: CrashReporting.collectSignalSender)
         exit.peakFootprint = VMExit.footprint(pid: pid)?.peak
         var status: Int32 = 0
         while waitpid(pid, &status, 0) < 0 {

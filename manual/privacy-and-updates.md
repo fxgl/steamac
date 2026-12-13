@@ -64,12 +64,15 @@ What is sent:
   the supervisor recognizes without the `user-exit` marker file (with the Mac's disk full the marker
   could not be written, STEAMAC-15);
   Reports include the kernel's exit reason (numeric namespace and code, when available) separately from
-  the memory-kill flag. A signal alone does not identify who sent it. They also include the peak
+  the memory-kill flag. When macOS supplies SIGKILL sender details, only a category (such as the VM
+  itself, a system UI process, or another process) is reported, not the PID or raw process name.
+  This does not establish why the signal was sent. Reports also include the peak
   footprint relative to VM and Mac memory and the highest sampled
   memory pressure, not only the levels macOS announced (STEAMAC-S).
   `memory_history` adds up to two minutes of pre-exit VM footprint and host memory samples (every
   10 s); the separate report-time snapshot is labelled post-exit because VM memory is already freed.
-  GPU-fatal and SIGKILL reports add the VM process's recent GPU/heartbeat history and process, Metal,
+  GPU-fatal and SIGKILL reports include the age of the last GPU poll at report time. Times in the
+  GPU/heartbeat history are relative to that poll. The reports also include process, Metal,
   Vulkan-allocation and shared-memory snapshots. With KosmicKrisp these include shader compilation
   counts and the largest sampled Metal command allocator pair. These numbers overlap; do not add them. A second
   VM refused because its disk is in use exits with status 4: the explanation, no report.

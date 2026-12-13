@@ -1,0 +1,185 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: keep internal work out of the frame compile budget
+
+A frame can exhaust the shader wait budget before a vkCmdFillBuffer,
+vkCmdUpdateBuffer or an attachment clear. These are implemented with
+pipelines too. On M1 Max with a cold compile queue the first fill left
+zero instead of 0x12563478. Missing initialization can leave stale
+inputs for later GPU work. Wait for the internal programs, including
+nested meta commands. A transfer clear or blit alone is not a frame.
+
+STEAMAC-G: distinguish skipped application work from encoded work and
+identify the failed queue's outcome next to its command buffer even if
+other queues report the same recovery at the same time.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -345,9 +345,10 @@
+    /* What this command buffer's draws may still wait for programs that are
+     * compiling (kk_device::draw_compile_budget_ns) */
+    int64_t compile_budget_ns;
+-   /* A render pass began in this recording (kk_CmdBeginRendering): only such
+-    * frame command buffers leave dispatches out while their program compiles.
+-    * Compute-only ones (readbacks, uploads, gamescope's composite) wait. */
++   /* Internal draws and dispatches implement Vulkan commands whose results
++    * must be available even when frame shaders are still compiling. */
++   uint8_t meta_depth;
++   /* Only application render passes make this a frame. */
+    bool rendered;
+    /* Metal command buffers are single-shot: a resubmission must re-record
+     * by replaying the enqueued commands (see rerecord_cmd_buffer). */
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_meta.c b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_meta.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+@@ -93,6 +93,7 @@
+ kk_meta_begin(struct kk_cmd_buffer *cmd, struct kk_meta_save *save,
+               VkPipelineBindPoint bind_point, const char *debug_label)
+ {
++   cmd->meta_depth++;
+    struct kk_descriptor_state *desc = kk_get_descriptors_state(cmd, bind_point);
+ 
+    if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+@@ -198,6 +199,7 @@
+    cmd->state.cond_render = save->cond_render;
+ 
+    memcpy(desc->root.push, save->push, sizeof(save->push));
++   cmd->meta_depth--;
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_clear.c b/src/kosmickrisp/vulkan/kk_cmd_clear.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_clear.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_clear.c
+@@ -44,6 +44,8 @@
+    ASSERTED VkResult result;
+ 
+    kk_cb_record_op(&cmd->record, KK_CB_OP_CLEAR_IMAGE);
++   /* clear_image uses render passes directly, outside kk_meta_begin. */
++   cmd->meta_depth++;
+ 
+    for (uint32_t r = 0; r < range_count; r++) {
+       const uint32_t level_count =
+@@ -131,6 +133,7 @@
+          kk_CmdEndRendering2KHR(kk_cmd_buffer_to_handle(cmd), &end_info);
+       }
+    }
++   cmd->meta_depth--;
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -291,7 +291,8 @@
+    struct kk_rendering_state *render = &cmd->state.gfx.render;
+ 
+    memset(render, 0, sizeof(*render));
+-   cmd->rendered = true;
++   if (!cmd->meta_depth)
++      cmd->rendered = true;
+ 
+    render->flags = pRenderingInfo->flags;
+    render->area = pRenderingInfo->renderArea;
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -3558,18 +3558,18 @@
+          mesa_logi("kk: %s program of a pipeline compiled on first use",
+                    program != shader ? "min/max emulating" : "plain");
+       VkResult result;
+-      /* One-time-submit command buffers are never replayed, so a draw or
+-       * dispatch left out stays out of one frame only; other command buffers
+-       * still wait (kk_compile_pool_init). A dispatch only once the command
+-       * buffer rendered: a compute-only submission is usually read back or
+-       * composited right away (gamescope), and leaving it out shows as a
+-       * wrong or black result instead of one effect missing from a frame. */
++      /* Never skip the driver's own work. A fill/update may initialize a
++       * counter read by the very next dispatch. Only application shaders
++       * of one-time frames get the compile budget (kk_compile_pool_init). */
+       if (dev->draw_compile_budget_ns != 0 && cmd->one_time_submit &&
+-          !cmd->replay &&
++          !cmd->replay && !cmd->meta_depth &&
+           (shader->info.stage != MESA_SHADER_COMPUTE ||
+            (dev->async_dispatches && cmd->rendered))) {
+          result = kk_compile_wait_budget(dev, program, &cmd->compile_budget_ns);
+          if (result == VK_NOT_READY) {
++            kk_cb_record_count(shader->info.stage == MESA_SHADER_COMPUTE
++                                  ? &cmd->record.skipped_dispatches
++                                  : &cmd->record.skipped_draws);
+             if (KK_DEBUG(COMPILES))
+                mesa_logi("kk: %s skipped: its program is still compiling",
+                          shader->info.stage == MESA_SHADER_COMPUTE ? "dispatch"
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -45,6 +45,8 @@
+    mtl_compute_set_pipeline_state(encoder, pipe->cs);
+    kk_cb_record_program(&cmd->record, &pipe->record);
+    kk_cb_record_count(&cmd->record.dispatches);
++   if (shape->indirect)
++      kk_cb_record_count(&cmd->record.indirect_dispatches);
+    const struct mtl_size local = cmd->state.shaders[MESA_SHADER_COMPUTE]->info.cs.local_size;
+    shape->hash = pipe->record.hash[0];
+    shape->local[0] = local.x;
+@@ -155,7 +157,6 @@
+       .indirect_addr = pInfo->addressRange.address,
+    };
+ 
+-   kk_cb_record_count(&cmd->record.indirect_dispatches);
+    mtl_compute_encoder *encoder = cs_get_compute(cmd);
+    if (cmd->state.cond_render.enabled) {
+       struct kk_ptr patched =
+diff --git a/src/kosmickrisp/vulkan/kk_cb_record.h b/src/kosmickrisp/vulkan/kk_cb_record.h
+--- a/src/kosmickrisp/vulkan/kk_cb_record.h
++++ b/src/kosmickrisp/vulkan/kk_cb_record.h
+@@ -76,6 +76,9 @@
+    uint16_t indirect_draws;
+    uint16_t dispatches;
+    uint16_t indirect_dispatches;
++   /* Pipeline waits that exhausted the frame budget, not GPU work. */
++   uint16_t skipped_draws;
++   uint16_t skipped_dispatches;
+    /* Metal command buffers committed for it */
+    uint16_t metal_cmd_bufs;
+    uint8_t max_samples;
+diff --git a/src/kosmickrisp/vulkan/kk_cb_record.c b/src/kosmickrisp/vulkan/kk_cb_record.c
+--- a/src/kosmickrisp/vulkan/kk_cb_record.c
++++ b/src/kosmickrisp/vulkan/kk_cb_record.c
+@@ -243,6 +243,9 @@
+                  r->dispatches, r->indirect_dispatches, r->metal_cmd_bufs);
+    if (r->metal_cmd_bufs > 1)
+       kk_out_printf(&out, " (max %u encoders/buffer)", r->max_metal_encoders);
++   if (r->skipped_draws || r->skipped_dispatches)
++      kk_out_printf(&out, "; compile skips: %u draws, %u dispatches",
++                    r->skipped_draws, r->skipped_dispatches);
+    if (r->max_counted_draws)
+       kk_out_printf(&out, "; largest %sindirect count batch max=%u stride=%u",
+                     r->counted_draw_indexed ? "indexed " : "",
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -230,10 +230,10 @@
+    mtx_unlock(&queue->mutex);
+ 
+    mesa_loge("kk: command buffer %" PRIu64 " of %s failed %.1f ms after its "
+-             "commit (device created %.1f s ago, %" PRIu64 " command buffers "
+-             "committed, %u awaiting feedback)",
++             "commit (outcome=%s, device created %.1f s ago, %" PRIu64
++             " command buffers committed, %u awaiting feedback)",
+              data->tag, app,
+-             (data->feedback_time - data->commit_time) * 1000.0,
++             (data->feedback_time - data->commit_time) * 1000.0, outcome,
+              (now - dev->created_ns) / 1e9, committed, awaiting);
+    char gpu_time[160];
+    kk_gpu_time_format(data->gpu_start, data->gpu_end, data->commit_time,
+@@ -251,7 +251,8 @@
+    if (cb) {
+       char text[448];
+       kk_cb_record_format(cb, text, sizeof(text));
+-      mesa_loge("kk: it failed with %s and had %s", outcome, text);
++      mesa_loge("kk: it failed with %s and had %s [#%" PRIu64 "]",
++                outcome, text, data->tag);
+       kk_cb_record_log_dispatches(cb);
+    } else {
+       mesa_loge("kk: it failed with %s (command buffer record unavailable)",

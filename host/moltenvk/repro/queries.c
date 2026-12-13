@@ -11,6 +11,9 @@
  * Copies: 5 and 2 each (64-bit, availability, wait), 3..4 (64-bit, availability), 5 (32-bit, availability);
  * vkGetQueryPoolResults of query 5 must match.
  *
+ * With 2x or 4x: compare precise and boolean queries across an MSAA barrier and
+ * across render passes. Replay after reset to check for stale samples.
+ *
  * Timestamp pool of 8192 queries (vkd3d-proton's size, more than one Metal counter heap holds on KosmicKrisp: 4096):
  * creation failed, Venus lost the pool and Stellar Blade's next vkCmdResetQueryPool killed the context. Queries 0
  * and 5000 (two heaps) written, both available and non-zero, query 1 unavailable.
@@ -57,9 +60,50 @@ static uint32_t mem_type(uint32_t bits, VkMemoryPropertyFlags want)
 	exit(1);
 }
 
+static void split_queries(VkCommandBuffer cmd, VkQueryPool qp, const VkRenderingInfo *ri)
+{
+	vkCmdBeginRendering(cmd, ri);
+	for (uint32_t q = 0; q < 5; q++) {
+		vkCmdBeginQuery(cmd, qp, q, q == 4 ? 0 : VK_QUERY_CONTROL_PRECISE_BIT);
+		vkCmdDraw(cmd, 3, 1, 0, 0);
+		/* q0: one triangle; q1: two without a split; q2: two with a split.
+		 * q3 and q4 end with an incomplete primitive: only the first encoder
+		 * has visible samples, in precise and boolean mode respectively. */
+		if (q >= 2)
+			vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_DEPENDENCY_BY_REGION_BIT, 0, NULL, 0, NULL, 0, NULL);
+		if (q > 0)
+			vkCmdDraw(cmd, q >= 3 ? 2 : 3, 1, 0, 0);
+		vkCmdEndQuery(cmd, qp, q);
+	}
+	vkCmdEndRendering(cmd);
+
+	/* A query begun outside rendering also survives distinct render passes. */
+	vkCmdBeginQuery(cmd, qp, 5, VK_QUERY_CONTROL_PRECISE_BIT);
+	for (int i = 0; i < 2; i++) {
+		VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+			.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT };
+		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+		vkCmdBeginRendering(cmd, ri);
+		vkCmdDraw(cmd, 3, 1, 0, 0);
+		vkCmdEndRendering(cmd);
+	}
+	vkCmdEndQuery(cmd, qp, 5);
+}
+
 int main(int argc, char **argv)
 {
-	if (argc != 2) { fprintf(stderr, "usage: %s <spv dir>\n", argv[0]); return 2; }
+	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+	if (argc == 3 && !strcmp(argv[2], "2x"))
+		samples = VK_SAMPLE_COUNT_2_BIT;
+	else if (argc == 3 && !strcmp(argv[2], "4x"))
+		samples = VK_SAMPLE_COUNT_4_BIT;
+	else if (argc != 2) {
+		fprintf(stderr, "usage: %s <spv dir> [2x|4x]\n", argv[0]);
+		return 2;
+	}
+	const int split = samples != VK_SAMPLE_COUNT_1_BIT;
 	VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3 };
 	VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
 	VkInstance inst;
@@ -69,14 +113,24 @@ int main(int argc, char **argv)
 	VkPhysicalDeviceVulkan13Features v13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .dynamicRendering = VK_TRUE };
 	float prio = 1;
 	VkDeviceQueueCreateInfo qci = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &prio };
-	VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &v13, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci };
+	VkPhysicalDeviceFeatures enabled = { .occlusionQueryPrecise = VK_TRUE };
+	VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &v13, .queueCreateInfoCount = 1,
+		.pQueueCreateInfos = &qci, .pEnabledFeatures = &enabled };
+	const char *local_read = VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME;
+	VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR local = {
+		VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR, .dynamicRenderingLocalRead = VK_TRUE };
+	if (split) {
+		v13.pNext = &local;
+		dci.enabledExtensionCount = 1;
+		dci.ppEnabledExtensionNames = &local_read;
+	}
 	CK(vkCreateDevice(pd, &dci, NULL, &dev));
 	VkQueue queue;
 	vkGetDeviceQueue(dev, 0, 0, &queue);
 
 	VkImageCreateInfo imci = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
 		.format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { W, H, 1 }, .mipLevels = 1, .arrayLayers = 1,
-		.samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT };
+		.samples = samples, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT };
 	VkImage img;
 	CK(vkCreateImage(dev, &imci, NULL, &img));
 	VkMemoryRequirements mr;
@@ -123,7 +177,7 @@ int main(int argc, char **argv)
 	VkPipelineRasterizationStateCreateInfo rs = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
 		.polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1 };
 	VkPipelineMultisampleStateCreateInfo ms = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-		.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT };
+		.rasterizationSamples = samples };
 	VkPipelineColorBlendAttachmentState cba = { .colorWriteMask = 0xf };
 	VkPipelineColorBlendStateCreateInfo cb = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1,
 		.pAttachments = &cba };
@@ -145,7 +199,8 @@ int main(int argc, char **argv)
 	VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool, .commandBufferCount = 2 };
 	VkCommandBuffer cmds[2];
 	CK(vkAllocateCommandBuffers(dev, &ai, cmds));
-	VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+	VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+		.flags = split ? 0 : VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
 	VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1 };
 
 	/* The application's command buffer. */
@@ -162,6 +217,41 @@ int main(int argc, char **argv)
 		.storeOp = VK_ATTACHMENT_STORE_OP_STORE };
 	VkRenderingInfo rinfo = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = sc, .layerCount = 1,
 		.colorAttachmentCount = 1, .pColorAttachments = &att };
+	if (split) {
+		VkCommandBuffer cmd = cmds[0];
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+		split_queries(cmd, qp, &rinfo);
+		const VkQueryResultFlags flags = VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT |
+			VK_QUERY_RESULT_WAIT_BIT;
+		vkCmdCopyQueryPoolResults(cmd, qp, 0, 6, buf, 0, 16, flags);
+		VkMemoryBarrier host_read = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+			.dstAccessMask = VK_ACCESS_HOST_READ_BIT };
+		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host_read, 0, NULL, 0, NULL);
+		CK(vkEndCommandBuffer(cmd));
+		si.pCommandBuffers = &cmd;
+		int failed = 0;
+		const uint64_t *copy = (const uint64_t *)map;
+		uint64_t reference = 0;
+		for (int round = 0; round < 2; round++) {
+			memset(map, 0xab, 6 * 16);
+			CK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
+			CK(vkQueueWaitIdle(queue));
+			uint64_t result[6][2];
+			CK(vkGetQueryPoolResults(dev, qp, 0, 6, sizeof(result), result, 16, flags));
+			if (!round)
+				reference = result[0][0];
+			int ok = reference > 0 && result[0][0] == reference && result[1][0] == 2 * reference &&
+			         result[2][0] == 2 * reference && result[3][0] == reference && result[4][0] != 0 &&
+			         result[5][0] == 2 * reference;
+			for (int q = 0; q < 6; q++)
+				ok &= result[q][1] && copy[2*q+1] && copy[2*q] == result[q][0];
+			printf("%-4s %ux queries round %d: one %llu, two %llu, split %llu, empty tail %llu, boolean %llu, two passes %llu\n",
+			       ok ? "OK" : "FAIL", samples, round + 1, result[0][0], result[1][0], result[2][0],
+			       result[3][0], result[4][0], result[5][0]);
+			failed |= !ok;
+		}
+		return failed;
+	}
 	vkCmdBeginRendering(cmds[0], &rinfo);
 	vkCmdBindPipeline(cmds[0], VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
 	vkCmdBeginQuery(cmds[0], qp, 5, 0);

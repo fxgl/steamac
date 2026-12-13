@@ -18,6 +18,7 @@
  *    sets 0 and 4 of five sets with a dynamic storage buffer each must write their own buffer ranges.
  *
  *   invalid_usage <spv dir>
+ *   invalid_usage <spv dir> attachmentless   MSAA draws after a 1x clear and at nonzero offsets
  *   invalid_usage <spv dir> msl-log   a compute shader whose MSL does not compile (double): the pipeline must
  *                                     fail, and MoltenVK logs the MSL as "[mvk-msl] " lines (run.sh checks)
  */
@@ -264,14 +265,55 @@ static void null_set_binds(void)
 	fails += !ok;
 }
 
-static void raster_samples(void)
+/* A pass without attachments gets its sample count from the bound pipeline.
+ * Neither clearing a different target nor moving the same-sized render area
+ * should change the number of fragment invocations. */
+static void attachmentless_draws(VkGraphicsPipelineCreateInfo *gpci, VkRect2D *scissor,
+                                 VkRenderPassBeginInfo pass, const VkRenderPassBeginInfo *color,
+                                 VkDescriptorSet set, uint32_t *count)
+{
+	uint32_t reference = 0;
+	for (int shifted = 0; shifted <= 1; shifted++) {
+		pass.renderArea = (VkRect2D){ { shifted ? 4 : 0, shifted ? 2 : 0 }, { W - 4, H - 2 } };
+		*scissor = pass.renderArea;
+		VkPipeline p;
+		CK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, gpci, NULL, &p));
+		for (int clear = 0; clear <= 1; clear++) {
+			*count = 0;
+			VkCommandBuffer cmd = begin();
+			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+			if (clear) {
+				VkClearAttachment att = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT };
+				VkClearRect rect = { .rect.extent = { W / 2, H }, .layerCount = 1 };
+				vkCmdBeginRenderPass(cmd, color, VK_SUBPASS_CONTENTS_INLINE);
+				vkCmdClearAttachments(cmd, 1, &att, 1, &rect);
+				vkCmdEndRenderPass(cmd);
+			}
+			vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gpci->layout, 0, 1, &set, 0, NULL);
+			vkCmdDraw(cmd, 3, 1, 0, 0);
+			vkCmdEndRenderPass(cmd);
+			submit(cmd);
+			if (!shifted && !clear)
+				reference = *count;
+			int ok = *count >= pass.renderArea.extent.width * pass.renderArea.extent.height && *count == reference;
+			printf("%-4s attachmentless %ux, offset (%d,%d)%s: %u invocations, reference %u\n", ok ? "OK" : "FAIL",
+			       gpci->pMultisampleState->rasterizationSamples, pass.renderArea.offset.x, pass.renderArea.offset.y,
+			       clear ? " after 1x clear" : "", *count, reference);
+			fails += !ok;
+		}
+		vkDestroyPipeline(dev, p, NULL);
+	}
+}
+
+static void raster_samples(int attachmentless)
 {
 	VkPhysicalDeviceProperties props;
 	vkGetPhysicalDeviceProperties(pd, &props);
 	printf("     sample counts: framebuffer color 0x%x depth 0x%x no-attachments 0x%x, sampled image color 0x%x\n",
 	       props.limits.framebufferColorSampleCounts, props.limits.framebufferDepthSampleCounts,
 	       props.limits.framebufferNoAttachmentsSampleCounts, props.limits.sampledImageColorSampleCounts);
-	if (props.limits.framebufferNoAttachmentsSampleCounts & VK_SAMPLE_COUNT_8_BIT) {
+	if (!attachmentless && (props.limits.framebufferNoAttachmentsSampleCounts & VK_SAMPLE_COUNT_8_BIT)) {
 		printf("     8 samples supported by this device, nothing to clamp\n");
 		return;
 	}
@@ -288,9 +330,11 @@ static void raster_samples(void)
 	VkDescriptorSet set = storage_set(dsl, buf);
 	VkShaderModule vs = module("msaa.vert.spv"), fs = module("msaa.frag.spv");
 
-	for (int with_color = 0; with_color < 2; with_color++) {
-		/* Render pass without attachments, or with a 4-sample color attachment (what 8 is clamped to). */
-		VkAttachmentDescription att = { 0, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_4_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR,
+	VkClearValue clear = { 0 };
+	VkRenderPassBeginInfo color = { 0 };
+	VkSampleCountFlagBits color_samples = attachmentless ? VK_SAMPLE_COUNT_1_BIT : VK_SAMPLE_COUNT_4_BIT;
+	for (int with_color = 1; with_color >= 0; with_color--) {
+		VkAttachmentDescription att = { 0, VK_FORMAT_R8G8B8A8_UNORM, color_samples, VK_ATTACHMENT_LOAD_OP_CLEAR,
 			VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
 			VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
 		VkAttachmentReference ref = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
@@ -305,7 +349,7 @@ static void raster_samples(void)
 		if (with_color) {
 			VkImageCreateInfo ici = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
 				.format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { W, H, 1 }, .mipLevels = 1, .arrayLayers = 1,
-				.samples = VK_SAMPLE_COUNT_4_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+				.samples = color_samples, .tiling = VK_IMAGE_TILING_OPTIMAL,
 				.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT };
 			VkImage img;
 			CK(vkCreateImage(dev, &ici, NULL, &img));
@@ -324,6 +368,12 @@ static void raster_samples(void)
 			.attachmentCount = (uint32_t)with_color, .pAttachments = &iv, .width = W, .height = H, .layers = 1 };
 		VkFramebuffer fb;
 		CK(vkCreateFramebuffer(dev, &fbci, NULL, &fb));
+		VkRenderPassBeginInfo rpbi = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp, .framebuffer = fb,
+			.renderArea = { { 0, 0 }, { W, H } }, .clearValueCount = (uint32_t)with_color, .pClearValues = &clear };
+		if (attachmentless && with_color) {
+			color = rpbi;
+			continue;
+		}
 
 		VkPipelineShaderStageCreateInfo stages[2] = {
 			{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = vs, .pName = "main" },
@@ -345,6 +395,13 @@ static void raster_samples(void)
 		VkGraphicsPipelineCreateInfo gpci = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2, .pStages = stages,
 			.pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vps, .pRasterizationState = &rs,
 			.pMultisampleState = &ms, .pColorBlendState = &cb, .layout = layout, .renderPass = rp };
+		if (attachmentless) {
+			ms.rasterizationSamples = VK_SAMPLE_COUNT_2_BIT;
+			attachmentless_draws(&gpci, &sc, rpbi, &color, set, count);
+			ms.rasterizationSamples = VK_SAMPLE_COUNT_4_BIT;
+			attachmentless_draws(&gpci, &sc, rpbi, &color, set, count);
+			return;
+		}
 		const char *what = with_color ? "4-sample color attachment" : "no attachments";
 
 		/* 4 samples (supported) is the reference: the count is per covered sample on Apple GPUs (observed:
@@ -361,9 +418,6 @@ static void raster_samples(void)
 
 			count[0] = 0;
 			VkCommandBuffer cmd = begin();
-			VkClearValue clear = { 0 };
-			VkRenderPassBeginInfo rpbi = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp, .framebuffer = fb,
-				.renderArea = { { 0, 0 }, { W, H } }, .clearValueCount = (uint32_t)with_color, .pClearValues = &clear };
 			vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
 			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, NULL);
@@ -402,7 +456,11 @@ static void msl_error(void)
 int main(int argc, char **argv)
 {
 	int msl_log = argc == 3 && !strcmp(argv[2], "msl-log");
-	if (argc != 2 && !msl_log) { fprintf(stderr, "usage: %s <spv dir> [msl-log]\n", argv[0]); return 2; }
+	int attachmentless = argc == 3 && !strcmp(argv[2], "attachmentless");
+	if (argc != 2 && !msl_log && !attachmentless) {
+		fprintf(stderr, "usage: %s <spv dir> [msl-log|attachmentless]\n", argv[0]);
+		return 2;
+	}
 	dir = argv[1];
 	VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3 };
 	VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
@@ -422,9 +480,11 @@ int main(int argc, char **argv)
 
 	if (msl_log) {
 		msl_error();
+	} else if (attachmentless) {
+		raster_samples(1);
 	} else {
 		null_set_layouts();
-		raster_samples();
+		raster_samples(0);
 		null_set_binds();
 	}
 

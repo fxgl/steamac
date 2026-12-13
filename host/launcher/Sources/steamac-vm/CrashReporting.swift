@@ -1,8 +1,10 @@
 import Combine
 import Darwin
 import Foundation
+import kcdata
 import MachO
 import Metal
+import QuartzCore
 import Sentry
 import Security
 import SystemConfiguration
@@ -183,6 +185,10 @@ enum CrashReporting {
         LauncherSettings.shared.defaults.object(forKey: LauncherSettings.Key.sendCrashReports.rawValue) as? Bool ?? true
     }
 
+    static var collectSignalSender: Bool {
+        locked { running } && settingAllows
+    }
+
     // MARK: setup
 
     /// Once per process, after the options are resolved. Self-tests never report (except the
@@ -277,7 +283,10 @@ enum CrashReporting {
     private static func stop(reason: String) {
         guard locked({ running }) else { return }
         SentrySDK.close()
-        locked { running = false }
+        locked {
+            running = false
+            lineScanner.discardMetalLoss()
+        }
         log("crash reporting: off (\(reason))")
     }
 
@@ -542,8 +551,10 @@ enum CrashReporting {
                 exitTags["exit_namespace"] = String(kernel.namespace)
                 exitTags["exit_code"] = String(kernel.code)
             }
-            if exit.killReason == "unknown" || exit.killReason == "signal" {
-                lines.append("SIGKILL sender unknown. A signal alone proves neither Force Quit nor memory pressure.")
+            if exit.killReason == "signal" || exit.killReason == "unknown" {
+                let sender = exit.reason?.sender ?? "unknown"
+                exitTags["signal_sender"] = sender
+                lines.append("SIGKILL sender: \(sender). A signal alone proves neither Force Quit nor memory pressure.")
             }
             log("VM killed: " + lines[1...2].joined(separator: "; "))
             exitTags["kill_reason"] = exit.killReason
@@ -674,7 +685,21 @@ enum CrashReporting {
     private static func observe(line: String) {
         guard locked({ running }) else { return }
         if !line.hasPrefix(LineScanner.mslPrefix) { SentrySDK.addBreadcrumb(breadcrumb(for: line)) }
-        let (found, serial) = locked { (lineScanner.feed(line), lineScanner.pendingSerial) }
+        let (found, serial, newLoss) = locked {
+            let previous = lineScanner.metalSerial
+            let findings = lineScanner.feed(line)
+            return (findings, lineScanner.pendingSerial, previous == nil ? lineScanner.metalSerial : nil)
+        }
+        // KK's first failing queue collects concurrent feedback for up to 300 ms.
+        // Another queue can report a victim first. Keep reading stderr, without
+        // blocking the tap or restarting the deadline for each subsequent loss.
+        if let newLoss {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(500)) {
+                if let f = locked({ lineScanner.flushMetalLoss(serial: newLoss) }) {
+                    report(f.kind, key: f.key, message: f.message, extra: f.extra)
+                }
+            }
+        }
         for f in found { report(f.kind, key: f.key, message: f.message, extra: f.extra) }
         // A multi-line message nothing followed yet: report it after a pause.
         guard let serial, locked({ scheduledSerial != serial }) else { return }
@@ -690,9 +715,18 @@ enum CrashReporting {
 
     /// VM process: publish a bounded snapshot for the supervisor's fatal-line reports.
     /// StallMonitor calls this once per second; no history is persisted when reporting is off.
-    static func updateGPUHistory(_ history: @autoclosure () -> String) {
+    static func updateGPUHistory(at poll: TimeInterval, _ history: @autoclosure () -> String) {
         guard locked({ running }), let dir = Supervisor.runDir else { return }
-        try? boundedHistory(scrub(history())).write(toFile: dir + "/gpu-history.txt", atomically: true, encoding: .utf8)
+        // The main queue can stall while the VM and supervisor keep sampling memory.
+        // Store the poll time atomically with the snapshot, not the file's wall-clock mtime.
+        let snapshot = "\(poll)\n" + boundedHistory(scrub(history()))
+        try? snapshot.write(toFile: dir + "/gpu-history.txt", atomically: true, encoding: .utf8)
+    }
+
+    private static func gpuHistory(_ snapshot: String, now: TimeInterval) -> (text: Substring, age: Double)? {
+        guard let end = snapshot.firstIndex(of: "\n"), let poll = Double(snapshot[..<end]),
+              poll >= 0, poll <= now else { return nil }
+        return (snapshot[snapshot.index(after: end)...], now - poll)
     }
 
     private static func boundedHistory(_ history: String) -> String {
@@ -728,13 +762,18 @@ enum CrashReporting {
             event.extra = extra.mapValues { String(scrub($0).prefix(limit)) }
         }
         if kind == .gpuContextFatal || kind == .vmKilled, let dir = role == .launcher ? runDir : Supervisor.runDir,
-           let history = try? String(contentsOfFile: dir + "/gpu-history.txt", encoding: .utf8) {
+           let snapshot = try? String(contentsOfFile: dir + "/gpu-history.txt", encoding: .utf8),
+           let history = gpuHistory(snapshot, now: CACurrentMediaTime()) {
             var diagnostics = event.extra ?? [:]
-            diagnostics["gpu_history"] = String(scrub(history).prefix(8000))
+            diagnostics["gpu_history"] = String(scrub(String(history.text)).prefix(8000))
+            diagnostics["gpu_history_age_seconds"] = String(format: "%.2f", history.age)
             event.extra = diagnostics
         }
         var t = extraTags
         t["kind"] = kind.rawValue
+        if kind == .gpuContextFatal, let outcome = LineScanner.metalOutcome(message) {
+            t["metal_outcome"] = outcome
+        }
         if role == .launcher, let dir = runDir,
            let data = FileManager.default.contents(atPath: dir + "/sentry-tags.json"),
            let vm = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] {
@@ -877,6 +916,16 @@ enum CrashReporting {
         if !bounded.hasPrefix(recent) || !bounded.hasSuffix("old memory row") || bounded.count > 8000 {
             failures.append("kill: partial memory record or lost latest sample in a full GPU history")
         }
+        let stale = gpuHistory("100.25\nago=0.00 hb=0.24", now: 155.75)
+        if stale?.age != 55.5 || stale?.text != "ago=0.00 hb=0.24"
+            || gpuHistory("156\nago=0.00", now: 155.75) != nil {
+            failures.append("kill: stale GPU heartbeat must be dated relative to its last poll")
+        }
+        if VMExit.KernelReason.senderCategory(pid: 42, child: 42, name: "Dock") != "vm"
+            || VMExit.KernelReason.senderCategory(pid: 77, child: 42, name: "Activity Monitor") != "activity-monitor"
+            || VMExit.KernelReason.senderCategory(pid: 77, child: 42, name: "Dock-personal") != "other" {
+            failures.append("kill: distinguish self-signals and never expose an unrecognized sender name")
+        }
         var kill = memoryExit
         kill.reason = VMExit.KernelReason(namespace: 2, code: UInt64(SIGKILL))
         if kill.killReason != "signal" { failures.append("kill: a signal must not be attributed to Force Quit") }
@@ -994,6 +1043,40 @@ enum CrashReporting {
             if f.count != 1 || f.first?.kind != .gpuContextFatal || f.first?.message.hasSuffix(line) != true {
                 failures.append("scanner: \(f.count) findings for \(line)")
             }
+        }
+        let timeout = "MESA: error: VK_ERROR_DEVICE_LOST: Command queue error 1 (MTL_COMMAND_QUEUE_ERROR_TIMEOUT), "
+        func loss(_ outcome: String) -> String { timeout + "outcome=\(outcome), with message \"timeout\"" }
+        for outcome in ["Hang", "InnocentVictim", "PageFault", "OutOfMemory"] {
+            let findings = scanner.feed(loss(outcome)) + scanner.flushPending()
+            if findings.count != 1 || LineScanner.metalOutcome(findings[0].message) != outcome {
+                failures.append("scanner: lost Metal outcome \(outcome) on VM exit")
+            }
+        }
+        for pair in [["InnocentVictim", "Hang"], ["Hang", "InnocentVictim"], ["InnocentVictim", "PageFault"]] {
+            let early = scanner.feed(loss(pair[0]))
+            let deadline = scanner.metalSerial
+            let follow = scanner.feed(LineScanner.virglLine("vkr: fatal decoder state")) + scanner.feed(loss(pair[1]))
+            let result = deadline.flatMap { scanner.flushMetalLoss(serial: $0) }
+            if !early.isEmpty || !follow.isEmpty || result?.message.hasSuffix(loss(pair.contains("Hang") ? "Hang" : "PageFault")) != true
+                || !scanner.flushPending().isEmpty {
+                failures.append("scanner: Metal recovery lost the failing queue or reported twice: \(pair)")
+            }
+        }
+        _ = scanner.feed("[mvk-error] Render pipeline compile failed (Error code 3):")
+        let mixed = scanner.feed(loss("Hang"))
+        let oldTimer = scanner.metalSerial
+        if mixed.map(\.kind) != [.pipelineCompile] || scanner.flushPending().map(\.kind) != [.gpuContextFatal] {
+            failures.append("scanner: compiler continuation swallowed Metal device loss")
+        }
+        _ = scanner.feed(loss("OutOfMemory"))
+        if let oldTimer, scanner.flushMetalLoss(serial: oldTimer) != nil {
+            failures.append("scanner: previous boot's timer consumed a new loss")
+        }
+        scanner.resetExitDiagnostics()
+        if !scanner.flushPending().isEmpty { failures.append("scanner: Metal loss leaked across boots") }
+        if LineScanner.metalOutcome(timeout + "with message \"Hang\"") != nil
+            || LineScanner.metalOutcome(timeout + "outcome=HangExtra, with message \"\"") != nil {
+            failures.append("scanner: inferred Metal cause without matching queue feedback")
         }
         let exception = "*** Terminating app due to uncaught exception 'NSInvalidArgumentException', reason: 'object cannot be nil'"
         _ = scanner.feed(exception)
@@ -1436,6 +1519,8 @@ private struct LineScanner {
     }
     private var pending: Pending?
     private var multiSerial: Int?
+    private var metalLoss: Finding?
+    private(set) var metalSerial: Int?
     /// Newest multi-line message still open; CrashReporting reports it after a pause.
     var pendingSerial: Int? { multiSerial }
     private var serial = 0
@@ -1446,6 +1531,7 @@ private struct LineScanner {
     private var collectingNativeException = false
 
     mutating func resetExitDiagnostics() {
+        discardMetalLoss()
         lastError = nil
         nativeException = []
         collectingNativeException = false
@@ -1469,7 +1555,7 @@ private struct LineScanner {
                 p.appendMSL(String(line.dropFirst(Self.mslPrefix.count)))
                 return out
             }
-            let continuation = !line.hasPrefix("[") && !line.hasPrefix("thread '")
+            let continuation = !line.hasPrefix("[") && !line.hasPrefix("thread '") && !Self.isGPUFatal(line)
             if continuation && p.lines.count >= 6 && p.kind == .pipelineCompile && !p.hasMSL {
                 return out   // more compiler output than the report keeps; the source may follow
             }
@@ -1495,7 +1581,11 @@ private struct LineScanner {
         if Self.isTeardown(line) || Self.isBystander(line) {
             // breadcrumb only
         } else if Self.isGPUFatal(line) {
-            out.append(gpuFatal(line))
+            if line.hasPrefix("MESA: error: VK_ERROR_DEVICE_LOST: Command queue error ") {
+                collectMetalLoss(line)
+            } else if metalLoss == nil {
+                out.append(gpuFatal(line))
+            }
         } else if line.hasPrefix("[mvk-error]") && line.contains("compile failed") {
             begin(.pipelineCompile, line)
         } else if line.hasPrefix("thread '") && line.contains("panicked at") {
@@ -1507,8 +1597,39 @@ private struct LineScanner {
     /// The open multi-line message (the VM process ended), or only if `serial` names it (a pause
     /// after it).
     mutating func flushPending(serial only: Int? = nil) -> [Finding] {
-        guard pending != nil, only == nil || only == multiSerial else { return [] }
-        return [finish()]
+        var findings: [Finding] = []
+        if only == nil, let metalSerial, let loss = flushMetalLoss(serial: metalSerial) {
+            findings.append(loss)
+        }
+        if pending != nil, only == nil || only == multiSerial { findings.append(finish()) }
+        return findings
+    }
+
+    private mutating func collectMetalLoss(_ line: String) {
+        guard let first = metalLoss else {
+            serial += 1
+            metalSerial = serial
+            metalLoss = gpuFatal(line)
+            return
+        }
+        // One GPU-fatal report per boot. Prefer a concrete failure over a
+        // discarded buffer, but never label the victim itself as the cause.
+        let prior = Self.metalOutcome(first.message)
+        guard prior == nil || prior == "InnocentVictim",
+              let outcome = Self.metalOutcome(line), outcome != "InnocentVictim" else { return }
+        metalLoss = gpuFatal(line)
+        metalLoss?.extra["metal_first_outcome"] = prior
+    }
+
+    mutating func flushMetalLoss(serial: Int) -> Finding? {
+        guard metalSerial == serial else { return nil }
+        defer { discardMetalLoss() }
+        return metalLoss
+    }
+
+    mutating func discardMetalLoss() {
+        metalLoss = nil
+        metalSerial = nil
     }
 
     static func hasShaderSource(_ extra: [String: String]) -> Bool {
@@ -1574,6 +1695,19 @@ private struct LineScanner {
 
     static func virglLine(_ text: String) -> String {
         "[2026-10-05T16:09:54.208470Z WARN  krun_rutabaga_gfx::virgl_renderer] virglrenderer: " + text
+    }
+
+    // Metal 4 can map a hang, a page fault and an innocent victim to the same timeout.
+    // Read only the failing commit's own feedback, not interleaved stderr from other queues.
+    static func metalOutcome(_ message: String) -> String? {
+        guard let queue = message.range(of: "VK_ERROR_DEVICE_LOST: Command queue error "),
+              let start = message[queue.upperBound...].range(of: "), outcome=")?.upperBound,
+              let end = message[start...].firstIndex(of: ",") else { return nil }
+        switch message[start..<end] {
+        case "Hang", "PageFault", "OutOfMemory", "InnocentVictim", "Timeout", "ImpactingInteractivity":
+            return String(message[start..<end])
+        default: return nil
+        }
     }
 
     private func gpuFatal(_ line: String) -> Finding {
@@ -1773,17 +1907,65 @@ struct VMExit {
     var peakFootprint: UInt64?
 
     var signal: Int32 { status > 128 ? status - 128 : 0 }
-    /// Only the basic XNU reason, never its free-form payload. Older systems may not expose it.
+    /// Keep only the basic reason and a fixed sender category, never a PID, name or raw payload.
     struct KernelReason {
         let namespace: UInt32
         let code: UInt64
+        var sender: String?
 
-        static func read(pid: pid_t) -> Self? {
+        static func read(pid: pid_t, includeSender: Bool) -> Self? {
             var info = proc_exitreasonbasicinfo()
             let size = Int32(MemoryLayout.size(ofValue: info))
             // XNU bsd/sys/proc_info_private.h: PROC_PIDEXITREASONBASICINFO.
             guard proc_pidinfo(pid, 25, 0, &info, size) == size, info.beri_namespace != 0 else { return nil }
-            return Self(namespace: info.beri_namespace, code: info.beri_code)
+            var reason = Self(namespace: info.beri_namespace, code: info.beri_code)
+            if includeSender, reason.namespace == 2, reason.code == SIGKILL {
+                reason.sender = signalSender(child: pid, size: info.beri_reason_buf_size)
+            }
+            return reason
+        }
+
+        // XNU build_signal_reason records the sender in two small kcdata items. The parent
+        // can read them with PROC_PIDEXITREASONINFO only until waitpid reaps the child.
+        private static func signalSender(child: pid_t, size: UInt32) -> String? {
+            guard size > 0, size <= 1024 else { return nil }
+            return withUnsafeTemporaryAllocation(byteCount: Int(size), alignment: 16) { buffer in
+                var info = proc_exitreasoninfo()
+                info.eri_reason_buf_size = size
+                info.eri_kcd_buf = UInt64(UInt(bitPattern: buffer.baseAddress))
+                let stride = Int32(MemoryLayout.size(ofValue: info))
+                guard proc_pidinfo(child, 24, 0, &info, stride) == stride,
+                      info.eri_reason_buf_size <= size else { return nil }
+                let items = kcdata_iter(buffer.baseAddress, UInt(info.eri_reason_buf_size))
+                let pidItem = kcdata_iter_find_type(items, KCDATA_TYPE_PID)
+                guard pidItem.item != nil, kcdata_iter_size(pidItem) == MemoryLayout<pid_t>.size else { return nil }
+                let pid = kcdata_iter_payload(pidItem).loadUnaligned(as: pid_t.self)
+                let nameItem = kcdata_iter_find_type(items, KCDATA_TYPE_PROCNAME)
+                var name = ""
+                if nameItem.item != nil {
+                    let bytes = UnsafeRawBufferPointer(start: kcdata_iter_payload(nameItem), count: Int(kcdata_iter_size(nameItem)))
+                    name = String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+                }
+                return senderCategory(pid: pid, child: child, name: name)
+            }
+        }
+
+        // Process names are hints, not proof of intent. Never turn a sender into an OOM verdict.
+        static func senderCategory(pid: pid_t, child: pid_t, name: String) -> String {
+            switch pid {
+            case child: return "vm"
+            case getpid(): return "supervisor"
+            case 0: return "kernel"
+            case 1: return "launchd"
+            default: break
+            }
+            switch name {
+            case "Activity Monitor": return "activity-monitor"
+            case "Dock", "loginwindow", "WindowServer": return "system-ui"
+            case "runningboardd": return "runningboard"
+            case "kill", "killall", "pkill": return "kill-tool"
+            default: return "other"
+            }
         }
     }
     var reason: KernelReason?
@@ -1792,7 +1974,7 @@ struct VMExit {
     var killReason: String {
         if memoryFlag { return "jetsam" }
         if (detail ?? 0) & UInt32(NOTE_EXIT_CSERROR) != 0 { return "codesigning" }
-        // XNU bsd/sys/reason.h. OS_REASON_SIGNAL does not identify who sent SIGKILL.
+        // XNU bsd/sys/reason.h. Sender evidence is separate from the termination reason.
         switch reason?.namespace {
         case 1: return "jetsam"
         case 2: return "signal"

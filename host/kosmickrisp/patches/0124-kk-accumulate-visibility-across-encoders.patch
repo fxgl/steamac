@@ -1,0 +1,25 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: accumulate visibility across render encoders
+
+A Vulkan occlusion query can span encoders. Even a barrier in a single
+MSAA pass restarts the encoder. On M1 Max two 4x draws separated by a
+barrier counted 256 instead of 512 samples; a final incomplete triangle
+made the earlier visible draw disappear altogether, even in boolean mode.
+
+Metal 4 can accumulate in the visibility buffer directly. Both Vulkan
+reset paths already zero the affected slots (host_zero_queries and
+libkk_reset_query), so that boundary, not the encoder, starts a new count.
+
+diff --git a/src/kosmickrisp/bridge/mtl_render_state.m b/src/kosmickrisp/bridge/mtl_render_state.m
+--- a/src/kosmickrisp/bridge/mtl_render_state.m
++++ b/src/kosmickrisp/bridge/mtl_render_state.m
+@@ -267,6 +267,9 @@
+       MTL4RenderPassDescriptor *desc = (MTL4RenderPassDescriptor *)descriptor;
+       id<MTLBuffer> buffer = (id<MTLBuffer>)visibility_buffer;
+       desc.visibilityResultBuffer = buffer;
++      /* Vulkan resets individual slots explicitly. One query can span
++       * multiple encoders, even within a single MSAA rendering. */
++      desc.visibilityResultType = MTLVisibilityResultTypeAccumulate;
+    }
+ }
+ 
