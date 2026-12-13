@@ -267,6 +267,24 @@ in the dev launcher, the password is generated only via the button (Docker-built
 password. From the terminal, `steamac-vm --ssh-password <disk>` prints the user, password, and
 status.
 
+**proton-fx: a patched copy of Proton Experimental (ARM64).** `guest/proton-fx/proton-fx` copies
+the stock Proton into `compatibilitytools.d` as a second compatibility tool, “Proton Experimental
+ARM64 + FX patches”, and patches only the copy; Steam's updates and the stock tool are never
+touched, and going back is a choice in the game's **Properties → Compatibility**.
+
+- The x64 entry stubs of `GetCurrentThreadId` and `TlsGetValue` become real x64 code. Unity
+  calls them about 550,000 times a second, and each call left the translated code for the ARM64EC
+  function (25.5–26.8 ns a call on the stock tool against 1.4–2.5 ns on the patched one in
+  `test/fxtest.c`; `TlsGetValue` with an index of 64 or more still takes the ARM64EC function). The
+  stubs are found by signature and both must match, otherwise no copy is built.
+
+To use it, copy `guest/proton-fx/proton-fx` into the guest (SSH, above), run `./proton-fx build`
+there while no game runs on the patched tool, restart Steam once and select the tool for a game;
+`./proton-fx status` shows what is in place, `./proton-fx remove` deletes the copy. The copy takes
+2.0 GB. `test/fxtest.c` is a Windows program (any `x86_64-w64-mingw32` compiler) whose output must
+be the same on the stock and on the patched tool, apart from lines that start with `INFO` or
+`TIMING`.
+
 ## Creating the SteamOS disk without Docker
 
 The app user does not need Docker: the launcher creates the disk itself — through the setup
