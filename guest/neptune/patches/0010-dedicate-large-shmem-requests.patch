@@ -1,0 +1,72 @@
+Subject: [PATCH] neptune: give large shared allocations their own lifetime
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+A map larger than the 16 MiB slab used to replace it with a power-of-two
+allocation. Small maps could then keep the entire allocation alive. Give
+whole-slab requests to the caller directly. The Wine renderer handles page
+alignment and the last reference still controls teardown.
+
+diff --git a/src/virtio/neptune/npt_shmem_pool.c b/src/virtio/neptune/npt_shmem_pool.c
+--- a/src/virtio/neptune/npt_shmem_pool.c
++++ b/src/virtio/neptune/npt_shmem_pool.c
+@@ -26,15 +26,9 @@
+
+ static bool
+ npt_shmem_pool_grow_locked(struct npt_renderer *renderer,
+-                           struct npt_shmem_pool *pool,
+-                           size_t size)
++                           struct npt_shmem_pool *pool)
+ {
+-   size_t alloc_size = pool->min_alloc_size;
+-   while (alloc_size < size) {
+-      alloc_size <<= 1;
+-      if (!alloc_size)
+-         return false;
+-   }
++   const size_t alloc_size = pool->min_alloc_size;
+
+    struct npt_renderer_shmem *shmem =
+       npt_renderer_shmem_create(renderer, alloc_size);
+@@ -57,10 +51,16 @@
+                      struct npt_shmem_pool *pool,
+                      size_t size, size_t *out_offset)
+ {
++   /* A whole slab cannot share space with another allocation. */
++   if (size >= pool->min_alloc_size) {
++      *out_offset = 0;
++      return npt_renderer_shmem_create(renderer, size);
++   }
++
+    mtx_lock(&pool->mutex);
+
+    if (size > pool->size - pool->used) {
+-      if (!npt_shmem_pool_grow_locked(renderer, pool, size)) {
++      if (!npt_shmem_pool_grow_locked(renderer, pool)) {
+          mtx_unlock(&pool->mutex);
+          return NULL;
+       }
+diff --git a/src/virtio/neptune/npt_renderer_virtgpu_wine.c b/src/virtio/neptune/npt_renderer_virtgpu_wine.c
+--- a/src/virtio/neptune/npt_renderer_virtgpu_wine.c
++++ b/src/virtio/neptune/npt_renderer_virtgpu_wine.c
+@@ -181,6 +181,8 @@
+ {
+    struct npt_virtgpu_wine *gpu = (struct npt_virtgpu_wine *)r;
+
++   if (!size || size > SIZE_MAX - (STEAMAC_BLOB_ALIGNMENT - 1))
++      return NULL;
+    size_t alloc_size = (size_t)align64(size, STEAMAC_BLOB_ALIGNMENT);
+
+    uint32_t bo_handle, res_handle;
+diff --git a/src/virtio/neptune/npt_device.h b/src/virtio/neptune/npt_device.h
+--- a/src/virtio/neptune/npt_device.h
++++ b/src/virtio/neptune/npt_device.h
+@@ -132,8 +132,7 @@
+ #define NPT_DC_SC_RING_BUFFER_SIZE   (16u * 1024u)
+ #define NPT_DATA_SHMEM_MIN_ALLOC   (64 * 1024)
+ /* Map-pool starts large enough to hold a fair working set of dynamic
+- * CB / vertex-buffer Maps without immediately growing.  Doubles on
+- * demand up to whatever the renderer caps us at. */
++ * CB / vertex-buffer Maps. Larger slots get their own shmem. */
+ #define NPT_MAP_POOL_INITIAL_SIZE  (16u * 1024u * 1024u)
+
+ struct npt_device *

@@ -112,6 +112,7 @@ build_windows() {
         "$tests"/*.cpp "$w/extras/catch_amalgamated.cpp" "$build/loader/loader/libvulkan-1.dll.a" \
         -o "$dest/graphics-tests.exe"
     "$cc-clang" -Wall -Wextra -Werror scripts/test/neptune-d3d9.c -ld3d9 -o "$dest/d3d9.exe"
+    "$cc-clang" -Wall -Wextra -Werror scripts/test/neptune-d3d11.c -ld3d11 -o "$dest/d3d11.exe"
     cp "$build/loader/loader/vulkan-1.dll" "$dest/"
     cp "$dxil" "$dest/DXIL.dll"
     cp guest/neptune/dozen/dzn_icd.json "$dest/"
@@ -120,7 +121,6 @@ build_windows i386 i686 x86 "$DXIL_X86"
 build_windows x86_64 x86_64 x86_64 "$DXIL_DLL"
 cp guest/neptune/dozen/register.bat "$out/"
 "$mingw/bin/x86_64-w64-mingw32-clang" scripts/test/neptune-d3d10.c -ld3d10 "$w/x86_64/dxvk/src/d3d10/d3d10_1.dll.a" -o "$out/d3d10.exe"
-"$mingw/bin/x86_64-w64-mingw32-clang" scripts/test/neptune-d3d11.c -ld3d11 -o "$out/d3d11.exe"
 "$mingw/bin/x86_64-w64-mingw32-clang" scripts/test/neptune-d3d12.c -ld3d12 -o "$out/d3d12.exe"
 mkdir -p work/out
 if [[ -L work/out/gptk ]]; then
