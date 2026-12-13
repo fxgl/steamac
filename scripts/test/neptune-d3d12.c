@@ -50,6 +50,86 @@ static BOOL check_root_signatures(void)
     return ok;
 }
 
+struct footprint_job {
+    ID3D12Device *device;
+    D3D12_RESOURCE_DESC texture;
+    HANDLE start;
+};
+
+static DWORD WINAPI query_footprints(void *arg)
+{
+    struct footprint_job *job = arg;
+    if (WaitForSingleObject(job->start, 10000) != WAIT_OBJECT_0)
+        return 1;
+
+    /* Distinct widths expose a reply delivered to the wrong caller. Alternate
+     * complete and partial outputs while the shared reply pool wraps. */
+    D3D12_RESOURCE_DESC texture = job->texture;
+    for (unsigned i = 0; i < 1024; ++i) {
+        UINT width = (UINT)job->texture.Width + 2 * (i % 32);
+        texture.Width = width;
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[2] = {0};
+        UINT rows[2] = {0};
+        UINT64 sizes[2] = {0}, full = 0, total = 0;
+        ID3D12Device_GetCopyableFootprints(job->device, &texture, 0, 2, 0,
+                                          layouts, rows, sizes, &full);
+        ID3D12Device_GetCopyableFootprints(job->device, &texture, 0, 2, 0,
+                                          NULL, NULL, NULL, &total);
+        if (!full || full == UINT64_MAX || total != full ||
+            layouts[0].Footprint.Width != width || layouts[1].Footprint.Width != width / 2 ||
+            rows[0] != 64 || rows[1] != 32 || sizes[0] != 4 * width || sizes[1] != 2 * width)
+            return 2;
+
+        sizes[0] = sizes[1] = 0;
+        ID3D12Device_GetCopyableFootprints(job->device, &texture, 0, 2, 0,
+                                          NULL, NULL, sizes, NULL);
+        if (sizes[0] != 4 * width || sizes[1] != 2 * width)
+            return 3;
+    }
+    return 0;
+}
+
+static BOOL check_footprints(ID3D12Device *device, const D3D12_RESOURCE_DESC *texture)
+{
+    enum { workers = 4 };
+    struct footprint_job jobs[workers];
+    HANDLE threads[workers];
+    HANDLE start = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!start) {
+        printf("CreateEvent for footprint workers failed: %lu\n", GetLastError());
+        return FALSE;
+    }
+
+    unsigned count = 0;
+    for (; count < workers; ++count) {
+        jobs[count] = (struct footprint_job){ device, *texture, start };
+        jobs[count].texture.Width += 64 * count;
+        threads[count] = CreateThread(NULL, 0, query_footprints, &jobs[count], 0, NULL);
+        if (!threads[count]) {
+            printf("CreateThread for footprint worker %u failed: %lu\n", count, GetLastError());
+            break;
+        }
+    }
+    BOOL ok = SetEvent(start);
+    if (!ok)
+        printf("Starting footprint workers failed: %lu\n", GetLastError());
+    for (unsigned i = 0; i < count; ++i) {
+        DWORD result = 0;
+        if (WaitForSingleObject(threads[i], INFINITE) != WAIT_OBJECT_0) {
+            printf("Failed to join footprint worker %u: %lu\n", i, GetLastError());
+            fflush(stdout);
+            ExitProcess(1); /* Other workers may still reference jobs on our stack. */
+        }
+        if (!GetExitCodeThread(threads[i], &result) || result) {
+            printf("Footprint worker %u failed at check %lu\n", i, result);
+            ok = FALSE;
+        }
+        CloseHandle(threads[i]);
+    }
+    CloseHandle(start);
+    return ok && count == workers;
+}
+
 int main(void)
 {
     if (!freopen("d3d12-windowless.log", "w", stdout)) {
@@ -86,30 +166,9 @@ int main(void)
         .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
         .SampleDesc = { .Count = 1 },
     };
-    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[2] = {0};
-    UINT rows[2] = {0};
-    UINT64 row_sizes[2] = {0};
-    UINT64 full_size = 0;
-    UINT64 size_only = 0;
-    ID3D12Device_GetCopyableFootprints(device, &texture, 0, 2, 0, layouts,
-                                      rows, row_sizes, &full_size);
-    ID3D12Device_GetCopyableFootprints(device, &texture, 0, 2, 0, NULL,
-                                      NULL, NULL, &size_only);
-    if (!full_size || full_size == UINT64_MAX || size_only != full_size ||
-        layouts[0].Footprint.Width != 64 || layouts[1].Footprint.Width != 32 ||
-        rows[0] != 64 || rows[1] != 32 || row_sizes[0] != 256 || row_sizes[1] != 128) {
-        printf("Copyable footprints failed: full size %" PRIu64 ", size only %" PRIu64 "\n",
-               full_size, size_only);
+    if (!check_footprints(device, &texture))
         goto done;
-    }
-    row_sizes[0] = row_sizes[1] = 0;
-    ID3D12Device_GetCopyableFootprints(device, &texture, 0, 2, 0, NULL,
-                                      NULL, row_sizes, NULL);
-    if (row_sizes[0] != 256 || row_sizes[1] != 128) {
-        puts("Copyable footprints failed with only row sizes requested");
-        goto done;
-    }
-    puts("D3D12 copyable footprints passed with optional outputs omitted");
+    puts("D3D12 concurrent copyable footprints passed with optional outputs omitted");
     fflush(stdout);
 
     operation = "QueryInterface(ID3D12Device4)";
