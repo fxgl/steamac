@@ -1,0 +1,47 @@
+Subject: [PATCH] neptune: reuse a full reply slab once all readers are done
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+Reply references last through host completion and guest decoding. Under
+the pool mutex a sole reference means no decoder can still read the slab.
+Keep the original allocation path when requests overlap. Map and feedback
+slots have independent host lifetimes and must never rewind this way.
+
+diff --git a/src/virtio/neptune/npt_shmem_pool.h b/src/virtio/neptune/npt_shmem_pool.h
+--- a/src/virtio/neptune/npt_shmem_pool.h
++++ b/src/virtio/neptune/npt_shmem_pool.h
+@@ -19,6 +19,7 @@
+    struct npt_renderer_shmem *shmem;
+    size_t size;
+    size_t used;
++   bool recycle_idle;
+ };
+
+ void
+diff --git a/src/virtio/neptune/npt_ring.c b/src/virtio/neptune/npt_ring.c
+--- a/src/virtio/neptune/npt_ring.c
++++ b/src/virtio/neptune/npt_ring.c
+@@ -1496,6 +1496,7 @@
+    ring->edge_seen_next = 0;
+
+    npt_shmem_pool_init(&ring->reply_pool, NPT_RING_REPLY_POOL_MIN_SIZE);
++   ring->reply_pool.recycle_idle = true;
+
+    ring->upload_shmem = NULL;
+    ring->upload_size = 0;
+diff --git a/src/virtio/neptune/npt_shmem_pool.c b/src/virtio/neptune/npt_shmem_pool.c
+--- a/src/virtio/neptune/npt_shmem_pool.c
++++ b/src/virtio/neptune/npt_shmem_pool.c
+@@ -60,7 +60,12 @@
+    mtx_lock(&pool->mutex);
+
+    if (size > pool->size - pool->used) {
+-      if (!npt_shmem_pool_grow_locked(renderer, pool)) {
++      /* Only synchronous replies stop using the bytes on last unref. */
++      if (pool->recycle_idle && pool->shmem &&
++          atomic_load_explicit(&pool->shmem->refcount.count, memory_order_acquire) == 1) {
++         memset(pool->shmem->mmap_ptr, 0, pool->used);
++         pool->used = 0;
++      } else if (!npt_shmem_pool_grow_locked(renderer, pool)) {
+          mtx_unlock(&pool->mutex);
+          return NULL;
+       }
