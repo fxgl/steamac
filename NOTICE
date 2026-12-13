@@ -18,6 +18,11 @@ MIT (LICENSES/MIT.txt) - patches for MIT-licensed projects, so they can go upstr
   guest/neptune/dozen/patches/  (Mesa and Neptune, revision in guest/neptune/source.env)
   Copyright 2026 FX GAMES FZ LLC and the patch authors
 
+Apache-2.0 (LICENSE) - guest/neptune/dozen/loader/patches/:
+  Local changes to KhronosGroup/Vulkan-Loader v1.4.328 (loader/loader_windows.c).
+  Copyright (c) 2014-2022 The Khronos Group Inc., Valve Corporation and LunarG, Inc.
+  Copyright (C) 2015 Google Inc.
+
 zlib/libpng (LICENSES/DXVK.txt) - guest/neptune/dozen/dxvk/patches/:
   Local changes to DXVK v1.10.3 (https://github.com/doitsujin/dxvk).
   Copyright (c) 2017-2021 Philip Rebohle and (c) 2019-2021 Joshua Ashton.

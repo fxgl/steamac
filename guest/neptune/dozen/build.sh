@@ -39,13 +39,15 @@ checkout catch2 catchorg/Catch2 v3.16.1
 w=$(mktemp -d work/gptk-build.XXXXXXXX)
 trap 'rm -rf "$w"' EXIT
 out=$PWD/$w/payload
-mkdir -p "$w/mesa" "$w/dxvk" "$out/aarch64-unix"
+mkdir -p "$w/mesa" "$w/dxvk" "$w/loader" "$out/aarch64-unix"
 git -C "$src" archive "$NEPTUNE_CLIENT_COMMIT" | tar -xf - -C "$w/mesa"
 git -C "$cache/dxvk" archive v1.10.3 | tar -xf - -C "$w/dxvk"
+git -C "$cache/loader" archive v1.4.328 | tar -xf - -C "$w/loader"
 for patch in guest/neptune/patches/*.patch guest/neptune/dozen/patches/*.patch; do
     git apply --whitespace=fix --directory="$w/mesa" "$patch"
 done
 git apply --directory="$w/dxvk" guest/neptune/dozen/dxvk/patches/*.patch
+git apply --directory="$w/loader" guest/neptune/dozen/loader/patches/*.patch
 # The import library takes its module name from LIBRARY in DXVK's .def files.
 for api in dxgi d3d11; do
     def="$w/dxvk/src/$api/$api.def"
@@ -101,7 +103,7 @@ build_windows() {
     meson setup "$build/dxvk" "$w/dxvk" --cross-file "$build/cross.ini" -Dbuildtype=release
     ninja -j "$jobs" -C "$build/dxvk" src/d3d9/d3d9.dll src/d3d10/{d3d10,d3d10_1}.dll
     cp "$build/dxvk/src/"{d3d9/d3d9,d3d10/d3d10,d3d10/d3d10_1,d3d10/d3d10core,d3d11/gptk-d3d11,dxgi/gptk-dxgi}.dll "$dest/"
-    cmake -G Ninja -S "$cache/loader" -B "$build/loader" -DCMAKE_SYSTEM_NAME=Windows \
+    cmake -G Ninja -S "$w/loader" -B "$build/loader" -DCMAKE_SYSTEM_NAME=Windows \
         -DCMAKE_SYSTEM_PROCESSOR="$cpu" -DCMAKE_C_COMPILER="$cc-clang" -DCMAKE_RC_COMPILER="$cc-windres" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$cache/headers-install" -DBUILD_TESTS=OFF -DUSE_GAS=ON
     cmake --build "$build/loader" --target vulkan --parallel "$jobs"
