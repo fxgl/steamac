@@ -6,6 +6,51 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>FX Steam Launcher</title>
         <item>
+            <title>1.11.1</title>
+            <pubDate>Sun, 13 Dec 2026 23:21:25 +0300</pubDate>
+            <link>https://fxgl.github.io/steamac/</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
+            <sparkle:version>1.11.1</sparkle:version>
+            <sparkle:shortVersionString>1.11.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[New since 1.11.0.
+
+- **KosmicKrisp:** fixed a case where triangles disappeared. Some scenes now spend less GPU time processing geometry, including objects the game has already decided not to draw.
+- **Background shader precompilation** skips compute shaders known to need more shared memory per workgroup than the GPU supports. This avoids unnecessary compilation failures without changing shader precision.
+- **Crash reports** now distinguish whether GPTK was allowed at startup from the graphics path the focused game actually uses (GPTK, DXMT or Vulkan), when known.
+
+**Requirements:** Apple silicon Mac, macOS 15+. Signed with Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL sources: `FX-Steam-Launcher-1.11.1-gpl-sources.tar`.
+
+---
+
+Новое с 1.11.0.
+
+- **KosmicKrisp:** исправили ошибку, из-за которой могли пропадать треугольники. В некоторых сценах GPU тратит меньше времени на обработку геометрии, в том числе объектов, которые игра решила не рисовать.
+- **Фоновый прогрев шейдеров** пропускает вычислительные шейдеры, которые заведомо требуют больше общей памяти на рабочую группу, чем поддерживает GPU. Это помогает избежать лишних ошибок компиляции без потери точности вычислений.
+- **В отчётах о сбоях** теперь видно отдельно, разрешён ли GPTK при запуске ВМ и какой графический путь использует игра в фокусе (GPTK, DXMT или Vulkan), если он известен.
+
+**Требования:** Mac на Apple Silicon, macOS 15+. Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов — в `FX-Steam-Launcher-1.11.1-gpl-sources.tar`.
+
+---
+
+自 1.11.0 以来的更新。
+
+- **KosmicKrisp：** 修复了部分三角形消失的问题。在某些场景中，GPU 处理几何数据所需的时间更短，尤其是游戏已决定不绘制的物体。
+- **后台着色器预编译** 会跳过已知超出 GPU 每个工作组共享内存上限的计算着色器，避免不必要的编译失败，不降低计算精度。
+- **崩溃报告** 现在会分别显示虚拟机启动时是否允许 GPTK，以及当前焦点游戏实际使用的图形路径（如已知：GPTK、DXMT 或 Vulkan）。
+
+**系统要求：** Apple 芯片 Mac，macOS 15+。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL 源码见 `FX-Steam-Launcher-1.11.1-gpl-sources.tar`。
+
+]]></description>
+            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.11.1/FX-Steam-Launcher-1.11.1.dmg" length="102708676" type="application/octet-stream" sparkle:edSignature="XIZAtEBvAY91FjdydjUT3IXwgh7HemzX9XlGgAsQHdYJsgR5QXPpmGpgNPpQ7CBn3umSCk9Ej10MMHvAnFtEDw=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.11.1/FX.Steam.Launcher1.11.1-1.11.0.delta" sparkle:deltaFrom="1.11.0" length="762286" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="SD/uFOsxsPwHOvEdb3CwdTihpVVIGZJnULtoyLQEVolFnxI0TdiNEq7b2szc0T3Fv+ETCp1TOCpxRiSoCAVTCw=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.11.1/FX.Steam.Launcher1.11.1-1.10.4.delta" sparkle:deltaFrom="1.10.4" length="2982458" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="dTNxuRCyWGUq3AN8BXAIvAoelW+Qtt063pDqrzPHBrzJyJUzDSasSAyI+D3IMIndV3GbxnfYcVvul6uDFGOADg=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.11.1/FX.Steam.Launcher1.11.1-1.10.2.delta" sparkle:deltaFrom="1.10.2" length="3132362" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="brXr4dG6rZBQj6MMknl3ByLuT0VUZwdMKHRTDbvTGmPbyeEbDjdE88ZrAa7O4/zO0q6WkjFwYIQQkP6H2XQ8BQ=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.11.0</title>
             <pubDate>Sun, 13 Dec 2026 20:09:44 +0300</pubDate>
             <link>https://fxgl.github.io/steamac/</link>
@@ -104,57 +149,9 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
                 <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.4/FX.Steam.Launcher1.10.4-1.10.0.delta" sparkle:deltaFrom="1.10.0" length="5538522" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Ed9DeNhd2Oh6e6CiU8Xzh0wOkFcyLewvs4ZpKw50s6KwXZNnlQqc2kU7rHoWd/rTr1mEkbMsoL4dlnM72BY+Cw=="/>
             </sparkle:deltas>
         </item>
-        <item>
-            <title>1.10.2</title>
-            <pubDate>Sun, 13 Dec 2026 02:42:45 +0300</pubDate>
-            <link>https://fxgl.github.io/steamac/</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
-            <sparkle:version>1.10.2</sparkle:version>
-            <sparkle:shortVersionString>1.10.2</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[New since 1.10.1.
-
-- **Lower memory use in KosmicKrisp.** Games that compile many shaders need less memory to save large pipeline caches. With disk caching enabled, each cache keeps up to 64 MiB of shader data plus keys for the rest. Clearing the disk cache may cause some shaders to compile again.
-- **Less memory held after loading.** Idle command pools now share a 256 MiB budget for Metal command storage. Games that issue many GPU timestamps also use less command memory when hardware counters run out.
-- **Graphics stability.** Fixed crashes when games release resources while Metal is finishing work. MoltenVK also handles more shader layouts and passes the correct draw index to vertex shaders.
-- **New app icon.** Look for the blue controller in the Dock.
-
-**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and DirectX 12 feature level 12_0 need macOS 26+). Signed with a Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later, choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL (DXMT) sources: `FX-Steam-Launcher-1.10.2-gpl-sources.tar`.
-
----
-
-Новое с 1.10.1.
-
-- **KosmicKrisp расходует меньше памяти.** Играм, которые компилируют много шейдеров, нужно меньше памяти для сохранения больших кешей пайплайнов. При включённом дисковом кеше каждый такой кеш хранит до 64 МиБ данных шейдеров, а для остальных — только ключи. После очистки дискового кеша часть шейдеров может скомпилироваться заново.
-- **После загрузки освобождается больше памяти.** Для пустых пулов команд Metal действует общий лимит в 256 МиБ. Игры, которые часто запрашивают временные метки GPU, также расходуют меньше памяти после исчерпания аппаратных счётчиков.
-- **Стабильность графики.** Исправлены вылеты при освобождении ресурсов игрой до завершения работы Metal. MoltenVK теперь поддерживает больше вариантов шейдеров и правильно передаёт индекс отрисовки в вершинные шейдеры.
-- **Новая иконка приложения.** Ищите синий геймпад в Dock.
-
-**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и DirectX 12 уровня 12_0 нужна macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов (DXMT) — в `FX-Steam-Launcher-1.10.2-gpl-sources.tar`.
-
----
-
-1.10.1 以来的新内容。
-
-- **KosmicKrisp 内存占用更低。** 需要编译大量着色器的游戏在保存大型管线缓存时所需的内存更少。启用磁盘缓存后，每个管线缓存最多保留 64 MiB 的着色器数据，其余只存储键。清空磁盘缓存后，部分着色器可能需要重新编译。
-- **加载后释放更多内存。** 所有空闲命令池共用 256 MiB 的 Metal 命令存储预算。对于频繁请求 GPU 时间戳的游戏，硬件计数器耗尽后的命令内存占用也有所降低。
-- **图形稳定性。** 修复了游戏在 Metal 完成工作前释放资源时可能导致的崩溃。MoltenVK 还支持更多着色器布局，并能向顶点着色器传递正确的绘制索引。
-- **全新应用图标。** 在程序坞中找蓝色手柄即可。
-
-**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 与 DirectX 12 功能级别 12_0 需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL（DXMT）源码见 `FX-Steam-Launcher-1.10.2-gpl-sources.tar`。
-
-]]></description>
-            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.2/FX-Steam-Launcher-1.10.2.dmg" length="99745729" type="application/octet-stream" sparkle:edSignature="hi3kNBVkMm254MD5CEvdN9psgyY9xWv45apWmZ0NlEbMLlnTK/KgHnRhCyiu1EVvX5DsgKrPfcS66rD+ENqVCg=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.2/FX.Steam.Launcher1.10.2-1.10.1.delta" sparkle:deltaFrom="1.10.1" length="5432014" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="uAUfGOlotgq1wXYham+ZTfGbgFIxvoKKpaXqwRhE02VUmJRW9/StP4ZdnQbf2QI+iFIgptowVFnDtTJeQ+GHCQ=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.2/FX.Steam.Launcher1.10.2-1.10.0.delta" sparkle:deltaFrom="1.10.0" length="5294874" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="rsnU8Un4MGFaDh9FLuHPa9qoCrfCjQbRtHws34yvozHCKUurOnQ3q41PpJgEW/ykOCQEXoAgVwaCg8XjWBUvAA=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.2/FX.Steam.Launcher1.10.2-1.9.17.delta" sparkle:deltaFrom="1.9.17" length="8240622" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="wuwMYHitlT86F4WcYAvHAwAlxLpljfdO8zLZ9hhQzcAORtp3cLFd/TYPOelLyjYa43A+iYHXTv2nT/ppQlZEBw=="/>
-            </sparkle:deltas>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: QDYRX8D+5dsyWkR0duMtRtTgPkVSVgM2xTQnLAUIBvb97zlsF0J8Zk6UwSGy4vN2gJXJGG6XvQDj1uMWU6WkCA==
-length: 21259
+edSignature: CabNVVffSRnlUQLQo8tfbeG8wtoWCsXIGij13UIzlYjxFig35puLQ+y+HMOMGtHlaS74OIL4v0xsFF2v2JOQBg==
+length: 20129
 -->
