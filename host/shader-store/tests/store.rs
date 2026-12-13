@@ -207,6 +207,33 @@ fn open_reconciles_files_and_rows() {
 }
 
 #[test]
+fn opening_during_a_write_keeps_the_shared_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(dir.path(), GB);
+    let blob = value(INLINE_MAX + 1, 1);
+    s.put("ns", b"small", b"hot").unwrap();
+    s.put("ns", b"large", &blob).unwrap();
+    s.flush();
+
+    let writer = index(dir.path());
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let second = open(dir.path(), GB);
+    writer.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(second.get("ns", b"small").unwrap().as_deref(), Some(&b"hot"[..]));
+    assert_eq!(second.get("ns", b"large").unwrap(), Some(blob));
+}
+
+#[test]
+fn an_open_error_preserves_the_blobs() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("index.sqlite")).unwrap();
+    fs::create_dir(dir.path().join("blobs")).unwrap();
+    fs::write(dir.path().join("blobs/1"), b"keep").unwrap();
+    assert!(Store::open(dir.path(), GB).is_err());
+    assert_eq!(blob_files(dir.path()), 1);
+}
+
+#[test]
 fn unreadable_or_other_version_database_is_recreated() {
     let dir = tempfile::tempdir().unwrap();
     {

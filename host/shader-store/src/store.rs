@@ -7,8 +7,7 @@
 //! transaction that adds its row commits; at open, files without a row and rows without a file
 //! are removed (files only once ORPHAN_AGE old: another process sharing the store may be between
 //! its rename and its commit). A value whose CRC does not match is a miss and its entry is
-//! deleted. A database that cannot be opened or has another schema version is recreated: this is
-//! a cache.
+//! deleted. Only a corrupt database or an incompatible schema warrants discarding the cache.
 
 use std::collections::HashMap;
 use std::fs;
@@ -20,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior};
 
 /// Values up to this size live in the database row, larger ones in `blobs/<id>`
 pub const INLINE_MAX: usize = 256 * 1024;
@@ -251,8 +250,23 @@ fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
+/// None means the existing index uses an incompatible schema.
+fn open_schema(db: &Path) -> rusqlite::Result<Option<Connection>> {
+    let mut conn = open_connection(db)?;
+    // Read and initialize the table and version together. Reopening a current store needs no write lock.
+    let tx = conn.transaction()?;
+    let has_table: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entries')",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_table {
+        let version: i32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version != SCHEMA_VERSION {
+            return Ok(None);
+        }
+    }
+    tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS entries (
              id INTEGER PRIMARY KEY AUTOINCREMENT,
              ns TEXT NOT NULL,
@@ -267,38 +281,31 @@ fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
              UNIQUE (ns, key));
          CREATE INDEX IF NOT EXISTS entries_last_used ON entries (last_used);",
     )?;
-    conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+    if !has_table {
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    }
+    tx.commit()?;
+    Ok(Some(conn))
 }
 
-/// Opens the index, recreating the store when the database is unreadable or of another version
 fn open_index(dir: &Path) -> Result<Connection> {
     let db = dir.join("index.sqlite");
-    let attempt = || -> rusqlite::Result<Connection> {
-        let conn = open_connection(&db)?;
-        let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let has_table: bool = conn
-            .query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entries'", [], |_| Ok(true))
-            .optional()?
-            .unwrap_or(false);
-        if has_table && version != SCHEMA_VERSION {
-            return Err(rusqlite::Error::InvalidQuery);
-        }
-        create_schema(&conn)?;
-        Ok(conn)
-    };
-    match attempt() {
-        Ok(conn) => Ok(conn),
-        Err(_) => {
-            for name in ["index.sqlite", "index.sqlite-wal", "index.sqlite-shm"] {
-                let _ = fs::remove_file(dir.join(name));
+    match open_schema(&db) {
+        Ok(Some(conn)) => return Ok(conn),
+        Ok(None) => {}
+        Err(e) if matches!(e.sqlite_error_code(), Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)) => {}
+        Err(e) => return Err(e.into()),
+    }
+    for name in ["index.sqlite", "index.sqlite-wal", "index.sqlite-shm"] {
+        if let Err(e) = fs::remove_file(dir.join(name)) {
+            if e.kind() != io::ErrorKind::NotFound {
+                return Err(e.into());
             }
-            let _ = fs::remove_dir_all(dir.join("blobs"));
-            fs::create_dir_all(dir.join("blobs"))?;
-            let conn = open_connection(&db)?;
-            create_schema(&conn)?;
-            Ok(conn)
         }
     }
+    fs::remove_dir_all(dir.join("blobs"))?;
+    fs::create_dir_all(dir.join("blobs"))?;
+    open_schema(&db)?.ok_or(Error::Invalid("shader store schema"))
 }
 
 /// Files of `blobs/` and `tmp/` that are not an entry's go once ORPHAN_AGE old (a crash between
