@@ -1,4 +1,4 @@
-/* Check that a 32-bit D3D9 process presents through DXVK, Dozen and Neptune. */
+/* Check that a D3D9 process presents through DXVK, Dozen and Neptune. */
 #define COBJMACROS
 #include <windows.h>
 #include <d3d9.h>
@@ -64,6 +64,10 @@ int main(void)
     if (!freopen("d3d9-present.log", "w", stdout))
         return 1;
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (GetModuleHandleA("vulkan-1.dll")) {
+        puts("Vulkan loaded before Direct3DCreate9");
+        return 1;
+    }
     HWND window = CreateWindowA("STATIC", "D3D9", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                                 0, 0, 320, 240, NULL, NULL, GetModuleHandleA(NULL), NULL);
     IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);

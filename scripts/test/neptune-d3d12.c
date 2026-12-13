@@ -93,6 +93,13 @@ int main(void)
         perror("d3d12-windowless.log");
         return 1;
     }
+    /* Tekken also loads D3D9. Resolving that entry point must not pull in
+     * Vulkan on a D3D12 path. Keep the module loaded through the fence test. */
+    HMODULE d3d9 = LoadLibraryA("d3d9.dll");
+    if (!d3d9 || !GetProcAddress(d3d9, "Direct3DCreate9")) {
+        puts("Could not resolve Direct3DCreate9");
+        return 1;
+    }
     ID3D12Device *device = NULL;
     ID3D12Device4 *device4 = NULL;
     ID3D12CommandQueue *queue = NULL;
@@ -306,5 +313,6 @@ done:
         ID3D12Device4_Release(device4);
     if (device)
         ID3D12Device_Release(device);
+    FreeLibrary(d3d9);
     return status;
 }
