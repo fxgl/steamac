@@ -259,7 +259,8 @@ By contributing you agree that your contribution is licensed under the license a
 of the project it changes: Apache-2.0 by default; GPL-2.0-only for Linux kernel patches and
 configuration (`guest/kernel/patches/`, `guest/kernel/config/`, `guest/kernel/config-steamac`);
 MIT for Mesa and virglrenderer patches (`guest/mesa/`, `host/virglrenderer/patches/`) and the
-Valve-derived gamescope session files; LGPL-2.1-or-later (LGPL-2.1+) for DXMT patches (`host/dxmt/patches/`);
+Valve-derived gamescope session files; LGPL-2.1-or-later (LGPL-2.1+) for DXMT and Wine patches (`host/dxmt/patches/`,
+`guest/proton-fx/patches/`);
 and BSD-3-Clause for the DXMT remoting layer (`wmtr/`). See [NOTICE](NOTICE) and [LICENSES/](LICENSES/).
 
 If you add third-party files (vendored code, fonts, images), add them to `NOTICE` with their license and
