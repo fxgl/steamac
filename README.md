@@ -65,6 +65,7 @@ Which games run and how well, reported by players: [game statistics](https://fxg
   for example) don't start.
 - Anti-cheat that blocks virtual machines won't let you in.
 - A new effect stutters once while Metal compiles it (~50–100 ms); after that it is cached.
+  If **Settings → Shaders** reports a failed clear, cached shaders may still be in use.
 
 More in [Status and limitations](manual/status.md).
 

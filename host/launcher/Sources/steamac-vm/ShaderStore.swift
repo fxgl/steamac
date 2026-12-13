@@ -92,19 +92,18 @@ enum ShaderStore {
         symbol("steamac_store_set_budget", SetBudgetFn.self)?(UInt64(max(1, gib)) << 30)
     }
 
-    @discardableResult
-    static func clear() -> Bool {
+    /// nil clears everything. App 0 owns shaders last used outside a game.
+    static func clear(app: Int?) -> Bool {
         guard isOpen else { return false }
-        let ok = symbol("steamac_store_clear", ClearFn.self)?() == 0
-        log("shader store: cleared")
+        let ok: Bool
+        if let app {
+            ok = symbol("steamac_store_clear_app", ClearAppFn.self)?(UInt32(clamping: app)) == 0
+        } else {
+            ok = symbol("steamac_store_clear", ClearFn.self)?() == 0
+        }
+        let scope = app.map { "shaders for app \($0)" } ?? "all shaders"
+        log("shader store: \(ok ? "cleared" : "failed to clear") \(scope)")
         return ok
-    }
-
-    /// Removes the entries a game used last (0: those used outside a game)
-    static func clear(app: Int) {
-        guard isOpen else { return }
-        _ = symbol("steamac_store_clear_app", ClearAppFn.self)?(UInt32(clamping: app))
-        log("shader store: cleared the shaders of app \(app)")
     }
 
     struct Usage: Hashable {

@@ -1121,8 +1121,21 @@ private struct ShadersTab: View {
     @State private var paths: [(namespace: String, usage: ShaderStore.Usage)] = []
     @State private var confirmClear = false
     @State private var clearApp: Int?
+    @State private var clearing = false
+    @State private var clearFailed = false
+
+    private func clear(app: Int?) {
+        clearing = true
+        Task {
+            // The writer may need to wait for another launcher's SQLite transaction.
+            let ok = await Task.detached { ShaderStore.clear(app: app) }.value
+            clearing = false
+            if ok { refresh() } else { clearFailed = true }
+        }
+    }
 
     private func refresh() {
+        guard !clearing else { return } // Usage queries also wait for the writer.
         let (s, a, p) = (ShaderStore.stats(), ShaderStore.usageByApp(), ShaderStore.usageByNamespace())
         stats = s; apps = a; paths = p
     }
@@ -1201,6 +1214,7 @@ private struct ShadersTab: View {
                             Spacer()
                             share(row.usage)
                             Button("Clear") { clearApp = row.app }
+                                .disabled(clearing)
                         }
                     }
                 } header: {
@@ -1225,8 +1239,9 @@ private struct ShadersTab: View {
             Section {
                 HStack {
                     Spacer()
+                    if clearing { ProgressView().controlSize(.small) }
                     Button("Clear Shader Cache…", role: .destructive) { confirmClear = true }
-                        .disabled(!ShaderStore.isOpen || stats.entries == 0)
+                        .disabled(clearing || !ShaderStore.isOpen || stats.entries == 0)
                 }
             }
         }
@@ -1242,20 +1257,20 @@ private struct ShadersTab: View {
             refresh()
         }
         .confirmationDialog("Clear the shader cache?", isPresented: $confirmClear) {
-            Button("Clear", role: .destructive) { ShaderStore.clear(); refresh() }
+            Button("Clear", role: .destructive) { clear(app: nil) }
         } message: {
             Text("Games compile their shaders again when they need them.")
         }
         .confirmationDialog(Text(verbatim: String(localized: "Clear the shaders of \(clearApp.map(gameTitle) ?? "")?")),
                             isPresented: Binding(get: { clearApp != nil }, set: { if !$0 { clearApp = nil } })) {
             Button("Clear", role: .destructive) {
-                if let app = clearApp { ShaderStore.clear(app: app) }
+                if let app = clearApp { clear(app: app) }
                 clearApp = nil
-                refresh()
             }
         } message: {
             Text("It compiles them again when it needs them.")
         }
+        .alert("Couldn't clear the shader cache. Try again.", isPresented: $clearFailed) {}
     }
 }
 

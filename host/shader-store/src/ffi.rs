@@ -188,15 +188,12 @@ pub extern "C" fn steamac_store_flush() {
     })
 }
 
-/// Removes every entry. 0, or -1 without a store.
+/// Removes every entry. 0 on commit, -1 on failure or without a store.
 #[no_mangle]
 pub extern "C" fn steamac_store_clear() -> i32 {
     guard(-1, || match current() {
-        Some(s) => {
-            s.clear();
-            0
-        }
-        None => -1,
+        Some(s) if s.clear() => 0,
+        _ => -1,
     })
 }
 
@@ -275,14 +272,11 @@ pub unsafe extern "C" fn steamac_store_usage_by_namespace(out: *mut NamespaceUsa
     })
 }
 
-/// Removes the entries a game used last (0: those used outside a game). 0, or -1 without a store.
+/// Removes the entries a game used last (0: those used outside a game). Returns the same as steamac_store_clear.
 #[no_mangle]
 pub extern "C" fn steamac_store_clear_app(app: u32) -> i32 {
     guard(-1, || match current() {
-        Some(s) => {
-            s.clear_app(app);
-            0
-        }
-        None => -1,
+        Some(s) if s.clear_app(app) => 0,
+        _ => -1,
     })
 }

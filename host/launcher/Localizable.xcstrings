@@ -2309,6 +2309,22 @@
         }
       }
     },
+    "Couldn't clear the shader cache. Try again." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось очистить кеш шейдеров. Повторите попытку."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法清除着色器缓存。请重试。"
+          }
+        }
+      }
+    },
     "Couldn't install the update" : {
       "localizations" : {
         "ru" : {

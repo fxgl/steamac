@@ -61,6 +61,7 @@ FX Steam Launcher 是一款 macOS 应用：它下载 Valve 签名的 SteamOS 映
 - 需要 DirectX 12 功能级别 12_1 或高于 6.0 的 shader model 的游戏（例如 Unreal Engine 5 游戏）无法启动。
 - 屏蔽虚拟机的反作弊不会放行。
 - 新特效在 Metal 编译时会卡顿一次（约 50–100 毫秒），之后走缓存。
+  如果**设置 → 着色器**提示清除失败，游戏可能仍在使用缓存的着色器。
 
 详见[状态与限制](manual/zh/status.md)。
 

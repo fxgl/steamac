@@ -590,6 +590,7 @@ mod ffi {
             let mut st = Stats::default();
             assert_eq!(steamac_store_stats(&mut st), -1);
             assert_eq!(steamac_store_clear(), -1);
+            assert_eq!(steamac_store_clear_app(0), -1);
             steamac_store_flush();
             steamac_store_set_app(1);
 
@@ -628,6 +629,16 @@ mod ffi {
             // reopening replaces the store; the data stays
             assert_eq!(steamac_store_open(path.as_ptr(), 1 << 30), 0);
             assert_eq!(get(&ns, b"k"), (1, Some(b"value".to_vec())));
+            // Abort the transaction without waiting for the SQLite lock timeout.
+            let db = super::index(dir.path());
+            db.execute_batch(
+                "CREATE TRIGGER fail_clear BEFORE DELETE ON entries BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+            )
+            .unwrap();
+            assert_eq!(steamac_store_clear(), -1);
+            assert_eq!(steamac_store_clear_app(0), -1);
+            assert_eq!(get(&ns, b"k"), (1, Some(b"value".to_vec())));
+            db.execute_batch("DROP TRIGGER fail_clear").unwrap();
             assert_eq!(steamac_store_clear(), 0);
             assert_eq!(get(&ns, b"k"), (0, None));
             steamac_store_set_app(42);
