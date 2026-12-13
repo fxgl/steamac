@@ -238,8 +238,8 @@ service uses the client address only as a transient rate-limit key and never sto
 
 The page publishes aggregates only, never single sessions, and lists the chips each game was tested
 on. Configurations group by chip, RAM, Vulkan driver, graphics path and launch words (`gfx`/`env`;
-`wmtr` is retained for compatibility). For old rows, NULL `gfx` means `vulkan` when `wmtr=0`,
-but unknown when `wmtr=1`: permission to use DXMT does not prove a game used it.
+`wmtr` is retained for compatibility). A missing `gfx` counts as Vulkan only for v1 reports with
+`wmtr=0`. In v2 it stays unknown even with DXMT disabled, since the game could have used GPTK.
 Its **My Mac** filter keeps only reports from Macs that are not better than the visitor's (GPU cores,
 RAM and performance cores each at most the given value; the API's `max_gpu_cores`, `max_ram_gb`,
 `max_pcores`): what runs there should run here. **Open Statistics Page** in the launcher passes this
@@ -271,6 +271,7 @@ npx wrangler deploy                            # prints https://steamac-game-sta
 For an existing deployment, migration `0002_profiles.sql` adds `gfx`/`env` to sessions and ratings
 and updates the grouping indexes while preserving v1 data; `0003_responses.sql` adds the response
 cache table. `0004_gptk.sql` allows `gptk` in sessions and ratings without relabeling historical reports.
+`0005_unknown_gfx.sql` updates the grouping indexes for reports without a recorded graphics path.
 Run `npx wrangler d1 migrations apply steamac-game-stats --remote` **before**
 `npx wrangler deploy`.
 
