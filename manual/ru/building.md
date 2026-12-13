@@ -37,6 +37,8 @@
 записи до изменения приложения; `dist.sh` также проверяет записи и ресурсы внутри уже собранного
 приложения перед упаковкой. Ошибка указывает, какой шаг повторить. Чтобы обновить гостевые артефакты
 для упаковки, выполните `./build.sh guest-artifacts`, а затем `host/launcher/build.sh`.
+Храните вместе с образами `initramfs.cpio.gz.busybox-version`, `initramfs.cpio.gz.busybox-copyright`
+и `steamac-layer.img.rustc-version`: записи сборки проверяют и эти данные о лицензиях.
 Первая команда собирает ядро, initramfs и гостевой слой, переиспользует проверенные библиотеки Mesa
 при их наличии и пропускает сборку диска SteamOS. Ядро переиспользует том сборки без `clean`.
 Для предкомпиляции шейдеров перед сборкой гостевых артефактов соберите
@@ -413,7 +415,7 @@ host/launcher/dist.sh       # подпись, нотаризация, DMG
 
 Лицензии: `bundle.sh` кладёт в `Contents/Resources/licenses` все тексты лицензий сторонних
 компонентов бандла и индекс `THIRD-PARTY-NOTICES.txt` (компонент, версия, SPDX, где лежит в бандле,
-исходники; собирает `host/launcher/licenses.sh` в `work/out/licenses`, в том числе крейты libkrun и
+исходники; собирает `host/launcher/licenses.sh` по ресурсам приложения, в том числе крейты libkrun и
 модули Go из gvproxy/desync), плюс `LICENSE` и `NOTICE` проекта в `licenses/steamac/`. `dist.sh`
 вызывает `scripts/gpl-sources.sh` и рядом с DMG кладёт
 `work/out/dist/FX-Steam-Launcher-<версия>-gpl-sources.tar` — полный исходный код GPL-компонентов

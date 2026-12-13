@@ -35,8 +35,6 @@ python3 "$ROOT/scripts/guest-artifacts.py" check-release
 for f in Image initramfs.cpio.gz steamac-layer.img host/bin/gvproxy host/bin/desync Frameworks/Sparkle.framework/Sparkle; do
     [[ -f "$OUT/$f" ]] || { echo "bundle.sh: missing $OUT/$f" >&2; exit 1; }
 done
-"$HERE/licenses.sh"  # fail before modifying the existing app if a notice is unavailable
-[[ -f "$OUT/licenses/THIRD-PARTY-NOTICES.txt" ]] || { echo 'bundle.sh: missing notices index' >&2; exit 1; }
 
 rm -rf "$STAGE"
 trap 'rm -rf "$STAGE"' EXIT
@@ -126,8 +124,6 @@ cp "$OUT/host/bin/gvproxy" "$TMP/Contents/Resources/gvproxy"
 cp "$OUT/host/bin/desync" "$TMP/Contents/Resources/desync"
 chmod 755 "$TMP/Contents/Resources/gvproxy" "$TMP/Contents/Resources/desync"
 cp "$ROOT/scripts/keys/steamdeck-images.pem" "$TMP/Contents/Resources/steamdeck-images.pem"
-mkdir -p "$TMP/Contents/Resources/licenses"
-cp -R "$OUT/licenses/." "$TMP/Contents/Resources/licenses/"
 for lproj in "$HERE/.build/l10n"/*.lproj; do
     [[ -d $lproj ]] || { echo "bundle.sh: no compiled localizations in $HERE/.build/l10n (run build.sh)" >&2; exit 1; }
     cp -R "$lproj" "$TMP/Contents/Resources/"
@@ -190,6 +186,9 @@ PY
 # Recheck the copied receipts and bytes before sealing the app. A concurrent
 # guest rebuild during assembly must not publish mismatched resources.
 python3 "$ROOT/scripts/guest-artifacts.py" check-bundle "$TMP/Contents/Resources"
+# Read the verified copy, not a possibly newer guest build in work/out.
+"$HERE/licenses.sh" "$TMP/Contents/Resources"
+[[ -s "$TMP/Contents/Resources/licenses/THIRD-PARTY-NOTICES.txt" ]] || { echo 'bundle.sh: missing notices index' >&2; exit 1; }
 
 # Sign inside-out: libraries, helper executables, Sparkle's helpers and framework, then the bundle
 # (executable + sealed resources).

@@ -35,6 +35,8 @@ sha256。
 `dist.sh` 在打包已有应用前也会校验其中的收据与资源。
 报错会指明重跑哪一步。要刷新打包所需的客户机产物，请先运行
 `./build.sh guest-artifacts`，再运行 `host/launcher/build.sh`。
+请将 `initramfs.cpio.gz.busybox-version`、`initramfs.cpio.gz.busybox-copyright` 和 `steamac-layer.img.rustc-version`
+与镜像一起保存。构建收据也会验证这些许可证信息。
 第一个命令会构建内核、initramfs 和客户机层，在有经过验证的 Mesa 库时复用它们，
 并跳过 SteamOS 磁盘组装。内核构建复用构建卷，无需 `clean`。
 如需预编译着色器，请在构建客户机产物前运行 `guest/fossilize/build.sh` 来构建回放器。
@@ -298,7 +300,7 @@ host/launcher/dist.sh       # 签名、公证、DMG
 `--no-notarize` ——只签名，用于本地检查（下载副本会被 Gatekeeper 拒绝）。
 
 许可证：`bundle.sh` 把捆绑组件第三方许可文本与
-`THIRD-PARTY-NOTICES.txt` 索引（组件、版本、SPDX、包内位置、源码；由 `host/launcher/licenses.sh` 在 `work/out/licenses` 生成，含 libkrun crates 与 gvproxy/desync 的 Go 模块）放入 `Contents/Resources/licenses`，项目 `LICENSE` 与 `NOTICE` 在
+`THIRD-PARTY-NOTICES.txt` 索引（组件、版本、SPDX、包内位置、源码；由 `host/launcher/licenses.sh` 根据已复制到应用的资源生成，含 libkrun crates 与 gvproxy/desync 的 Go 模块）放入 `Contents/Resources/licenses`，项目 `LICENSE` 与 `NOTICE` 在
 `licenses/steamac/`。`dist.sh` 调用 `scripts/gpl-sources.sh` 并把
 `work/out/dist/FX-Steam-Launcher-<version>-gpl-sources.tar` 放在 DMG 旁——GPL 组件完整源码
 （带补丁与配置的内核、Debian 快照 busybox、

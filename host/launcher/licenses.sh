@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Generate the app's complete host and guest third-party license inventory from the
 # pinned source trees, binary Go build metadata and target-specific Cargo graphs.
-# Rebuild work/out/licenses atomically; Go downloads are cached outside the bundle.
+# licenses.sh [staged Resources directory]; standalone output goes to work/out/licenses.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 export STEAMAC_ROOT="$ROOT"
-python3 - <<'PY'
+python3 - "$@" <<'PY'
 import atexit
 import json
 import os
@@ -20,7 +20,12 @@ import tarfile
 import tempfile
 
 root = Path(os.environ['STEAMAC_ROOT'])
-out = root / 'work/out/licenses'
+if len(sys.argv) > 1:
+    resources = bindir = Path(sys.argv[1])
+else:
+    resources = root / 'work/out'
+    bindir = resources / 'host/bin'
+out = resources / 'licenses'
 cache = root / 'work/cache/licenses/go-modcache'
 cache.mkdir(parents=True, exist_ok=True)
 stage = Path(tempfile.mkdtemp(prefix='.licenses.', dir=out.parent))
@@ -211,7 +216,7 @@ def rust_graph(manifest, features, target, prefix, location, runtime_only=False)
 
 rust_graph(krun / 'Cargo.toml', 'blk,net,gpu,input,snd', 'aarch64-apple-darwin', 'libkrun-crate-', host + '/libkrun.1.dylib')
 rust_graph(root / 'guest/progress-agent/Cargo.toml', '', 'aarch64-unknown-linux-musl',
-           'progress-agent-crate-', res + '/steamac-layer.img:/usr/bin/fx-progress-agent')
+           'progress-agent-crate-', res + '/steamac-layer.img:/usr/lib/steamac/fx-progress-agent')
 rust_graph(root / 'host/shader-store/Cargo.toml', '', 'aarch64-apple-darwin', 'shader-store-crate-',
            host + '/libsteamac_shader_store.dylib', runtime_only=True)
 
@@ -220,7 +225,7 @@ rust_graph(root / 'host/shader-store/Cargo.toml', '', 'aarch64-apple-darwin', 's
 goenv = dict(os.environ, GOMODCACHE=str(cache), GOWORK='off')
 for binary in ('gvproxy', 'desync'):
     location = res + '/' + binary
-    lines = run('go', 'version', '-m', str(root / 'work/out/host/bin' / binary)).splitlines()
+    lines = run('go', 'version', '-m', str(bindir / binary)).splitlines()
     go_version = lines[0].split()[-1]
     if not re.fullmatch(r'go[0-9]+\.[0-9]+(?:\.[0-9]+)?', go_version):
         raise RuntimeError(f'{binary}: unknown embedded Go toolchain version: {go_version}')
@@ -258,7 +263,7 @@ host_rust = re.search(r'^RUST_TOOLCHAIN=\$\{RUST_TOOLCHAIN:-([0-9.]+)\}',
                       (root / 'host/libkrun/build.sh').read_text(), re.M)
 if not host_rust:
     raise RuntimeError('missing pinned host libkrun Rust toolchain')
-guest_rust = require(out.parent / 'steamac-layer.img.rustc-version').read_text().strip()
+guest_rust = require(resources / 'steamac-layer.img.rustc-version').read_text().strip()
 if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', guest_rust):
     raise RuntimeError(f'invalid guest Rust toolchain version: {guest_rust}')
 for kind, version, location in (
@@ -277,10 +282,10 @@ archive('linux-kernel', kernel_version, 'GPL-2.0-only WITH Linux-syscall-note', 
         'https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-' + kernel_version + '.tar.xz',
         root / f'work/cache/kernel/linux-{kernel_version}.tar.xz', ('COPYING', 'LICENSES/exceptions/Linux-syscall-note', 'LICENSES/preferred/GPL-2.0'))
 # Use the package metadata recorded when the BusyBox binary was copied into the initramfs.
-busybox_version = require(out.parent / 'initramfs.cpio.gz.busybox-version').read_text().strip()
+busybox_version = require(resources / 'initramfs.cpio.gz.busybox-version').read_text().strip()
 if not busybox_version:
     raise RuntimeError('missing BusyBox package version in initramfs.cpio.gz.busybox-version')
-busybox_copyright = require(out.parent / 'initramfs.cpio.gz.busybox-copyright')
+busybox_copyright = require(resources / 'initramfs.cpio.gz.busybox-copyright')
 add('busybox-static', busybox_version, 'GPL-2.0-only', init + ':/bin/busybox',
     'https://sources.debian.org/src/busybox/',
     [('copyright', busybox_copyright.read_bytes()),

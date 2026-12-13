@@ -42,6 +42,8 @@ assembly. Kernel builds reuse the build volume without `clean`.
 For shader precompilation, build the optional replayer with `guest/fossilize/build.sh`
 before building the guest artifacts.
 `ALLOW_NO_VENUS=1` layers are test-only and cannot be released.
+Keep `initramfs.cpio.gz.busybox-version`, `initramfs.cpio.gz.busybox-copyright` and
+`steamac-layer.img.rustc-version` with the images. The build receipts cover these license inputs too.
 
 VM options: `./run.sh --display 1920x1080 --cpus 10 --mem 24576` (full list:
 `work/out/steamac-vm --help`).
@@ -413,7 +415,7 @@ A notarytool profile must be stored in Keychain once:
 
 Licenses: `bundle.sh` puts all third-party license texts for bundled components and the
 `THIRD-PARTY-NOTICES.txt` index (component, version, SPDX, location in the bundle, sources; generated
-by `host/launcher/licenses.sh` in `work/out/licenses`, including libkrun crates and Go modules from
+by `host/launcher/licenses.sh` from the staged resources, including libkrun crates and Go modules from
 gvproxy/desync) in `Contents/Resources/licenses`, plus the project's `LICENSE` and `NOTICE` in
 `licenses/steamac/`. `dist.sh` calls `scripts/gpl-sources.sh` and places
 `work/out/dist/FX-Steam-Launcher-<version>-gpl-sources.tar` alongside the DMG — the complete source

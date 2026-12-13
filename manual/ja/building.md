@@ -37,6 +37,8 @@ sha256 が検証されます。
 `dist.sh` も、パッケージングの前に、既存のアプリ内のレシートとリソースを検証します。
 エラーには再実行すべき手順が示されます。パッケージング用のゲスト成果物を更新するには、
 `./build.sh guest-artifacts` を実行してから `host/launcher/build.sh` を実行します。
+`initramfs.cpio.gz.busybox-version`、`initramfs.cpio.gz.busybox-copyright`、`steamac-layer.img.rustc-version`
+もイメージと一緒に保管してください。ビルドレシートはこれらのライセンス情報も検証します。
 最初のコマンドはカーネル、initramfs、ゲストレイヤーを構築し、検証済みの Mesa ライブラリがあれば再利用します。
 SteamOS ディスクの組み立ては省略します。カーネルのビルドは `clean` なしでビルドボリュームを再利用します。
 シェーダーの事前コンパイルを使うには、ゲスト成果物の構築前に `guest/fossilize/build.sh` でリプレイヤーを構築します。
@@ -399,7 +401,7 @@ notarytool のプロファイルを一度だけキーチェーンに保存する
 
 ライセンス: `bundle.sh` は、同梱コンポーネントのサードパーティライセンス文すべてと
 `THIRD-PARTY-NOTICES.txt` インデックス (コンポーネント、バージョン、SPDX、バンドル内の場所、ソース。
-`host/launcher/licenses.sh` が `work/out/licenses` に生成し、libkrun の crate と gvproxy/desync の Go モジュールも含みます) を
+`host/launcher/licenses.sh` がアプリにコピーしたリソースから生成し、libkrun の crate と gvproxy/desync の Go モジュールも含みます) を
 `Contents/Resources/licenses` に置き、さらにプロジェクトの `LICENSE` と `NOTICE` を
 `licenses/steamac/` に置きます。`dist.sh` は `scripts/gpl-sources.sh` を呼び出し、DMG の隣に
 `work/out/dist/FX-Steam-Launcher-<version>-gpl-sources.tar` を置きます。これは GPL コンポーネントの完全なソース
