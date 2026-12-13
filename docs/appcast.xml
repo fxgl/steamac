@@ -6,6 +6,57 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>FX Steam Launcher</title>
         <item>
+            <title>1.10.4</title>
+            <pubDate>Sun, 13 Dec 2026 15:25:45 +0300</pubDate>
+            <link>https://fxgl.github.io/steamac/</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
+            <sparkle:version>1.10.4</sparkle:version>
+            <sparkle:shortVersionString>1.10.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[Hotfix for 1.10.2.
+
+- **KosmicKrisp:** Fixed cases where games could display the wrong texture after a copy, or hide visible objects with MSAA enabled. Fixed Metal validation errors in passes without render targets.
+- **Shader compilation:** Fixed skipped clears, copies and updates to indirect draw and dispatch arguments while shaders were compiling. Reduced redundant work during MSAA rendering.
+- **The Witcher 3 (DX12):** Fixed blocky shadows with GTAO on KosmicKrisp.
+- **Game audio:** If microphone access is denied or still pending, games now receive silence instead of a capture error that could interrupt playback or crash Halo: The Master Chief Collection.
+- **Diagnostics:** Improved reports for Metal timeouts and unexpected VM termination. We are still investigating GPU hangs.
+
+**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and DirectX 12 feature level 12_0 need macOS 26+). Signed with a Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later, choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL (DXMT) sources: `FX-Steam-Launcher-1.10.4-gpl-sources.tar`.
+
+---
+
+Исправления для 1.10.2.
+
+- **KosmicKrisp:** исправили ошибки, из-за которых после копирования могла отображаться чужая текстура, а при включённом MSAA — пропадать видимые объекты. Исправили ошибки проверки Metal при отрисовке без целевых текстур.
+- **Компиляция шейдеров:** во время компиляции больше не пропускаются очистка, копирование и обновление параметров косвенных команд отрисовки и вычислений. Сократили лишнюю работу GPU при MSAA.
+- **Ведьмак 3 (DX12):** исправили квадратные артефакты затенения при включённом GTAO в KosmicKrisp.
+- **Звук в играх:** если доступ к микрофону запрещён или разрешение ещё не получено, игра получает тишину вместо ошибки записи. Такая ошибка могла прервать воспроизведение звука или вызвать вылет Halo: The Master Chief Collection.
+- **Диагностика:** улучшили отчёты о тайм-аутах Metal и неожиданном завершении виртуальной машины. Продолжаем разбираться с зависаниями GPU.
+
+**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и DirectX 12 уровня 12_0 нужна macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов (DXMT) — в `FX-Steam-Launcher-1.10.4-gpl-sources.tar`.
+
+---
+
+1.10.2 的修复更新。
+
+- **KosmicKrisp：** 修复了复制后可能显示错误纹理，以及启用 MSAA 时可见物体可能消失的问题。修复了无渲染目标时的 Metal 验证错误。
+- **着色器编译：** 修复了编译期间可能跳过清除、复制以及间接绘制和计算指令参数更新的问题。减少了 MSAA 渲染时的重复工作。
+- **巫师 3（DX12）：** 修复了 KosmicKrisp 启用 GTAO 时出现的方块状阴影。
+- **游戏音频：** 麦克风权限被拒绝或仍在等待授权时，游戏将收到静音而不是录音错误。该错误可能导致声音中断或《光环：士官长合集》崩溃。
+- **诊断：** 改进了 Metal 超时和虚拟机意外终止的报告。我们仍在调查 GPU 卡死问题。
+
+**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 与 DirectX 12 功能级别 12_0 需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL（DXMT）源码见 `FX-Steam-Launcher-1.10.4-gpl-sources.tar`。
+
+]]></description>
+            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.4/FX-Steam-Launcher-1.10.4.dmg" length="99752640" type="application/octet-stream" sparkle:edSignature="66eIKm3Efn5sBFLki9N6tUPgcuL9lp2UV32m/Hwj+80XiggJCqeY9xFq7iLUHIebGToGDvLKTfePOKS302T3BQ=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.4/FX.Steam.Launcher1.10.4-1.10.2.delta" sparkle:deltaFrom="1.10.2" length="1027906" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="2Vl1+de9N83O0sTzaJ0igsHnPwO3mQ2DlEaBS1dR4MbtJgEviUNlXBDChObivDSrTK1jyuualpcmBOMcgG/sCg=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.4/FX.Steam.Launcher1.10.4-1.10.1.delta" sparkle:deltaFrom="1.10.1" length="5681826" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Ejujg9kM6ICu3ZYQsaztKwFUCcprO2T20PqQ4A0ItYOq7SC7xVwwrN6ZXb1PXw+V4x5N+D67XZfjcdRfwfwUDQ=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.4/FX.Steam.Launcher1.10.4-1.10.0.delta" sparkle:deltaFrom="1.10.0" length="5538522" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Ed9DeNhd2Oh6e6CiU8Xzh0wOkFcyLewvs4ZpKw50s6KwXZNnlQqc2kU7rHoWd/rTr1mEkbMsoL4dlnM72BY+Cw=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.10.2</title>
             <pubDate>Sun, 13 Dec 2026 02:42:45 +0300</pubDate>
             <link>https://fxgl.github.io/steamac/</link>
@@ -69,25 +120,9 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
                 <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.1/FX.Steam.Launcher1.10.1-1.9.16.delta" sparkle:deltaFrom="1.9.16" length="5485250" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="7pCY4nUR/dtEYqEtsCZBysodNiY+r5hpJJVPlBoheB+P8F/c4bOUjt7LbTktaCxPf9WL08Nt4u10q3Fn8oSIDA=="/>
             </sparkle:deltas>
         </item>
-        <item>
-            <title>1.10.0</title>
-            <pubDate>Sat, 05 Dec 2026 20:58:45 +0300</pubDate>
-            <link>https://fxgl.github.io/steamac/</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
-            <sparkle:version>1.10.0</sparkle:version>
-            <sparkle:shortVersionString>1.10.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.0/FX-Steam-Launcher-1.10.0.dmg" length="97224628" type="application/octet-stream" sparkle:edSignature="duMWtrW3Yrfcy03zs5Ety9Xw2s5gGHA3Jr3/lLFmxAOJfL3C6uH017T3zuQodnHIDmXVPmyymSEvUyhqhOXrAg=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.0/FX.Steam.Launcher1.10.0-1.9.17.delta" sparkle:deltaFrom="1.9.17" length="5342446" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="gxB3KtFDQYJGT5tbO8gzSS7umoDNtUqycgSKSiivtQGxW2JRgxrR7u9byxslMGf0B1a1KjfS43ghEB45uUmwCw=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.0/FX.Steam.Launcher1.10.0-1.9.16.delta" sparkle:deltaFrom="1.9.16" length="5339114" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="kZD/NByHGXNzct86/ZqWTIEKMucyXL4D/G44Mc2utsU0iv4nfZplJdSLgLklU6v/KBHlBsEPjubpTLApgsDsCw=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.10.0/FX.Steam.Launcher1.10.0-1.9.15.delta" sparkle:deltaFrom="1.9.15" length="6008482" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="5258pp8s/KECRJuMkfxgQxOIIlCs9WYm+8u35XuuN7OPxo/fmrUlyylIyP/rtppSgZDueLq6Gf/4w7PYHxnuDQ=="/>
-            </sparkle:deltas>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: XkMrlE3pQe8g7ZF+IUQcLSpQ2AMaezloRPPkoPNxG0OUDslozs3KC2S2u/uq2WtgwQUzWCVDAdO4UfZZfJXNDA==
-length: 11329
+edSignature: atI/5+KIvwl/DaPJ4FR60KZei6Pnf5nzwK/N6uLw9+r+szPvO6o6F4Lt4gTNk3L12Oamrl94WcZ02BcES/YVDg==
+length: 15696
 -->
