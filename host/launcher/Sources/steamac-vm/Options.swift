@@ -117,6 +117,7 @@ struct Options {
     /// Experimental wmtr context type: its executor library (STEAMAC_WMTR_LIB, set by VM.start
     /// with STEAMAC_WMTR=1); nil = off.
     var wmtrLibrary: String?
+    var gptk: GPTK?
     var shmMiB = 8192
     var gpuFlags: UInt32? = nil
     var gvproxyPath: String?
@@ -179,7 +180,7 @@ struct Options {
                       [--krun-log-level 0-5] [--perf-stats]
                       [--no-crash-reports] [--steam-client frame|deck|deckbeta]
                       [--vulkan-driver moltenvk|kosmickrisp] [--lan-remote-play | --no-lan-remote-play]
-                      [--wmtr-lib PATH | --no-wmtr] [--no-free-page-replace]
+                      [--wmtr-lib PATH | --no-wmtr] [--gptk PATH | --no-gptk] [--no-free-page-replace]
                       [--no-memory-reclaim]
            steamac-vm --selftest-display [--headless] [--selftest-out DIR] [--display WxH]
            steamac-vm --selftest-overlay [--selftest-out DIR] [--display WxH]
@@ -290,6 +291,9 @@ struct Options {
                            winemetal calls run on this Mac's Metal by the executor library PATH
                            (default: Settings > Advanced "Allow DXMT", off unless changed)
       --no-wmtr            the guest gets no wmtr context type for this run
+      --gptk PATH          enable SteamMac D3DMetal for this boot using Apple's D3DMetal.framework at PATH
+                           (experimental, needs Rosetta and Proton 11 ARM64; default: Settings > Advanced, off)
+      --no-gptk            disable GPTK for this boot even if enabled in Settings
       --no-free-page-replace  keep the RAM that SteamOS frees charged to this Mac (libkrun's default
                            madvise()); by default it is replaced with fresh memory and given back
       --no-memory-reclaim  SteamOS keeps its page cache; by default, while macOS is under memory pressure
@@ -453,6 +457,11 @@ struct Options {
                 o.vulkanDriver = d
             case "--wmtr-lib": o.wmtrLibrary = try value(a)
             case "--no-wmtr": o.wmtrLibrary = nil
+            case "--gptk":
+                let path = try value(a)
+                guard !path.isEmpty else { throw OptionError("--gptk needs a D3DMetal.framework path") }
+                o.gptk = GPTK(framework: URL(fileURLWithPath: path).path, overrides: ProcessInfo.processInfo.environment)
+            case "--no-gptk": o.gptk = nil
             case "--no-free-page-replace": o.freePageReplace = false
             case "--no-memory-reclaim": o.memoryReclaim = false
             case "--shm-mib": o.shmMiB = try int(a)
@@ -565,6 +574,11 @@ struct Options {
             log("gpu: wmtr: \(reason); the guest gets no wmtr context type")
             o.wmtrLibrary = nil
         }
+        if !o.isSelftest, let reason = o.gptk?.unavailableReason {
+            guard !o.explicit.contains("--gptk") else { throw OptionError("--gptk: \(reason)") }
+            log("gpu: GPTK off: \(reason)")
+            o.gptk = nil
+        }
         if !o.isSelftest {
             AppBundle.fill(&o, settings: settings, overrides: &overrides)
             if Supervisor.isShrinkBoot {
@@ -581,6 +595,11 @@ struct Options {
             add("steamac.ssh", o.sshPort == 0 ? "0" : "1")
             add("steamac.steam_client", o.steamClient.rawValue)
             add("steamac.gfx", o.wmtrLibrary == nil ? "vulkan" : "dxmt")
+            // The diagnostic runner stages its own tools with steamac.gptk=0.
+            if words.contains("steamac.gptk=1"), o.gptk == nil {
+                throw OptionError("steamac.gptk=1 requires an available GPTK runtime; use --gptk PATH")
+            }
+            if o.gptk != nil { add("steamac.gptk", "1") }
             add("steamac.gpu_mib", String(VMSizing.gpuBudgetMiB(memMiB: o.memMiB)))
             add("steamac.share", o.share == nil ? nil : o.shareMount)
             add("steamac.share_library", o.share != nil && o.shareLibrary ? "1" : nil)
@@ -643,6 +662,13 @@ struct Options {
             ov[.wmtrLibrary] = flag
         } else {
             wmtrLibrary = s.wmtr ? LauncherSettings.Wmtr.path(for: s.wmtrLibrary) : nil
+        }
+        if given("--gptk") || given("--no-gptk") {
+            let flag = gptk == nil ? "--no-gptk" : "--gptk"
+            ov[.gptk] = flag
+            ov[.gptkFramework] = flag
+        } else if s.gptk {
+            gptk = GPTK(framework: s.gptkFramework)
         }
         if given("--no-sound") { ov[.soundEnabled] = "--no-sound" } else { sound = s.soundEnabled }
         if given("--share") || given("--no-share") {

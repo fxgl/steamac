@@ -118,8 +118,8 @@ download|skip|later|ok|releases|cancel|hide|install|quit`（`install` / `quit`�
 客户机代理在每秒一次的心跳中监视 Steam 的游戏 scope（`app-steam-app<appid>-*.scope`，
 即**暂停游戏**冻结的那些 cgroup），报告 `game-start <appid>`、每 5 秒一次的
 `game-mem <appid> <anon_kib> <guest_used_kib>`（游戏的匿名内存与客户机已用内存）、
-`game-proton <appid> <version>`（前缀中的 `compatdata/<appid>/version`），紧随其后的
-`game-gfx <appid> dxmt|vulkan`（实际图形路径），以及 `game-exit <appid>`；每次启动后，某 app id 首次 `game-start` 或获得焦点后会跟随
+`game-proton <appid> <version>`（取自当前 Proton 前缀的 `version` 文件），紧随其后的
+`game-gfx <appid> dxmt|vulkan|gptk`（实际图形路径），以及 `game-exit <appid>`；每次启动后，某 app id 首次 `game-start` 或获得焦点后会跟随
 `game <appid> <name>`。启动器（`GameStats.swift`）为每次游戏运行生成一份报告：
 运行时长与持有焦点的时长（未暂停且虚拟机未挂起），是否曾出现窗口以及等待时间（无窗口的运行视为启动失败），
 游戏持有焦点时的帧率（平均值、中位数、1% low、每分钟超过 50 毫秒的卡顿次数；
@@ -132,7 +132,7 @@ download|skip|later|ok|releases|cancel|hide|install|quit`（`install` / `quit`�
 帧率就只根据这些间隔计算；否则使用客户机的 scanout-0 刷新间隔（来自 libkrun 的
 `present_frame`，与 `--perf-stats` 报告的刷新相同）。
 
-新的会话与评价报告使用 `v:2`，可选字段为 `gfx`（`vulkan` 或 `dxmt`）和 `env`（“单独配置游戏”中
+新的会话与评价报告使用 `v:2`，可选字段为 `gfx`（`vulkan`、`dxmt` 或 `gptk`）和 `env`（“单独配置游戏”中
 允许的启动选项，不超过 256 个字符）。实际图形路径取自 `game-gfx`；评价使用上次会话的图形路径和启动选项。
 服务仍接受 v1（包括之前保存的会话），将其 `gfx`/`env` 存为 NULL。
 无效的 v2 赋值返回 HTTP 400；有效赋值按变量名排序，同名时最后一个生效。
@@ -160,7 +160,8 @@ API 参数为 `max_gpu_cores`、`max_ram_gb`、`max_pcores`）：能在那里运
 启动器中的**打开统计页面**会传入本 Mac 的参数（`?chip=…&gpu=…&ram=…&pcores=…`）
 并开启筛选器；页面会记住这些参数。
 
-`GET /v1/games/<appid>` 还返回 `recommended`（没有合格配置时为 `null`）。在同一“我的 Mac”筛选范围内，
+`GET /v1/games/<appid>` 还返回 `recommended`（没有合格配置时为 `null`）。
+GPTK 计入统计，但需要在 Steam 中手动选择 SteamMac D3DMetal，因此不参与配置推荐。在同一“我的 Mac”筛选范围内，
 跨芯片按 `(driver, gfx, env)` 分组，要求会话与评价合计至少来自两个不同安装，且至少有一条“well”或“issues”评价：出现窗口并不代表游戏可玩（错误对话框也会打开窗口，STEAMAC-C5）；未知图形路径不能获选。
 得分 = `(well + 0.5 × issues) / 全部评价`；同分先选更高的 `launch_rate`，
 再选更低的 `early_exit_rate`，缺失比率排最后，之后按驱动/图形/env 的确定顺序排序。
@@ -179,7 +180,8 @@ npx wrangler d1 migrations apply steamac-game-stats --remote
 npx wrangler deploy                            # prints https://steamac-game-stats.<account>.workers.dev
 ```
 更新已有部署时，迁移 `0002_profiles.sql` 为会话和评价添加 `gfx`/`env` 并更新分组索引，保留 v1 数据；
-`0003_responses.sql` 添加响应缓存表。务必**先**运行 `npx wrangler d1 migrations apply steamac-game-stats --remote`，
+`0003_responses.sql` 添加响应缓存表。`0004_gptk.sql` 允许会话和评价使用 `gptk`，不改动历史报告的标签。
+务必**先**运行 `npx wrangler d1 migrations apply steamac-game-stats --remote`，
 **再**运行 `npx wrangler deploy`。
 
 Worker URL 填入 `host/launcher/Info.plist`（`SteamacGameStatsURL`）与 `docs/assets/games.js`

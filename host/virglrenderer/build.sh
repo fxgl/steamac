@@ -215,6 +215,10 @@ fi
 	mv -f "$staged/$f" "$out/$f"
 done
 rm -rf "$stage"
+if [ "$neptune" = false ]; then
+	# A Venus-only install cannot launch the worker left by an earlier build.
+	rm -f "$out/libexec/virgl_render_server"
+fi
 
 echo ">> $out/lib/libvirglrenderer.1.dylib"
 otool -L "$out/lib/libvirglrenderer.1.dylib"

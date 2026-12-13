@@ -35,7 +35,7 @@ final class LauncherSettings: ObservableObject {
         case streamingHost
         // Advanced
         case cpus, memMiB, sshEnabled, sshPort, network, lanRemotePlay, diskImage, sharedFolder, sharedMount, sharedLibrary,
-             steamosBranch, steamClient, vulkanDriver, wmtr, wmtrLibrary
+             steamosBranch, steamClient, vulkanDriver, wmtr, wmtrLibrary, gptk, gptkFramework
         // Shaders
         case shaderCacheGiB, asyncShaderCompile, shaderCompilesBackground
 
@@ -45,7 +45,7 @@ final class LauncherSettings: ObservableObject {
                  .windowWidth, .windowHeight, .windowSizePreset, .retinaResolution, .metalHUD, .soundEnabled, .cpus, .memMiB, .sshEnabled,
                  .sshPort, .network, .lanRemotePlay,
                  .diskImage, .sharedFolder, .sharedMount, .sharedLibrary, .steamClient, .followMacTime, .vulkanDriver, .wmtr, .wmtrLibrary,
-                 .asyncShaderCompile:
+                 .gptk, .gptkFramework, .asyncShaderCompile:
                 return true
             default:
                 return false
@@ -408,6 +408,8 @@ final class LauncherSettings: ObservableObject {
     /// ("" = the bundled libwmtr_host.dylib).
     @Published var wmtr = false { didSet { save(.wmtr, wmtr) } }
     @Published var wmtrLibrary = "" { didSet { save(.wmtrLibrary, wmtrLibrary) } }
+    @Published var gptk = false { didSet { save(.gptk, gptk) } }
+    @Published var gptkFramework = "" { didSet { save(.gptkFramework, gptkFramework) } }
     /// The shader store's budget (ShaderStore, Settings > Shaders); applies now.
     @Published var shaderCacheGiB = ShaderStore.defaultBudgetGiB { didSet { save(.shaderCacheGiB, shaderCacheGiB) } }
     /// KosmicKrisp leaves a draw or dispatch out of its frame while its program compiles instead
@@ -510,6 +512,8 @@ final class LauncherSettings: ObservableObject {
         if let v = d.string(forKey: Key.vulkanDriver.rawValue).flatMap(VulkanDriver.init(rawValue:)) { vulkanDriver = v }
         bool(.wmtr, &wmtr)
         string(.wmtrLibrary, &wmtrLibrary)
+        bool(.gptk, &gptk)
+        string(.gptkFramework, &gptkFramework)
         reloadGames()
     }
 
@@ -595,6 +599,8 @@ final class LauncherSettings: ObservableObject {
         case .vulkanDriver: guard let v = VulkanDriver(rawValue: text) else { return false }; vulkanDriver = v
         case .wmtr: guard let b else { return false }; wmtr = b
         case .wmtrLibrary: wmtrLibrary = text == "default" ? "" : text
+        case .gptk: guard let b else { return false }; gptk = b
+        case .gptkFramework: gptkFramework = text
         }
         return true
     }
@@ -632,6 +638,7 @@ final class LauncherSettings: ObservableObject {
         diskImage = fresh.diskImage; sharedFolder = fresh.sharedFolder; sharedMount = fresh.sharedMount
         sharedLibrary = fresh.sharedLibrary; steamosBranch = fresh.steamosBranch; steamClient = fresh.steamClient
         vulkanDriver = fresh.vulkanDriver; wmtr = fresh.wmtr; wmtrLibrary = fresh.wmtrLibrary
+        gptk = fresh.gptk; gptkFramework = fresh.gptkFramework
         loading = false
         reloadGames()
         log("settings: reset to defaults")
@@ -667,6 +674,7 @@ final class LauncherSettings: ObservableObject {
             .diskImage: diskImage, .sharedFolder: sharedFolder, .sharedMount: sharedMount, .sharedLibrary: sharedLibrary,
             .steamClient: steamClient.rawValue, .followMacTime: followMacTime,
             .vulkanDriver: vulkanDriver.rawValue, .wmtr: wmtr, .wmtrLibrary: wmtrLibrary,
+            .gptk: gptk, .gptkFramework: gptk ? gptkFramework : "",
             .asyncShaderCompile: asyncShaderCompile,
         ]
         var s: [Key: String] = [:]

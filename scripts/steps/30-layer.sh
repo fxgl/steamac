@@ -4,8 +4,8 @@
 # overlay (lowerdir=<layer>/usr:<rootfs>/usr), see guest/initramfs/init.
 # Contents: guest/layer/usr (steamac files) + work/out/mesa-venus/usr (Venus
 # ICDs, the patched zink GL stack and the x86_64 fault reporter from
-# guest/mesa; required unless ALLOW_NO_VENUS=1) + the fx-progress-agent binary
-# built by step 25 from guest/progress-agent.
+# guest/mesa; required unless ALLOW_NO_VENUS=1) + the direct Neptune payload
+# from guest/neptune + the fx-progress-agent binary built by step 25.
 set -euo pipefail
 . /src/scripts/config.env
 
@@ -32,7 +32,7 @@ fi
 
 # DXMT for the launcher's D3D11 on Metal setting (steam-gfx-path): DXMT's PE dlls (Wine builtins:
 # d3d11, dxgi, d3d10core, winemetal) and the wmtr guest client winemetal.so, staged in /work/out/dxmt by
-# host/dxmt/build.sh. Optional: without it the layer offers only the Vulkan path.
+# host/dxmt/build.sh. Optional: without it the layer does not offer DXMT.
 DXMT=/work/out/dxmt
 dxmt_info=ABSENT
 for arch in x86_64 aarch64; do
@@ -48,6 +48,17 @@ if [[ -d $ST/usr/lib/steamac/dxmt ]]; then
     dxmt_info=$(cd "$DXMT" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
     echo "[layer] included DXMT from $DXMT ($dxmt_info)"
 fi
+
+# Only the direct Neptune client for D3D11/12; no Dozen or host framework files.
+NEPTUNE=/work/out/neptune-payload
+neptune_target=$ST/usr/lib/steamac/neptune-payload
+for f in x86_64-windows/{d3d11,dxgi,d3d12,nptunix}.dll aarch64-windows/nptunix.dll aarch64-unix/nptunix.so; do
+    [[ -f $NEPTUNE/$f && -s $NEPTUNE/$f && ! -L $NEPTUNE/$f ]] \
+        || { echo "[layer] missing or invalid $NEPTUNE/$f: run guest/neptune/build.sh" >&2; exit 1; }
+    install -D -m 0644 "$NEPTUNE/$f" "$neptune_target/$f"
+done
+neptune_info=$(cd "$neptune_target" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+echo "[layer] included Neptune from $NEPTUNE ($neptune_info)"
 
 # Fossilize's replayer for steam-shader-precache (pipelines compiled into the Mac's caches while no
 # game runs), staged in /work/out/fossilize by guest/fossilize/build.sh. Optional: without it the
@@ -143,6 +154,9 @@ grep -q 'ExecStartPre=/usr/lib/steamac/steam-client' "$ST/usr/lib/systemd/user/s
 ls "$ST"/usr/lib/steamac/masks.d/*.list >/dev/null
 grep -q 'ExecStartPre=-/usr/lib/steamac/steam-gfx-path' "$ST/usr/lib/systemd/user/steam.service.d/50-steamac.conf" \
     || { echo "[layer] steam-gfx-path (steam.service ExecStartPre) missing" >&2; exit 1; }
+[[ -x $ST/usr/lib/steamac/stage-d3dmetal-tool.py ]] \
+    && grep -Fxq 'ExecStartPre=-/usr/lib/steamac/stage-d3dmetal-tool.py --boot' "$ST/usr/lib/systemd/user/steam.service.d/50-steamac.conf" \
+    || { echo "[layer] D3DMetal staging script or steam.service ExecStartPre missing" >&2; exit 1; }
 
 # Manager drop-ins must survive staging (including the Venus merge). The
 # initramfs mounts this /usr before starting PID 1; no /etc modification needed.
@@ -155,7 +169,7 @@ done
 # layer-release: content hash (excluding itself) so a boot log identifies the layer.
 tree_hash=$(cd "$ST" && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
 cat > "$ST/usr/lib/steamac/layer-release" <<EOF
-steamac-layer content=$tree_hash rootfs-pin=$STEAMOS_BUILDID venus=$venus_info dxmt=$dxmt_info fossilize=$fossilize_info
+steamac-layer content=$tree_hash rootfs-pin=$STEAMOS_BUILDID venus=$venus_info dxmt=$dxmt_info neptune=$neptune_info fossilize=$fossilize_info
 EOF
 
 # Directory/file modes come from the repo checkout; normalise and make root-owned.

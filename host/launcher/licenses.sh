@@ -9,6 +9,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 export STEAMAC_ROOT="$ROOT"
 python3 - "$@" <<'PY'
 import atexit
+import configparser
 import json
 import os
 from pathlib import Path
@@ -109,8 +110,54 @@ source('libkrun', '1.19.8', 'Apache-2.0', host + '/libkrun.1.dylib',
 source('libkrun-rutabaga-gfx', '1.19.8', 'BSD-3-Clause', host + '/libkrun.1.dylib',
        'https://github.com/google/crosvm/tree/main/rutabaga_gfx',
        krun / 'src/rutabaga_gfx', ('ffi/LICENSE',))
-source('virglrenderer', '5d26f605+aafa9bd2', 'MIT', host + '/libvirglrenderer.1.dylib',
-       'https://github.com/utmapp/virglrenderer', root / 'work/build/host-virglrenderer/src')
+virgl = root / 'work/build/host-virglrenderer/src'
+virgl_location = f'{host}/libvirglrenderer.1.dylib, {res}/virgl_render_server'
+source('virglrenderer', '5d26f605+aafa9bd2', 'MIT', virgl_location,
+       'https://github.com/utmapp/virglrenderer', virgl)
+
+# Ordinary app builds ship both Intel components and the matching guest payload.
+# The Neptune source files are MIT; the generated protocol code is Apache-2.0.
+neptune = dict(re.findall(r'^([A-Z][A-Z0-9_]*)=(.*)$',
+                          require(root / 'guest/neptune/source.env').read_text(), re.M))
+server_pin = neptune['NEPTUNE_SERVER_COMMIT']
+client_pin = neptune['NEPTUNE_CLIENT_COMMIT']
+client_repo = neptune['NEPTUNE_CLIENT_REPO'].removesuffix('.git')
+adapter_location = host + '/libd3dmetal-native.dylib'
+protocol_license_pin = 'b0152e59f068f04138520fe471a96263c8888860'
+neptune_docs = [
+    ('LICENSE-neptune-protocol', pinned_text('neptune-protocol-' + protocol_license_pin + '-LICENSE',
+        'https://raw.githubusercontent.com/osy/neptune-protocol/' + protocol_license_pin + '/LICENSE')),
+    ('NOTICE', b'Neptune and its generated protocol: Copyright 2026 Turing Software LLC\n'),
+]
+add('virglrenderer-Neptune', server_pin, 'MIT AND Apache-2.0', virgl_location,
+    'https://github.com/utmapp/virglrenderer/tree/' + server_pin,
+    [('COPYING', subprocess.check_output(['git', '-C', str(virgl), 'show', server_pin + ':COPYING']))] + neptune_docs)
+
+adapter_work = root / 'work/build/host-neptune-d3dmetal'
+adapter_script = require(root / 'host/virglrenderer/build-neptune-d3dmetal.sh').read_text()
+adapter_match = re.search(r'^commit=([0-9a-f]{40})$', adapter_script, re.M)
+if not adapter_match:
+    raise RuntimeError('missing pinned d3dmetal-native commit')
+adapter_pin = adapter_match.group(1)
+adapter_repo = 'https://github.com/utmapp/d3dmetal-native'
+archive('d3dmetal-native', adapter_pin, 'MIT', adapter_location, adapter_repo + '/tree/' + adapter_pin,
+        adapter_work / (adapter_pin + '.tar.gz'), ('LICENSE',))
+
+# virglrenderer consumes the DirectX contract headers; the adapter statically
+# links directx-native. The two checkouts can be at different wrap revisions.
+for name, path, location in (
+    ('virglrenderer-Neptune-directx-native', virgl, virgl_location),
+    ('d3dmetal-native-directx-native', adapter_work / 'src', adapter_location),
+):
+    wrap = configparser.ConfigParser()
+    wrap.read_string(require(path / 'subprojects/directx-native.wrap').read_text())
+    wrap_git = wrap['wrap-git']
+    version = wrap_git['revision']
+    repo = wrap_git['url'].removesuffix('.git')
+    dependency = path / 'subprojects/directx-native'
+    if run('git', '-C', str(dependency), 'rev-parse', 'HEAD') != version:
+        raise RuntimeError(f'{name}: expected {repo} at {version}')
+    source(name, version, 'Apache-2.0', location, repo + '/tree/' + version, dependency)
 mvk = root / 'work/build/host-moltenvk/src'
 source('MoltenVK', '05604465', 'Apache-2.0', host + '/libMoltenVK.dylib',
        'https://github.com/utmapp/MoltenVK', mvk)
@@ -309,6 +356,37 @@ add('Mesa', versions['MESA_COMMIT'], 'MIT', layer + ':/usr/lib and /usr/share/gu
     versions['MESA_URL'], [('license.rst', pinned_text(
         'mesa-' + versions['MESA_COMMIT'] + '-license.rst',
         'https://gitlab.freedesktop.org/mesa/mesa/-/raw/' + versions['MESA_COMMIT'] + '/docs/license.rst'))])
+client_raw = client_repo.replace('https://github.com/', 'https://raw.githubusercontent.com/', 1)
+neptune_layer = layer + ':/usr/lib/steamac/neptune-payload'
+add('Neptune-guest', client_pin, 'MIT AND Apache-2.0', neptune_layer,
+    client_repo + '/tree/' + client_pin,
+    neptune_docs + [(p, pinned_text(f'neptune-client-{client_pin}-{Path(p).name}', f'{client_raw}/{client_pin}/{p}'))
+                    for p in ('docs/license.rst', 'licenses/MIT', 'licenses/Apache-2.0')])
+
+# The guest Windows DLLs include CRT startup and compiler runtime code. Read the
+# actual toolchain's notices, including when a local build chose an override.
+toolchain = require(root / 'guest/neptune/toolchains.sh').read_text()
+mingw_match = re.search(r'^LLVM_MINGW_VERSION=([0-9]+)$', toolchain, re.M)
+if not mingw_match:
+    raise RuntimeError('missing pinned Neptune LLVM-MinGW release')
+mingw_version = mingw_match.group(1)
+mingw_name = f'llvm-mingw-{mingw_version}-ucrt-macos-universal'
+default_mingw = root / 'work/cache/toolchains' / mingw_name
+mingw = Path(os.environ.get('LLVM_MINGW') or default_mingw)
+mingw_url = f'https://github.com/mstorsjo/llvm-mingw/releases/download/{mingw_version}/{mingw_name}.tar.xz'
+llvm_version, llvm_url = mingw_version, mingw_url
+if mingw.resolve() != default_mingw.resolve():
+    llvm_version = run(str(mingw / 'bin/x86_64-w64-mingw32-clang'), '--version').splitlines()[0]
+    llvm_url = 'https://github.com/llvm/llvm-project'
+    mingw_version = 'toolchain override: ' + llvm_version
+    mingw_url = 'https://github.com/mingw-w64/mingw-w64'
+pe_location = f'{neptune_layer}/x86_64-windows/*.dll, {neptune_layer}/aarch64-windows/nptunix.dll'
+add('Neptune-guest-LLVM', llvm_version, 'Apache-2.0 WITH LLVM-exception', pe_location, llvm_url,
+    [('LICENSE.TXT', require(mingw / 'LICENSE.TXT').read_bytes())])
+mingw_docs = mingw / 'x86_64-w64-mingw32/share/mingw32'
+add('Neptune-guest-MinGW-w64', mingw_version, None, pe_location, mingw_url,
+    [(p, require(mingw_docs / p).read_bytes())
+     for p in ('COPYING', 'COPYING.MinGW-w64.txt', 'COPYING.MinGW-w64-runtime.txt')])
 if dxmt_guest:
     dxmt_location = layer + ':/usr/lib/steamac/dxmt/'
     dlls = ', '.join(f'{dxmt_location}{a}-windows/{{d3d11,dxgi,d3d10core,winemetal}}.dll' for a in dxmt_arches)

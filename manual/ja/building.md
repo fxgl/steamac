@@ -257,22 +257,17 @@ SSH は 1 つのスイッチで切り替えます: **Settings → Advanced → E
 
 ## D3DMetal (GPTK)
 
-この実験には Rosetta、各自で用意した Apple Game Porting Toolkit の `D3DMetal.framework`、最新のゲスト成果物、
-Proton 11.0 (ARM64) をインストール済みで停止中の SteamOS VM が必要です。
-[ビルド手順](../../guest/neptune/dozen/README.md) に従って `LLVM_MINGW` と `STEAMAC_AARCH64_SYSROOT`
-を設定します。D3D11/12 のみなら Dozen のビルドは省略し、`DOZEN_DIR` は設定しません。
+通常ビルドではゲストレイヤーに Neptune クライアント、アプリに Intel ワーカーとアダプターが含まれます。
+Apple のフレームワークはビルドには不要で、同梱しません。[設定で GPTK を有効にする](settings.md#gptk)。
+SteamOS ディスクなしでビルドするには `./build.sh guest-artifacts`、次に `./build.sh host` を実行します。
+`./build.sh d3dmetal` はコンポーネントのみを再ビルドします。配布用にはレイヤーとアプリを再ビルドしてください。
 
+Windows Vulkan と D3D9 には別途 [Dozen](../../guest/neptune/dozen/README.md) と DXIL が必要です。
+診断時には VM を停止してください。D3D11/12 のみなら `DOZEN_DIR` は設定しません。
 ```sh
-./build.sh host
-./build.sh d3dmetal
 D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
   sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
 ```
-
-Steam のゲームごとの互換性設定で **SteamMac D3DMetal**、Windows Vulkan と D3D9 なら
-**SteamMac D3DMetal (Dozen)** を選びます。D3D10 には標準の Proton を使ってください。ツールごとに
-別のプレフィックスを使うため、切り替える前にローカルのセーブデータをバックアップしてください。
-通常起動時や選択したツールの配置に失敗した場合は、標準の Proton と元のプレフィックスが使われます。
 
 ## Docker を使わない SteamOS ディスクの作成
 

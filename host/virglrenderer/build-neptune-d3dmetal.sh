@@ -1,7 +1,9 @@
 #!/bin/sh
-# Build the optional Intel adapter. At runtime, D3DMETAL_FRAMEWORK_PATH points
-# to the user's Apple toolkit and NPT_D3D12_LIBRARY_PATH points to this dylib.
+# Build the Intel adapter without any Apple toolkit files. At runtime,
+# D3DMETAL_FRAMEWORK_PATH points to the user's toolkit and
+# NPT_D3D12_LIBRARY_PATH points to this dylib.
 set -eu
+export MACOSX_DEPLOYMENT_TARGET=15.0
 
 # The Neptune pin in guest/neptune/source.env uses this adapter ABI.
 commit=af1ee1710711fadff41dead87960d0f1336c1047

@@ -870,6 +870,150 @@
         }
       }
     },
+    "Allow GPTK (D3D11 and D3D12)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить GPTK (D3D11 и D3D12)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许 GPTK（D3D11 和 D3D12）"
+          }
+        }
+      }
+    },
+    "Choose a complete D3DMetal.framework from Apple’s Game Porting Toolkit." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите D3DMetal.framework со всеми файлами из комплекта Apple Game Porting Toolkit."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请从 Apple 的 Game Porting Toolkit 中选择完整的 D3DMetal.framework。"
+          }
+        }
+      }
+    },
+    "Choose D3DMetal.framework" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите D3DMetal.framework"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 D3DMetal.framework"
+          }
+        }
+      }
+    },
+    "Choose Framework…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбрать фреймворк…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择框架…"
+          }
+        }
+      }
+    },
+    "GPTK will stay off. %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPTK останется выключенным. %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPTK 将保持关闭。%@"
+          }
+        }
+      }
+    },
+    "Install Rosetta to use GPTK." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для работы GPTK установите Rosetta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请安装 Rosetta 以使用 GPTK。"
+          }
+        }
+      }
+    },
+    "Requires Proton 11.0 (ARM64). GPTK uses a separate prefix. Back up local saves before switching." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нужен Proton 11.0 (ARM64). GPTK использует отдельный префикс. Перед переключением сделайте копию локальных сохранений."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要 Proton 11.0 (ARM64)。GPTK 使用独立前缀。切换前请备份本地存档。"
+          }
+        }
+      }
+    },
+    "Requires Rosetta and your own D3DMetal.framework from Apple. After restarting the VM, select SteamMac D3DMetal in the game’s Steam compatibility settings. Only enable this for a trusted VM: games send graphics commands to a process on your Mac." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нужны Rosetta и ваша копия D3DMetal.framework от Apple. Перезапустите ВМ и в свойствах игры в Steam выберите «Совместимость» → SteamMac D3DMetal. Включайте только для доверенной ВМ: игры передают графические команды процессу на Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要 Rosetta 和你从 Apple 获取的 D3DMetal.framework。重启虚拟机后，在 Steam 的游戏兼容性设置中选择 SteamMac D3DMetal。游戏会向 Mac 上的进程发送图形指令，请仅为可信的虚拟机启用此功能。"
+          }
+        }
+      }
+    },
+    "This build is missing the GPTK renderer." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этой сборке нет рендерера GPTK."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本缺少 GPTK 渲染器。"
+          }
+        }
+      }
+    },
     "Allow DXMT" : {
       "localizations" : {
         "ru" : {

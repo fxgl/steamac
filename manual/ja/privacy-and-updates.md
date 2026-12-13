@@ -183,8 +183,8 @@ FXSteamLauncher/<version>` だけです (加えて標準の HTTP ヘッダーと
 ゲストエージェントは 1 秒ごとのハートビートで Steam のゲームスコープ (`app-steam-app<appid>-*.scope`、
 **Pause the game** が凍結するのと同じ cgroup) を監視し、`game-start <appid>`、5 秒ごとの `game-mem <appid>
 <anon_kib> <guest_used_kib>` (ゲームの匿名メモリとゲストの使用メモリ)、
-`game-proton <appid> <version>` (プレフィックスの `compatdata/<appid>/version`)、その直後に
-`game-gfx <appid> dxmt|vulkan` (実際のグラフィックス経路)、そして `game-exit <appid>` を報告します。
+`game-proton <appid> <version>` (使用中の Proton プレフィックスの `version`)、その直後に
+`game-gfx <appid> dxmt|vulkan|gptk` (実際のグラフィックス経路)、そして `game-exit <appid>` を報告します。
 `game <appid> <name>` は、起動ごとに各 app id の最初の `game-start` またはフォーカスの後に続きます。ランチャー
 (`GameStats.swift`) はゲームの実行 1 回につき 1 つのレポートを作成します: 実行時間とフォーカスしていた時間 (一時停止しておらず、VM が
 サスペンドされていない時間)、ウィンドウが一度でも表示されたか、表示までにかかった時間 (ウィンドウのない実行は起動失敗です)、
@@ -199,7 +199,7 @@ RAM、macOS)、VM (vCPU、RAM、Vulkan ドライバー、wmtr、リフレッシ�
 その間隔だけからフレームレートを求めます。それ未満の場合は、ゲストの scanout-0 のフラッシュ間隔 (libkrun の
 `present_frame`、`--perf-stats` が報告するのと同じフラッシュ) を使います。
 
-新しいセッションと評価のレポートはスキーマ `v:2` を使い、任意で `gfx` (`vulkan` または `dxmt`) と `env`
+新しいセッションと評価のレポートはスキーマ `v:2` を使い、任意で `gfx` (`vulkan`、`dxmt` または `gptk`) と `env`
 (「ゲームごとのプロファイル」で説明している許可リスト内の起動ワード、最大 256 文字) を含みます。実際の
 グラフィックス経路は `game-gfx` から取得します。評価には最後のセッションのグラフィックス経路と起動ワードを使います。
 サービスは v1 (以前に保存されたセッションを含む) も引き続き受け付け、その `gfx`/`env` は NULL として保存します。
@@ -234,6 +234,7 @@ RAM、パフォーマンスコア数がそれぞれ指定値以下。API の `ma
 Mac の値 (`?chip=…&gpu=…&ram=…&pcores=…`) を渡してフィルターをオンにし、ページはその値を記憶します。
 
 `GET /v1/games/<appid>` は `recommended` も返します (条件を満たすプロファイルがなければ `null`)。
+GPTK は統計に含まれますが、Steam で SteamMac D3DMetal を手動で選択する必要があるため推奨プロファイルの対象外です。
 これは同じ My Mac フィルターの範囲内ですべてのチップにわたって `(driver, gfx, env)` をグループ化し、セッションまたは評価全体で
 少なくとも 2 つの異なるインストールと、少なくとも 1 件の「well」または「issues」評価を必要とします。ウィンドウが
 開いたことはゲームが遊べる証拠になりません (エラーダイアログでもウィンドウは開きます、STEAMAC-C5)。不明なグラフィックス経路が選ばれることはありません。
@@ -257,7 +258,8 @@ npx wrangler deploy                            # prints https://steamac-game-sta
 ```
 既存のデプロイでは、マイグレーション `0002_profiles.sql` がセッションと評価に `gfx`/`env` を追加し、
 v1 のデータを保持したままグループ化のインデックスを更新します。`0003_responses.sql` はレスポンス
-キャッシュのテーブルを追加します。`npx wrangler d1 migrations apply steamac-game-stats --remote` は
+キャッシュのテーブルを追加します。`0004_gptk.sql` は過去のレポートを変更せず、セッションと評価で `gptk` を許可します。
+`npx wrangler d1 migrations apply steamac-game-stats --remote` は
 `npx wrangler deploy` の**前に**実行してください。
 
 Worker の URL は `host/launcher/Info.plist` (`SteamacGameStatsURL`) と `docs/assets/games.js`

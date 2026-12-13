@@ -185,8 +185,8 @@ to everyone at <https://fxgl.github.io/steamac/games.html> (`docs/games.html`).
 The guest agent watches Steam's game scopes (`app-steam-app<appid>-*.scope`, the same cgroups
 **Pause the game** freezes) on its 1 s heartbeat and reports `game-start <appid>`, `game-mem <appid>
 <anon_kib> <guest_used_kib>` every 5 s (the game's anonymous memory and the guest's used memory),
-`game-proton <appid> <version>` (the prefix's `compatdata/<appid>/version`), immediately followed by
-`game-gfx <appid> dxmt|vulkan` (the actual graphics path), and `game-exit <appid>`;
+`game-proton <appid> <version>` (from `version` in the active Proton prefix), immediately followed by
+`game-gfx <appid> dxmt|vulkan|gptk` (the actual graphics path), and `game-exit <appid>`;
 `game <appid> <name>` follows the first `game-start` or focus of an app id per boot. The launcher
 (`GameStats.swift`) makes one report per game run: how long it ran and had focus (not paused, VM
 not suspended), whether a window ever appeared and after how long (a run without one is a failed
@@ -201,7 +201,7 @@ Frame rate uses only DXMT present intervals from wmtr if the game run has at lea
 across its focused periods. Otherwise it uses the guest's scanout-0 flush intervals (libkrun's `present_frame`,
 the same flushes `--perf-stats` reports).
 
-New session and rating reports use schema `v:2`, with optional `gfx` (`vulkan` or `dxmt`) and `env`
+New session and rating reports use schema `v:2`, with optional `gfx` (`vulkan`, `dxmt` or `gptk`) and `env`
 (the allowlisted launch words described in “Per-game profiles”, at most 256 characters). The actual
 graphics path comes from `game-gfx`; ratings use the last session's graphics path and launch words.
 The service still accepts v1 (including previously saved sessions), storing its `gfx`/`env` as NULL.
@@ -237,6 +237,7 @@ RAM and performance cores each at most the given value; the API's `max_gpu_cores
 Mac's values (`?chip=…&gpu=…&ram=…&pcores=…`) and turns the filter on; the page remembers them.
 
 `GET /v1/games/<appid>` also returns `recommended` (or `null` if no profile qualifies).
+GPTK counts in statistics but not in profile recommendations: it requires selecting SteamMac D3DMetal in Steam.
 It groups `(driver, gfx, env)` across all chips within the same My Mac filters, requiring at least
 two distinct installations across sessions or ratings and at least one “well” or “issues” rating: a
 window appearing is not evidence that the game plays (an error dialog opens one too, STEAMAC-C5);
@@ -260,7 +261,8 @@ npx wrangler deploy                            # prints https://steamac-game-sta
 ```
 For an existing deployment, migration `0002_profiles.sql` adds `gfx`/`env` to sessions and ratings
 and updates the grouping indexes while preserving v1 data; `0003_responses.sql` adds the response
-cache table. Run `npx wrangler d1 migrations apply steamac-game-stats --remote` **before**
+cache table. `0004_gptk.sql` allows `gptk` in sessions and ratings without relabeling historical reports.
+Run `npx wrangler d1 migrations apply steamac-game-stats --remote` **before**
 `npx wrangler deploy`.
 
 The Worker URL goes into `host/launcher/Info.plist` (`SteamacGameStatsURL`) and `docs/assets/games.js`

@@ -54,7 +54,8 @@ FX Steam Launcher — приложение для macOS: оно скачивае
 - Два драйвера Vulkan: **KosmicKrisp** (Metal 4, macOS 26+, там по умолчанию) и **MoltenVK** (Metal 3).
 - **DXMT** (Direct3D 11 напрямую в Metal, экспериментально): по умолчанию выключен; после
   **Настройки → Дополнительно → Разрешить DXMT** его можно выбрать в профиле игры.
-- [D3DMetal (GPTK)](manual/ru/building.md#d3dmetal-gptk) — эксперимент для сборки из исходников, в DMG не входит.
+- [GPTK (D3D11/12)](manual/ru/settings.md#gptk) по умолчанию выключен. В **Настройки → Дополнительно → Разрешить GPTK**
+  укажите свою копию `D3DMetal.framework` от Apple. Для нужной игры в Steam выберите **SteamMac D3DMetal**.
 
 Какие игры идут и как, по данным игроков: [статистика игр](https://fxgl.github.io/steamac/games.html).
 

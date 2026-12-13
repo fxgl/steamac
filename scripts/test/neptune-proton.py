@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tempfile
 import uuid
 
-here = Path(__file__).resolve().parent
-stage = runpy.run_path(here / "stage-d3dmetal-tool.py")
-dxmt = runpy.run_path(str(here.parents[1] / "guest/layer/usr/lib/steamac/steam-dxmt-tool"))
+helpers = Path(__file__).resolve().parents[2] / "guest/layer/usr/lib/steamac"
+helper = helpers / "stage-d3dmetal-tool.py"
+stage = runpy.run_path(helper)
+dxmt = runpy.run_path(helpers / "steam-dxmt-tool")
 
 with tempfile.TemporaryDirectory() as tmp:
     steam = Path(tmp) / "Fake Steam"
@@ -31,6 +33,7 @@ set -eu
 if [ "$1" = stock ]; then
     test "$STEAM_COMPAT_DATA_PATH" = "$2"
     test "$WINEDLLOVERRIDES" = 'mscoree,mshtml='
+    test -z "${STEAMAC_GPTK_RUN:-}"
     exit
 fi
 case ";$WINEDLLOVERRIDES;" in
@@ -39,6 +42,11 @@ case ";$WINEDLLOVERRIDES;" in
 esac
 CURRENT_PREFIX_VERSION="11.0-100"
 p=$STEAM_COMPAT_DATA_PATH
+case "$p:$1" in
+    *-steamac-d3dmetal:run|*-steamac-d3dmetal:waitforexitandrun)
+        test "${STEAMAC_GPTK_RUN:-}" = 1 ;;
+    *) test -z "${STEAMAC_GPTK_RUN:-}" ;;
+esac
 s=$p/pfx/drive_c/windows/system32
 if [ "$(cat "$p/version" 2>/dev/null)" != "$CURRENT_PREFIX_VERSION" ]; then
     mkdir -p "$s" "$s/../syswow64"
@@ -61,13 +69,17 @@ fi
     boot.write_text(str(uuid.uuid4()))
     bundle = stage["stage_tool"](steam, payload, dxmt, boot_file=boot)
     launcher = bundle / "tool/run"
-    env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(steam / "game"), WINEDLLOVERRIDES="mscoree,mshtml=")
+    env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(steam / "game"), WINEDLLOVERRIDES="mscoree,mshtml=",
+               STEAMAC_GPTK_RUN="1")
     prefix = steam / "game-steamac-d3dmetal"
-    for version in (None, "11.0-100", "10.0-1"):
+    for version, verb in ((None, "run"), ("11.0-100", "waitforexitandrun"), ("10.0-1", "run")):
         if version:
             (prefix / "version").write_text(version)
-        subprocess.run([launcher, "run"], env=env, check=True)
-    assert (prefix / "calls").read_text().splitlines() == ["getcompatpath", "run", "run", "getcompatpath", "run"]
+        subprocess.run([launcher, verb], env=env, check=True)
+    subprocess.run([launcher, "runinprefix", "winecfg.exe"], env=env, check=True)
+    assert (prefix / "calls").read_text().splitlines() == [
+        "getcompatpath", "run", "waitforexitandrun", "getcompatpath", "run", "runinprefix"
+    ]
     assert (stock / "transport/x86_64-windows/nptunix.dll").read_text() == "stock"
     assert (stock / "run").read_text() == "stock"
 
@@ -102,10 +114,39 @@ fi
     ]
     assert not (prefix / "pfx/drive_c/windows/system32/vulkan_dzn.dll").exists()
 
-    # Neither saved selection may activate on an ordinary boot.
+    # A normal Steam start stages only direct D3DMetal, and only for the exact flag.
     boot.write_text(str(uuid.uuid4()))
-    for entry in (launcher, run):
+    cmdline = steam / "cmdline"
+    boot_env = dict(env, STEAMAC_CMDLINE=str(cmdline), STEAMAC_STEAM_ROOT=str(steam),
+                    STEAMAC_BOOT_ID_FILE=str(boot), STEAMAC_NEPTUNE_DIR=str(payload))
+
+    def boot_stage(cmdline_text):
+        cmdline.write_text(cmdline_text)
+        return subprocess.run([sys.executable, helper, "--boot"], env=boot_env, capture_output=True, text=True)
+
+    def stock_only(entry):
         subprocess.run([entry, "stock", env["STEAM_COMPAT_DATA_PATH"]], env=env, check=True)
+
+    for value in ("rootwait", "steamac.gptk=0", "steamac.gptk=10", "xsteamac.gptk=1",
+                  'systemd.run="echo steamac.gptk=1 hello"'):
+        boot_stage(value).check_returncode()
+        for entry in (launcher, run):
+            stock_only(entry)
+    boot_stage("rootwait steamac.gptk=1 quiet").check_returncode()
+    subprocess.run([launcher, "run"], env=env, check=True)
+    stock_only(run)
+    assert (bundle / "tool" / stage["DXVK"] / "d3d11.dll").read_text() == "x86_64-windows/d3d11.dll"
+    assert not (bundle / "tool/dozen").exists()
+
+    # Even a failed update within this boot must leave the saved selection usable on stock.
+    missing = payload / "aarch64-unix/nptunix.so"
+    missing.rename(missing.with_suffix(".bak"))
+    failure = boot_stage("steamac.gptk=1")
+    assert failure.returncode and str(missing) in failure.stderr
+    stock_only(launcher)
+    missing.with_suffix(".bak").rename(missing)
+    boot_stage("steamac.gptk=1").check_returncode()
+    subprocess.run([launcher, "run"], env=env, check=True)
 
     # An incomplete update must leave only the affected tool on stock Proton.
     for failed, other, missing in (

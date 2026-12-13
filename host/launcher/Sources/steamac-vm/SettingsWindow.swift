@@ -3,6 +3,7 @@ import Combine
 import CoreAudio
 import GameController
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What the Settings window needs from the running VM process (all optional: --selftest-settings
 /// and the first-run sheet have no VM).
@@ -1533,6 +1534,36 @@ private struct AdvancedTab: View {
                 }
             }
             Section {
+                Toggle(isOn: Binding(get: { settings.gptk }, set: { enabled in
+                    if enabled && !GPTK.validFramework(settings.gptkFramework) {
+                        chooseGPTK()
+                    } else {
+                        settings.gptk = enabled
+                    }
+                })) {
+                    Label2(title: "Allow GPTK (D3D11 and D3D12)",
+                           detail: String(localized: "Requires Rosetta and your own D3DMetal.framework from Apple. After restarting the VM, select SteamMac D3DMetal in the game’s Steam compatibility settings. Only enable this for a trusted VM: games send graphics commands to a process on your Mac."),
+                           now: false, key: .gptk, experimental: true)
+                }
+                if settings.gptk {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(verbatim: (settings.gptkFramework as NSString).abbreviatingWithTildeInPath)
+                                .font(.callout).foregroundStyle(.secondary)
+                                .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                            Spacer()
+                            Button("Choose Framework…") { chooseGPTK() }
+                        }
+                        if let reason = GPTK(framework: settings.gptkFramework).unavailableReason {
+                            Text("GPTK will stay off. \(reason)").font(.caption).foregroundStyle(.red)
+                        } else {
+                            Text("Requires Proton 11.0 (ARM64). GPTK uses a separate prefix. Back up local saves before switching.")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            Section {
                 HStack {
                     Spacer()
                     Button("Reset All Settings…", role: .destructive) { confirmReset = true }
@@ -1696,6 +1727,24 @@ private struct AdvancedTab: View {
         panel.allowsMultipleSelection = false
         if !settings.sharedFolder.isEmpty { panel.directoryURL = URL(fileURLWithPath: settings.sharedFolder) }
         if panel.runModal() == .OK, let url = panel.url { settings.sharedFolder = url.path }
+    }
+
+    private func chooseGPTK() {
+        let panel = NSOpenPanel()
+        panel.title = String(localized: "Choose D3DMetal.framework")
+        panel.allowedContentTypes = [.framework]
+        if !settings.gptkFramework.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: settings.gptkFramework).deletingLastPathComponent()
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard GPTK.validFramework(url.path) else {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Choose a complete D3DMetal.framework from Apple’s Game Porting Toolkit.")
+            alert.runModal()
+            return
+        }
+        settings.gptkFramework = url.path
+        settings.gptk = true
     }
 
     private func chooseWmtrLibrary() {

@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # Build the Neptune payload for Proton 11 ARM64 on SteamAC.
-# LLVM_MINGW supplies the Windows x64 compiler. STEAMAC_AARCH64_SYSROOT
-# supplies ARM64 Linux glibc, libdrm, libxcb, xcb-dri3 and xcb-present.
+# Override the pinned, automatically prepared toolchains with LLVM_MINGW and
+# STEAMAC_AARCH64_SYSROOT. With --print-toolchains, only prepare them and print
+# shell exports for the optional Dozen or standalone probe builds.
 set -euo pipefail
-
-: "${LLVM_MINGW:?set LLVM_MINGW to an LLVM-MinGW toolchain directory}"
-: "${STEAMAC_AARCH64_SYSROOT:?set STEAMAC_AARCH64_SYSROOT to an ARM64 Linux sysroot}"
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -14,6 +12,33 @@ src="$work/mesa"
 client="$work/client"
 out="$root/work/out/neptune-payload"
 . "$here/source.env"
+. "$here/toolchains.sh"
+
+artifacts() { python3 "$root/scripts/guest-artifacts.py" "$@"; }
+
+case $#:${1:-} in
+    0:)
+        if [[ -z ${LLVM_MINGW:-} && -z ${STEAMAC_AARCH64_SYSROOT:-} ]] &&
+            artifacts check neptune >/dev/null 2>&1; then
+            echo ">> guest Neptune: reused verified payload"
+            exit 0
+        fi
+        inputs=$(artifacts begin neptune)
+        ;;
+    1:--print-toolchains) ;;
+    *) echo "usage: $0 [--print-toolchains]" >&2; exit 64 ;;
+esac
+
+mingw=$(llvm_mingw)
+sysroot=$(aarch64_sysroot)
+if [[ $# == 1 ]]; then
+    printf 'export LLVM_MINGW=%q\nexport STEAMAC_AARCH64_SYSROOT=%q\n' "$mingw" "$sysroot"
+    exit 0
+fi
+
+for tool in meson ninja; do
+    command -v "$tool" >/dev/null || brew install "$tool"
+done
 
 if [[ ! -d "$src/.git" ]]; then
     git init -q "$src"
@@ -35,11 +60,11 @@ export PATH="$work/venv/bin:$PATH"
 cross="$work/cross-mingw.ini"
 cat > "$cross.tmp" <<EOF
 [binaries]
-c = '$LLVM_MINGW/bin/x86_64-w64-mingw32-clang'
-cpp = '$LLVM_MINGW/bin/x86_64-w64-mingw32-clang++'
-ar = '$LLVM_MINGW/bin/x86_64-w64-mingw32-ar'
-strip = '$LLVM_MINGW/bin/x86_64-w64-mingw32-strip'
-windres = '$LLVM_MINGW/bin/x86_64-w64-mingw32-windres'
+c = '$mingw/bin/x86_64-w64-mingw32-clang'
+cpp = '$mingw/bin/x86_64-w64-mingw32-clang++'
+ar = '$mingw/bin/x86_64-w64-mingw32-ar'
+strip = '$mingw/bin/x86_64-w64-mingw32-strip'
+windres = '$mingw/bin/x86_64-w64-mingw32-windres'
 pkg-config = 'false'
 
 [host_machine]
@@ -65,10 +90,9 @@ meson setup "$setup" "$client" "$src" --cross-file "$cross" \
 ninja -j "${JOBS:-4}" -C "$client" src/virtio/neptune/d3d11.dll src/virtio/neptune/dxgi.dll \
     src/virtio/neptune/d3d12.dll src/virtio/neptune/nptunix/nptunix.dll
 
-sysroot="$STEAMAC_AARCH64_SYSROOT"
 helper="$src/src/virtio/neptune/nptunix"
-"$LLVM_MINGW/bin/clang" --target=aarch64-linux-gnu --sysroot="$sysroot" \
-    --gcc-toolchain="$sysroot/usr" -fuse-ld="$LLVM_MINGW/bin/ld.lld" \
+"$mingw/bin/clang" --target=aarch64-linux-gnu --sysroot="$sysroot" \
+    --gcc-toolchain="$sysroot/usr" -fuse-ld="$mingw/bin/ld.lld" \
     -shared -fPIC -O2 -I"$src/include" -I"$sysroot/usr/include/libdrm" \
     "$helper/npt_unix.c" "$helper/npt_unix_wsi.c" "$helper/npt_unix_virtgpu.c" \
     "$helper/npt_display_drm.c" -Wl,-z,defs,-soname,nptunix.so \
@@ -82,4 +106,5 @@ for arch in x86_64 aarch64; do
     install -m 644 "$client/src/virtio/neptune/nptunix/nptunix.dll" "$out/$arch-windows/nptunix.dll"
 done
 install -m 644 "$work/nptunix.so" "$out/aarch64-unix/nptunix.so"
+artifacts finish neptune "$inputs"
 echo ">> $out"

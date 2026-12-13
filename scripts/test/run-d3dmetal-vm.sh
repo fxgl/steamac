@@ -1,6 +1,6 @@
 #!/bin/sh
 # Boot an existing SteamOS disk and stage the opt-in D3DMetal Proton tool.
-# Build with ./build.sh host followed by ./build.sh d3dmetal.
+# Build with ./build.sh guest-artifacts followed by ./build.sh host.
 # Set D3DMETAL_FRAMEWORK_PATH to the local Apple evaluation framework.
 # Set DMN_LOG=info to trace D3DMetal imports and allocations.
 # Select "SteamMac D3DMetal" for the game in Steam.
@@ -45,31 +45,10 @@ for executable in "$render_server" "$out/steamac-vm"; do
     test -x "$executable" || { echo "not executable: $executable" >&2; exit 1; }
 done
 
-# An ordinary host rebuild can leave an older Intel worker next to a Venus-only dylib.
-python3 - "$out/host/lib" <<'PY'
-import ctypes
-import sys
-from pathlib import Path
-
-lib = Path(sys.argv[1])
-try:
-    ctypes.CDLL(str(lib / "libepoxy.0.dylib"))
-    renderer = ctypes.CDLL(str(lib / "libvirglrenderer.1.dylib"))
-except OSError as error:
-    raise SystemExit(f"Could not load the host renderer: {error}") from error
-query = renderer.virgl_renderer_get_cap_set
-query.argtypes = (ctypes.c_uint, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint))
-query.restype = None
-version, size = ctypes.c_uint(), ctypes.c_uint()
-query(7, ctypes.byref(version), ctypes.byref(size))
-if size.value == 0:
-    raise SystemExit("Host renderer has no Neptune capset. Build with ./build.sh d3dmetal.")
-PY
-
 run=$(mktemp -d "$root/work/d3dmetal-vm.XXXXXXXX")
 share=$run/share
 mkdir "$share"
-cp "$here/stage-d3dmetal-tool.py" "$share/"
+cp "$root/guest/layer/usr/lib/steamac/stage-d3dmetal-tool.py" "$share/"
 if [ -n "${DOZEN_DIR:-}" ]; then
     mkdir -p "$share/dozen/aarch64-unix"
     cp "$DOZEN_DIR/register.bat" "$share/dozen/"
@@ -148,10 +127,7 @@ export STEAMAC_DEFAULTS_DOMAIN=es.fxgam.steamac.d3dmetal-test STEAMAC_SENTRY=0
 # Waiting for the previous presentation can turn 60 Hz into 40 Hz on a 120 Hz Mac.
 # Set STEAMAC_EVEN_PACING=1 to compare with the launcher's minimum frame duration.
 export STEAMAC_EVEN_PACING=${STEAMAC_EVEN_PACING:-0}
-export STEAMAC_NEPTUNE=1 NPT_CAPSET_D3D12=1 NPT_BACKEND=d3dmetal
-export RENDER_SERVER_EXEC_PATH="$render_server"
-export D3DMETAL_FRAMEWORK_PATH
-export NPT_D3D12_LIBRARY_PATH="$adapter" NPT_D3D11_LIBRARY_PATH="$adapter" NPT_DXGI_LIBRARY_PATH="$adapter"
+export RENDER_SERVER_EXEC_PATH="$render_server" NPT_D3D12_LIBRARY_PATH="$adapter"
 
 vulkan_driver=moltenvk
 if [ -f "$out/host/lib/libvulkan_kosmickrisp.dylib" ]; then
@@ -160,12 +136,13 @@ fi
 
 # The only writable VM disk is the caller's disk. The launcher's disk lock
 # handles concurrent launches.
-cmdline='console=hvc0 loglevel=4 rootwait systemd.run="/usr/bin/mount -t virtiofs macshare /mnt" systemd.run="/bin/sh /mnt/run.sh" systemd.run_success_action=none systemd.run_failure_action=none'
+# This runner stages the selected payload itself, not the one in the normal guest layer.
+cmdline='console=hvc0 loglevel=4 rootwait steamac.gptk=0 systemd.run="/usr/bin/mount -t virtiofs macshare /mnt" systemd.run="/bin/sh /mnt/run.sh" systemd.run_success_action=none systemd.run_failure_action=none'
 echo "D3DMetal run logs: $run"
 set -- "$out/steamac-vm" --kernel "$guest/Image" --initrd "$guest/initramfs.cpio.gz" \
     --cmdline "$cmdline" --disk "$disk" --disk "$guest/steamac-layer.img:ro" \
     --share "$share" --no-share-library --mem 12288 --cpus 8 --display 1280x800 \
-    --vulkan-driver "$vulkan_driver" --no-ssh --no-crash-reports --perf-stats \
+    --gptk "$D3DMETAL_FRAMEWORK_PATH" --vulkan-driver "$vulkan_driver" --no-ssh --no-crash-reports --perf-stats \
     --control-fifo "$run/control" --log "$run/console.log"
 if [ "${DOZEN_TEST:-0}" = 1 ]; then
     "$@" >"$run/launcher.log" 2>&1

@@ -70,7 +70,7 @@ export function validate(value, rating = false) {
     vm_driver: choice(vm.driver, "vm.driver", ["moltenvk", "kosmickrisp"]),
     vm_wmtr: boolean(vm.wmtr, "vm.wmtr"),
   };
-  row.gfx = row.v === 2 && "gfx" in b ? choice(b.gfx, "gfx", ["vulkan", "dxmt"]) : null;
+  row.gfx = row.v === 2 && "gfx" in b ? choice(b.gfx, "gfx", ["vulkan", "dxmt", "gptk"]) : null;
   row.env = row.v === 2 && "env" in b ? profileEnv(b.env) : null;
   if ("game" in b) row.game = string(b.game, "game", 128, /^[^\p{Cc}\p{Cs}\p{Cf}]+$/u);
   if ("pcores" in mac) {
@@ -291,20 +291,21 @@ function mergeConfigs(sessions, ratings) {
  *  Require two distinct installs across either source and at least one "well" or "issues" rating:
  *  a window appearing is not evidence that the game plays (an error dialog opens one, STEAMAC-C5).
  *  Ties prefer launch success, then fewer early exits (missing rates last), then stable profile-key order.
- *  Unknown legacy graphics paths cannot be applied safely, so they never qualify. */
+ *  Only Vulkan and DXMT can be applied by a profile; GPTK must be set manually in Steam. */
 async function recommended(db, scope) {
   const group = "vm_driver, effective_gfx, env";
+  const applicable = { ...scope, where: `${scope.where} AND ${EFFECTIVE_GFX} IN ('vulkan', 'dxmt')` };
   const row = await db.prepare(`WITH session_reports AS (
-    ${normalizedReports("sessions", scope)}
+    ${normalizedReports("sessions", applicable)}
   ), rating_reports AS (
-    ${normalizedReports("ratings", scope)}
+    ${normalizedReports("ratings", applicable)}
   ), installs AS (
     SELECT vm_driver, effective_gfx, env, install FROM session_reports
     UNION
     SELECT vm_driver, effective_gfx, env, install FROM rating_reports
   ), profiles AS (
     SELECT ${group}, count(*) AS installs FROM installs
-    WHERE effective_gfx IS NOT NULL GROUP BY ${group} HAVING count(*) >= 2
+    GROUP BY ${group} HAVING count(*) >= 2
   ), ranked AS (
     SELECT *, row_number() OVER (PARTITION BY ${group} ORDER BY fps_avg IS NULL, fps_avg) AS fps_rank,
       count(fps_avg) OVER (PARTITION BY ${group}) AS fps_count FROM session_reports
@@ -353,9 +354,9 @@ export default {
       if (request.method === "OPTIONS") return json({ status: "ok" });
       if (isPost && request.method === "POST") return await post(request, env, path === "/v1/ratings");
       if (!isGet || request.method !== "GET") return json({ error: "Method not allowed" }, 405, { Allow: isGet ? "GET, OPTIONS" : "POST, OPTIONS" });
-      // Version every public aggregate shape so a deploy never serves a cached answer of the previous shape.
+      // Version aggregate answers so a deploy never serves a cached answer from the previous rules.
       const filters = hardwareFilters(url.searchParams);
-      const key = `${url.origin}${path}?${new URLSearchParams({ aggregates: "4", ...filters })}`;
+      const key = `${url.origin}${path}?${new URLSearchParams({ aggregates: "5", ...filters })}`;
       const now = Date.now(), expired = now - CACHE_TTL_S * 1000;
       const hit = await env.DB.prepare("SELECT body FROM responses WHERE key = ? AND created > ?").bind(key, expired).first("body");
       if (hit !== null) return cachedJSON(hit);

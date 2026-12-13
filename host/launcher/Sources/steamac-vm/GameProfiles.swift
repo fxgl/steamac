@@ -67,10 +67,13 @@ struct GameProfile: Codable, Equatable {
         let progress = BootProgress()
         var event: GuestGameEvent?
         progress.onGameEvent = { event = $0 }
-        progress.guestLine("game-gfx 42 dxmt")
-        if event != .gfx(appid: 42, gfx: "dxmt") { failures.append("profiles: game-gfx parsing") }
+        for gfx in ["dxmt", "vulkan", "gptk"] {
+            progress.guestLine("game-gfx 42 \(gfx)")
+            if event != .gfx(appid: 42, gfx: gfx) { failures.append("profiles: game-gfx parsing for \(gfx)") }
+        }
+        event = nil
         progress.guestLine("game-gfx 42 unknown")
-        if event != .gfx(appid: 42, gfx: "dxmt") { failures.append("profiles: invalid gfx accepted") }
+        if event != nil { failures.append("profiles: invalid gfx accepted") }
         return failures
     }
 }

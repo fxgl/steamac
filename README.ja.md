@@ -54,7 +54,8 @@ SteamOS から利用されます。Steam、Proton、FEX は Valve のハード�
 - 2 種類の Vulkan ドライバー：**KosmicKrisp**（Metal 4、macOS 26 以降ではデフォルト）と **MoltenVK**（Metal 3）。
 - **DXMT**（Direct3D 11 を Metal で直接実行、実験的）：デフォルトでは無効です。
   **Settings → Advanced → Allow DXMT** を有効にすると、ゲームごとのプロファイルで選択できます。
-- [D3DMetal (GPTK)](manual/ja/building.md#d3dmetal-gptk) はソースからビルドして試す実験的機能です。DMG には含まれません。
+- [GPTK (D3D11/12)](manual/ja/settings.md#gptk) は既定でオフです。**Settings → Advanced → Allow GPTK** で
+  ご自身の `D3DMetal.framework` を指定し、Steam でゲームごとに **SteamMac D3DMetal** を選びます。
 
 どのゲームがどの程度動作するかは、プレイヤーからの報告をまとめた[ゲーム統計](https://fxgl.github.io/steamac/games.html)で確認できます。
 

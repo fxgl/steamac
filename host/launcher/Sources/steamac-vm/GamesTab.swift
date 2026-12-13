@@ -203,19 +203,28 @@ private struct GameStatsRow: View {
         return parts.joined(separator: " · ")
     }
 
-    /// The newest session: "Last session: 54 FPS (1% low 31) · 5.4 GB game memory · KosmicKrisp", or
-    /// "Last session: no window appeared" for a launch that never showed.
+    /// The VM's Vulkan driver isn't the game's renderer for a Metal run.
     private var lastSession: String? {
         guard let r = game.sessions.first?.report else { return nil }
-        guard r.launched else { return String(localized: "Last session: no window appeared") }
-        var parts: [String] = []
+        let graphics: String
+        switch r.gfx {
+        case "gptk": graphics = "GPTK (D3DMetal)"
+        case "dxmt": graphics = "DXMT"
+        default:
+            let driver = LauncherSettings.VulkanDriver(rawValue: r.vm.driver)?.name ?? r.vm.driver
+            graphics = r.gfx == "vulkan" ? "Vulkan · " + driver : driver
+        }
+        guard r.launched else {
+            let failure = String(localized: "Last session: no window appeared")
+            return r.gfx == nil ? failure : failure + " · " + graphics
+        }
+        var parts = [graphics]
         if let f = r.fps {
             parts.append(String(localized: "\(Int(f.avg.rounded())) FPS (1% low \(Int(f.low1.rounded())))"))
         }
         if let mib = r.mem?.gameMiB {
             parts.append(String(localized: "\(ByteCountFormatter.string(fromByteCount: Int64(mib) << 20, countStyle: .memory)) game memory"))
         }
-        parts.append(LauncherSettings.VulkanDriver(rawValue: r.vm.driver)?.name ?? r.vm.driver)
         return String(localized: "Last session: \(parts.joined(separator: " · "))")
     }
 }

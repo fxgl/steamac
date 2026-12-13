@@ -67,6 +67,8 @@ Apache-2.0 WITH LLVM-exception (LICENSES/LLVM-15-Apache-2.0-WITH-LLVM-exception.
 LLVM 15.0.7, linked statically into libwmtr_host.dylib by airconv.
 
 Not covered by any license of this project:
+  Apple Game Porting Toolkit (including D3DMetal.framework) - not bundled or distributed
+    by this project. The optional GPTK graphics setting uses the user's own installation.
   scripts/keys/steamdeck-images.pem - Valve's public RAUC CA certificate, included only to
     verify the signature of SteamOS images downloaded from Valve.
   docs/media/ - screenshots and video of SteamOS, Steam and games: the depicted software and
@@ -79,7 +81,11 @@ Agreement for SteamOS and Steam Client Back-Up Image and the Steam Subscriber Ag
 Third-party software distributed in the app (FX Steam Launcher.app/Contents/Resources/licenses):
 libkrun, virglrenderer, MoltenVK, libepoxy, gvproxy, desync, zstd, ENet, nanors, sentry-cocoa, Sparkle, DXMT, LLVM, wmtr,
 the Linux kernel, busybox, dosfstools, e2fsprogs, btrfs-progs, Mesa and their dependencies, each
-under its own license. Complete corresponding source for the GPL and LGPL components of each release is attached
+under its own license. The app also includes UTM's d3dmetal-native adapter (MIT), its
+directx-native dependency (Apache-2.0), and Neptune's virglrenderer server and Mesa guest
+components (MIT with Apache-2.0 generated protocol code), Copyright 2026 Turing Software LLC
+and upstream contributors. The notices index records the source revisions.
+Complete corresponding source for the GPL and LGPL components of each release is attached
 to that release on GitHub (FX-Steam-Launcher-<version>-gpl-sources.tar).
 
 Steam, the Steam logo, SteamOS, Steam Deck and Steam Frame are trademarks and/or registered

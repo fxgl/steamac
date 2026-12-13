@@ -5,13 +5,18 @@
 #
 #   ./build.sh            host stack, guest kernel, guest Venus Mesa, disk image
 #   ./build.sh host       only the macOS side (MoltenVK, KosmicKrisp on macOS 26+, libepoxy,
-#                         virglrenderer, libkrun, launcher)
-#   ./build.sh guest      only the guest side (kernel, rootfs, Mesa, initramfs, layer, disk)
+#                         virglrenderer, D3DMetal worker and adapter, libkrun, launcher)
+#   ./build.sh guest      only the guest side (kernel, rootfs, Mesa, Neptune, initramfs, layer, disk)
 #   ./build.sh guest-artifacts  guest artifacts for packaging, without building a SteamOS disk
 #   ./build.sh dxmt       DXMT host executor + guest dlls/unixlib (requires Rosetta and linux/amd64 Docker)
-#   ./build.sh d3dmetal   D3DMetal renderer and Neptune Proton payload, after ./build.sh host
+#   ./build.sh d3dmetal   just the D3DMetal renderer, adapter and Neptune Proton payload
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
+
+renderer() {
+    host/virglrenderer/build.sh --neptune
+    host/virglrenderer/build-neptune-d3dmetal.sh
+}
 
 host() {
     host/moltenvk/build.sh
@@ -22,7 +27,7 @@ host() {
         echo "KosmicKrisp skipped: needs macOS 26 or newer" >&2
     fi
     host/libepoxy/build.sh
-    host/virglrenderer/build.sh
+    renderer
     host/libkrun/build.sh
     host/shader-store/build.sh
     host/launcher/build.sh
@@ -37,6 +42,7 @@ guest_artifacts() {
     else
         guest/mesa/build.sh
     fi
+    guest/neptune/build.sh
     scripts/build-image.sh initramfs layer
 }
 
@@ -52,8 +58,7 @@ case ${1:-all} in
     dxmt) host/dxmt/build.sh ;;
     d3dmetal)
         guest/neptune/build.sh
-        host/virglrenderer/build-neptune-d3dmetal.sh
-        host/virglrenderer/build.sh --neptune
+        renderer
         ;;
     all) guest; host ;;  # Launcher packaging requires current guest artifacts.
     *) echo "usage: $0 [all|host|guest|guest-artifacts|dxmt|d3dmetal]" >&2; exit 64 ;;

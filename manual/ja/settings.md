@@ -93,6 +93,23 @@ Shrink Disk は home の容量を減らします。Reclaim Disk Space は容量�
 --selftest-out DIR` は VM なしでウィンドウを開き、各タブの PNG を書き出します。`--control-fifo` には
 `settings TAB`、`settings-dump PNG`、`set KEY VALUE` (ウィンドウからの操作と同じ)、`restart` があります。
 
+### GPTK
+
+**Settings → Advanced → Allow GPTK** は既定で無効の実験的機能です。SteamOS から Mac のユーザー権限で
+動作するプロセスに描画コマンドを送るため、信頼できる VM だけで有効にしてください。
+
+1. Mac に Rosetta、SteamOS に **Proton 11.0 (ARM64)** をインストールします。
+   [Apple Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) の `D3DMetal.framework`
+   を Mac に保存します。アプリに含まれるのはアダプターだけで、Apple のフレームワークは含まれません。
+2. **Allow GPTK** をオンにし、フレームワークを選択して VM を再起動します。移動後は **Choose Framework…** で選び直します。
+3. GPTK は別の Proton プレフィックスを使うので、ローカルのセーブデータをバックアップします。Steam で D3D11 または
+   D3D12 ゲームの **プロパティ → 互換性** から **SteamMac D3DMetal** を指定します。他のゲームの設定は変わりません。
+   D3D10 には標準の Proton を使ってください。
+
+戻すには Steam の指定を解除します。GPTK をオフにして VM を再起動すると、選択を残しても標準の Proton と元の
+プレフィックスが使われます。フレームワークが見つからない場合や起動時の準備に失敗した場合も同様です。
+`--gptk /path/to/D3DMetal.framework` と `--no-gptk` は今回の起動だけに適用されます。
+
 ### ゲームごとのプロファイル
 
 **Settings → Games** は、マウスの自動キャプチャとは別に、Steam の app id ごとにプロファイルを保存します:
@@ -132,8 +149,9 @@ Vulkan ドライバーはプロセスごとではなく、**VM の起動ごと**
 の ExecStartPre がこの起動の同期を最大 5 秒待ち、その後、利用可能な最新の
 セットのスナップショットを取ります (タイムアウト時は保存済みのファイルを使います)。ゲスト → ホスト: `profiles-ok <sha256 of JSON> applied|pending`。
 `pending` は、Steam が別の適用済みセットで実行中であることを意味し、ランチャーは **Restart Steam**
-または **Later** を提案します。`game-gfx <appid> dxmt|vulkan` は `game-proton` の後に続き、実際の Proton の
-グラフィックスパスを示します。これは起動時の許可ではなく、`.steamac-dxmt` マーカーから検出されます。
+または **Later** を提案します。`game-proton` に続く `game-gfx <appid> dxmt|vulkan|gptk` は実際の経路を示します。
+起動時の許可ではなく、実行中のゲームの D3DMetal プレフィックスで GPTK を、
+Proton の `.steamac-dxmt` マーカーで DXMT を判別します。
 未知の動詞は引き続き無視されるため、新旧のホスト/ゲストの組み合わせでも動作します。
 
 Steam の起動時、プロファイルの起動用の語は `steam-title-defaults` の組み込みエントリーを上書きします。プロファイルに

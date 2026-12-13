@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Stage an opt-in D3DMetal Proton tool without editing the game or stock Proton."""
 
+import os
 from pathlib import Path
 import runpy
 import shlex
@@ -13,7 +14,9 @@ import uuid
 TOOL = "steamac_d3dmetal_test"
 PROTON = "Proton 11.0 (ARM64)"
 SOURCE = "/usr/lib/steamac/steam-dxmt-tool"
+BOOT_FILE = Path("/proc/sys/kernel/random/boot_id")
 MARKER = ".steamac-d3dmetal-test"
+READY = ".steamac-d3dmetal-ready"
 DXVK = Path("files/lib/wine/dxvk/aarch64-windows")
 VKD3D = Path("files/lib/wine/vkd3d-proton/aarch64-windows")
 OVERLAYS = {
@@ -25,8 +28,9 @@ OVERLAYS = {
 RUN = r"""#!/bin/sh
 set -eu
 here=${0%/*}
-# A previous boot's tool may still be selected in Steam even if staging failed.
-if [ "$(cat @BOOT_FILE@ 2>/dev/null)" != "@BOOT_ID@" ]; then
+unset STEAMAC_GPTK_RUN
+# Steam may still have the tool selected after a failed stage or an opt-out.
+if [ ! -f "$here/@READY@" ] || [ "$(cat @BOOT_FILE@ 2>/dev/null)" != "@BOOT_ID@" ]; then
     exec @STOCK@ "$@"
 fi
 export STEAM_COMPAT_DATA_PATH="${STEAM_COMPAT_DATA_PATH:?}-steamac-@MODE@"
@@ -67,12 +71,25 @@ if [ -d "$here/dozen" ]; then
         cp "$system32/register-dozen.bat" "$marker"
     fi
 fi
+# getcompatpath can itself start Wine. Only the final direct game launch
+# inherits this marker; the progress agent also checks Wine's active prefix.
+case "@MODE@:${1:-}" in
+    d3dmetal:run|d3dmetal:waitforexitandrun) export STEAMAC_GPTK_RUN=1 ;;
+esac
 exec "$here/proton" "$@"
 """
 
 
 def stage_tool(steam, payload, dxmt, *, dozen=False, scratch_root=None,
-               boot_file=Path("/proc/sys/kernel/random/boot_id")):
+               boot_file=BOOT_FILE):
+    mode = "dozen" if dozen else "d3dmetal"
+    destination = (scratch_root / "bundle" if scratch_root is not None
+                   else steam / "compatibilitytools.d" / f"steamac-{mode}-test")
+    if destination.is_symlink() or (destination.exists() and not (destination / MARKER).is_file()):
+        raise ValueError(f"refusing to replace an unmanaged tool at {destination}")
+    # Disarm the saved tool before staging, including on a Steam restart in this boot.
+    (destination / "tool" / READY).unlink(missing_ok=True)
+
     stock = (steam / "steamapps/common" / PROTON).resolve()
     # Both tools rely on Proton resolving DLLs relative to the staged entry point.
     if dxmt["ARGV0_BASE"] not in (stock / "proton").read_text():
@@ -82,7 +99,6 @@ def stage_tool(steam, payload, dxmt, *, dozen=False, scratch_root=None,
     if manifest.count(command) != 1 or not (stock / "files/bin-arm64/wine").is_file():
         raise ValueError("unsupported SteamOS Proton 11 layout")
 
-    mode = "dozen" if dozen else "d3dmetal"
     tool_id = TOOL + "_dozen" if dozen else TOOL
     name = "SteamMac D3DMetal (Dozen)" if dozen else "SteamMac D3DMetal"
     overlays = {target: payload / "x86_64-windows" / dll for dll, target in OVERLAYS.items()}
@@ -91,14 +107,9 @@ def stage_tool(steam, payload, dxmt, *, dozen=False, scratch_root=None,
         overlays[DXVK / "d3d9.dll"] = payload / "x86_64-windows/d3d9.dll"
         for target in list(overlays):
             overlays[target.parent.with_name("i386-windows") / target.name] = payload / "i386-windows" / target.name
-    destination = steam / "compatibilitytools.d" / f"steamac-{mode}-test"
-    if scratch_root is not None:
-        destination = scratch_root / "bundle"
-    if destination.is_symlink() or (destination.exists() and not (destination / MARKER).is_file()):
-        raise ValueError(f"refusing to replace an unmanaged tool at {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     private_dirs = {parent for path in overlays for parent in path.parents}
-    private_files = dxmt["SKIP"] | {"run", "transport", "dozen"}
+    private_files = dxmt["SKIP"] | {"run", "transport", "dozen", READY}
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".d3dmetal-stage-") as folder:
         scratch = Path(folder)
         bundle = scratch / "bundle"
@@ -137,7 +148,7 @@ def stage_tool(steam, payload, dxmt, *, dozen=False, scratch_root=None,
         launcher = tool / "run"
         boot_id = uuid.UUID(boot_file.read_text().strip())
         launcher.write_text(RUN.replace("@MODE@", mode).replace("@BOOT_ID@", str(boot_id))
-                            .replace("@BOOT_FILE@", shlex.quote(str(boot_file)))
+                            .replace("@READY@", READY).replace("@BOOT_FILE@", shlex.quote(str(boot_file)))
                             .replace("@STOCK@", shlex.quote(str(stock / "proton"))))
         launcher.chmod(0o755)
         (tool / "toolmanifest.vdf").write_text(manifest.replace(command, '"/run %verb%"'))
@@ -147,6 +158,7 @@ def stage_tool(steam, payload, dxmt, *, dozen=False, scratch_root=None,
             '"from_oslist" "windows"\n"to_oslist" "linux"\n} } }\n'
         )
         (bundle / MARKER).touch()
+        (tool / READY).touch()
         previous = scratch / "previous"
         if destination.exists():
             destination.rename(previous)
@@ -159,10 +171,28 @@ def stage_tool(steam, payload, dxmt, *, dozen=False, scratch_root=None,
     return destination
 
 
-if __name__ == "__main__":
+def main(args):
     steam = Path.home() / ".local/share/Steam"
-    if len(sys.argv) not in (2, 3, 4) or (len(sys.argv) > 2 and sys.argv[2] != "--dozen"):
-        raise SystemExit("usage: stage-d3dmetal-tool.py PAYLOAD [--dozen [SCRATCH]]")
-    scratch = Path(sys.argv[3]) if len(sys.argv) == 4 else None
-    print(stage_tool(steam, Path(sys.argv[1]), runpy.run_path(SOURCE),
-                     dozen=len(sys.argv) > 2, scratch_root=scratch))
+    if args == ["--boot"]:
+        cmdline = Path(os.environ.get("STEAMAC_CMDLINE", "/proc/cmdline"))
+        if "steamac.gptk=1" not in shlex.split(cmdline.read_text()):
+            return
+        here = Path(__file__).resolve().parent
+        steam = Path(os.environ.get("STEAMAC_STEAM_ROOT", steam))
+        payload = Path(os.environ.get("STEAMAC_NEPTUNE_DIR", here / "neptune-payload"))
+        boot_file = Path(os.environ.get("STEAMAC_BOOT_ID_FILE", BOOT_FILE))
+        tool = stage_tool(steam, payload, runpy.run_path(here / "steam-dxmt-tool"), boot_file=boot_file)
+        print(f"Staged D3DMetal Proton tool {tool}")
+        return
+    if len(args) not in (1, 2, 3) or (len(args) > 1 and args[1] != "--dozen"):
+        raise SystemExit("usage: stage-d3dmetal-tool.py --boot | PAYLOAD [--dozen [SCRATCH]]")
+    scratch = Path(args[2]) if len(args) == 3 else None
+    print(stage_tool(steam, Path(args[0]), runpy.run_path(SOURCE),
+                     dozen=len(args) > 1, scratch_root=scratch))
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError) as error:
+        sys.exit(f"stage-d3dmetal-tool: {error}")

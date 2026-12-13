@@ -91,6 +91,21 @@ exFAT 立即分配全部新增容量，故先检查其空闲空间。终端（St
 --selftest-out DIR` 无虚拟机打开窗口并为每选项卡写 PNG；`--control-fifo` 支持
 `settings TAB`、`settings-dump PNG`、`set KEY VALUE`（与窗口等效）、`restart`。
 
+### GPTK
+
+**设置 → 高级 → 允许 GPTK** 是默认关闭的实验性功能。SteamOS 可向以你的 Mac 用户身份运行的进程发送图形指令，
+因此只应为可信的虚拟机启用此功能。
+
+1. 在 Mac 上安装 Rosetta，在 SteamOS 中安装 **Proton 11.0 (ARM64)**。将
+   [Apple Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) 中的 `D3DMetal.framework`
+   保存到 Mac。应用仅包含适配器，不包含 Apple 的框架。
+2. 打开**允许 GPTK**，选择框架，然后重启虚拟机。移动框架后，请点击**选择框架…**更新路径。
+3. GPTK 使用独立的 Proton 前缀，请先备份本地存档。在 Steam 中打开 D3D11 或 D3D12 游戏的**属性 → 兼容性**，
+   强制使用指定兼容工具并选择 **SteamMac D3DMetal**。其他游戏不受影响。D3D10 游戏请使用原版 Proton。
+
+取消强制指定即可恢复原设置。关闭 GPTK 并重启虚拟机后，即使 Steam 仍选用该工具，也会使用原版 Proton 和原前缀。
+找不到框架或启动时无法准备工具时同样如此。可用 `--gptk /path/to/D3DMetal.framework` 或 `--no-gptk` 仅覆盖本次启动。
+
 ### 单独配置游戏
 
 **设置 → 游戏**为每个 Steam app id 保存配置，与鼠标自动捕获无关：
@@ -124,8 +139,9 @@ Vulkan 驱动按**每次虚拟机启动**选择，而非按进程选择。游戏
 图形及游戏启动选项准备之前，ExecStartPre `steam-profiles-wait` 最多等待本次启动的同步 5 秒，
 随后为最新可用集合建立快照（超时则使用持久化文件）。客户机 → 宿主：
 `profiles-ok <JSON 的 sha256> applied|pending`；`pending` 表示正在运行的 Steam 使用了不同的配置集合，
-启动器会提供**重启 Steam**或**稍后**。`game-gfx <appid> dxmt|vulkan` 紧随 `game-proton`，
-根据 Proton 的 `.steamac-dxmt` 标记报告实际图形路径，而非本次启动是否允许 DXMT。
+启动器会提供**重启 Steam**或**稍后**。`game-gfx <appid> dxmt|vulkan|gptk` 紧随 `game-proton`。
+代理根据运行中游戏的 D3DMetal 前缀识别 GPTK，根据 Proton 的 `.steamac-dxmt` 标记识别 DXMT，
+而不是根据启动时是否允许使用这些功能。
 未知命令仍会被忽略，以兼容新旧宿主/客户机组合。
 
 Steam 启动时，配置中的启动选项覆盖 `steam-title-defaults` 的内置条目；没有配置 `env` 时，

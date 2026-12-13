@@ -29,6 +29,8 @@ INPUTS = {
     "mesa": MESA_INPUTS,
     "mesa-aarch64": MESA_INPUTS,
     "mesa-x86": MESA_INPUTS,
+    "neptune": ("guest/neptune", ":(exclude)guest/neptune/dozen",
+                "scripts/config.env", "docker/steamac.disk-builder.Dockerfile"),
     "layer": ("guest/layer/usr", "guest/progress-agent", "scripts/build-image.sh",
               "docker/steamac.disk-builder.Dockerfile",
               "scripts/steps/25-progress-agent.sh", "scripts/steps/30-layer.sh") + MESA_INPUTS,
@@ -44,6 +46,9 @@ OUTPUTS = {
         "usr/lib/libEGL_mesa.so*", "usr/lib/libgbm.so*", "usr/lib/dri", "usr/lib/gbm", "usr/share/glvnd",
         "usr/share/drirc.d")),
     "mesa-x86": (OUT / "mesa-venus/usr/share/guestos", OUT / "mesa-venus/usr/lib/steamac"),
+    "neptune": tuple(OUT / "neptune-payload" / p for p in (
+        "x86_64-windows/d3d11.dll", "x86_64-windows/dxgi.dll", "x86_64-windows/d3d12.dll",
+        "x86_64-windows/nptunix.dll", "aarch64-windows/nptunix.dll", "aarch64-unix/nptunix.so")),
     "layer": (OUT / "steamac-layer.img", OUT / "steamac-layer.img.rustc-version"),
 }
 COMMANDS = {
@@ -52,6 +57,7 @@ COMMANDS = {
     "mesa": "scripts/build-image.sh builder rootfs && guest/mesa/build.sh",
     "mesa-aarch64": "guest/mesa/build.sh fetch aarch64",
     "mesa-x86": "guest/mesa/build.sh fetch x86",
+    "neptune": "guest/neptune/build.sh",
     "layer": "scripts/build-image.sh builder layer",
 }
 
@@ -63,7 +69,7 @@ def fail(kind, reason):
 def stamp_path(kind, resources=None):
     if resources is not None:
         return resources / (OUTPUTS[kind][0].name + ".inputs.json")
-    if kind.startswith("mesa-"):
+    if kind.startswith("mesa-") or kind == "neptune":
         return OUT / (kind + ".inputs.json")
     return OUTPUTS[kind][0].with_name(OUTPUTS[kind][0].name + ".inputs.json")
 
@@ -123,9 +129,13 @@ def input_digest(kind):
             fail(kind, f"missing/invalid source input ({error})")
     if kind in ("initramfs", "layer"):
         add_record(digest, "SOURCE_DATE_EPOCH", os.environ.get("SOURCE_DATE_EPOCH", "1767225600"))
+    if kind == "neptune":
+        for override in ("LLVM_MINGW", "STEAMAC_AARCH64_SYSROOT"):
+            add_record(digest, override, os.environ.get(override, ""))
     if kind == "layer":
-        check("mesa")
-        add_record(digest, "mesa-receipt", file_digest(stamp_path("mesa")))
+        for prerequisite in ("mesa", "neptune"):
+            check(prerequisite)
+            add_record(digest, f"{prerequisite}-receipt", file_digest(stamp_path(prerequisite)))
         # These optional build outputs are ignored by Git, so ls-files cannot
         # include them. Bind both their absence and their complete working-tree bytes.
         for optional in ("dxmt", "fossilize"):
@@ -155,6 +165,8 @@ def output_digest(kind, resources=None):
     paths = OUTPUTS[kind] if resources is None else tuple(resources / path.name for path in OUTPUTS[kind])
     for index, pattern in enumerate(paths):
         for path in output_paths(pattern):
+            if kind == "neptune" and (path.is_symlink() or not path.is_file() or not path.stat().st_size):
+                raise ValueError(f"missing or invalid Neptune payload file: {path}")
             hash_tree(digest, path, f"{index}" if path == pattern else f"{index}/{path.name}")
     return digest.hexdigest()
 

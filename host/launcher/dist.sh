@@ -67,8 +67,22 @@ if [[ $sentry_upload == 1 ]]; then
        $(dwarfdump --uuid "$OUT/dSYMs/steamac-vm.dSYM" 2>/dev/null | awk '{print $2; exit}') ]] \
         || die "work/out/dSYMs/steamac-vm.dSYM is not the app's steamac-vm: rebuild with build.sh"
 fi
-# An already assembled app is not an escape hatch around guest provenance.
-# Check its own sealed resource bytes and receipts before touching dist/.
+# An already assembled app is not an escape hatch around required components
+# and guest provenance. Check it before touching dist/.
+[[ -s "$SRC/Contents/Resources/virgl_render_server" && -x "$SRC/Contents/Resources/virgl_render_server" \
+   && $(lipo -archs "$SRC/Contents/Resources/virgl_render_server") == x86_64 ]] \
+    || die "missing or invalid Neptune render worker in $SRC (rebuild the app)"
+[[ -s "$SRC/Contents/Frameworks/libd3dmetal-native.dylib" \
+   && $(lipo -archs "$SRC/Contents/Frameworks/libd3dmetal-native.dylib") == x86_64 ]] \
+    || die "missing or invalid D3DMetal adapter in $SRC (rebuild the app)"
+for notice in virglrenderer-Neptune/COPYING virglrenderer-Neptune/LICENSE-neptune-protocol \
+              virglrenderer-Neptune-directx-native/LICENSE d3dmetal-native/LICENSE \
+              d3dmetal-native-directx-native/LICENSE Neptune-guest/docs/license.rst \
+              Neptune-guest/licenses/MIT Neptune-guest/licenses/Apache-2.0 Neptune-guest/LICENSE-neptune-protocol \
+              Neptune-guest-MinGW-w64/COPYING.MinGW-w64-runtime.txt Neptune-guest-MinGW-w64/COPYING.MinGW-w64.txt \
+              Neptune-guest-MinGW-w64/COPYING Neptune-guest-LLVM/LICENSE.TXT THIRD-PARTY-NOTICES.txt; do
+    [[ -s "$SRC/Contents/Resources/licenses/$notice" ]] || die "missing Neptune license $notice in $SRC (rebuild the app)"
+done
 python3 "$ROOT/scripts/guest-artifacts.py" check-bundle "$SRC/Contents/Resources"
 # Releases ship every UI string in every language (build.sh only warns).
 python3 "$HERE/l10n.py" check --strict
@@ -124,6 +138,8 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK"
 APP="$WORK/$NAME.app"
 ditto "$SRC" "$APP"
+toolkit=$(find "$APP/Contents" \( -iname 'D3DMetal.framework' -o -iname 'libd3dshared.dylib' \) -print -quit)
+[[ -z "$toolkit" ]] || die "the app must not contain Apple Game Porting Toolkit binaries: $toolkit"
 /usr/libexec/PlistBuddy -c 'Delete :SteamacBuildOut' "$APP/Contents/Info.plist" 2>/dev/null || true
 # Official builds report crash events as environment "release" only when this key names the team
 # whose Developer ID signed the running code (CrashReporting.buildKind); everything else, including
@@ -155,6 +171,9 @@ while IFS= read -r -d '' f; do
     for e in ${bundle_exes[@]+"${bundle_exes[@]}"}; do [[ $f == "$e" ]] && continue 2; done
     file -b "$f" | grep -q '^Mach-O' && nested+=("$f")
 done < <(find "$APP/Contents" -type f -print0)
+# The Intel worker can open the same-team adapter and Apple's signed D3DMetal
+# with standard hardened-runtime library validation. Do not copy the main
+# application's entitlements to this executable.
 for f in "${nested[@]}"; do sign "$f"; done
 for b in ${bundles[@]+"${bundles[@]}"}; do sign "$b"; done
 sign --entitlements "$ENTITLEMENTS" "$APP"

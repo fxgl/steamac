@@ -54,7 +54,8 @@ Updates install from inside the app (**Check for Updates…** in the app menu).
 - Two Vulkan drivers: **KosmicKrisp** (Metal 4, macOS 26+, the default there) and **MoltenVK** (Metal 3).
 - **DXMT** (Direct3D 11 straight to Metal, experimental): off by default; after
   **Settings → Advanced → Allow DXMT** a per-game profile can select it.
-- [D3DMetal (GPTK)](manual/building.md#d3dmetal-gptk) is available in source builds only.
+- [GPTK (D3D11/12)](manual/settings.md#gptk) is off by default. **Settings → Advanced → Allow GPTK**
+  uses your copy of Apple’s `D3DMetal.framework`. Choose **SteamMac D3DMetal** per game in Steam.
 
 Which games run and how well, reported by players: [game statistics](https://fxgl.github.io/steamac/games.html).
 

@@ -110,6 +110,24 @@ For tests: `STEAMAC_DEFAULTS_DOMAIN=<domain>` substitutes the settings domain; `
 --selftest-out DIR` opens the window without a VM and writes a PNG of each tab; `--control-fifo` has
 `settings TAB`, `settings-dump PNG`, `set KEY VALUE` (as from the window), `restart`.
 
+### GPTK
+
+**Settings → Advanced → Allow GPTK** is experimental and off by default. Enable it only for a trusted VM:
+SteamOS can send graphics commands to a process running as your Mac user.
+
+1. Install Rosetta on the Mac and **Proton 11.0 (ARM64)** in SteamOS. Keep a local copy of
+   `D3DMetal.framework` from [Apple’s Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/).
+   The app includes the adapter, not Apple’s framework.
+2. Turn on **Allow GPTK**, select the framework and restart the VM. Use **Choose Framework…** if you move it.
+3. Back up local saves: GPTK uses a separate Proton prefix. In Steam, open the D3D11 or D3D12 game's
+   **Properties → Compatibility**, force a compatibility tool and choose **SteamMac D3DMetal**.
+   Other games keep their current settings. Use stock Proton for D3D10.
+
+To switch back, clear the override in Steam. Turning GPTK off and restarting the VM also makes a saved
+selection use stock Proton and its original prefix. The same applies if the framework is missing or
+the tool could not be prepared at startup. `--gptk /path/to/D3DMetal.framework` and `--no-gptk`
+override the setting for one run.
+
 ### Per-game profiles
 
 **Settings → Games** stores a profile per Steam app id, separately from mouse auto-capture:
@@ -149,8 +167,9 @@ and `driver` stays host-side. The guest atomically persists it in
 ExecStartPre waits up to 5 s for this boot's synchronization, then snapshots the latest available
 set (using the persisted file on timeout). Guest → host: `profiles-ok <sha256 of JSON> applied|pending`;
 `pending` means Steam is running with a different applied set and the launcher offers **Restart Steam**
-or **Later**. `game-gfx <appid> dxmt|vulkan` follows `game-proton` and describes the actual Proton
-graphics path, detected from its `.steamac-dxmt` marker rather than the boot permission.
+or **Later**. `game-gfx <appid> dxmt|vulkan|gptk` follows `game-proton`. The agent identifies
+GPTK by the running game's D3DMetal prefix and DXMT by Proton's `.steamac-dxmt` marker.
+Enabling a backend in Settings alone does not count as using it.
 Unknown verbs remain ignored so old/new host/guest combinations work.
 
 On Steam start, profile launch words override `steam-title-defaults`' built-in entry; with no
