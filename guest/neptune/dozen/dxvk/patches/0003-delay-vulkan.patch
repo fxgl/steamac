@@ -1,0 +1,17 @@
+Subject: [PATCH] d3d9: defer the Vulkan loader until the first Vulkan call
+Source: doitsujin/dxvk v1.10.3
+
+Some D3D12 games load d3d9.dll without creating a D3D9 device. Leave
+vkGetInstanceProcAddr unresolved until DXVK actually needs Vulkan.
+
+diff --git a/src/d3d9/meson.build b/src/d3d9/meson.build
+--- a/src/d3d9/meson.build
++++ b/src/d3d9/meson.build
+@@ -45,6 +45,7 @@
+ d3d9_dll = shared_library('d3d9'+dll_ext, d3d9_src, glsl_generator.process(d3d9_shaders), d3d9_res,
+   name_prefix         : '',
+   dependencies        : [ dxso_dep, dxvk_dep ],
++  link_args           : [ '-Wl,--delayload=vulkan-1.dll', '-ldelayimp' ],
+   include_directories : dxvk_include_path,
+   install             : true,
+   vs_module_defs      : 'd3d9'+def_spec_ext,
