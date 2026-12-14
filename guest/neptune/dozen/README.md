@@ -58,9 +58,10 @@ GPTK_TEST=1 sh scripts/test/run-d3dmetal-vm.sh "$DISK" work/out
 sh scripts/test/run-d3dmetal-vm.sh "$DISK" work/out
 ```
 
-The first boot uses a temporary prefix and shuts down. The runner exits with an error if a
-probe fails. Look for `GPTK probe status 0` in
-`share/guest.log`. Both 32-bit and 64-bit probes check Vulkan readback, D3D9 rendering (120 presents)
+The first boot runs headless without the Steam client, uses a temporary prefix and shuts down.
+The runner returns a nonzero status on failure. A successful run logs `GPTK probe status 0`
+in `share/guest.log`.
+Both 32-bit and 64-bit probes check Vulkan readback, D3D9 rendering (120 presents)
 and direct D3D11 without Vulkan. The Vulkan test verifies a fill across two 4 MiB upload chunks and
 a partial tail. D3D11 copies between two staging buffers that each exceed the 16 MiB map pool.
 The 64-bit probes also check D3D10 readback, the D3D10.1 entry point at feature level 10.0
