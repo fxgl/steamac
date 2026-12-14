@@ -1,4 +1,4 @@
-/* Verify optional D3D12 resource outputs and fence feedback across Neptune.
+/* Verify D3D12 replies, concurrent root signatures and fence feedback across Neptune.
  * Build with x86_64-w64-mingw32-clang neptune-d3d12.c -ld3d12 -o neptune-d3d12.exe.
  * Run under the D3DMetal Proton tool or pass the executable to run-d3dmetal-vm.sh.
  */
@@ -8,6 +8,47 @@
 #include <d3d12.h>
 #include <inttypes.h>
 #include <stdio.h>
+
+static DWORD WINAPI serialize_root_signature(void *start)
+{
+    if (WaitForSingleObject(start, 10000) != WAIT_OBJECT_0)
+        return E_FAIL;
+    const D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc = { .Version = D3D_ROOT_SIGNATURE_VERSION_1_1 };
+    ID3DBlob *blob = NULL;
+    HRESULT hr = D3D12SerializeVersionedRootSignature(&desc, &blob, NULL);
+    if (SUCCEEDED(hr) && (!blob || !ID3D10Blob_GetBufferSize(blob) || !ID3D10Blob_GetBufferPointer(blob)))
+        hr = E_FAIL;
+    if (blob)
+        ID3D10Blob_Release(blob);
+    return hr;
+}
+
+static BOOL check_root_signatures(void)
+{
+    /* One ring heartbeat must not count as three misses for four waiters. */
+    HANDLE threads[4];
+    HANDLE start = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!start)
+        return FALSE;
+    unsigned count = 0;
+    for (; count < ARRAYSIZE(threads); ++count) {
+        threads[count] = CreateThread(NULL, 0, serialize_root_signature, start, 0, NULL);
+        if (!threads[count])
+            break;
+    }
+    BOOL ok = SetEvent(start) && count == ARRAYSIZE(threads);
+    for (unsigned i = 0; i < count; ++i) {
+        DWORD result = E_FAIL;
+        if (WaitForSingleObject(threads[i], INFINITE) != WAIT_OBJECT_0 ||
+            !GetExitCodeThread(threads[i], &result) || FAILED(result)) {
+            printf("Root signature worker %u failed with %#lx\n", i, result);
+            ok = FALSE;
+        }
+        CloseHandle(threads[i]);
+    }
+    CloseHandle(start);
+    return ok;
+}
 
 int main(void)
 {
@@ -89,6 +130,10 @@ int main(void)
     }
     puts("D3D12 resource allocation passed with optional details omitted");
     fflush(stdout);
+
+    if (!check_root_signatures())
+        goto done;
+    puts("D3D12 concurrent root signature serialization passed");
 
     D3D12_FEATURE_DATA_D3D12_OPTIONS options = {0};
     operation = "CheckFeatureSupport";

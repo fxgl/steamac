@@ -1,0 +1,115 @@
+Subject: [PATCH] neptune: track missed heartbeats per wait
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+Four callers waiting on the same slow command can sample the same healthy
+heartbeat. With a shared counter the first records progress and the other
+three declare the renderer lost. Keep the history local to each wait for
+space or a reply. A stopped heartbeat still trips the same threshold.
+
+diff --git a/src/virtio/neptune/npt_ring.c b/src/virtio/neptune/npt_ring.c
+--- a/src/virtio/neptune/npt_ring.c
++++ b/src/virtio/neptune/npt_ring.c
+@@ -40,6 +40,12 @@
+
+ /* Grows on demand. */
+ #define NPT_RING_REPLY_POOL_MIN_SIZE (1u << 20)
++
++/* Waiters on the same ring can sample one heartbeat concurrently. */
++struct npt_ring_watchdog {
++   uint32_t heartbeat_seen;
++   uint32_t misses;
++};
+
+ /*
+  * Adaptive backoff with watchdog.  After warn_order iters, check the
+@@ -49,7 +55,8 @@
+  * wanted (pre-shmem-map paths).
+  */
+ static void
+-npt_ring_relax(struct npt_ring *ring, uint32_t *iter)
++npt_ring_relax(struct npt_ring *ring, uint32_t *iter,
++               struct npt_ring_watchdog *watchdog)
+ {
+    /* busy_wait_order=8 (256 yields) hides a virtio-gpu HOST3D blob
+     * page-staleness race: each yield is a scheduler slice for the
+@@ -86,10 +93,10 @@
+        * A counter stuck at 0 counts too: it is either a host that never
+        * serviced CREATE_RING or a mapping torn down to the zero page
+        * (WDDM TDR removed the D3DKMT device). */
+-      if (beat != ring->heartbeat_seen) {
+-         ring->heartbeat_seen = beat;
+-         ring->watchdog_misses = 0;
+-      } else if (++ring->watchdog_misses >= max_misses) {
++      if (beat != watchdog->heartbeat_seen) {
++         watchdog->heartbeat_seen = beat;
++         watchdog->misses = 0;
++      } else if (++watchdog->misses >= max_misses) {
+          const uint32_t head =
+             atomic_load_explicit(ring->head, memory_order_acquire);
+          const uint32_t tail =
+@@ -97,11 +104,11 @@
+          npt_log("watchdog: ring %llu heartbeat stopped at %u for %u "
+                  "checks, status=0x%x head=%u tail=%u cur=%u is_tls=%d -- "
+                  "host worker gone; marking renderer lost",
+-                 (unsigned long long)ring->id, beat, ring->watchdog_misses,
++                 (unsigned long long)ring->id, beat, watchdog->misses,
+                  status, head, tail, ring->cur, (int)ring->is_tls_ring);
+          if (ring->renderer)
+             npt_renderer_set_lost(ring->renderer);
+-         ring->watchdog_misses = 0;
++         watchdog->misses = 0;
+       }
+    }
+ }
+@@ -625,6 +632,7 @@
+
+    /* Wait with adaptive backoff -- raw thrd_yield burns CPU when the
+     * host falls behind. */
++   struct npt_ring_watchdog watchdog = {0};
+    uint32_t iter = 0;
+    while (!npt_ring_has_space(ring, size)) {
+       if (npt_ring_load_status(ring) & NPT_RING_STATUS_FATAL_BIT)
+@@ -639,7 +647,7 @@
+          npt_log("wait_space: ring %llu size=%u head=%u tail=%u cur=%u iter=%u",
+                  (unsigned long long)ring->id, size, head, tail, ring->cur, iter);
+       }
+-      npt_ring_relax(ring, &iter);
++      npt_ring_relax(ring, &iter, &watchdog);
+    }
+
+    npt_profile_record_full_wait(&ring->profile, iter);
+@@ -957,6 +965,7 @@
+     * bookkeeping that reconciles the guest VMA with the host memfd
+     * pages -- without that, reads after head-advance can see stale
+     * bytes. */
++   struct npt_ring_watchdog watchdog = {0};
+    uint32_t iter = 0;
+    while (!npt_ring_seqno_status(ring, seqno)) {
+       if (npt_ring_load_status(ring) & NPT_RING_STATUS_FATAL_BIT)
+@@ -973,7 +982,7 @@
+          npt_log("wait_seqno: ring %llu target=%u head=%u tail=%u cur=%u iter=%u",
+                  (unsigned long long)ring->id, seqno, head, tail, ring->cur, iter);
+       }
+-      npt_ring_relax(ring, &iter);
++      npt_ring_relax(ring, &iter, &watchdog);
+    }
+    return iter;
+ }
+diff --git a/src/virtio/neptune/npt_ring.h b/src/virtio/neptune/npt_ring.h
+--- a/src/virtio/neptune/npt_ring.h
++++ b/src/virtio/neptune/npt_ring.h
+@@ -286,14 +286,6 @@
+    /* buffer_size >> NPT_RING_DIRECT_ORDER. */
+    uint32_t direct_size;
+
+-   /* Bumped each time npt_ring_relax finds the host heartbeat
+-    * unchanged; reset when it moves.  At the threshold the renderer is marked lost so a
+-    * dead host worker fails the device instead of spinning forever. */
+-   uint32_t watchdog_misses;
+-   /* Heartbeat counter (status bits 8..31) as of the last watchdog
+-    * check. */
+-   uint32_t heartbeat_seen;
+-
+    /* Virtqueue-seqno roundtrip counter.  Minted outside ring->lock, so
+     * seqnos can enter the ring out of order; the host stores the maximum
+     * and a wait for an older seqno is already satisfied by a newer one. */
