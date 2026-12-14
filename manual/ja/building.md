@@ -268,8 +268,9 @@ Apple のフレームワークはビルドには不要で、同梱しません�
 SteamOS ディスクなしでビルドするには `./build.sh guest-artifacts`、次に `./build.sh host` を実行します。
 `./build.sh d3dmetal` はコンポーネントのみを再ビルドします。配布用にはレイヤーとアプリを再ビルドしてください。
 
-Windows Vulkan と D3D9 には別途 [Dozen](../../guest/neptune/dozen/README.md) と DXIL が必要です。
-診断時には VM を停止してください。D3D11/12 のみなら `DOZEN_DIR` は設定しません。
+[Windows Vulkan と D3D9/10](../../guest/neptune/dozen/README.md) を使うには、`DXIL_DLL` と `DXIL_X86`
+を設定してから `./build.sh d3dmetal` を実行します。診断用スクリプトは `work/out/gptk` があればそれを使い、
+なければ標準の D3D11/12 を使います。実行前に VM を停止してください。
 ```sh
 D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
   sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
