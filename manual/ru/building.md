@@ -281,8 +281,9 @@ SSH включён у dev-лаунчера (`work/out/steamac-vm`, `./run.sh`, �
 Чтобы собрать приложение без диска SteamOS, выполните `./build.sh guest-artifacts`, затем `./build.sh host`.
 `./build.sh d3dmetal` пересобирает только компоненты; для упаковки обновите слой и приложение.
 
-Для Windows Vulkan и D3D9 по-прежнему нужны [отдельная сборка Dozen](../../guest/neptune/dozen/README.md)
-и библиотеки DXIL. Диагностика на выключенной ВМ (для D3D11/12 оставьте `DOZEN_DIR` незаданной):
+Для [Windows Vulkan и D3D9/10](../../guest/neptune/dozen/README.md) задайте `DXIL_DLL` и `DXIL_X86`
+перед запуском `./build.sh d3dmetal`. Скрипт диагностики использует `work/out/gptk`, если каталог
+существует, иначе — штатную сборку D3D11/12. Сначала выключите ВМ.
 ```sh
 D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
   sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
