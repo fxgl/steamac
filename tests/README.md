@@ -67,15 +67,11 @@ Proton prefix, keeps Steam stopped and powers off after the checks.
 From the repository root on an Apple silicon Mac, substitute your local paths.
 
 ```sh
-eval "$(guest/neptune/build.sh --print-toolchains)"
 export DXIL_DLL="/path/to/x64/dxil.dll"
 export DXIL_X86="/path/to/x86/dxil.dll"
 export D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework"
 ./build.sh d3dmetal
-bash scripts/test/build-neptune-dozen.sh
-
-export DOZEN_DIR="/path/printed/on/the/last/line"
-DOZEN_TEST=1 sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
+GPTK_TEST=1 sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
 ```
 
 The optional build fetches Catch2 and compiles GLSL into SPIR-V headers under
@@ -107,7 +103,7 @@ for host failures.
    Catch2 `TEST_CASE` with `[graphics][dozen]` and a feature tag such as `[vertex-fetch]`.
    For a failure traced to a game, add `[games]` and its slug, e.g. `[mirrors-edge]`.
    Omit both tags for generic checks. Add a second game tag if it hits the same bug.
-   Keep GLSL beside the test and add new shader variants to [the build](../scripts/test/build-neptune-dozen.sh).
+   Keep GLSL beside the test and add new shader variants to [the build](../guest/neptune/dozen/build.sh).
    For a check that needs VM logs, call it from [the runner](../scripts/test/run-d3dmetal-vm.sh)
    and print its name and tags. Find examples with `git grep -F '[games]' -- tests/graphics`.
 6. **Explain the result.** Derive the expected value from the inputs, justify any

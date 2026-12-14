@@ -81,7 +81,8 @@ int main(void)
     printf("CreateDevice hr=%#lx\n", (long)hr);
     if (FAILED(hr))
         return 1;
-    if (!GetModuleHandleA("vulkan_dzn.dll") || !GetModuleHandleA("d3d12.dll")) {
+    if (!GetModuleHandleA("steamac-gptk.dll") ||
+        !GetModuleHandleA("vulkan_dzn.dll") || !GetModuleHandleA("d3d12.dll")) {
         puts("Expected both Dozen and D3D12 to be loaded");
         return 1;
     }

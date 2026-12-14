@@ -9,7 +9,7 @@
 #   ./build.sh guest      only the guest side (kernel, rootfs, Mesa, Neptune, initramfs, layer, disk)
 #   ./build.sh guest-artifacts  guest artifacts for packaging, without building a SteamOS disk
 #   ./build.sh dxmt       DXMT host executor + guest dlls/unixlib (requires Rosetta and linux/amd64 Docker)
-#   ./build.sh d3dmetal   just the D3DMetal renderer, adapter and Neptune Proton payload
+#   ./build.sh d3dmetal   D3DMetal renderer, adapter and Neptune payload (local GPTK tool with DXIL validators)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -57,7 +57,11 @@ case ${1:-all} in
     guest-artifacts) guest_artifacts ;;
     dxmt) host/dxmt/build.sh ;;
     d3dmetal)
-        guest/neptune/build.sh
+        if [[ -n ${DXIL_DLL:-} || -n ${DXIL_X86:-} ]]; then
+            guest/neptune/build.sh --gptk
+        else
+            guest/neptune/build.sh
+        fi
         renderer
         ;;
     all) guest; host ;;  # Launcher packaging requires current guest artifacts.

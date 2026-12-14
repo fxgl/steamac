@@ -2,6 +2,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <windows.h>
 #include <vulkan/vulkan.h>
 
 #define CHECK(call) do { \
@@ -84,6 +85,8 @@ int main(void)
     };
     VkDevice device;
     CHECK(vkCreateDevice(physical_device, &device_info, NULL, &device));
+    if (!GetModuleHandleA("steamac-gptk.dll"))
+        return 1;
     puts("Vulkan device created");
     VkQueue queue;
     vkGetDeviceQueue(device, family, 0, &queue);

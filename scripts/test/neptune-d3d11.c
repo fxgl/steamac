@@ -13,7 +13,7 @@ int main(void)
     HRESULT hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0,
                                    D3D11_SDK_VERSION, &device, &level, NULL);
     printf("D3D11 result %#lx, level %#x\n", (unsigned long)hr, level);
-    if (FAILED(hr) || !device)
+    if (FAILED(hr) || !device || !GetModuleHandleA("steamac-gptk.dll"))
         return 1;
     if (GetModuleHandleA("vulkan-1.dll") || GetModuleHandleA("vulkan_dzn.dll"))
         return 1;
