@@ -109,7 +109,7 @@ Xcode 26 以降、Homebrew、rustup、OrbStack（または arm64 と特権コン
 | [ランチャーの使い方](manual/ja/using.md) | アプリ、アンインストール、言語、Steam クライアント、サインイン |
 | [設定](manual/ja/settings.md) | 設定ウィンドウの各タブとゲームごとのプロファイル |
 | [コントローラー](manual/ja/controllers.md) | ゲームパッド、DualSense パススルー、Steam Controller、マウスとキーボード |
-| [Vulkan ドライバー](manual/ja/vulkan-drivers.md) | MoltenVK と KosmicKrisp の対応機能と切り替え方法 |
+| [Vulkan ドライバー](manual/ja/vulkan-drivers.md) | MoltenVK と KosmicKrisp の対応機能、切り替え方法、DOOM Eternal の起動オプション |
 | [ストリーミングとリモートプレイ](manual/ja/streaming.md) | LAN、Steam Remote Play、Moonlight |
 | [サスペンドとスリープ](manual/ja/suspend-and-sleep.md) | SteamOS のメモリへのサスペンドと SteamOS 自体のスリープ |
 | [デスクトップモード](manual/ja/desktop-mode.md) | 仮想マシン内の Plasma デスクトップ |
