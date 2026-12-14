@@ -111,7 +111,7 @@ cd steamac
 | [Работа с лаунчером](manual/ru/using.md) | Приложение, удаление, языки, клиент Steam, вход |
 | [Настройки](manual/ru/settings.md) | Все вкладки окна настроек и профили для игр |
 | [Контроллеры](manual/ru/controllers.md) | Геймпады, проброс DualSense, Steam Controller, мышь и клавиатура |
-| [Драйверы Vulkan](manual/ru/vulkan-drivers.md) | MoltenVK и KosmicKrisp: что поддерживает каждый и как переключать |
+| [Драйверы Vulkan](manual/ru/vulkan-drivers.md) | Возможности MoltenVK и KosmicKrisp, переключение драйверов и параметры запуска DOOM Eternal |
 | [Стриминг и Remote Play](manual/ru/streaming.md) | Локальная сеть, Steam Remote Play и Moonlight |
 | [Приостановка и сон](manual/ru/suspend-and-sleep.md) | Приостановка SteamOS в памяти и собственный сон SteamOS |
 | [Режим рабочего стола](manual/ru/desktop-mode.md) | Рабочий стол Plasma внутри ВМ |
