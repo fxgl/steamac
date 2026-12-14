@@ -37,6 +37,14 @@ Metal の初期化前にのみ行われます。後から書き込めなくな�
 シェーダーキャッシュを再構築します。ホストのドライバーが構築できないパイプラインは virglrenderer ではプレースホルダーになります。その描画と
 ディスパッチは破棄され、ドライバーが `VK_NULL_HANDLE` を受け取ることはありません。
 
+**KosmicKrisp で DOOM Eternal（782330）を起動する場合。** パッチ 0127 を含むビルドで Proton Stable を選び、Steam でゲームの**プロパティ → 一般 → 起動オプション**を開きます。現在の設定を控えてから次の 1 行を貼り付けると、id ランチャーの GPU チェックをスキップし、ホストのドライバーがディスクリプターセットを割り当てます。
+
+```sh
+VN_PERF=no_async_present,no_async_set_alloc bash -c 'exec "${@/launcher\/idTechLauncher.exe/DOOMEternalx64vk.exe}"' -- %command%
+```
+
+ランチャーの MOD 設定は使えません。テクスチャが正しく表示されない場合があります。元に戻すには以前の起動オプションを復元してください。
+
 ホストのドライバーは、そのままでは VM 全体を終了させる Metal のアサーションを引き起こす Vulkan の入力を拒否し、
 Vulkan の引数をログに記録します。KosmicKrisp: レイヤー範囲が空または範囲外のイメージビュー、
 またはブロックサイズの異なるカラーフォーマット間のイメージビューは `VK_ERROR_FORMAT_NOT_SUPPORTED` で失敗します

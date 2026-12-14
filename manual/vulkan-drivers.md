@@ -37,6 +37,17 @@ Switching changes the Venus driver identity (pipeline cache UUID), so Steam and 
 shader caches. A pipeline the host driver cannot build is a placeholder in virglrenderer: its draws
 and dispatches are dropped, the driver never sees `VK_NULL_HANDLE`.
 
+**DOOM Eternal (782330) on KosmicKrisp.** With patch 0127 and Proton Stable, open the game's
+**Properties → General → Launch Options** in Steam. Save your current options, then paste this line
+to bypass the id launcher’s GPU check and let the host allocate descriptor sets.
+
+```sh
+VN_PERF=no_async_present,no_async_set_alloc bash -c 'exec "${@/launcher\/idTechLauncher.exe/DOOMEternalx64vk.exe}"' -- %command%
+```
+
+This skips the launcher’s mod options. Textures may render incorrectly. Restore the previous launch
+options to undo the change.
+
 The host drivers refuse the Vulkan inputs that would otherwise trip a Metal assertion that ends the
 whole VM, and log the Vulkan arguments. KosmicKrisp: an image view with an empty or out-of-range layer
 range, or between color formats of different block sizes, fails with `VK_ERROR_FORMAT_NOT_SUPPORTED`

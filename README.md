@@ -111,7 +111,7 @@ tests are described in [CONTRIBUTING.md](CONTRIBUTING.md#build-and-run).
 | [Using the launcher](manual/using.md) | The app, uninstalling, languages, the Steam client, signing in |
 | [Settings](manual/settings.md) | Every tab of the Settings window and per-game profiles |
 | [Controllers](manual/controllers.md) | Gamepads, DualSense passthrough, Steam Controller, mouse and keyboard |
-| [Vulkan drivers](manual/vulkan-drivers.md) | MoltenVK and KosmicKrisp: what each supports and how to switch |
+| [Vulkan drivers](manual/vulkan-drivers.md) | Driver support, switching between MoltenVK and KosmicKrisp, and DOOM Eternal launch options |
 | [Streaming and Remote Play](manual/streaming.md) | LAN networking, Steam Remote Play and Moonlight |
 | [Suspend and sleep](manual/suspend-and-sleep.md) | Suspending SteamOS in memory and SteamOS's own sleep |
 | [Desktop Mode](manual/desktop-mode.md) | Plasma desktop inside the VM |
