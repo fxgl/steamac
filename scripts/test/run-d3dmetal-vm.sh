@@ -63,8 +63,8 @@ share=$run/share
 mkdir "$share"
 cp "$helper" "$share/"
 if [ "$unified" = 1 ]; then touch "$share/unified"; fi
-# Clone on APFS. The guest gets a private snapshot even if the host rebuilds.
-cp -cR "$payload" "$share/payload"
+# Follow a linked output directory so the guest gets files it can resolve.
+cp -cRH "$payload" "$share/payload"
 if [ "$GPTK_TEST" = 1 ]; then
     cp "$here/test-gptk.sh" "$share/"
 fi
