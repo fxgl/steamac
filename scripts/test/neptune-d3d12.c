@@ -275,6 +275,13 @@ int main(void)
         status = 2;
         goto done;
     }
+    HMODULE client = GetModuleHandleA("steamac-gptk.dll");
+    HMODULE api = GetModuleHandleA("d3d12.dll");
+    if (!client || !api || !GetProcAddress(client, "D3D12CreateDevice") ||
+        GetProcAddress(api, MAKEINTRESOURCEA(101)) != GetProcAddress(client, "D3D12CreateDevice")) {
+        puts("D3D12 ordinal 101 did not resolve to the shared client");
+        goto done;
+    }
     if (GetModuleHandleA("vulkan_dzn.dll") || GetModuleHandleA("vulkan-1.dll")) {
         puts("Unexpected Vulkan driver in direct D3D12 probe");
         goto done;

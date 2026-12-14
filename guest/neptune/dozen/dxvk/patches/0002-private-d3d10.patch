@@ -1,0 +1,93 @@
+Subject: [PATCH] dxvk: give D3D10 its own private DXGI and D3D11 imports
+Source: doitsujin/dxvk v1.10.3
+
+D3D10 needs the DXVK versions of DXGI and D3D11CoreCreateDevice.
+Keep them private so Dozen and modern games still reach Neptune.
+LLVM-MinGW already declares the ID3D10StateBlock UUID.
+
+diff --git a/src/d3d10/d3d10_interfaces.h b/src/d3d10/d3d10_interfaces.h
+--- a/src/d3d10/d3d10_interfaces.h
++++ b/src/d3d10/d3d10_interfaces.h
+@@ -1,9 +1,3 @@
+ #pragma once
+
+ #include "d3d10_include.h"
+-
+-#ifdef _MSC_VER
+-struct __declspec(uuid("0803425a-57f5-4dd6-9465-a87570834a08")) ID3D10StateBlock;
+-#else
+-__CRT_UUID_DECL(ID3D10StateBlock, 0x0803425a,0x57f5,0x4dd6,0x94,0x65,0xa8,0x75,0x70,0x83,0x4a,0x08);
+-#endif
+diff --git a/src/d3d10/meson.build b/src/d3d10/meson.build
+--- a/src/d3d10/meson.build
++++ b/src/d3d10/meson.build
+@@ -24,7 +24,7 @@
+   link_with           : [ d3d10_core_dll ],
+ )
+
+-d3d10_deps = [ lib_d3dcompiler_43, lib_dxgi, dxbc_dep, dxvk_dep, d3d10_core_dep ]
++d3d10_deps = [ lib_d3dcompiler_43, dxgi_dep, dxbc_dep, dxvk_dep, d3d10_core_dep ]
+
+ d3d10_dll = shared_library('d3d10'+dll_ext, d3d10_main_src, d3d10_res,
+   name_prefix         : '',
+diff --git a/src/d3d11/meson.build b/src/d3d11/meson.build
+--- a/src/d3d11/meson.build
++++ b/src/d3d11/meson.build
+@@ -66,10 +66,10 @@
+   'shaders/d3d11_video_blit_vert.vert',
+ ])
+
+-d3d11_dll = shared_library('d3d11'+dll_ext, dxgi_common_src + d3d11_src + d3d10_src,
++d3d11_dll = shared_library('gptk-d3d11'+dll_ext, dxgi_common_src + d3d11_src + d3d10_src,
+     glsl_generator.process(d3d11_shaders), d3d11_res,
+   name_prefix         : '',
+-  dependencies        : [ lib_dxgi, dxbc_dep, dxvk_dep ],
++  dependencies        : [ dxgi_dep, dxbc_dep, dxvk_dep ],
+   include_directories : dxvk_include_path,
+   install             : true,
+   vs_module_defs      : 'd3d11'+def_spec_ext,
+diff --git a/src/dxgi/meson.build b/src/dxgi/meson.build
+--- a/src/dxgi/meson.build
++++ b/src/dxgi/meson.build
+@@ -12,7 +12,7 @@
+   'dxgi_swapchain.cpp',
+ ]
+
+-dxgi_dll = shared_library('dxgi'+dll_ext, dxgi_src, dxgi_res,
++dxgi_dll = shared_library('gptk-dxgi'+dll_ext, dxgi_src, dxgi_res,
+   name_prefix         : '',
+   dependencies        : [ dxvk_dep ],
+   include_directories : dxvk_include_path,
+diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -1977,3 +1977,5 @@
+       enabled.core.features.independentBlend                      = VK_TRUE;
+-      enabled.core.features.multiViewport                         = VK_TRUE;
++      // Private D3D10 frontend. Dozen lacks multiple viewports, full-range
++      // indices and stream output. Request only advertised Vulkan features.
++      enabled.core.features.multiViewport                         = supported.core.features.multiViewport;
+     }
+@@ -1981,3 +1983,3 @@
+     if (featureLevel >= D3D_FEATURE_LEVEL_10_0) {
+-      enabled.core.features.fullDrawIndexUint32                   = VK_TRUE;
++      enabled.core.features.fullDrawIndexUint32                   = supported.core.features.fullDrawIndexUint32;
+       enabled.core.features.logicOp                               = supported.core.features.logicOp;
+@@ -1985,4 +1987,4 @@
+       enabled.core.features.variableMultisampleRate               = supported.core.features.variableMultisampleRate;
+-      enabled.extTransformFeedback.transformFeedback              = VK_TRUE;
+-      enabled.extTransformFeedback.geometryStreams                = VK_TRUE;
++      enabled.extTransformFeedback.transformFeedback              = supported.extTransformFeedback.transformFeedback;
++      enabled.extTransformFeedback.geometryStreams                = supported.extTransformFeedback.geometryStreams;
+     }
+diff --git a/src/d3d10/d3d10_device.cpp b/src/d3d10/d3d10_device.cpp
+--- a/src/d3d10/d3d10_device.cpp
++++ b/src/d3d10/d3d10_device.cpp
+@@ -1482,2 +1482,7 @@
+
++    if (NumViewports > 1 && !m_device->GetDXVKDevice()->features().core.features.multiViewport) {
++      Logger::err("D3D10: Multiple viewports are unavailable");
++      return;
++    }
++
+     if (NumViewports > D3D10_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE)
