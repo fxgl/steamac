@@ -76,11 +76,15 @@ cat > "$share/run.sh" <<'GUEST'
 set -eu
 exec > /mnt/guest.log 2>&1
 if [ -f /mnt/test-dozen.sh ]; then
+    # The probes need Gamescope's X server, but should not launch the user's Steam client.
+    trap 'systemctl --no-block poweroff' EXIT
+    ln -s /dev/null /run/systemd/user/steam.service
     systemctl --no-block start graphical.target
     status=0
+    echo 'SteamAC Dozen probes begin' >/dev/console
     runuser -u steamos -- env HOME=/home/steamos /bin/sh /mnt/test-dozen.sh || status=$?
+    echo 'SteamAC Dozen probes end' >/dev/console
     echo "Dozen probe status $status"
-    systemctl --no-block poweroff
     exit "$status"
 fi
 tool=
@@ -145,11 +149,12 @@ set -- "$out/steamac-vm" --kernel "$guest/Image" --initrd "$guest/initramfs.cpio
     --gptk "$D3DMETAL_FRAMEWORK_PATH" --vulkan-driver "$vulkan_driver" --no-ssh --no-crash-reports --perf-stats \
     --control-fifo "$run/control" --log "$run/console.log"
 if [ "${DOZEN_TEST:-0}" = 1 ]; then
-    "$@" >"$run/launcher.log" 2>&1
+    "$@" --headless >"$run/launcher.log" 2>&1
     grep -qx 'Dozen probe status 0' "$share/guest.log" || {
         echo "Dozen probe failed, see $share/guest.log" >&2
         exit 1
     }
+    sh "$root/tests/graphics/neptune/display_buffer_export.sh" "$share/guest.log" "$run/console.log"
 else
     exec "$@" >"$run/launcher.log" 2>&1
 fi
