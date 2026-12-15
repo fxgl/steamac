@@ -162,7 +162,9 @@ or `bash scripts/test/steam-gfx-path.sh`. `scripts/test/shrink-home.py` covers `
 `provision-test-disk.sh`) need Docker or a throwaway VM; the header of each script says how to run it.
 
 **Graphics stack.** Patch series keep their tests next to them (`host/libkrun/test/`,
-`host/kosmickrisp/test/`, `host/moltenvk/repro/`). Say which games you ran, on which Mac and driver.
+`host/kosmickrisp/test/`, `host/moltenvk/repro/`). For failures that span the guest and host,
+see [how to run and contribute regression tests](tests/README.md).
+Say which games you ran, on which Mac and driver.
 
 **Website.** Serve `docs/` locally (`python3 -m http.server -d docs 8000`) and check the page in all four
 languages. **Statistics service:** `cd services/game-stats && npm install && npm test`.
@@ -178,6 +180,7 @@ languages. **Statistics service:** `cd services/game-stats && npm install && npm
 | `host/dxmt/`, `wmtr/` | Direct3D 11 straight to Metal (experimental) |
 | `guest/` | Guest kernel, Mesa, initramfs and the read-only layer over SteamOS |
 | `scripts/` | Disk image build and test scripts (`scripts/test/`) |
+| `tests/` | Cross-component regression tests and [contributor guide](tests/README.md) |
 | `services/game-stats/` | The public game statistics API |
 | `docs/` | The website (GitHub Pages) |
 | `manual/` | The user and developer manual |
