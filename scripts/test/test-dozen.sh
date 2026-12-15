@@ -16,7 +16,7 @@ run_probe() {
     echo "Checking $1"
     cp "/mnt/dozen/$2" "$1.exe"
     status=0
-    timeout --kill-after=5 60 "$bundle/tool/run" run cmd.exe /d /c "Z:$tmp/$1.exe" || status=$?
+    timeout --kill-after=5 60 "$bundle/tool/run" run cmd.exe /d /c "Z:$tmp/$1.exe${4:+ $4}" || status=$?
     cat "$3"
     mv "$3" "$1.log"
     [ "$status" -eq 0 ]
@@ -26,6 +26,8 @@ for arch in i386 x86_64; do
     grep -Fq 'Dozen Vulkan GPU readback passed' "$arch.log"
     grep -Fq 'Persistent pooled copy passed' "$arch.log"
     grep -Fq 'Persistent dedicated copy passed' "$arch.log"
+    run_probe "graphics-$arch" "$arch-windows/graphics-tests.exe" graphics.log \
+        '[graphics] --out graphics.log --colour-mode none --durations yes'
 done
 run_probe d3d9 d3d9.exe d3d9-present.log
 grep -Fq 'D3D9 presented 120 frames via Dozen and D3D12' d3d9.log
