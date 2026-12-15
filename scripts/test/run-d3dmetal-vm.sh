@@ -59,7 +59,7 @@ if [ -n "${DOZEN_DIR:-}" ]; then
             cp "$DOZEN_DIR/$arch/$file" "$share/dozen/$arch/"
         done
         if [ "${DOZEN_TEST:-0}" = 1 ]; then
-            cp "$DOZEN_DIR/$arch/probe.exe" "$share/dozen/$arch/"
+            cp "$DOZEN_DIR/$arch/probe.exe" "$DOZEN_DIR/$arch/graphics-tests.exe" "$share/dozen/$arch/"
         fi
     done
     if [ "${DOZEN_TEST:-0}" = 1 ]; then

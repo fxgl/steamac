@@ -12,6 +12,7 @@ if [[ ! -d "$n/mesa/.git" || ! -f "$n/cross-mingw.ini" ]]; then
     echo 'Build the Neptune client first with ./build.sh d3dmetal' >&2
     exit 1
 fi
+n=$(cd "$n" && pwd)
 for file in "$DXIL_DLL" "$DXIL_X86"; do
     [[ -f "$file" ]] || { echo "Missing DXIL validator: $file" >&2; exit 1; }
 done
@@ -31,6 +32,7 @@ checkout headers KhronosGroup/Vulkan-Headers v1.4.328
 checkout loader KhronosGroup/Vulkan-Loader v1.4.328
 checkout directx-headers microsoft/DirectX-Headers v1.618.1
 checkout dxvk doitsujin/dxvk v1.10.3
+checkout catch2 catchorg/Catch2 v3.16.1
 
 # Keep both the pinned Neptune checkout and its normal x64 build untouched.
 w=$(mktemp -d work/dozen.XXXXXXXX)
@@ -47,6 +49,15 @@ mkdir "$headers"
 git -C "$cache/directx-headers" archive v1.618.1 | tar -xf - -C "$headers"
 cmake -G Ninja -S "$cache/headers" -B "$cache/headers-config" -DCMAKE_INSTALL_PREFIX="$cache/headers-install"
 cmake --install "$cache/headers-config"
+
+tests=tests/graphics/dozen
+git -C "$cache/catch2" archive v3.16.1 extras/catch_amalgamated.{cpp,hpp} | tar -xf - -C "$w"
+for variant in UNORM UINT USCALED BONES SSCALED; do
+    glslangValidator -V --quiet --target-env vulkan1.2 -D"$variant" --vn "${variant}_vert" \
+        "$tests/scaled_vertex_fetch.vert" -o "$w/scaled_vertex_fetch_$variant.h"
+done
+glslangValidator -V --quiet --target-env vulkan1.2 --vn colour_frag \
+    "$tests/scaled_vertex_fetch.frag" -o "$w/scaled_vertex_fetch_frag.h"
 
 sysroot=$STEAMAC_AARCH64_SYSROOT
 helper=$w/mesa/src/virtio/neptune/nptunix
@@ -78,6 +89,10 @@ build_windows() {
     cmake --build "$build/loader" --target vulkan --parallel "$jobs"
     "$cc-clang" -Wall -Wextra -Werror scripts/test/neptune-dozen.c -I "$cache/headers-install/include" \
         -L "$build/loader/loader" -lvulkan-1 -o "$dest/probe.exe"
+    "$cc-clang++" -std=c++20 -Wall -Wextra -Werror -O1 -static -s -Wl,--gc-sections \
+        -I "$w" -isystem "$w/extras" -isystem "$cache/headers-install/include" \
+        "$tests"/*.cpp "$w/extras/catch_amalgamated.cpp" "$build/loader/loader/libvulkan-1.dll.a" \
+        -o "$dest/graphics-tests.exe"
     cp "$build/loader/loader/vulkan-1.dll" "$dest/"
     cp "$dxil" "$dest/DXIL.dll"
     cp guest/neptune/dozen/dzn_icd.json "$dest/"
