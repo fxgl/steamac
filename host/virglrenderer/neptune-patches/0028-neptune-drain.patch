@@ -1,0 +1,71 @@
+Subject: [PATCH] neptune: end the command stream before reaping a macOS worker
+
+The proxy used to send a destroy request while the child still waited
+for another command. The server killed the worker before normal teardown.
+Half-close only the command writer. Leave the read side to the sync
+thread until join, then close normally. Bound the wait in the sole
+reaper, check once more before signalling and log timeout escalation.
+
+Apply after SteamMac host/virglrenderer/neptune-patches/0027. The wait
+can occupy the server for up to two seconds per stuck worker.
+
+--- a/server/render_worker.c
++++ b/server/render_worker.c
+@@ -7,6 +7,7 @@
+ #include <sys/signalfd.h>
+ #else
+ #include <sys/event.h>
++#include <time.h>
+ #undef LIST_ENTRY
+ #endif
+ #include "render_worker.h"
+@@ -669,10 +670,21 @@
+ #ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
+ #ifdef ENABLE_DARWIN_NEPTUNE_WORKER
+    if (worker->pid > 0) {
+-      /* The server is the sole waiter for this child. Never signal a reaped PID.
+-       * Leave the killed child's record in the jail until SIGCHLD is drained. */
+-      if (!worker->reaped && !render_worker_reap_neptune(worker, false))
+-         kill(worker->pid, SIGKILL);
++      /* The proxy has half-closed the command stream. Give the child a
++       * bounded window for context destruction. Only this server reaps it. */
++      const uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC);
++      const struct timespec tick = { .tv_nsec = 5000000 };
++      while (!worker->reaped && !render_worker_reap_neptune(worker, false)) {
++         if (clock_gettime_nsec_np(CLOCK_MONOTONIC) - start >= 2000000000ull) {
++            if (!render_worker_reap_neptune(worker, false)) {
++               render_log("Neptune worker %d did not exit within 2 seconds, sending SIGKILL", worker->pid);
++               if (kill(worker->pid, SIGKILL) < 0)
++                  render_log("failed to kill Neptune worker %d, errno %d", worker->pid, errno);
++            }
++            break;
++         }
++         nanosleep(&tick, NULL);
++      }
+    } else
+ #endif
+    {
+--- a/src/proxy/proxy_context.c
++++ b/src/proxy/proxy_context.c
+@@ -616,6 +616,21 @@
+ {
+    struct proxy_context *ctx = (struct proxy_context *)base;
+
++#if defined(__APPLE__) && defined(ENABLE_NEPTUNE) && defined(ENABLE_SAME_PROCESS_RENDER_SERVER)
++   /* End the command stream at a request boundary before the independent
++    * control channel asks the server to reap this worker. Keep the read
++    * side and the sync thread's descriptor alive until its normal join. */
++   if (ctx->capset_id == VIRTGPU_DRM_CAPSET_NEPTUNE) {
++      int rc;
++      do {
++         rc = shutdown(ctx->socket.fd, SHUT_WR);
++      } while (rc < 0 && errno == EINTR);
++      if (rc < 0 && errno != ENOTCONN)
++         proxy_log("failed to finish Neptune context %u command stream, errno %d",
++                   ctx->base.ctx_id, errno);
++   }
++#endif
++
+    /* ask the server process to terminate the context process */
+    if (!proxy_client_destroy_context(ctx->client, ctx->base.ctx_id))
+       proxy_log("failed to destroy ctx %d", ctx->base.ctx_id);
