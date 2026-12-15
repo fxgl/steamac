@@ -1,21 +1,61 @@
 # Cross-component regression tests
 
-Use these tests when changing a dependency pin or reworking a patch. A clean build
-and 120 successful presents can still hide a kernel error. These checks reproduce
-specific game failures with small, original inputs that contributors can run without
-installing the games.
+When a change brings back a bug we've fixed, a regression test should catch it
+before players do. Reduce the failure to a small check that exercises the same
+parts of SteamAC without requiring anyone to install the game or replay the scene.
+Run the same check after a refactor, a bug fix or a dependency update such as a
+new Mesa version.
 
-## Where a test belongs
+## Proposed test layout
+
+Only `graphics/dozen/` and `graphics/neptune/` have cases so far. An asterisk
+marks a proposed area. Create a directory when you have its first test.
+
+```text
+tests/
+├── README.md                         How to run and contribute tests
+├── graphics/                         Rendering across the guest and host
+│   ├── dozen/                        Vulkan inputs translated to D3D12
+│   │   ├── scaled_vertex_fetch.cpp   Vertex formats, draws and pixel checks
+│   │   ├── scaled_vertex_fetch.vert  Index lookup and signed or unsigned conversion
+│   │   └── scaled_vertex_fetch.frag  Write the interpolated colour to the target
+│   ├── neptune/                      Direct3D requests and resources crossing the VM
+│   │   └── display_buffer_export.sh  Window creation and failed CPU mappings
+│   ├── dxvk/                       * Direct3D 9–11 calls translated to Vulkan
+│   ├── vkd3d-proton/               * Direct3D 12 calls translated to Vulkan
+│   ├── venus/                      * Vulkan commands, shared memory and fences
+│   ├── kosmickrisp/                * Guest Vulkan draws through KosmicKrisp
+│   ├── moltenvk/                   * Guest Vulkan draws through MoltenVK
+│   ├── d3dmetal/                   * Direct3D rendering through Apple's toolkit
+│   ├── dxmt/                       * DXMT rendering through the WMTR transport
+│   ├── shader-cache/               * Cache reuse and invalidation across launches
+│   └── presentation/               * Guest frames, resizing and host display
+├── proton/                         * Tool selection, DLL loading and prefix isolation
+├── steam/                          * Library discovery and game launch across sessions
+├── vm/                             * Launcher and SteamOS interaction
+│   ├── boot/                       * Provisioning, boot progress and guest readiness
+│   ├── lifecycle/                  * Suspend, resume, shutdown and restart
+│   └── storage/                    * Disk resizing and persistence across boots
+├── input/                          * Keyboard, pointer and controller events in the guest
+├── audio/                          * Guest playback and host audio output
+└── streaming/                      * Remote sessions, frame delivery and remote input
+```
+
+Choose the directory by what the assertion checks. A draw can pass through Dozen,
+Neptune and D3DMetal. If the test checks how a vertex format is converted, it goes
+in `dozen/`. If it checks how a display buffer crosses the VM, it goes in
+`neptune/`. Tag the game that exposed the problem so the same case can cover
+other games.
+
+## When to use an existing suite
 
 | What the check needs | Where it goes |
 | --- | --- |
-| One component or patch series | Beside that component, e.g. `host/kosmickrisp/test/` |
+| The Mac app without a VM | [Launcher self-tests](../CONTRIBUTING.md#test) |
+| One patch series | Beside it, e.g. [libkrun](../host/libkrun/test/), [KosmicKrisp](../host/kosmickrisp/test/), [MoltenVK](../host/moltenvk/repro/) or [virglrenderer](../host/virglrenderer/test/) |
+| One library or service | Its own suite, e.g. [shader store](../host/shader-store/tests/) or [game statistics API](../services/game-stats/test/) |
 | One guest script and local fixtures | [scripts/test/](../scripts/test/) |
-| A Windows Vulkan draw through Dozen, Neptune and D3DMetal | [graphics/dozen/](graphics/dozen/) |
-| Neptune behaviour visible in both the guest and VM console | [graphics/neptune/](graphics/neptune/) |
-
-Group cases by the component they exercise. Keep the build and VM commands in
-[scripts/test/](../scripts/test/). A new game can often share an existing test.
+| Several components working together | The tree above. Keep build and VM commands in [scripts/test/](../scripts/test/). |
 
 ## Run the Dozen and Neptune checks
 
@@ -53,22 +93,27 @@ for host failures.
 2. **Reduce the input.** Keep the smallest draw, command sequence or buffer layout
    that still fails. Write synthetic data and shaders from scratch. Keep game assets,
    captures, caches and generated binaries out of Git.
-3. **Name the behaviour.** Group related cases in a file such as `scaled_vertex_fetch.cpp`.
+3. **Reuse the setup.** Both [vertex cases](graphics/dozen/scaled_vertex_fetch.cpp)
+   call `checkFetch`. To check another format with the same expected colour, add a
+   row with the format, shader and input bytes. The helper handles device setup,
+   drawing and readback. If another file needs the same setup, move the shared
+   part beside the tests and keep the expected result with each case.
+4. **Name the behaviour.** Group related cases in a file such as `scaled_vertex_fetch.cpp`.
    Start another file when the operation or setup changes. Give each case a unique name
    that says what the driver must do and which input distinguishes it. For example,
    `Dozen preserves R8G8B8A8_USCALED bone indices in a vertex shader lookup`
    identifies a single operation even in a long test report.
-4. **Register it.** The build picks up `graphics/dozen/*.cpp` automatically. Add a
+5. **Register it.** The Dozen build picks up `tests/graphics/dozen/*.cpp` automatically. Add a
    Catch2 `TEST_CASE` with `[graphics][dozen]` and a feature tag such as `[vertex-fetch]`.
    For a failure traced to a game, add `[games]` and its slug, e.g. `[mirrors-edge]`.
    Omit both tags for generic checks. Add a second game tag if it hits the same bug.
    Keep GLSL beside the test and add new shader variants to [the build](../scripts/test/build-neptune-dozen.sh).
    For a check that needs VM logs, call it from [the runner](../scripts/test/run-d3dmetal-vm.sh)
    and print its name and tags. Find examples with `git grep -F '[games]' -- tests/graphics`.
-5. **Explain the result.** Derive the expected value from the inputs, justify any
+6. **Explain the result.** Derive the expected value from the inputs, justify any
    tolerance and verify the intended driver or operation actually ran. Report the
    observed value on failure.
-6. **Show it fails and passes.** Use a separate build of the broken revision or
+7. **Show it fails and passes.** Use a separate build of the broken revision or
    reverse only the relevant patch in a scratch build. Run the same fixture on
    both builds. Include the failing assertion, passing result, pins, machine and
    driver in the PR. Report manual game checks separately.
