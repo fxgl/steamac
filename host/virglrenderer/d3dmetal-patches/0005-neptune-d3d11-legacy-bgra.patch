@@ -1,0 +1,133 @@
+Subject: [PATCH] d3d11: opt into adapter backing for legacy BGRA textures
+SPDX-License-Identifier: MIT
+
+Based on d3dmetal-native by Turing Software LLC (MIT). Retain the
+original notices. Enable only with DMN_TEST_B4_LEGACY_BGRA=1.
+Keep the external sharing flags in the registered texture metadata
+and return them through both descriptor methods. Leave NT handles,
+keyed mutexes and other formats on the original path.
+
+--- a/src/dmn_com_hooks.cpp
++++ b/src/dmn_com_hooks.cpp
+@@ -1221,6 +1221,76 @@
+ }
+
+ /* == Import (consumer reconstruction) ===================================== */
++// Independently gated Beta 4 experiment. Preserve the external POD and
++// strip legacy SHARED only on the framework-facing allocation descriptor.
++// Never remove keyed mutex, NT handle or other flags.
++static bool legacy_bgra(const D3D11_TEXTURE2D_DESC& t) {
++    const char* flag = std::getenv("DMN_TEST_B4_LEGACY_BGRA");
++    return flag && std::strcmp(flag, "1") == 0 &&
++        t.MiscFlags == D3D11_RESOURCE_MISC_SHARED &&
++        t.Format == DXGI_FORMAT_B8G8R8A8_UNORM &&
++        t.Usage == D3D11_USAGE_DEFAULT && !t.CPUAccessFlags &&
++        t.BindFlags == (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET) &&
++        t.MipLevels == 1 && t.ArraySize == 1 &&
++        t.SampleDesc.Count == 1 && !t.SampleDesc.Quality;
++}
++
++// Preserve the public legacy share bit on both descriptor interfaces.
++// The class vtable can also serve ordinary textures. Only a live, registered
++// BGRA alias with a matching original description qualifies for restoration.
++template<class Desc>
++static void restore_legacy_misc(IUnknown* texture, Desc* desc) {
++    if (!desc || desc->MiscFlags != 0 ||
++        desc->Format != DXGI_FORMAT_B8G8R8A8_UNORM ||
++        desc->BindFlags != (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET) ||
++        desc->Usage != D3D11_USAGE_DEFAULT || desc->CPUAccessFlags ||
++        desc->MipLevels != 1 || desc->ArraySize != 1 ||
++        desc->SampleDesc.Count != 1 || desc->SampleDesc.Quality)
++        return;
++    void* id = dmn_com_identity(texture); // No COM calls under the registry lock.
++    std::lock_guard<std::mutex> lk(g_reg_mtx);
++    auto it = g_tex_reg.find(id);
++    if (it == g_tex_reg.end())
++        return;
++    const auto& m = it->second.meta;
++    if (m.misc_flags == D3D11_RESOURCE_MISC_SHARED &&
++        m.dxgi_format == desc->Format && m.width == desc->Width &&
++        m.height == desc->Height && m.bind_flags == desc->BindFlags)
++        desc->MiscFlags = m.misc_flags;
++}
++
++void STDMETHODCALLTYPE hook_legacy_GetDesc(ID3D11Texture2D*, D3D11_TEXTURE2D_DESC*);
++void STDMETHODCALLTYPE hook_legacy_GetDesc1(ID3D11Texture2D1*, D3D11_TEXTURE2D_DESC1*);
++DMN_HOOK_STATE(legacy_GetDesc);
++DMN_HOOK_STATE(legacy_GetDesc1);
++
++void STDMETHODCALLTYPE hook_legacy_GetDesc(ID3D11Texture2D* This,
++                                            D3D11_TEXTURE2D_DESC* desc) {
++    if (auto get = DMN_ORIG(legacy_GetDesc, This)) {
++        get(This, desc);
++        restore_legacy_misc(This, desc);
++    }
++}
++
++void STDMETHODCALLTYPE hook_legacy_GetDesc1(ID3D11Texture2D1* This,
++                                             D3D11_TEXTURE2D_DESC1* desc) {
++    if (auto get = DMN_ORIG(legacy_GetDesc1, This)) {
++        get(This, desc);
++        restore_legacy_misc(This, desc);
++    }
++}
++
++static void patch_legacy_desc(ID3D11Texture2D* tex) {
++    DMN_PATCH(tex, ID3D11Texture2D, GetDesc, legacy_GetDesc);
++    ID3D11Texture2D1* newer = nullptr;
++    if (SUCCEEDED(tex->QueryInterface(__uuidof(ID3D11Texture2D1),
++                                      reinterpret_cast<void**>(&newer))) && newer) {
++        DMN_PATCH(newer, ID3D11Texture2D, GetDesc, legacy_GetDesc);
++        DMN_PATCH(newer, ID3D11Texture2D1, GetDesc1, legacy_GetDesc1);
++        newer->Release();
++    }
++}
++
+ HRESULT import_texture_d3d11(ID3D11Device* dev, const dxn_shared_texture* pod,
+                              REFIID iid, void** out) {
+     if (!pod_version_ok(pod, "texture") || !texture_planes_ok(pod) ||
+@@ -1241,6 +1311,11 @@
+                        : (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET);
+     td.CPUAccessFlags = pod->meta.cpu_access_flags;
+     td.MiscFlags = pod->meta.misc_flags;
++    const bool legacy = legacy_bgra(td);
++    if (legacy) {
++        td.MiscFlags = 0;
++        DMN_INFO("test11: import via adapter-owned backing");
++    }
+
+     /* Initial data, pointing at the sentinel. Creating the texture with none
+      * leaves D3DMetal treating it as undefined, and the first render pass that
+@@ -1283,6 +1358,8 @@
+     /* Register the imported view so re-export (GetSharedHandle on an opened
+      * resource — valid on Windows) and keyed-mutex QI work here too. */
+     record_texture_pod(tex, *pod, /*init_kmtx=*/false);
++    if (legacy)
++        patch_legacy_desc(tex);
+     hr = tex->QueryInterface(iid, out);
+     tex->Release();
+     return hr;
+@@ -1515,8 +1592,13 @@
+
+     DMN_INFO("hooks: CreateTexture2D MISC_SHARED %ux%u fmt=%u", desc->Width,
+              desc->Height, desc->Format);
++    D3D11_TEXTURE2D_DESC inner = *desc;
++    if (out && !init && legacy_bgra(inner)) {
++        inner.MiscFlags = 0;
++        DMN_INFO("test11: producer via adapter-owned backing");
++    }
+     dmn_share_arm_producer(kmtx_extra(desc->MiscFlags));
+-    HRESULT hr = orig(This, desc, init, out);
++    HRESULT hr = orig(This, inner.MiscFlags == desc->MiscFlags ? desc : &inner, init, out);
+     DmnShareArm arm{};
+     bool captured = dmn_share_disarm(&arm);
+     /* A null `out` is a parameter-validation call: nothing was allocated, so
+@@ -1529,6 +1611,8 @@
+         return fail_unshared("CreateTexture2D MISC_SHARED",
+                              reinterpret_cast<void**>(out));
+     record_texture(*out, *desc, arm);
++    if (inner.MiscFlags != desc->MiscFlags)
++        patch_legacy_desc(*out);
+     arm_fd_close(arm);
+     return hr;
+ }
