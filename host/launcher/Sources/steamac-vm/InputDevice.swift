@@ -70,6 +70,33 @@ final class InputDevice {
         }
     }
 
+    func send(_ e0: (UInt16, UInt16, Int32)) {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        guard active, count + 2 <= InputDevice.capacity else { return }
+        let wasEmpty = count == 0
+        push(krun_input_event(type: e0.0, code: e0.1, value: UInt32(bitPattern: e0.2)))
+        push(krun_input_event(type: EV.SYN, code: SYN.REPORT, value: 0))
+        if wasEmpty {
+            var b: UInt8 = 1
+            _ = Darwin.write(writeFd, &b, 1)
+        }
+    }
+
+    func send(_ e0: (UInt16, UInt16, Int32), _ e1: (UInt16, UInt16, Int32)) {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        guard active, count + 3 <= InputDevice.capacity else { return }
+        let wasEmpty = count == 0
+        push(krun_input_event(type: e0.0, code: e0.1, value: UInt32(bitPattern: e0.2)))
+        push(krun_input_event(type: e1.0, code: e1.1, value: UInt32(bitPattern: e1.2)))
+        push(krun_input_event(type: EV.SYN, code: SYN.REPORT, value: 0))
+        if wasEmpty {
+            var b: UInt8 = 1
+            _ = Darwin.write(writeFd, &b, 1)
+        }
+    }
+
     private func push(_ e: krun_input_event) {
         queue[(head + count) % InputDevice.capacity] = e
         count += 1
