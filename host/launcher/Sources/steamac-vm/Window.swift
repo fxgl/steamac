@@ -79,6 +79,10 @@ final class WindowController: NSObject, NSWindowDelegate {
     private var hostCursorHidden = false
     /// Last reported presentation state; log changes, not every mouse motion / wmtr present.
     private var lastCursorPresentation: (captured: Bool, covered: Bool, hidden: Bool, overlay: Bool)?
+    /// Cached WindowServer occlusion check (50 ms / >8 pt, bypassed on forceWindowCheck).
+    private var lastWindowCheckAt: CFTimeInterval = 0
+    private var lastWindowCheckPoint: NSPoint = .zero
+    private var lastWindowCheckHit = false
     private var relRemainder = (0.0, 0.0)
     // Captured relative motion is summed and sent at most every relInterval: high-rate mice (3-6k
     // events/s measured on a swipe) flood Wine's raw input under FEX and stall the game's frames.
@@ -744,7 +748,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     }
 
     private func sendKey(_ code: UInt16, _ down: Bool) {
-        inputs?.keyboard.send([(EV.KEY, code, down ? 1 : 0)])
+        inputs?.keyboard.send((EV.KEY, code, down ? 1 : 0))
     }
 
     private func toggleFullScreen() {
@@ -942,8 +946,8 @@ extension WindowController {
 
     private func releaseButtons() {
         flushRelative()
-        for b in tabletButtons { inputs?.tablet.send([(EV.KEY, b, 0)]) }
-        for b in mouseButtons { inputs?.mouse.send([(EV.KEY, b, 0)]) }
+        for b in tabletButtons { inputs?.tablet.send((EV.KEY, b, 0)) }
+        for b in mouseButtons { inputs?.mouse.send((EV.KEY, b, 0)) }
         tabletButtons.removeAll()
         mouseButtons.removeAll()
     }
@@ -987,7 +991,7 @@ extension WindowController {
 
     /// `location` in window coordinates. Also hidden only while this is the key window: a
     /// non-key window gets no mouseMoved, and releaseAll showed the cursor when key was lost.
-    private func updateHostCursor(at location: NSPoint) {
+    private func updateHostCursor(at location: NSPoint, forceWindowCheck: Bool = false) {
         let covered = guestCursorCovered(at: location)
         guard !captured else {
             reportCursorPresentation(covered: covered, hidden: true)
@@ -1001,7 +1005,15 @@ extension WindowController {
         }
         // Last (a WindowServer query): the topmost window under the pointer is this one.
         if hide {
-            hide = NSWindow.windowNumber(at: window.convertPoint(toScreen: location), belowWindowWithWindowNumber: 0) == window.windowNumber
+            let now = CACurrentMediaTime()
+            if forceWindowCheck || now - lastWindowCheckAt >= 0.05
+                || abs(location.x - lastWindowCheckPoint.x) > 8
+                || abs(location.y - lastWindowCheckPoint.y) > 8 {
+                lastWindowCheckAt = now
+                lastWindowCheckPoint = location
+                lastWindowCheckHit = NSWindow.windowNumber(at: window.convertPoint(toScreen: location), belowWindowWithWindowNumber: 0) == window.windowNumber
+            }
+            hide = lastWindowCheckHit
         }
         setHostCursorHidden(hide)
         reportCursorPresentation(covered: covered, hidden: hide)
@@ -1021,7 +1033,7 @@ extension WindowController {
     /// changing (the picture's rectangle), a wmtr layer attaching/hiding/detaching, a capture ending.
     /// Decided from where the pointer is now.
     func refreshHostCursor() {
-        updateHostCursor(at: window.mouseLocationOutsideOfEventStream)
+        updateHostCursor(at: window.mouseLocationOutsideOfEventStream, forceWindowCheck: true)
     }
 
     private func setHostCursorHidden(_ hide: Bool) {
@@ -1062,6 +1074,16 @@ extension WindowController {
         pointerMap.surfacePoint(view.convert(e.locationInWindow, from: nil))
     }
 
+    private func sendRel(_ dev: InputDevice, _ dx: Int32, _ dy: Int32) {
+        if dx != 0 && dy != 0 {
+            dev.send((EV.REL, REL.X, dx), (EV.REL, REL.Y, dy))
+        } else if dx != 0 {
+            dev.send((EV.REL, REL.X, dx))
+        } else if dy != 0 {
+            dev.send((EV.REL, REL.Y, dy))
+        }
+    }
+
     private func moveTablet(_ e: NSEvent) {
         guard let inputs else { return }
         let (ux, uy) = view.unitPoint(for: e)
@@ -1069,7 +1091,7 @@ extension WindowController {
         let y = Int32((uy * Double(InputDevices.absMax)).rounded())
         guard (x, y) != lastAbs else { return }
         lastAbs = (x, y)
-        inputs.tablet.send([(EV.ABS, ABS.X, x), (EV.ABS, ABS.Y, y)])
+        inputs.tablet.send((EV.ABS, ABS.X, x), (EV.ABS, ABS.Y, y))
     }
 
     /// Starting point for the next emulated move, or nil to anchor with a jump. A game's blank
@@ -1094,17 +1116,14 @@ extension WindowController {
         } else {
             let (sw, sh) = pointerMap.surface
             let far = -Int32(4 * (max(sw, scanoutSize.0) + max(sh, scanoutSize.1)))
-            inputs.mouse.send([(EV.REL, REL.X, far), (EV.REL, REL.Y, far)])
+            inputs.mouse.send((EV.REL, REL.X, far), (EV.REL, REL.Y, far))
             guestCursor = (0, 0)
         }
         lastPointerMotion = now
         let (cx, cy) = guestCursor!
         let dx = Int32(target.0 - cx), dy = Int32(target.1 - cy)
         guard dx != 0 || dy != 0 else { return }
-        var ev: [(UInt16, UInt16, Int32)] = []
-        if dx != 0 { ev.append((EV.REL, REL.X, dx)) }
-        if dy != 0 { ev.append((EV.REL, REL.Y, dy)) }
-        inputs.mouse.send(ev)
+        sendRel(inputs.mouse, dx, dy)
         guestCursor = target
     }
 
@@ -1130,16 +1149,14 @@ extension WindowController {
     /// Send the summed captured motion now (before buttons and wheel, so clicks land where aimed).
     func flushRelative() {
         guard let inputs, relPending != (0, 0) else { return }
-        var ev: [(UInt16, UInt16, Int32)] = []
-        if relPending.0 != 0 { ev.append((EV.REL, REL.X, relPending.0)) }
-        if relPending.1 != 0 { ev.append((EV.REL, REL.Y, relPending.1)) }
+        let (dx, dy) = relPending
         relPending = (0, 0)
         relLastSent = CACurrentMediaTime()
-        inputs.mouse.send(ev)
+        sendRel(inputs.mouse, dx, dy)
     }
 
     func pointerMoved(_ e: NSEvent) {
-        updateHostCursor(e)
+        if !captured { updateHostCursor(e) }
         if pauseView.shown || guestAsleep { return }   // nothing reaches a frozen game / sleeping guest
         if captured {
             moveRelative(dx: Double(e.deltaX), dy: Double(e.deltaY))
@@ -1171,7 +1188,7 @@ extension WindowController {
         if captured {
             flushRelative()
             if down ? mouseButtons.insert(b).inserted : mouseButtons.remove(b) != nil {
-                inputs.mouse.send([(EV.KEY, b, down ? 1 : 0)])
+                inputs.mouse.send((EV.KEY, b, down ? 1 : 0))
             }
             return
         }
@@ -1187,17 +1204,17 @@ extension WindowController {
         if usesTablet && InputDevices.tabletButtons.contains(b) {
             if down {
                 moveTablet(e)
-                if tabletButtons.insert(b).inserted { inputs.tablet.send([(EV.KEY, b, 1)]) }
+                if tabletButtons.insert(b).inserted { inputs.tablet.send((EV.KEY, b, 1)) }
             } else if tabletButtons.remove(b) != nil {
-                inputs.tablet.send([(EV.KEY, b, 0)])
+                inputs.tablet.send((EV.KEY, b, 0))
             }
             return
         }
         if down {
             if !usesTablet { moveEmulated(e) }
-            if mouseButtons.insert(b).inserted { inputs.mouse.send([(EV.KEY, b, 1)]) }
+            if mouseButtons.insert(b).inserted { inputs.mouse.send((EV.KEY, b, 1)) }
         } else if mouseButtons.remove(b) != nil {
-            inputs.mouse.send([(EV.KEY, b, 0)])
+            inputs.mouse.send((EV.KEY, b, 0))
         }
     }
 
