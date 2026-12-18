@@ -123,6 +123,13 @@ struct Options {
     var gvproxyPath: String?
     var frameDumpPath = "steamac-frame.png"
     var mouseMode: MouseMode = .auto
+    private static let cursorScaleKey = "steamac.cursor_scale_height"
+    var cursorSize: LauncherSettings.CursorSize {
+        let prefix = Self.cursorScaleKey + "="
+        let value = cmdline.split(separator: " ").last { $0.hasPrefix(prefix) }
+        return value.flatMap { Int($0.dropFirst(prefix.count)) }
+            .flatMap(LauncherSettings.CursorSize.init(rawValue:)) ?? .standard
+    }
     var controlFifo: String?
     var autoCapture: Bool?
     /// The guest gets gamepads over fx.pad, fx.pad2, … (`--no-gamepad`: no ports, no pads this run).
@@ -592,6 +599,10 @@ struct Options {
                 guard !words.contains(where: { $0.hasPrefix(key + "=") }), let v = value() else { return }
                 o.cmdline += " \(key)=\(v)"
             }
+            if let override = words.last(where: { $0.hasPrefix(Self.cursorScaleKey + "=") }) {
+                overrides[.cursorSize] = "--cmdline " + override
+            }
+            add(Self.cursorScaleKey, String(settings.cursorSize.rawValue))
             add("steamac.ssh", o.sshPort == 0 ? "0" : "1")
             add("steamac.steam_client", o.steamClient.rawValue)
             add("steamac.gfx", o.wmtrLibrary == nil ? "vulkan" : "dxmt")

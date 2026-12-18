@@ -534,6 +534,7 @@ do {
     if let f = Supervisor.windowFrame, !f.isEmpty { wc.window.setFrame(NSRectFromString(f), display: false) }
     presenter.view = wc.view
     wc.view.guestRefreshRate = options.refreshRate
+    wc.view.cursorSize = options.cursorSize
     PerfStats.instance.attach(view: wc.view)
     wc.view.metalLayer.framebufferOnly = false   // SIGUSR1 can read back the presented drawable
     windowController = wc

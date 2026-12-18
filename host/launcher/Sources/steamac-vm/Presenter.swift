@@ -84,6 +84,7 @@ final class VMView: NSView {
     /// Transparent image layer above remoted game layers (DXMT), carrying only the X cursor.
     /// Hidden on the Vulkan path and while the game hides its cursor.
     private let cursorLayer = CALayer()
+    var cursorSize = LauncherSettings.CursorSize.standard
     var onStreamChange: (() -> Void)?
     private var streamLayerPolicies: [CAMetalLayer: Bool] = [:]
     @objc dynamic var streamCaptureActive = false {
@@ -148,7 +149,7 @@ final class VMView: NSView {
                                       image: CGSize(width: glyph.image.width, height: glyph.image.height),
                                       hotspot: CGPoint(x: glyph.xhot, y: glyph.yhot),
                                       shown: CGRect(x: 0, y: 0, width: window.width, height: window.height),
-                                      parent: .zero, flipped: true)
+                                      parent: .zero, flipped: true, scaleHeight: CGFloat(cursorSize.scaleHeight))
         return "tracking=\(cursorTracking) image=\(glyph.image.width)x\(glyph.image.height)"
             + " hotspot=\(glyph.xhot),\(glyph.yhot) window=\(window.width)x\(window.height)"
             + " size-game-px=\(pixels.size) frame-pt=\(cursorLayer.frame)"
@@ -370,18 +371,22 @@ final class VMView: NSView {
             .last { !$0.isHidden }
     }
 
-    /// gamescope's GetDesiredSize clamps 36 * floor(H / 720) to 36...256. getTexture
+    /// Gamescope's GetDesiredSize scales by the output height and clamps to 36...256. getTexture
     /// first shrinks oversized images to that square (integer hotspots); paint then enlarges
     /// smaller images by desired/contentHeight. Apply that rule in game pixels before view mapping.
     static func cursorFrame(position: CGPoint, window: CGSize, image: CGSize, hotspot: CGPoint,
-                            shown: CGRect, parent: CGRect, flipped: Bool) -> CGRect {
-        let desired = min(256, max(36, 36 * floor(window.height / 720)))
-        let shrink = image.width > desired || image.height > desired
-        let size = shrink ? CGSize(width: desired, height: desired)
+                            shown: CGRect, parent: CGRect, flipped: Bool, scaleHeight: CGFloat = 720) -> CGRect {
+        var size = image
+        var hot = hotspot
+        if scaleHeight > 0 {
+            let desired = min(256, max(36, 36 * floor(window.height / scaleHeight)))
+            let shrink = image.width > desired || image.height > desired
+            size = shrink ? CGSize(width: desired, height: desired)
                           : CGSize(width: image.width * desired / image.height, height: desired)
-        let hot = shrink
-            ? CGPoint(x: floor(hotspot.x * desired / image.width), y: floor(hotspot.y * desired / image.height))
-            : CGPoint(x: hotspot.x * desired / image.height, y: hotspot.y * desired / image.height)
+            hot = shrink
+                ? CGPoint(x: floor(hotspot.x * desired / image.width), y: floor(hotspot.y * desired / image.height))
+                : CGPoint(x: hotspot.x * desired / image.height, y: hotspot.y * desired / image.height)
+        }
         let sx = shown.width / window.width, sy = shown.height / window.height
         let w = size.width * sx, h = size.height * sy
         let left = shown.minX + (position.x - hot.x) * sx
@@ -412,7 +417,8 @@ final class VMView: NSView {
                                      window: CGSize(width: window.width, height: window.height),
                                      image: CGSize(width: glyph.image.width, height: glyph.image.height),
                                      hotspot: CGPoint(x: glyph.xhot, y: glyph.yhot), shown: shown,
-                                     parent: metalLayer.bounds, flipped: metalLayer.isGeometryFlipped)
+                                     parent: metalLayer.bounds, flipped: metalLayer.isGeometryFlipped,
+                                     scaleHeight: CGFloat(cursorSize.scaleHeight))
         guard cursorLayer.isHidden || cursorLayer.superlayer !== metalLayer
                 || cursorLayer.frame != frame || (cursorLayer.contents as AnyObject?) !== glyph.image else { return }
         let wasHidden = cursorLayer.isHidden
