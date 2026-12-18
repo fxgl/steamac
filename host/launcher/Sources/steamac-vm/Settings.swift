@@ -26,7 +26,7 @@ final class LauncherSettings: ObservableObject {
         case dpiSource, fixedDPI, fixedWidthMM, fixedHeightMM, refreshRate, followWindowSize, windowWidth, windowHeight,
              windowSizePreset, retinaResolution, metalHUD, superResolution
         // Mouse
-        case autoCaptureGames, gameNames
+        case autoCaptureGames, cursorSize, gameNames
         // Controller
         case virtualPad, padType, dualSensePassthrough, controllerID, additionalPads, swapABXY, stickDeadzone
         // Sound
@@ -45,10 +45,33 @@ final class LauncherSettings: ObservableObject {
                  .windowWidth, .windowHeight, .windowSizePreset, .retinaResolution, .metalHUD, .soundEnabled, .cpus, .memMiB, .sshEnabled,
                  .sshPort, .network, .lanRemotePlay,
                  .diskImage, .sharedFolder, .sharedMount, .sharedLibrary, .steamClient, .followMacTime, .vulkanDriver, .wmtr, .wmtrLibrary,
-                 .gptk, .gptkFramework, .asyncShaderCompile:
+                 .gptk, .gptkFramework, .asyncShaderCompile, .cursorSize:
                 return true
             default:
                 return false
+            }
+        }
+    }
+
+    enum CursorSize: Int, CaseIterable {
+        // Keep the stored values for the presets already shipped. Medium now uses a 48px cursor in the guest.
+        case small = 0
+        case medium = 30
+        case standard = 720
+        case large = 360
+        case extraLarge = 240
+
+        var scaleHeight: Int {
+            self == .medium ? 0 : rawValue
+        }
+
+        var title: String {
+            switch self {
+            case .medium: return String(localized: "Medium")
+            case .small: return String(localized: "Small")
+            case .standard: return String(localized: "Default")
+            case .large: return String(localized: "Large")
+            case .extraLarge: return String(localized: "Extra large")
             }
         }
     }
@@ -354,6 +377,7 @@ final class LauncherSettings: ObservableObject {
     /// MetalFX spatial upscaling of the guest picture to the window's pixel size (Renderer); applies now.
     @Published var superResolution = false { didSet { save(.superResolution, superResolution) } }
     // Mouse
+    @Published var cursorSize = CursorSize.standard { didSet { save(.cursorSize, cursorSize.rawValue) } }
     @Published var autoCaptureGames = true { didSet { save(.autoCaptureGames, autoCaptureGames) } }
     @Published private(set) var games: [Game] = []
     // Controller
@@ -477,6 +501,8 @@ final class LauncherSettings: ObservableObject {
         bool(.retinaResolution, &retinaResolution)
         bool(.metalHUD, &metalHUD)
         bool(.superResolution, &superResolution)
+        if let height = d.object(forKey: Key.cursorSize.rawValue) as? Int,
+           let size = CursorSize(rawValue: height) { cursorSize = size }
         bool(.autoCaptureGames, &autoCaptureGames)
         bool(.virtualPad, &virtualPad)
         if let s = d.string(forKey: Key.padType.rawValue).flatMap(PadType.init(rawValue:)) { padType = s }
@@ -569,6 +595,9 @@ final class LauncherSettings: ObservableObject {
         case .metalHUD: guard let b else { return false }; metalHUD = b
         case .superResolution: guard let b else { return false }; superResolution = b
         case .autoCaptureGames: guard let b else { return false }; autoCaptureGames = b
+        case .cursorSize:
+            guard let i, let size = CursorSize(rawValue: i) else { return false }
+            cursorSize = size
         case .gameNames: return false
         case .virtualPad: guard let b else { return false }; virtualPad = b
         case .padType: guard let v = PadType(rawValue: text) else { return false }; padType = v
@@ -627,6 +656,7 @@ final class LauncherSettings: ObservableObject {
         retinaResolution = fresh.retinaResolution
         metalHUD = fresh.metalHUD; superResolution = fresh.superResolution
         autoCaptureGames = fresh.autoCaptureGames
+        cursorSize = fresh.cursorSize
         virtualPad = fresh.virtualPad; padType = fresh.padType; dualSensePassthrough = fresh.dualSensePassthrough
         controllerID = fresh.controllerID; additionalPads = fresh.additionalPads; swapABXY = fresh.swapABXY
         stickDeadzone = fresh.stickDeadzone; soundEnabled = fresh.soundEnabled; soundOutputUID = fresh.soundOutputUID
@@ -669,6 +699,7 @@ final class LauncherSettings: ObservableObject {
             .fixedWidthMM: dpiSource == .mm ? fixedWidthMM : 0, .fixedHeightMM: dpiSource == .mm ? fixedHeightMM : 0,
             .refreshRate: refreshRate, .windowWidth: windowWidth, .windowHeight: windowHeight,
             .windowSizePreset: windowSizePreset, .retinaResolution: retinaResolution, .metalHUD: metalHUD,
+            .cursorSize: cursorSize.rawValue,
             .soundEnabled: soundEnabled, .cpus: cpus, .memMiB: memMiB, .sshEnabled: sshEnabled, .sshPort: sshPort,
             .network: network, .lanRemotePlay: lanRemotePlay,
             .diskImage: diskImage, .sharedFolder: sharedFolder, .sharedMount: sharedMount, .sharedLibrary: sharedLibrary,

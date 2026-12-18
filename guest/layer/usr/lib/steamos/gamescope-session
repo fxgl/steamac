@@ -55,11 +55,44 @@ export QT_IM_MODULE=xim
 export GTK_IM_MODULE=xim
 export QT_QPA_PLATFORMTHEME=kde
 
+# Settings > Mouse passes one of these Gamescope reference heights at boot.
+cursor_preset=720
+if read -r -a kernel_args < /proc/cmdline; then
+  for arg in "${kernel_args[@]}"; do
+    case "$arg" in
+      steamac.cursor_scale_height=0|steamac.cursor_scale_height=30|steamac.cursor_scale_height=240|steamac.cursor_scale_height=360|steamac.cursor_scale_height=720)
+        cursor_preset=${arg#*=} ;;
+      steamac.cursor_scale_height=*)
+        cursor_preset=720 ;;
+    esac
+  done
+fi
+
+cursor=/usr/share/steamos/steamos-cursor.png
+cursor_hotspot=5,3
+cursor_scale_height=$cursor_preset
+cursor_pixels=
+case "$cursor_preset" in
+  0) cursor_pixels=24; resized_hotspot=4,2 ;;
+  30) cursor_pixels=48; resized_hotspot=8,5 ;;  # Keep the saved Medium preset ID.
+esac
+if [[ -n ${cursor_pixels:-} ]]; then
+  # Disable Gamescope's 36px scaling floor for the smaller presets.
+  cursor_scale_height=0
+  export XCURSOR_SIZE=$cursor_pixels
+  resized_cursor="$tmpdir/cursor.png"
+  if ffmpeg -nostdin -loglevel error -i "$cursor" -vf "scale=$cursor_pixels:$cursor_pixels:flags=lanczos" \
+      -frames:v 1 -c:v png -threads 1 -update 1 "$resized_cursor"; then
+    cursor=$resized_cursor
+    cursor_hotspot=$resized_hotspot
+  fi
+fi
+
 GAMESCOPE_ARGS=(
   --backend "${STEAMAC_GAMESCOPE_BACKEND:-drm}"
   -T "$stats"
-  --cursor-hotspot 5,3 --cursor /usr/share/steamos/steamos-cursor.png
-  --cursor-scale-height 720
+  --cursor-hotspot "$cursor_hotspot" --cursor "$cursor"
+  --cursor-scale-height "$cursor_scale_height"
   --default-touch-mode 4
   --fade-out-duration 200
   --hide-cursor-delay 3000

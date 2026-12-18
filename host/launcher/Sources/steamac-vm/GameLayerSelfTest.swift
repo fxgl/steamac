@@ -43,13 +43,20 @@ enum GameLayerSelfTest {
               "HUD enabled after an off boot: configured layers without loading the library")
         // Bitmap size and hotspot follow gamescope before mapping into view points.
         func frame(window: CGSize, image: CGSize, hotspot: CGPoint = .zero,
-                   shown: CGRect, flipped: Bool = false) -> CGRect {
+                   shown: CGRect, flipped: Bool = false, scaleHeight: CGFloat = 720) -> CGRect {
             VMView.cursorFrame(position: CGPoint(x: window.width / 2, y: window.height / 2),
                                window: window, image: image, hotspot: hotspot, shown: shown,
-                               parent: CGRect(x: 0, y: 0, width: 1200, height: 900), flipped: flipped)
+                               parent: CGRect(x: 0, y: 0, width: 1200, height: 900), flipped: flipped, scaleHeight: scaleHeight)
         }
         let hd = CGSize(width: 1920, height: 1080)
         let letterbox = Renderer.fit(content: hd, in: CGRect(x: 0, y: 0, width: 1200, height: 900))
+        check(frame(window: hd, image: CGSize(width: 24, height: 24),
+                    hotspot: CGPoint(x: 4, y: 2), shown: letterbox, flipped: true, scaleHeight: 0)
+                == CGRect(x: 598, y: 449, width: 15, height: 15), "small cursor keeps native bitmap and hotspot")
+        check(frame(window: hd, image: CGSize(width: 48, height: 48),
+                    hotspot: CGPoint(x: 8, y: 5), shown: letterbox, flipped: true,
+                    scaleHeight: CGFloat(LauncherSettings.CursorSize.medium.scaleHeight))
+                == CGRect(x: 595, y: 447, width: 30, height: 30), "medium cursor keeps native bitmap and hotspot")
         check(frame(window: hd, image: CGSize(width: 256, height: 256), shown: letterbox)
                 == CGRect(x: 600, y: 428, width: 23, height: 23), "256px theme cursor / letterbox")
         check(frame(window: hd, image: CGSize(width: 32, height: 32), shown: letterbox)

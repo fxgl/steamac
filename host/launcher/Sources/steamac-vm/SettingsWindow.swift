@@ -744,6 +744,13 @@ private struct MouseTab: View {
                            now: true, key: .autoCaptureGames)
                 }
                 LabeledContent("Release the mouse") { Text("Ctrl+Option  (Ctrl+Cmd+G toggles)").foregroundStyle(.secondary) }
+                Picker(selection: $settings.cursorSize) {
+                    ForEach(LauncherSettings.CursorSize.allCases, id: \.self) { size in
+                        Text(verbatim: size.title).tag(size)
+                    }
+                } label: {
+                    Label2(title: "SteamOS cursor size", now: false, key: .cursorSize)
+                }
                 LabeledContent("Steam UI and desktop") {
                     Text("pointer follows the Mac cursor 1:1 (fixed)").foregroundStyle(.secondary)
                 }
