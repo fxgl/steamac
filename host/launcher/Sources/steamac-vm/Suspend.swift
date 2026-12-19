@@ -5,8 +5,8 @@ import Foundation
 import QuartzCore
 
 /// In-memory suspend of the running VM (Settings > General "When closing the window: Suspend",
-/// menu Suspend / Ctrl+Cmd+S): krun_pause stops every vCPU and the guest's audio (libkrun patch
-/// 0011), the window hides and a menu-bar item offers Resume / Shut Down SteamOS while the app
+/// menu Suspend / Ctrl+Cmd+S): libkrun pauses the vCPUs and guest audio, the window hides, and a
+/// menu-bar item offers Resume / Shut Down SteamOS while the app
 /// keeps running (Dock icon). Nothing is written to disk: the guest's memory and the host's GPU
 /// state (virglrenderer, MoltenVK, Metal) cannot be saved, so the suspended state lives only as
 /// long as this process. Resume (Dock icon, the menu-bar item, the app menu, opening the app
@@ -26,7 +26,7 @@ import QuartzCore
 /// guest too); a shutdown or restart wakes it first and presses the power key only once the
 /// guest's sleep job is over (`awake`), since logind ignores the key while one runs.
 final class SuspendController: NSObject, NSMenuDelegate {
-    private let ctx: UInt32
+    private let vm: VM
     private let clock: ClockPort?
     private let sleepPort: SleepPort?
     private weak var window: WindowController?
@@ -42,7 +42,7 @@ final class SuspendController: NSObject, NSMenuDelegate {
     private(set) var suspended = false
     /// The guest asked to sleep (`sleep` on fx.sleep): VM paused, "SteamOS is sleeping".
     private(set) var asleep = false
-    /// krun_pause'd, for either reason.
+    /// The VM is paused for either reason.
     var paused: Bool { suspended || asleep }
     /// The menu-bar item's button and menu (control FIFO `status`).
     var statusButton: NSStatusBarButton? { statusItem?.button }
@@ -70,9 +70,9 @@ final class SuspendController: NSObject, NSMenuDelegate {
     /// No `awake` by then (older guest, hooks hanging): run the waiting actions anyway.
     static let awakeTimeout: TimeInterval = 10
 
-    init(ctx: UInt32, clock: ClockPort?, sleepPort: SleepPort?, window: WindowController, presenter: Presenter,
+    init(vm: VM, clock: ClockPort?, sleepPort: SleepPort?, window: WindowController, presenter: Presenter,
          stall: StallMonitor, gamePause: GamePause, gpuCounters: @escaping () -> StallMonitor.Counters?) {
-        self.ctx = ctx
+        self.vm = vm
         self.clock = clock
         self.sleepPort = sleepPort
         self.window = window
@@ -111,7 +111,7 @@ final class SuspendController: NSObject, NSMenuDelegate {
         else { log("wake: cannot send the time to the guest (fx.clock)") }
     }
 
-    /// krun_pause with the window's input released, the GPU-idle indicator and game pause off.
+    /// Pause with the window's input released, the GPU-idle indicator and game pause off.
     private func pauseVM(_ what: String, origin: String) -> Bool {
         guard let wc = window else { return false }
         wasCaptured = wc.pointerCaptured
@@ -119,9 +119,10 @@ final class SuspendController: NSObject, NSMenuDelegate {
         gamePause.vmSuspended = true
         stall.stop()
         let t0 = CACurrentMediaTime()
-        let r = krun_pause(ctx)
-        guard r == 0 else {
-            log("\(what): krun_pause failed: \(r) (\(String(cString: strerror(-r))))")
+        do {
+            try vm.pause()
+        } catch {
+            log("\(what): \(error)")
             gamePause.vmSuspended = false
             stall.resumeAfterSuspend()
             return false
@@ -166,6 +167,13 @@ final class SuspendController: NSObject, NSMenuDelegate {
         guard paused, let wc = window else { return }
         let seconds = pausedAt.map { Date().timeIntervalSince($0) } ?? 0
         let wasSuspended = suspended
+        let before = gpuCounters()
+        do {
+            try vm.resume()
+        } catch {
+            log("resume: \(error)")
+            return
+        }
         if suspended {
             if quitPrompt != nil {
                 log("quit while suspended: prompt closed, SteamOS resumes (\(origin))")
@@ -187,8 +195,6 @@ final class SuspendController: NSObject, NSMenuDelegate {
             : String(localized: "Resuming…", comment: "The whole VM is resuming after an in-memory suspend, not a paused game"))
         chipShownAt = CACurrentMediaTime()
         presenter.onNextFrame = { [weak self] in self?.endChip("first guest frame") }
-        // The guest is still frozen: these are the counters it left off with.
-        let before = gpuCounters()
         let idle = DispatchWorkItem { [weak self] in
             guard let self else { return }
             let now = self.gpuCounters()
@@ -202,10 +208,7 @@ final class SuspendController: NSObject, NSMenuDelegate {
             wc.show()
             if wasFullScreen && !wc.window.styleMask.contains(.fullScreen) { wc.window.toggleFullScreen(nil) }
         }
-        let r = krun_resume(ctx)
-        if r != 0 {
-            log("resume: krun_resume failed: \(r) (\(String(cString: strerror(-r))))")
-        } else if let wakeToken {
+        if let wakeToken {
             // The guest's sleep command steps the wall clock itself: no fx.clock line (two
             // services stepping by the same difference at once would double it).
             if sleepPort?.sendWake(token: wakeToken) == true { expectAwake(wakeToken) }

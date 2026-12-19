@@ -4,9 +4,9 @@
 //
 //   type TEXT            write TEXT and a newline to the guest console (hvc0)
 //   intr                 write Ctrl-C to the guest console
-//   device UID|default   krun_snd_set_output_device (default = follow the system default)
-//   volume GAIN [mute]   krun_snd_set_volume
-//   buffer MS            krun_snd_set_buffer_ms
+//   device UID|default   krun_snd_control_set_output_device (default = follow the system default)
+//   volume GAIN [mute]   krun_snd_control_set_volume
+//   buffer MS            krun_snd_control_set_buffer_ms
 //   devices              list the CoreAudio output devices (UID, rate, IO buffer)
 //
 // `audio --list-devices` only lists the output devices. The guest console is copied to
@@ -28,7 +28,6 @@
 #include <util.h>
 
 #include <libkrun.h>
-#include <libkrun_display.h>
 
 static double start_time;
 
@@ -55,12 +54,37 @@ static void die(const char *what, long r)
     exit(1);
 }
 
-#define KRUN(call)                                                                                 \
-    do {                                                                                           \
-        int32_t r_ = (call);                                                                       \
-        if (r_ < 0)                                                                                \
-            die(#call, r_);                                                                        \
-    } while (0)
+static KrunStr krun_str(const char *s)
+{
+    return (KrunStr){s, strlen(s)};
+}
+
+static KrunPath krun_path(const char *s)
+{
+    return (KrunPath){(const uint8_t *)s, strlen(s)};
+}
+
+static void krun_fail(const char *what, KrunResult result, KrunError error)
+{
+    if (error) {
+        result = krun_error_result(error);
+        krun_error_destroy(error);
+    }
+    say("%s failed: %s", what, krun_result_name_cstr(result));
+    exit(1);
+}
+
+#define KRUN(call) do { \
+    KrunResult result = (call); \
+    if (result != KRUN_RESULT_SUCCESS) \
+        krun_fail(#call, result, error); \
+} while (0)
+
+#define KRUN_HANDLE(variable, call) do { \
+    variable = (call); \
+    if (!(variable)) \
+        krun_fail(#call, KRUN_RESULT_SUCCESS, error); \
+} while (0)
 
 // --- CoreAudio output devices
 static bool device_prop(AudioObjectID dev, AudioObjectPropertySelector sel,
@@ -124,63 +148,123 @@ static void list_devices(void)
 // --- headless display: frames are accepted and dropped
 static uint8_t *frame;
 static size_t frame_size;
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static bool frame_busy;
 
-static int32_t disp_create(void **instance, const void *userdata, const void *reserved)
-{
-    (void)userdata;
-    (void)reserved;
-    *instance = NULL;
-    return 0;
-}
-
-static int32_t disp_configure(void *instance, uint32_t id, uint32_t dw, uint32_t dh, uint32_t w,
-                              uint32_t h, uint32_t fmt)
+static void disp_drop(void *instance)
 {
     (void)instance;
-    (void)dw;
-    (void)dh;
-    (void)fmt;
-    if (id != 0)
-        return KRUN_DISPLAY_ERR_INVALID_SCANOUT_ID;
-    pthread_mutex_lock(&lock);
     free(frame);
+    frame = NULL;
+    frame_size = 0;
+    frame_busy = false;
+}
+
+static uint32_t disp_max_displays(void *instance)
+{
+    (void)instance;
+    return 1;
+}
+
+static uint64_t disp_features(void *instance)
+{
+    (void)instance;
+    return KRUN_DISPLAY_FEATURES_BASIC_FRAMEBUFFER;
+}
+
+static KrunResult disp_info(void *instance, uint32_t id, KrunDisplayInfoWriter info, KrunError *error)
+{
+    (void)instance;
+    (void)error;
+    if (id == 0)
+        krun_display_info_writer_size(info, 1280, 800);
+    krun_display_info_writer_destroy(info);
+    return id == 0 ? KRUN_RESULT_SUCCESS : KRUN_ERROR_DISPLAY_BACKEND_INVALID_SCANOUT_ID;
+}
+
+static KrunResult disp_configure(void *instance, uint32_t id, uint32_t w, uint32_t h,
+                                 uint32_t fmt, KrunError *error)
+{
+    (void)fmt;
+    (void)error;
+    if (id != 0)
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_SCANOUT_ID;
+    if (!w || !h || w > SIZE_MAX / h / 4)
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_PARAM;
+    disp_drop(instance);
     frame_size = (size_t)w * h * 4;
     frame = calloc(frame_size, 1);
-    pthread_mutex_unlock(&lock);
-    return 0;
+    return frame ? KRUN_RESULT_SUCCESS : KRUN_ERROR_DISPLAY_BACKEND_OUT_OF_BUFFERS;
 }
 
-static int32_t disp_disable(void *instance, uint32_t id)
+static KrunResult disp_disable(void *instance, uint32_t id, KrunError *error)
 {
-    (void)instance;
-    (void)id;
-    return 0;
-}
-
-static int32_t disp_alloc(void *instance, uint32_t id, uint8_t **buffer, size_t *size)
-{
-    (void)instance;
+    (void)error;
     if (id != 0)
-        return KRUN_DISPLAY_ERR_INVALID_SCANOUT_ID;
-    pthread_mutex_lock(&lock);
-    *buffer = frame;
-    *size = frame_size;
-    pthread_mutex_unlock(&lock);
-    return 0;
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_SCANOUT_ID;
+    disp_drop(instance);
+    return KRUN_RESULT_SUCCESS;
 }
 
-static int32_t disp_present(void *instance, uint32_t id, uint32_t frame_id,
-                            const struct krun_rect *damage)
+static KrunResult disp_alloc(void *instance, uint32_t id, uint32_t *result, KrunError *error)
 {
     (void)instance;
-    (void)frame_id;
+    (void)error;
+    if (id != 0)
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_SCANOUT_ID;
+    if (!frame || frame_busy)
+        return KRUN_ERROR_DISPLAY_BACKEND_OUT_OF_BUFFERS;
+    frame_busy = true;
+    *result = 1;
+    return KRUN_RESULT_SUCCESS;
+}
+
+static KrunResult disp_buffer(void *instance, uint32_t id, KrunBytesMut *result, KrunError *error)
+{
+    (void)instance;
+    (void)error;
+    if (id != 1 || !frame_busy)
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_PARAM;
+    *result = (KrunBytesMut){frame, frame_size};
+    return KRUN_RESULT_SUCCESS;
+}
+
+static void disp_release(void *instance, uint32_t id)
+{
+    (void)instance;
+    if (id == 1)
+        frame_busy = false;
+}
+
+static KrunResult disp_present(void *instance, uint32_t id, uint32_t frame_id,
+                                const KrunRect *damage, KrunError *error)
+{
     (void)damage;
-    return id == 0 ? 0 : KRUN_DISPLAY_ERR_INVALID_SCANOUT_ID;
+    (void)error;
+    disp_release(instance, frame_id);
+    return id == 0 ? KRUN_RESULT_SUCCESS : KRUN_ERROR_DISPLAY_BACKEND_INVALID_SCANOUT_ID;
+}
+
+static KrunDisplayContext disp_create(void *instance, KrunError *error)
+{
+    (void)instance;
+    static const KrunDisplayContextVtable context = KRUN_VTABLE(KrunDisplayContextVtable,
+        .drop = disp_drop,
+        .display_info = disp_info,
+        .configure_scanout_frame = disp_configure,
+        .disable_scanout = disp_disable,
+        .alloc_frame = disp_alloc,
+        .frame_buffer = disp_buffer,
+        .present_frame = disp_present,
+        .release_frame = disp_release,
+    );
+    KrunDisplayContext result = krun_vtable_handle_new(KRUN_DISPLAY_CONTEXT_TYPE_TAG, &context, NULL);
+    if (!result && error)
+        *error = krun_error_new(KRUN_ERROR_DISPLAY_BACKEND_UNSPECIFIED_ERROR);
+    return result;
 }
 
 // --- control FIFO
-static uint32_t ctx;
+static KrunSndControl sound;
 static int console_master = -1;
 
 static void console_write(const char *s, size_t len)
@@ -216,15 +300,15 @@ static void *control_thread(void *arg)
             console_write("\003", 1);
         } else if (sscanf(line, "device %3999s", arg1) == 1) {
             bool def = !strcmp(arg1, "default");
-            int32_t r = krun_snd_set_output_device(ctx, def ? NULL : arg1);
-            say("krun_snd_set_output_device(%s) = %d", def ? "NULL" : arg1, r);
+            int32_t r = krun_snd_control_set_output_device(sound, krun_str(def ? "" : arg1));
+            say("krun_snd_control_set_output_device(%s) = %d", def ? "default" : arg1, r);
         } else if (sscanf(line, "volume %f", &gain) == 1) {
             bool mute = strstr(line, "mute") != NULL;
-            int32_t r = krun_snd_set_volume(ctx, gain, mute);
-            say("krun_snd_set_volume(%.2f, %s) = %d", gain, mute ? "mute" : "unmuted", r);
+            int32_t r = krun_snd_control_set_volume(sound, gain, mute);
+            say("krun_snd_control_set_volume(%.2f, %s) = %d", gain, mute ? "mute" : "unmuted", r);
         } else if (sscanf(line, "buffer %u", &ms) == 1) {
-            int32_t r = krun_snd_set_buffer_ms(ctx, ms);
-            say("krun_snd_set_buffer_ms(%u) = %d", ms, r);
+            int32_t r = krun_snd_control_set_buffer_ms(sound, ms);
+            say("krun_snd_control_set_buffer_ms(%u) = %d", ms, r);
         } else if (!strcmp(line, "devices")) {
             list_devices();
         } else {
@@ -299,18 +383,14 @@ int main(int argc, char **argv)
     if (!kernel || !initrd || !ndisks || !console || !control)
         usage();
 
-    KRUN(krun_init_log(KRUN_LOG_TARGET_DEFAULT, level, KRUN_LOG_STYLE_AUTO, 0));
-    int32_t c = krun_create_ctx();
-    if (c < 0)
-        die("krun_create_ctx", c);
-    ctx = (uint32_t)c;
-    KRUN(krun_set_vm_config(ctx, (uint8_t)cpus, mem));
-    KRUN(krun_disable_implicit_vsock(ctx));
-    KRUN(krun_disable_implicit_console(ctx));
+    KrunError error = NULL;
+    KRUN(krun_init_log(-1, level, KRUN_LOG_STYLE_AUTO, 0, &error));
+    KrunVmmBuilder builder = krun_vmm_builder_new();
+    KrunMmioDeviceManager devices = krun_mmio_device_manager_new();
+    KRUN(krun_vmm_builder_vcpus(builder, (uint8_t)cpus, &error));
+    KRUN(krun_vmm_builder_ram_mib(builder, mem, &error));
 
-    int con = krun_add_virtio_console_multiport(ctx);
-    if (con < 0)
-        die("krun_add_virtio_console_multiport", con);
+    KrunConsoleBuilder con = krun_console_device_builder();
     int slave;
     if (openpty(&console_master, &slave, NULL, NULL, NULL) < 0)
         die("openpty", -errno);
@@ -320,15 +400,27 @@ int main(int argc, char **argv)
         die("open console log", -errno);
     pthread_t t;
     pthread_create(&t, NULL, console_thread, &console_log);
-    KRUN(krun_add_console_port_tty(ctx, (uint32_t)con, "", slave));
+    KRUN(krun_console_builder_add_tty_port(con, krun_str(""), slave, &error));
+    close(slave);
     // The guest's progress agent writes boot progress here; nothing reads it but the sink.
     int progress_in[2];
     if (pipe(progress_in) < 0)
         die("pipe", -errno);
-    KRUN(krun_add_console_port_inout(ctx, (uint32_t)con, "fx.progress", progress_in[0],
-                                     open("/dev/null", O_WRONLY)));
+    int discard = open("/dev/null", O_WRONLY);
+    if (discard < 0)
+        die("open /dev/null", -errno);
+    KRUN(krun_console_builder_add_inout_port(con, krun_str("fx.progress"), progress_in[0],
+                                            discard, NULL, &error));
+    close(progress_in[0]);
+    close(discard);
+    KrunConsoleDevice console_device;
+    KRUN_HANDLE(console_device, krun_console_builder_build(con, &error));
+    krun_mmio_device_manager_add(devices, console_device);
 
-    KRUN(krun_set_kernel(ctx, kernel, KRUN_KERNEL_FORMAT_RAW, initrd, cmdline));
+    KrunPayload payload;
+    KRUN_HANDLE(payload, krun_payload_load_external(krun_path(kernel), KRUN_KERNEL_FORMAT_RAW,
+                                                   krun_path(initrd), krun_str(cmdline), &error));
+    krun_vmm_builder_payload(builder, payload);
     for (int i = 0; i < ndisks; i++) {
         char path[4096], id[4] = {'v', 'd', (char)('a' + i), 0};
         snprintf(path, sizeof(path), "%s", disks[i]);
@@ -336,28 +428,36 @@ int main(int argc, char **argv)
         bool ro = len > 3 && !strcmp(path + len - 3, ":ro");
         if (ro)
             path[len - 3] = 0;
-        KRUN(krun_add_disk2(ctx, id, path, KRUN_DISK_FORMAT_RAW, ro));
+        KrunBlockDevice disk;
+        KRUN_HANDLE(disk, krun_block_device_new(krun_str(id), krun_path(path), KRUN_DISK_FORMAT_RAW, &error));
+        krun_block_device_set_read_only(disk, ro);
+        krun_mmio_device_manager_add(devices, disk);
     }
 
-    KRUN(krun_set_gpu_options2(ctx, VIRGLRENDERER_VENUS | VIRGLRENDERER_NO_VIRGL,
-                               (uint64_t)shm << 20));
-    KRUN(krun_add_display(ctx, 1280, 800));
-    struct krun_display_backend display = {
-        .features = KRUN_DISPLAY_FEATURE_BASIC_FRAMEBUFFER,
-        .create = disp_create,
-        .vtable.basic_framebuffer = {
-            .disable_scanout = disp_disable,
-            .configure_scanout = disp_configure,
-            .alloc_frame = disp_alloc,
-            .present_frame = disp_present,
-        },
-    };
-    KRUN(krun_set_display_backend(ctx, &display, sizeof(display)));
-    KRUN(krun_set_snd_device(ctx, true));
+    KrunGpuDevice gpu;
+    KRUN_HANDLE(gpu, krun_gpu_device_new(KRUN_GPU_CAPSET_VENUS, &error));
+    krun_gpu_device_set_shm_size(gpu, (uint64_t)shm << 20);
+    static const KrunDisplayBackendVtable display = KRUN_VTABLE(KrunDisplayBackendVtable,
+        .max_displays = disp_max_displays,
+        .features = disp_features,
+        .create_context = disp_create,
+    );
+    KrunDisplayBackend backend = krun_vtable_handle_new(KRUN_DISPLAY_BACKEND_TYPE_TAG, &display, NULL);
+    if (!backend)
+        die("create display backend", -ENOMEM);
+    krun_gpu_device_set_display_backend(gpu, backend);
+    krun_mmio_device_manager_add(devices, gpu);
+
+    KrunSndDevice device = krun_snd_device_new();
+    sound = krun_snd_device_control(device);
+    krun_mmio_device_manager_add(devices, device);
+    krun_vmm_builder_devices(builder, devices);
 
     list_devices();
     pthread_create(&t, NULL, control_thread, (void *)control);
     say("booting");
-    int32_t r = krun_start_enter(ctx);
-    die("krun_start_enter", r);
+    KrunVmm vmm;
+    KRUN_HANDLE(vmm, krun_vmm_builder_build(builder, &error));
+    KRUN(krun_vmm_run_and_exit(vmm, &error));
+    return 0;
 }

@@ -99,7 +99,7 @@ copy_lib() {
 
 # virglrenderer opens the Vulkan driver at runtime (@rpath, Settings > Advanced "Vulkan driver"):
 # MoltenVK always, KosmicKrisp when it was built (macOS 26+ build hosts).
-libs=(libkrun.1.dylib libvirglrenderer.1.dylib libMoltenVK.dylib)
+libs=(libkrun.2.dylib libvirglrenderer.1.dylib libMoltenVK.dylib)
 [[ -f "$KRUN_PREFIX/lib/libvulkan_kosmickrisp.dylib" ]] && libs+=(libvulkan_kosmickrisp.dylib)
 [[ -f "$KRUN_PREFIX/lib/libwmtr_host.dylib" ]] && libs+=(libwmtr_host.dylib)
 [[ -f "$KRUN_PREFIX/lib/libsteamac_shader_store.dylib" ]] && libs+=(libsteamac_shader_store.dylib)

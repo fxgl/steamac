@@ -63,7 +63,7 @@ enum PillSelfTest {
         log("pill selftest: window \(wc.window.windowNumber) backingScale=\(wc.window.backingScaleFactor)")
 
         // Black-test cost on a full-size frame (Scanout.darkFraction): 200 runs.
-        let costBuffer = FrameBuffer(width: W, height: H, format: UInt32(KRUN_DISPLAY_FORMAT_B8G8R8X8_UNORM))
+        let costBuffer = FrameBuffer(width: W, height: H, format: UInt32(KRUN_RESOURCE_FORMAT_B_G_R_X))
         let t0 = CACurrentMediaTime()
         var sink = 0.0
         for _ in 0..<200 { sink += Scanout.darkFraction(costBuffer) }
@@ -243,20 +243,21 @@ enum PillSelfTest {
         ]
 
         let driver = Thread {
-            let cb = display.makeCBackend()
-            var inst: UnsafeMutableRawPointer?
-            _ = cb.create!(&inst, cb.create_userdata, nil)
-            let fb = cb.vtable.basic_framebuffer
-            let fmt = UInt32(KRUN_DISPLAY_FORMAT_B8G8R8X8_UNORM)
+            let ctx = display.makeKrunContext()!
+            defer { krun_display_context_destroy(ctx) }
+            let fmt = UInt32(KRUN_RESOURCE_FORMAT_B_G_R_X)
             var size = (W, H)
-            _ = fb.configure_scanout!(inst, 0, UInt32(W), UInt32(H), UInt32(W), UInt32(H), fmt)
+            _ = krun_display_context_configure_scanout_frame(ctx, 0, UInt32(W), UInt32(H), fmt, nil)
             func present(_ f: Frames) {
-                var ptr: UnsafeMutablePointer<UInt8>?
-                var len = 0
-                let id = fb.alloc_frame!(inst, 0, &ptr, &len)
-                guard id >= 0, let ptr else { return }
-                if f == .black { memset(ptr, 0, len) } else { SelfTest.fill(ptr, width: size.0, height: size.1, format: fmt, square: true) }
-                _ = fb.present_frame!(inst, 0, UInt32(id), nil)
+                var id: UInt32 = 0
+                guard krun_display_context_alloc_frame(ctx, 0, &id, nil) == 0 else { return }
+                var frame = KrunBytesMut()
+                guard krun_display_context_frame_buffer(ctx, id, &frame, nil) == 0, let ptr = frame.data else {
+                    krun_display_context_release_frame(ctx, id)
+                    return
+                }
+                if f == .black { memset(ptr, 0, frame.len) } else { SelfTest.fill(ptr, width: size.0, height: size.1, format: fmt, square: true) }
+                _ = krun_display_context_present_frame(ctx, 0, id, nil, nil)
             }
             var lastAlive = 0.0
             func idle(_ seconds: Double) {
@@ -264,12 +265,12 @@ enum PillSelfTest {
                 while CACurrentMediaTime() < end {
                     if disable {
                         disable = false
-                        _ = fb.disable_scanout!(inst, 0)
+                        _ = krun_display_context_disable_scanout(ctx, 0, nil)
                     }
                     if let c = configure {
                         configure = nil
                         size = c
-                        _ = fb.configure_scanout!(inst, 0, UInt32(c.0), UInt32(c.1), UInt32(c.0), UInt32(c.1), fmt)
+                        _ = krun_display_context_configure_scanout_frame(ctx, 0, UInt32(c.0), UInt32(c.1), fmt, nil)
                     }
                     if frames != .none { present(frames) }
                     let now = CACurrentMediaTime()

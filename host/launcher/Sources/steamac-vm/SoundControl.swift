@@ -1,27 +1,28 @@
 import AppKit
+import CKrun
 import Combine
 import CoreAudio
 import Darwin
 import Foundation
 
-/// Runtime audio controls of libkrun's virtio-snd CoreAudio backend (krun_snd_set_output_device,
-/// krun_snd_set_volume, krun_snd_set_buffer_ms). Looked up with dlsym: an older libkrun without
-/// them still boots, and the Sound settings explain why they are disabled.
+// Custom libkrun builds can omit the optional sound backend.
+func krunSoundSymbol<T>(_ name: String, _: T.Type) -> T? {
+    dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: T.self) } // RTLD_DEFAULT
+}
+
+/// Runtime audio controls of libkrun's virtio-snd CoreAudio backend.
 ///
 /// Volume sent to libkrun: gain = the user's volume; mute combines user mute, the session's
 /// host-output mute, and Settings > General "Mute sound in the background" while inactive.
 /// Background transitions fade over ~150 ms (5 steps). STEAMAC_SND_TRACE=1 traces volume calls.
 final class SoundControl {
-    private typealias SetOutput = @convention(c) (UInt32, UnsafePointer<CChar>?) -> Int32
-    private typealias SetVolumeC = @convention(c) (UInt32, Float, Bool) -> Int32
-    private typealias SetBuffer = @convention(c) (UInt32, UInt32) -> Int32
-    typealias SetVolume = (UInt32, Float, Bool) -> Int32
+    typealias SetVolume = (KrunSndControl, Float, Bool) -> Int32
 
-    private let setOutput: SetOutput?
+    private let setOutput: krun_snd_control_set_output_device_fn?
     private let setVolume: SetVolume?
-    private let setBuffer: SetBuffer?
-    /// The running VM's context; nil until attached (or when the VM has no virtio-snd).
-    private(set) var ctx: UInt32?
+    private let setBuffer: krun_snd_control_set_buffer_ms_fn?
+    /// The VM owns the handle for the lifetime of its sound device.
+    private(set) var control: KrunSndControl?
     /// Why this boot has no sound device (shown in Settings), nil if it has one.
     private(set) var noDeviceReason: String?
 
@@ -39,20 +40,17 @@ final class SoundControl {
     static let fadeSteps = 5
     static let fadeDuration = 0.15
 
-    /// `volumeShim` replaces krun_snd_set_volume (selftest).
+    /// `volumeShim` replaces krun_snd_control_set_volume (selftest).
     init(volumeShim: SetVolume? = nil) {
-        func sym<T>(_ name: String, _: T.Type) -> T? {
-            dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: T.self) }   // RTLD_DEFAULT
-        }
-        setOutput = sym("krun_snd_set_output_device", SetOutput.self)
+        setOutput = krunSoundSymbol("krun_snd_control_set_output_device", krun_snd_control_set_output_device_fn.self)
         if let volumeShim {
             setVolume = volumeShim
-        } else if let f = sym("krun_snd_set_volume", SetVolumeC.self) {
+        } else if let f = krunSoundSymbol("krun_snd_control_set_volume", krun_snd_control_set_volume_fn.self) {
             setVolume = { f($0, $1, $2) }
         } else {
             setVolume = nil
         }
-        setBuffer = sym("krun_snd_set_buffer_ms", SetBuffer.self)
+        setBuffer = krunSoundSymbol("krun_snd_control_set_buffer_ms", krun_snd_control_set_buffer_ms_fn.self)
     }
 
     var canSelectDevice: Bool { setOutput != nil }
@@ -60,8 +58,8 @@ final class SoundControl {
     var canSetBuffer: Bool { setBuffer != nil }
 
     private var missingAPIs: [String] {
-        [("krun_snd_set_output_device", canSelectDevice), ("krun_snd_set_volume", canSetVolume),
-         ("krun_snd_set_buffer_ms", canSetBuffer)].filter { !$0.1 }.map(\.0)
+        [("krun_snd_control_set_output_device", canSelectDevice), ("krun_snd_control_set_volume", canSetVolume),
+         ("krun_snd_control_set_buffer_ms", canSetBuffer)].filter { !$0.1 }.map(\.0)
     }
 
     /// English diagnostic for the boot log.
@@ -79,10 +77,10 @@ final class SoundControl {
     }
     private var subscriptions: [AnyCancellable] = []
 
-    /// Before krun_start_enter: apply the saved output device, volume and buffer, then follow the
+    /// Before building the VM: apply the saved output device, volume and buffer, then follow the
     /// Settings window and the app's activation ("applies now").
-    func attach(ctx: UInt32, settings: LauncherSettings) {
-        attach(ctx: ctx, volume: settings.soundVolume, mute: settings.soundMute, muteInBackground: settings.muteInBackground)
+    func attach(control: KrunSndControl, settings: LauncherSettings) {
+        attach(control: control, volume: settings.soundVolume, mute: settings.soundMute, muteInBackground: settings.muteInBackground)
         apply(outputUID: settings.soundOutputUID)
         apply(latency: settings.soundLatency)
         // @Published emits the new value before it is stored: use the emitted values.
@@ -97,8 +95,8 @@ final class SoundControl {
     }
 
     /// Volume state + activation observers (no Settings model: the selftest drives it directly).
-    func attach(ctx: UInt32, volume: Double, mute: Bool, muteInBackground: Bool) {
-        self.ctx = ctx
+    func attach(control: KrunSndControl, volume: Double, mute: Bool, muteInBackground: Bool) {
+        self.control = control
         noDeviceReason = nil
         self.volume = volume
         userMute = mute
@@ -120,13 +118,13 @@ final class SoundControl {
     }
 
     func detach(reason: LocalizedStringResource) {
-        ctx = nil
+        control = nil
         noDeviceReason = String(localized: reason)
     }
 
     func apply(outputUID: String) {
-        guard let ctx, let setOutput else { return }
-        let r = outputUID.isEmpty ? setOutput(ctx, nil) : outputUID.withCString { setOutput(ctx, $0) }
+        guard let control, let setOutput else { return }
+        let r = withKrunString(outputUID) { setOutput(control, $0) }
         report("output device \(outputUID.isEmpty ? "system default" : outputUID)", r)
     }
 
@@ -163,12 +161,12 @@ final class SoundControl {
     var backgroundMuted: Bool { muteInBackground && !appActive && !userMute }
 
     private func noteBackground(_ was: Bool) {
-        if ctx != nil, backgroundMuted != was { log("sound: background mute \(backgroundMuted ? "on" : "off")") }
+        if control != nil, backgroundMuted != was { log("sound: background mute \(backgroundMuted ? "on" : "off")") }
     }
 
     /// Send the effective (gain, mute); fade when only the mute state flips and `fade` is set.
     private func push(fade: Bool) {
-        guard ctx != nil, setVolume != nil else { return }
+        guard control != nil, setVolume != nil else { return }
         fadeGeneration += 1
         let gain = Float(max(0, min(1, volume)))
         let mute = userMute || streamMuted || (muteInBackground && !appActive)
@@ -199,19 +197,19 @@ final class SoundControl {
     }
 
     private func send(_ gain: Float, _ mute: Bool) {
-        guard let ctx, let setVolume else { return }
-        let r = setVolume(ctx, gain, mute)
+        guard let control, let setVolume else { return }
+        let r = setVolume(control, gain, mute)
         applied = (gain, mute)
         if SoundControl.trace {
-            log("sound: krun_snd_set_volume(gain=\(String(format: "%.2f", gain)), mute=\(mute)) = \(r)")
+            log("sound: krun_snd_control_set_volume(gain=\(String(format: "%.2f", gain)), mute=\(mute)) = \(r)")
         } else if r != 0 {
-            log("sound: krun_snd_set_volume failed: \(r) (\(String(cString: strerror(-r))))")
+            log("sound: krun_snd_control_set_volume failed: \(r) (\(String(cString: strerror(-r))))")
         }
     }
 
     func apply(latency: LauncherSettings.Latency) {
-        guard let ctx, let setBuffer else { return }
-        report("buffer \(latency.bufferMs) ms (\(latency.rawValue))", setBuffer(ctx, latency.bufferMs))
+        guard let control, let setBuffer else { return }
+        report("buffer \(latency.bufferMs) ms (\(latency.rawValue))", setBuffer(control, latency.bufferMs))
     }
 
     private func report(_ what: String, _ r: Int32) {

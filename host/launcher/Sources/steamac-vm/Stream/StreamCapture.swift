@@ -409,7 +409,7 @@ final class StreamCapture {
                           contentPixelSize: CGSize(width: 4, height: 2))
         let capture = StreamCapture(presenter: presenter, renderer: renderer, view: view)
         let scanout = presenter.scanout
-        _ = scanout.configure(width: 4, height: 2, format: UInt32(KRUN_DISPLAY_FORMAT_X8R8G8B8_UNORM))
+        _ = scanout.configure(width: 4, height: 2, format: UInt32(KRUN_RESOURCE_FORMAT_X_R_G_B))
         guard let (id, pointer, _) = scanout.alloc() else { return ["capture synthetic scanout allocation"] }
         let bytes = pointer.assumingMemoryBound(to: UInt8.self)
         for y in 0..<2 {

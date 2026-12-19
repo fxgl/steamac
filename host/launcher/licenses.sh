@@ -105,11 +105,13 @@ host = 'Contents/Frameworks'
 res = 'Contents/Resources'
 launcher = 'Contents/MacOS/steamac-vm'
 krun = root / 'work/build/host-libkrun/src'
-source('libkrun', '1.19.8', 'Apache-2.0', host + '/libkrun.1.dylib',
-       'https://github.com/libkrun/libkrun/tree/v1.19.8', krun)
-source('libkrun-rutabaga-gfx', '1.19.8', 'BSD-3-Clause', host + '/libkrun.1.dylib',
-       'https://github.com/google/crosvm/tree/main/rutabaga_gfx',
-       krun / 'src/rutabaga_gfx', ('ffi/LICENSE',))
+krun_build = (root / 'host/libkrun/build.sh').read_text()
+krun_pin = dict(re.findall(r'^(TAG|RUTABAGA_VERSION|FEATURES)=([\w.,-]+)$', krun_build, re.M))
+krun_location = host + '/libkrun.2.dylib'
+source('libkrun', krun_pin['TAG'].removeprefix('v'), 'Apache-2.0', krun_location,
+       'https://github.com/libkrun/libkrun/tree/' + krun_pin['TAG'], krun)
+source('libkrun-rutabaga-gfx', krun_pin['RUTABAGA_VERSION'], 'BSD-3-Clause', krun_location,
+       'https://crates.io/crates/rutabaga_gfx/' + krun_pin['RUTABAGA_VERSION'], krun / 'src/rutabaga_gfx')
 virgl = root / 'work/build/host-virglrenderer/src'
 virgl_location = f'{host}/libvirglrenderer.1.dylib, {res}/virgl_render_server'
 source('virglrenderer', '5d26f605+aafa9bd2', 'MIT', virgl_location,
@@ -256,12 +258,24 @@ def rust_graph(manifest, features, target, prefix, location, runtime_only=False)
     packages = [p for p in metadata['packages'] if p['id'] in resolved and (p.get('source') or '').startswith('registry+')]
     for pkg in sorted(packages, key=lambda p: (p['name'], p['version'])):
         path = Path(pkg['manifest_path']).parent
-        source(prefix + pkg['name'] + '-' + pkg['version'], pkg['version'], pkg.get('license'), location,
-               pkg['homepage'] or pkg['repository'] or f"https://crates.io/crates/{pkg['name']}/{pkg['version']}", path)
+        name = prefix + pkg['name'] + '-' + pkg['version']
+        url = pkg['homepage'] or pkg['repository'] or f"https://crates.io/crates/{pkg['name']}/{pkg['version']}"
+        # These crates omit the parent project's license from their registry archives.
+        if pkg['repository'] == 'https://github.com/mtjhrc/ffier' and pkg['version'] == '0.4.1':
+            # Byte-identical to ffier ef1bfd4c's workspace LICENSE.
+            add(name, pkg['version'], 'Apache-2.0', location, url, [('LICENSE', require(root / 'LICENSE').read_bytes())])
+        elif (pkg['name'], pkg['version']) == ('magma-gpu', '0.1.90'):
+            notices = sorted({line[3:] for f in path.rglob('*.rs') for line in f.read_bytes().splitlines()
+                              if line.startswith(b'// Copyright ')})
+            add(name, pkg['version'], 'MIT', location, url,
+                [('NOTICE', b'\n'.join(notices) + b'\n'), ('LICENSE', require(root / 'LICENSES/MIT.txt').read_bytes())])
+        else:
+            source(name, pkg['version'], pkg.get('license'), location, url, path)
     counts[prefix] = len(packages)
     print(f'{prefix}: {len(packages)} registry crates / {len(packages)} resolved registry crates')
 
-rust_graph(krun / 'Cargo.toml', 'blk,net,gpu,input,snd', 'aarch64-apple-darwin', 'libkrun-crate-', host + '/libkrun.1.dylib')
+rust_graph(krun / 'src/libkrun/Cargo.toml', krun_pin['FEATURES'], 'aarch64-apple-darwin',
+           'libkrun-crate-', krun_location, runtime_only=True)
 rust_graph(root / 'guest/progress-agent/Cargo.toml', '', 'aarch64-unknown-linux-musl',
            'progress-agent-crate-', res + '/steamac-layer.img:/usr/lib/steamac/fx-progress-agent')
 rust_graph(root / 'host/shader-store/Cargo.toml', '', 'aarch64-apple-darwin', 'shader-store-crate-',
@@ -307,14 +321,14 @@ for line in (root / 'scripts/config.env').read_text().splitlines():
     if match:
         config[match[1]] = match[2]
 host_rust = re.search(r'^RUST_TOOLCHAIN=\$\{RUST_TOOLCHAIN:-([0-9.]+)\}',
-                      (root / 'host/libkrun/build.sh').read_text(), re.M)
+                      krun_build, re.M)
 if not host_rust:
     raise RuntimeError('missing pinned host libkrun Rust toolchain')
 guest_rust = require(resources / 'steamac-layer.img.rustc-version').read_text().strip()
 if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', guest_rust):
     raise RuntimeError(f'invalid guest Rust toolchain version: {guest_rust}')
 for kind, version, location in (
-    ('host', host_rust.group(1), host + '/libkrun.1.dylib'),
+    ('host', host_rust.group(1), krun_location),
     ('guest', guest_rust, res + '/steamac-layer.img:/usr/lib/steamac/fx-progress-agent')):
     url = 'https://github.com/rust-lang/rust/tree/' + version
     add('rust-runtime-' + kind, version, 'Apache-2.0 OR MIT', location, url,

@@ -4,7 +4,7 @@ Date: Sat, 3 Oct 2026 20:29:31 +0300
 Subject: [PATCH 08/11] virtio/gpu: implement SET_SCANOUT_BLOB and drain the
  cursor queue
 
-v1.19.6 panics the VMM on SET_SCANOUT_BLOB, which the guest's KMS driver
+The VMM panics on SET_SCANOUT_BLOB, which the guest's KMS driver
 sends for every blob framebuffer: dumb buffers when virgl is not
 negotiated, udmabufs, and the Venus images a DRM compositor such as
 gamescope exports as dma-bufs and scans out.
@@ -28,25 +28,20 @@ thread (the display API has no cursor; the host shows its own pointer).
 CREATE_GUEST_HANDLE blobs (never negotiated) now fail with
 ERR_INVALID_PARAMETER instead of a panic.
 ---
- src/devices/src/virtio/gpu/device.rs     |   6 +-
- src/devices/src/virtio/gpu/virtio_gpu.rs | 312 ++++++++++++++++++++---
- src/devices/src/virtio/gpu/worker.rs     |  74 +++++-
- 3 files changed, 344 insertions(+), 48 deletions(-)
-
 diff --git a/src/devices/src/virtio/gpu/device.rs b/src/devices/src/virtio/gpu/device.rs
-index eaf1d29..3437c1f 100644
+index 373fdbfbbafd567f3fcc24b1f7d38ff9b31f484e..4962707297db0d84ff7e4ca9d3564a401d661b83 100644
 --- a/src/devices/src/virtio/gpu/device.rs
 +++ b/src/devices/src/virtio/gpu/device.rs
-@@ -12,7 +12,7 @@ use super::super::{
- use super::defs;
+@@ -14,7 +14,7 @@ use super::defs;
  use super::defs::uapi;
  use super::defs::uapi::virtio_gpu_config;
+ use super::virtio_gpu::GpuBackendConfig;
 -use super::worker::Worker;
-+use super::worker::{spawn_cursor_drain, Worker};
- use crate::virtio::display::DisplayInfo;
++use super::worker::{Worker, spawn_cursor_drain};
  use crate::virtio::InterruptTransport;
  use krun_display::DisplayBackend;
-@@ -203,7 +203,7 @@ impl VirtioDevice for Gpu {
+ #[cfg(target_os = "macos")]
+@@ -214,7 +214,7 @@ impl<F: DisplayBackend + 'static> VirtioDevice for Gpu<F> {
          interrupt: InterruptTransport,
          queues: Vec<DeviceQueue>,
      ) -> ActivateResult {
@@ -55,40 +50,41 @@ index eaf1d29..3437c1f 100644
              error!(
                  "Cannot perform activate. Expected {} queue(s)",
                  defs::NUM_QUEUES
-@@ -216,7 +216,7 @@ impl VirtioDevice for Gpu {
-             None => panic!("virtio_gpu: missing SHM region"),
-         };
- 
+@@ -232,7 +232,7 @@ impl<F: DisplayBackend + 'static> VirtioDevice for Gpu<F> {
+             .take()
+             .ok_or(ActivateError::BadActivate)?;
+
 -        // cursor queue not used by worker
 +        spawn_cursor_drain(cursor_q, mem.clone(), interrupt.clone());
          let worker = Worker::new(
              control_q,
              mem.clone(),
 diff --git a/src/devices/src/virtio/gpu/virtio_gpu.rs b/src/devices/src/virtio/gpu/virtio_gpu.rs
-index 1df37c8..3bd644b 100644
+index 3a93b207a8a7e49fbfae3588c745079a3fbc9d79..17cc99da54b06aa173ee7c42ce008ad97c876457 100644
 --- a/src/devices/src/virtio/gpu/virtio_gpu.rs
 +++ b/src/devices/src/virtio/gpu/virtio_gpu.rs
-@@ -18,12 +18,12 @@ use krun_display::{
-     DisplayBackend, DisplayBackendBasicFramebuffer, DisplayBackendInstance, Rect, ResourceFormat,
- };
- use libc::c_void;
--#[cfg(target_os = "macos")]
--use rutabaga_gfx::RUTABAGA_MEM_HANDLE_TYPE_SHM;
- #[cfg(all(feature = "virgl_resource_map2", target_os = "linux"))]
- use rutabaga_gfx::RUTABAGA_MEM_HANDLE_TYPE_DMABUF;
- #[cfg(all(not(feature = "virgl_resource_map2"), target_os = "linux"))]
- use rutabaga_gfx::RUTABAGA_MEM_HANDLE_TYPE_OPAQUE_FD;
+@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
+ use std::env;
+ #[cfg(target_os = "linux")]
+ use std::ffi::OsString;
 +#[cfg(target_os = "macos")]
-+use rutabaga_gfx::RUTABAGA_MEM_HANDLE_TYPE_SHM;
- #[cfg(all(feature = "virgl_resource_map2", target_os = "linux"))]
- use rutabaga_gfx::RUTABAGA_MEM_HANDLE_TYPE_SHM;
- use rutabaga_gfx::{
-@@ -164,15 +164,77 @@ fn host_page_size() -> u64 {
-     unsafe { libc::sysconf(libc::_SC_PAGESIZE) as u64 }
++use std::fs::File;
+ use std::io::{self, IoSliceMut};
+ use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+ #[cfg(target_os = "linux")]
+@@ -34,6 +36,8 @@ use rutabaga_gfx::{
+ };
+ #[cfg(target_os = "macos")]
+ use utils::worker_message::WorkerMessage;
++#[cfg(target_os = "macos")]
++use vm_memory::{FileOffset, MmapRegion, mmap::MmapRegionBuilder};
+ use vm_memory::{GuestAddress, GuestMemoryBackend, GuestMemoryMmap};
+
+ use super::{GpuError, Result};
+@@ -301,10 +305,73 @@ impl VirtioGpuResource {
+     }
  }
- 
-+/// Where a scanout's pixels live in a blob resource (SET_SCANOUT_BLOB): the
-+/// first visible pixel and the distance between rows, in bytes.
+
 +#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 +struct BlobScanout {
 +    offset: u64,
@@ -107,15 +103,16 @@ index 1df37c8..3bd644b 100644
 +/// Copies `rows` rows of `dst.len() / rows` bytes, the first one at `offset` and
 +/// each next one `stride` bytes further, out of memory made of the host regions
 +/// `(address, length)` laid end to end. Returns false if the rows run past the
-+/// end of the regions.
++/// end of the regions unless the backing has a zero-filled tail.
 +fn copy_blob_rows(
 +    regions: &[(usize, usize)],
 +    offset: u64,
 +    stride: u64,
 +    rows: usize,
 +    dst: &mut [u8],
++    zero_tail: bool,
 +) -> bool {
-+    if rows == 0 {
++    if rows == 0 || dst.is_empty() {
 +        return true;
 +    }
 +    let row_len = dst.len() / rows;
@@ -131,7 +128,12 @@ index 1df37c8..3bd644b 100644
 +                idx += 1;
 +            }
 +            let Some(&(base, len)) = regions.get(idx) else {
-+                return false;
++                if !zero_tail {
++                    return false;
++                }
++                // A short host SHM fd has no backing for the remainder of the blob.
++                row[copied..].fill(0);
++                break;
 +            };
 +            let in_region = (src - region_start) as usize;
 +            let n = (len - in_region).min(row_len - copied);
@@ -151,37 +153,60 @@ index 1df37c8..3bd644b 100644
 +    }
 +    true
  }
- 
- pub struct VirtioGpu {
+
+ /// The GPU state on the worker thread, which creates the display backend `B`
+@@ -312,6 +379,9 @@ pub struct VirtioGpuScanout {
+ pub struct VirtioGpu<B> {
      rutabaga: Rutabaga,
      resources: BTreeMap<u32, VirtioGpuResource>,
-+    /// Guest memory behind blob resources created with guest storage (dumb
-+    /// buffers, udmabuf), as host `(address, length)` regions.
 +    blob_backing: BTreeMap<u32, Vec<(usize, usize)>>,
++    #[cfg(target_os = "macos")]
++    blob_frame_mappings: BTreeMap<u32, MmapRegion>,
      fence_state: Arc<Mutex<FenceState>>,
      #[cfg(target_os = "macos")]
      map_sender: Sender<WorkerMessage>,
-@@ -390,6 +452,7 @@ impl VirtioGpu {
-         Self {
-             rutabaga,
+@@ -478,6 +548,9 @@ impl<B: DisplayContext> VirtioGpu<B> {
              resources: Default::default(),
-+            blob_backing: Default::default(),
              fence_state,
              scanouts: Default::default(),
++            blob_backing: Default::default(),
++            #[cfg(target_os = "macos")]
++            blob_frame_mappings: Default::default(),
              displays,
-@@ -486,6 +549,7 @@ impl VirtioGpu {
-             }
+             display_context,
+             #[cfg(target_os = "macos")]
+@@ -560,6 +633,9 @@ impl<B: DisplayContext> VirtioGpu<B> {
          }
- 
-+        self.blob_backing.remove(&resource_id);
+
          self.rutabaga.unref_resource(resource_id)?;
++        self.blob_backing.remove(&resource_id);
++        #[cfg(target_os = "macos")]
++        self.blob_frame_mappings.remove(&resource_id);
          Ok(OkNoData)
      }
-@@ -496,6 +560,103 @@ impl VirtioGpu {
-         resource_id: u32,
+
+@@ -570,53 +646,138 @@ impl<B: DisplayContext> VirtioGpu<B> {
          width: u32,
          height: u32,
-+    ) -> VirtioGpuResult {
+     ) -> VirtioGpuResult {
+-        if scanout_id as usize >= self.displays.len() {
+-            return Err(ErrInvalidScanoutId);
+-        }
+-        let scanout = self
+-            .scanouts
+-            .get_mut(scanout_id as usize)
+-            .ok_or(ErrInvalidScanoutId)?;
+-
+-        // If a resource is already associated with this scanout, make sure to disable
+-        // this scanout for that resource
+-        if let Some(resource_id) = scanout.as_ref().map(|scanout| scanout.resource_id) {
+-            let resource = self
+-                .resources
+-                .get_mut(&resource_id)
+-                .ok_or(ErrInvalidResourceId)?;
+-
+-            resource.scanouts.disable(scanout_id);
+-        }
 +        let format = match resource_id {
 +            0 => None,
 +            _ => {
@@ -198,7 +223,8 @@ index 1df37c8..3bd644b 100644
 +        };
 +        self.attach_scanout(scanout_id, resource_id, width, height, format, None)
 +    }
-+
+
+-        // Virtio spec: "The driver can use resource_id = 0 to disable a scanout."
 +    /// SET_SCANOUT_BLOB: scan out a blob resource (a guest dumb/udmabuf buffer, or
 +    /// a Venus image exported as a dma-buf). `fb_width`x`fb_height` is the whole
 +    /// framebuffer, `rect` the part of it shown on the scanout.
@@ -214,19 +240,32 @@ index 1df37c8..3bd644b 100644
 +        offset: u32,
 +        rect: Rect,
 +    ) -> VirtioGpuResult {
-+        if resource_id == 0 {
+         if resource_id == 0 {
+-            debug!("Disabling scanout {scanout_id:?}");
+-            *scanout = None;
+-            self.display_context.disable_scanout(scanout_id)?;
+-            return Ok(OkNoData);
 +            return self.attach_scanout(scanout_id, 0, 0, 0, None, None);
-+        }
-+
-+        let resource = self
-+            .resources
+         }
+
+-        // Enable the scanout
+         let resource = self
+             .resources
+-            .get_mut(&resource_id)
 +            .get(&resource_id)
-+            .ok_or(ErrInvalidResourceId)?;
+             .ok_or(ErrInvalidResourceId)?;
+-        resource.scanouts.enable(scanout_id);
+-
+-        let Some(format) = resource.format else {
+-            warn!("Cannot use resource {resource_id} with unknown format for scanout");
+-            return Err(ErrUnspec);
 +        let Ok(format) = ResourceFormat::try_from(format) else {
 +            warn!("Cannot scan out blob {resource_id} with unsupported format {format}");
 +            return Err(ErrInvalidParameter);
-+        };
-+
+         };
+
+-        self.display_context
+-            .configure_scanout_frame(scanout_id, width, height, format)?;
 +        let bpp = ResourceFormat::BYTES_PER_PIXEL as u64;
 +        let (x, y, width, height) = (
 +            rect.x as u64,
@@ -234,32 +273,33 @@ index 1df37c8..3bd644b 100644
 +            rect.width as u64,
 +            rect.height as u64,
 +        );
-+        let blob = BlobScanout {
-+            offset: offset as u64 + y * stride as u64 + x * bpp,
-+            stride,
-+        };
-+        // The visible rectangle must lie inside the framebuffer, and its last
-+        // row inside the blob.
-+        let end = blob.offset + height.saturating_sub(1) * stride as u64 + width * bpp;
++        let stride_bytes = u64::from(stride);
++        let offset = (y * stride_bytes)
++            .checked_add(u64::from(offset))
++            .and_then(|start| start.checked_add(x * bpp))
++            .ok_or(ErrInvalidParameter)?;
++        let end = offset
++            .checked_add(height.saturating_sub(1) * stride_bytes)
++            .and_then(|last_row| last_row.checked_add(width * bpp))
++            .ok_or(ErrInvalidParameter)?;
 +        if width == 0
 +            || height == 0
-+            || x + width > fb_width as u64
-+            || y + height > fb_height as u64
-+            || (stride as u64) < width * bpp
++            || x + width > u64::from(fb_width)
++            || y + height > u64::from(fb_height)
++            || stride_bytes < (x + width) * bpp
 +            || end > resource.size
 +        {
-+            warn!(
-+                "SET_SCANOUT_BLOB {resource_id}: rect {x},{y} {width}x{height} of a \
-+                 {fb_width}x{fb_height} framebuffer at offset {offset} stride {stride} does \
-+                 not fit in the {}-byte blob",
-+                resource.size
-+            );
 +            return Err(ErrInvalidParameter);
 +        }
-+
++        let blob = BlobScanout { offset, stride };
+
+-        *scanout = Some(VirtioGpuScanout {
 +        self.attach_scanout(
 +            scanout_id,
-+            resource_id,
+             resource_id,
+-            width,
+-            height,
+-        });
 +            rect.width,
 +            rect.height,
 +            Some(format),
@@ -278,122 +318,101 @@ index 1df37c8..3bd644b 100644
 +        height: u32,
 +        format: Option<ResourceFormat>,
 +        blob: Option<BlobScanout>,
-     ) -> VirtioGpuResult {
-         let scanout = self
-             .scanouts
-@@ -504,53 +665,50 @@ impl VirtioGpu {
- 
-         // If a resource is already associated with this scanout, make sure to disable
-         // this scanout for that resource
--        if let Some(resource_id) = scanout.as_ref().map(|scanout| scanout.resource_id) {
--            let resource = self
--                .resources
--                .get_mut(&resource_id)
--                .ok_or(ErrInvalidResourceId)?;
--
--            resource.scanouts.disable(scanout_id);
++    ) -> VirtioGpuResult {
++        if scanout_id as usize >= self.displays.len() {
++            return Err(ErrInvalidScanoutId);
++        }
++        let scanout = &mut self.scanouts[scanout_id as usize];
 +        let previous = *scanout;
-+        if let Some(previous) = previous {
-+            if let Some(resource) = self.resources.get_mut(&previous.resource_id) {
-+                resource.scanouts.disable(scanout_id);
++
++        if let Some(format) = format {
++            let unchanged = previous
++                .is_some_and(|p| p.width == width && p.height == height && p.format == format);
++            if !unchanged {
++                self.display_context
++                    .configure_scanout_frame(scanout_id, width, height, format)?;
 +            }
-         }
- 
-         // Virtio spec: "The driver can use resource_id = 0 to disable a scanout."
--        if resource_id == 0 {
-+        let Some(format) = format.filter(|_| resource_id != 0) else {
-             debug!("Disabling scanout {scanout_id:?}");
-             *scanout = None;
-             self.display_backend.disable_scanout(scanout_id)?;
-             return Ok(OkNoData);
--        }
-+        };
- 
--        // Enable the scanout
-         let resource = self
-             .resources
-             .get_mut(&resource_id)
-             .ok_or(ErrInvalidResourceId)?;
--        resource.scanouts.enable(scanout_id);
--
--        let Some(format) = resource.format else {
--            warn!("Cannot use resource {resource_id} with unknown format for scanout");
--            return Err(ErrUnspec);
--        };
--
--        let display_info = self
--            .displays
--            .get(scanout_id as usize)
--            .ok_or(ErrInvalidScanoutId)?;
- 
--        self.display_backend.configure_scanout(
--            scanout_id,
--            display_info.width,
--            display_info.height,
--            width,
--            height,
--            format,
--        )?;
-+        let unchanged =
-+            previous.is_some_and(|p| p.width == width && p.height == height && p.format == format);
-+        if !unchanged {
-+            let display_info = self
-+                .displays
-+                .get(scanout_id as usize)
-+                .ok_or(ErrInvalidScanoutId)?;
-+            self.display_backend.configure_scanout(
-+                scanout_id,
-+                display_info.width,
-+                display_info.height,
++        } else {
++            self.display_context.disable_scanout(scanout_id)?;
++        }
++
++        if let Some(previous) = previous
++            && let Some(resource) = self.resources.get_mut(&previous.resource_id)
++        {
++            resource.scanouts.disable(scanout_id);
++        }
++        *scanout = None;
++
++        if let Some(format) = format {
++            self.resources
++                .get_mut(&resource_id)
++                .ok_or(ErrInvalidResourceId)?
++                .scanouts
++                .enable(scanout_id);
++            *scanout = Some(VirtioGpuScanout {
++                resource_id,
 +                width,
 +                height,
 +                format,
-+            )?;
++                blob,
++            });
 +        }
- 
-+        resource.scanouts.enable(scanout_id);
-         *scanout = Some(VirtioGpuScanout {
-             resource_id,
-             width,
-             height,
-+            format,
-+            blob,
-         });
          Ok(OkNoData)
      }
-@@ -579,6 +737,20 @@ impl VirtioGpu {
+
+@@ -644,6 +805,41 @@ impl<B: DisplayContext> VirtioGpu<B> {
          rutabaga.transfer_read(0, resource.id, transfer, Some(IoSliceMut::new(output)))
      }
- 
-+    /// The host memory holding a blob scanout's pixels, when it is not the guest
-+    /// pages of a blob with guest storage: (macOS) the blob's shm mapping. Venus
-+    /// memory the guest exports is always shm, device-local or not, so its
-+    /// contents are readable here once the guest's rendering fence has signaled.
-+    fn blob_host_region(&mut self, resource_id: u32) -> Option<[(usize, usize); 1]> {
-+        #[cfg(target_os = "macos")]
-+        if let Ok(mapping) = self.blob_host_mapping(resource_id) {
-+            return Some([(mapping.addr as usize, mapping.len as usize)]);
-+        }
-+        #[cfg(not(target_os = "macos"))]
-+        let _ = resource_id;
+
++    #[cfg(target_os = "macos")]
++    fn blob_host_region(&mut self, resource: VirtioGpuResource) -> Option<[(usize, usize); 1]> {
++        use std::collections::btree_map::Entry;
++
++        let mapping = match self.blob_frame_mappings.entry(resource.id) {
++            Entry::Occupied(entry) => entry.into_mut(),
++            Entry::Vacant(entry) => {
++                let export = self.rutabaga.export_blob(resource.id).ok()?;
++                let handle = export.as_mesa_handle()?;
++                if handle.handle_type != RUTABAGA_HANDLE_TYPE_MEM_SHM {
++                    return None;
++                }
++                let RutabagaDescriptor::Fd(fd) = &handle.os_handle else {
++                    return None;
++                };
++                let fd_len = u64::try_from(fstat(fd).ok()?.st_size).ok()?;
++                let len = usize::try_from(resource.size.min(fd_len)).ok()?;
++                let file = File::from(fd.try_clone().ok()?);
++                let mapping = MmapRegionBuilder::new(len)
++                    .with_file_offset(FileOffset::new(file, 0))
++                    .with_mmap_prot(libc::PROT_READ)
++                    .with_mmap_flags(libc::MAP_SHARED)
++                    .build()
++                    .ok()?;
++                entry.insert(mapping)
++            }
++        };
++        Some([(mapping.as_ptr() as usize, mapping.size())])
++    }
++
++    #[cfg(not(target_os = "macos"))]
++    fn blob_host_region(&mut self, _: VirtioGpuResource) -> Option<[(usize, usize); 1]> {
 +        None
 +    }
 +
      /// If the resource is the scanout resource, flush it to the display.
      pub fn flush_resource(&mut self, resource_id: u32, rect: Rect) -> VirtioGpuResult {
          if resource_id == 0 {
-@@ -591,11 +763,49 @@ impl VirtioGpu {
+@@ -656,13 +852,54 @@ impl<B: DisplayContext> VirtioGpu<B> {
              .ok_or(ErrInvalidResourceId)?;
- 
+
          for scanout_id in resource.scanouts.iter_enabled() {
 -            let Some(Some(scanout)) = self.scanouts.get(scanout_id as usize) else {
 +            let Some(Some(scanout)) = self.scanouts.get(scanout_id as usize).copied() else {
                  continue;
              };
-+
 +            let host_region = match scanout.blob {
 +                Some(_) if !self.blob_backing.contains_key(&resource_id) => {
-+                    let Some(region) = self.blob_host_region(resource_id) else {
++                    let Some(region) = self.blob_host_region(resource) else {
 +                        error!("blob {resource_id} on scanout {scanout_id} has no host memory");
 +                        return Err(ErrUnspec);
 +                    };
@@ -401,84 +420,98 @@ index 1df37c8..3bd644b 100644
 +                }
 +                _ => None,
 +            };
-+
-             let (frame_id, buffer) = self.display_backend.alloc_frame(scanout_id)?;
--            let read = Self::read_2d_resource(&mut self.rutabaga, resource, scanout, buffer);
-+            let read = match scanout.blob {
-+                Some(blob) => {
-+                    let regions: &[(usize, usize)] = match &host_region {
-+                        Some(region) => region,
-+                        None => self
-+                            .blob_backing
-+                            .get(&resource_id)
-+                            .map_or(&[], Vec::as_slice),
-+                    };
-+                    let rows = scanout.height as usize;
-+                    let frame_len = scanout.width as usize * ResourceFormat::BYTES_PER_PIXEL * rows;
-+                    let buffer_len = buffer.len();
-+                    match buffer.get_mut(..frame_len) {
-+                        None => Err(format!("{buffer_len}-byte frame is too small")),
-+                        Some(frame) => {
-+                            if copy_blob_rows(regions, blob.offset, blob.stride as u64, rows, frame)
-+                            {
-+                                Ok(())
-+                            } else {
-+                                Err("blob is shorter than the scanout".to_string())
-+                            }
+             let frame_id = self.display_context.alloc_frame(scanout_id)?;
+             let read = {
+                 let buffer = self.display_context.frame_buffer(frame_id)?;
+-                Self::read_2d_resource(&mut self.rutabaga, resource, scanout, buffer)
++                match scanout.blob {
++                    Some(blob) => {
++                        let regions =
++                            host_region
++                                .as_ref()
++                                .map(|r| r.as_slice())
++                                .unwrap_or_else(|| {
++                                    self.blob_backing
++                                        .get(&resource_id)
++                                        .map_or(&[], Vec::as_slice)
++                                });
++                        let rows = scanout.height as usize;
++                        let frame_len = (scanout.width as usize)
++                            .checked_mul(ResourceFormat::BYTES_PER_PIXEL)
++                            .and_then(|bytes| bytes.checked_mul(rows));
++                        match frame_len.and_then(|len| buffer.get_mut(..len)) {
++                            Some(frame) => copy_blob_rows(
++                                regions,
++                                blob.offset,
++                                u64::from(blob.stride),
++                                rows,
++                                frame,
++                                host_region.is_some(),
++                            )
++                            .then_some(())
++                            .ok_or_else(|| "blob is shorter than the scanout".to_string()),
++                            _ => Err("blob or frame is shorter than the scanout".to_string()),
 +                        }
 +                    }
++                    None => Self::read_2d_resource(&mut self.rutabaga, resource, &scanout, buffer)
++                        .map_err(|e| e.to_string()),
 +                }
-+                None => Self::read_2d_resource(&mut self.rutabaga, resource, &scanout, buffer)
-+                    .map_err(|e| e.to_string()),
-+            };
-             // Present the frame even if the read failed: the display API has no
-             // way to release it, and a backend may not hand out another one.
-             self.display_backend
-@@ -798,11 +1008,19 @@ impl VirtioGpu {
+             };
+             if read.is_err() {
+                 // Release the frame instead of presenting a half-written
+@@ -884,12 +1121,18 @@ impl<B: DisplayContext> VirtioGpu<B> {
          let mut rutabaga_iovecs = None;
- 
+
          if resource_create_blob.blob_flags & VIRTIO_GPU_BLOB_FLAG_CREATE_GUEST_HANDLE != 0 {
 -            panic!("GUEST_HANDLE unimplemented");
-+            // Never negotiated (VIRTIO_GPU_F_CREATE_GUEST_HANDLE is not offered).
-+            warn!("resource {resource_id}: CREATE_GUEST_HANDLE blobs are not supported");
 +            return Err(ErrInvalidParameter);
          } else if resource_create_blob.blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D {
              rutabaga_iovecs =
                  Some(sglist_to_rutabaga_iovecs(&vecs[..], mem).map_err(|_| ErrUnspec)?);
          }
-+        let backing: Option<Vec<(usize, usize)>> = rutabaga_iovecs.as_ref().map(|iovecs| {
+
++        let backing = rutabaga_iovecs.as_ref().map(|iovecs| {
 +            iovecs
 +                .iter()
 +                .map(|iovec| (iovec.base as usize, iovec.len))
 +                .collect()
 +        });
- 
          self.rutabaga.resource_create_blob(
              ctx_id,
-@@ -816,6 +1034,9 @@ impl VirtioGpu {
- 
-         // Rely on rutabaga to check for duplicate resource ids.
-         self.resources.insert(resource_id, resource);
+             resource_id,
+@@ -898,6 +1141,9 @@ impl<B: DisplayContext> VirtioGpu<B> {
+             None,
+         )?;
+
 +        if let Some(backing) = backing {
 +            self.blob_backing.insert(resource_id, backing);
 +        }
-         Ok(self.result_from_query(resource_id))
-     }
- 
-@@ -1312,6 +1533,8 @@ mod test {
+         let resource = VirtioGpuResource::new(resource_id, 0, 0, None, resource_create_blob.size);
+
+         // Rely on rutabaga to check for duplicate resource ids.
+@@ -1198,6 +1444,9 @@ mod test {
+             fence_state: Default::default(),
+             map_sender,
+             scanouts: Default::default(),
++            blob_backing: Default::default(),
++            #[cfg(target_os = "macos")]
++            blob_frame_mappings: Default::default(),
+             displays: Box::new([]),
+             display_context: NoopDisplay,
+         };
+@@ -1487,6 +1736,8 @@ mod test {
              resource_id: 1,
              width: 2,
              height: 2,
-+            format: krun_display::ResourceFormat::BGRA,
++            format: krun_display::ResourceFormat::try_from(1).unwrap(),
 +            blob: None,
          };
          let mut frame = [0u8; 2 * 2 * 4];
-         VirtioGpu::read_2d_resource(&mut rutabaga, resource, &scanout, &mut frame).unwrap();
-@@ -1320,4 +1543,25 @@ mod test {
+         VirtioGpu::<crate::display::NoopDisplay>::read_2d_resource(
+@@ -1501,4 +1752,28 @@ mod test {
          assert_eq!(frame[..2 * 4], *row(0));
          assert_eq!(frame[2 * 4..], *row(1));
      }
-+
 +    #[test]
 +    fn test_copy_blob_rows_across_regions() {
 +        use super::copy_blob_rows;
@@ -492,23 +525,26 @@ index 1df37c8..3bd644b 100644
 +            (blob[27..].as_ptr() as usize, 21),
 +        ];
 +        let mut frame = [0u8; 2 * 2 * 4];
-+        assert!(copy_blob_rows(&regions, 16 + 4, 16, 2, &mut frame));
++        assert!(copy_blob_rows(&regions, 16 + 4, 16, 2, &mut frame, false));
 +        assert_eq!(frame[..8], blob[20..28]);
 +        assert_eq!(frame[8..], blob[36..44]);
 +
 +        // A row past the end of the regions is refused.
-+        assert!(!copy_blob_rows(&regions, 32 + 4, 16, 2, &mut frame));
++        assert!(!copy_blob_rows(&regions, 32 + 4, 16, 2, &mut frame, false));
++
++        assert!(copy_blob_rows(&regions, 44, 16, 2, &mut frame, true));
++        assert_eq!(frame[..4], blob[44..]);
++        assert_eq!(frame[4..], [0; 12]);
 +    }
  }
 diff --git a/src/devices/src/virtio/gpu/worker.rs b/src/devices/src/virtio/gpu/worker.rs
-index 69f8163..3bd8841 100644
+index 952f439e30766b0218cdaca79a8cb25908bc2abd..72d20fd2d70ff60b476fdef0bb179091264035b7 100644
 --- a/src/devices/src/virtio/gpu/worker.rs
 +++ b/src/devices/src/virtio/gpu/worker.rs
-@@ -45,6 +45,50 @@ pub struct Worker {
-     display_backend: DisplayBackend<'static>,
- }
- 
-+/// Clones a queue eventfd so we have our own file description, set to blocking mode.
+@@ -29,6 +29,51 @@ use crate::virtio::{DeviceShm, InterruptTransport};
+ use krun_display::DisplayBackend;
+ use krun_display::Rect;
+
 +fn blocking_eventfd(event: &EventFd) -> EventFd {
 +    let evt = event.try_clone().unwrap();
 +    // SAFETY: evt is valid for the duration of the fcntl calls.
@@ -531,33 +567,35 @@ index 69f8163..3bd8841 100644
 +    let mut queue = cursor_q.queue;
 +    thread::Builder::new()
 +        .name("gpu cursor".into())
-+        .spawn(move || loop {
-+            if let Err(e) = evt.read() {
-+                error!("Failed to read cursor_evt: {e:?}");
-+                continue;
-+            }
-+            let mut used_any = false;
-+            while let Some(head) = queue.pop(&mem) {
-+                if let Err(e) = queue.add_used(&mem, head.index, 0) {
-+                    error!("failed to add used elements to the cursor queue: {e:?}");
++        .spawn(move || {
++            loop {
++                if let Err(e) = evt.read() {
++                    error!("Failed to read cursor_evt: {e:?}");
++                    continue;
 +                }
-+                used_any = true;
-+            }
-+            if used_any {
-+                if let Err(e) = interrupt.try_signal_used_queue() {
-+                    error!("Error signaling cursor queue: {e:?}");
++                let mut used_any = false;
++                while let Some(head) = queue.pop(&mem) {
++                    if let Err(e) = queue.add_used(&mem, head.index, 0) {
++                        error!("failed to add used elements to the cursor queue: {e:?}");
++                    }
++                    used_any = true;
++                }
++                if used_any {
++                    if let Err(e) = interrupt.try_signal_used_queue() {
++                        error!("Error signaling cursor queue: {e:?}");
++                    }
 +                }
 +            }
 +        })
 +        .unwrap();
 +}
 +
- impl Worker {
-     #[allow(clippy::too_many_arguments)]
-     pub fn new(
-@@ -59,16 +103,8 @@ impl Worker {
-         displays: Box<[DisplayInfo]>,
-         display_backend: DisplayBackend<'static>,
+ pub struct Worker<F> {
+     control_evt: EventFd,
+     control_queue: Arc<Mutex<VirtQueue>>,
+@@ -54,16 +99,8 @@ impl<F: DisplayBackend + 'static> Worker<F> {
+         num_scanouts: u32,
+         display_backend: F,
      ) -> Self {
 -        // Clone the eventfd so we have our own file description, then set it to blocking mode.
 -        let control_evt = control_q.event.try_clone().unwrap();
@@ -573,7 +611,21 @@ index 69f8163..3bd8841 100644
              control_queue: Arc::new(Mutex::new(control_q.queue)),
              mem,
              interrupt,
-@@ -335,8 +371,24 @@ impl Worker {
+@@ -189,12 +226,7 @@ impl<F: DisplayBackend + 'static> Worker<F> {
+                 }
+             }
+             GpuCommand::ResourceDetachBacking(info) => virtio_gpu.detach_backing(info.resource_id),
+-            GpuCommand::UpdateCursor(_info) => {
+-                panic!("virtio_gpu: GpuCommand:UpdateCursor unimplemented");
+-            }
+-            GpuCommand::MoveCursor(_info) => {
+-                panic!("virtio_gpu: GpuCommand::MoveCursor unimplemented");
+-            }
++            GpuCommand::UpdateCursor(_) | GpuCommand::MoveCursor(_) => Ok(GpuResponse::OkNoData),
+             GpuCommand::ResourceAssignUuid(info) => {
+                 let resource_id = info.resource_id;
+                 virtio_gpu.resource_assign_uuid(resource_id)
+@@ -333,8 +365,24 @@ impl<F: DisplayBackend + 'static> Worker<F> {
                      mem,
                  )
              }
@@ -600,6 +652,3 @@ index 69f8163..3bd8841 100644
              }
              GpuCommand::ResourceMapBlob(info) => {
                  let resource_id = info.resource_id;
--- 
-2.50.1 (Apple Git-155)
-

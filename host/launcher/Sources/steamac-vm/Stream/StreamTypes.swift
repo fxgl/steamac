@@ -171,8 +171,6 @@ struct StreamDisplayControl {
 
 /// What the VM process hands the host (main.swift builds it once, window mode only).
 struct StreamEnvironment {
-    /// libkrun context id: the audio stream taps the guest's playback through it.
-    let ctx: UInt32
     let capture: StreamCapture
     let input: StreamInput
     let sound: SoundControl
