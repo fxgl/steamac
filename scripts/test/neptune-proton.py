@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Exercise the D3DMetal tool against a disposable Proton install and prefix."""
 import os
-from pathlib import Path
 import runpy
 import subprocess
 import sys
 import tempfile
 import uuid
+from pathlib import Path
 
 helpers = Path(__file__).resolve().parents[2] / "guest/layer/usr/lib/steamac"
 helper = helpers / "stage-d3dmetal-tool.py"
@@ -202,6 +202,14 @@ fi
         boot_stage(value).check_returncode()
         stock_only(run)
     boot_stage("rootwait steamac.gptk=1 quiet").check_returncode()
+    # A direct boot must not shadow an older save with a fresh GPTK prefix.
+    for suffix in ("dozen", "dozen32"):
+        legacy = steam / f"{suffix}-steamac-{suffix}"
+        legacy.mkdir()
+        subprocess.run([run, "run"], env=dict(env, STEAM_COMPAT_DATA_PATH=str(steam / suffix)), check=True)
+        assert not (steam / f"{suffix}-steamac-d3dmetal").exists()
+        assert (legacy / "calls").read_text().splitlines()[-1] == "run"
+
     prefix = steam / "direct-steamac-d3dmetal"
     for version, verb in ((None, "run"), ("11.0-100", "waitforexitandrun"), ("10.0-1", "run")):
         if version:
