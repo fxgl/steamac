@@ -7,12 +7,12 @@
 ## 要求
 
 - Apple Silicon Mac，macOS 15+，约 150 GB 可用空间（磁盘映像为稀疏文件）。
-  启动器需要 Mac 本机的 Hypervisor.framework：在 macOS 虚拟机内（Paravirtual GPU、`kern.hv_vmm_present`）或没有 `kern.hv_support` 时，它会说明原因并在启动虚拟机前退出，而不是上报 libkrun 的 `krun_start_enter failed: -22`（STEAMAC-15）。
+  启动器需要 Mac 本机的 Hypervisor.framework：在 macOS 虚拟机内（Paravirtual GPU、`kern.hv_vmm_present`）或没有 `kern.hv_support` 时，它会说明原因并在启动虚拟机前退出（STEAMAC-15）。
 - Xcode 26+（完整安装：其 `actool` 从 Icon Composer 文档构建应用图标）、Homebrew、rustup。
 - KosmicKrisp（可选，替代 Vulkan 驱动）：仅在 macOS 26+ 上构建；`host/kosmickrisp/build.sh`
   会安装其 Homebrew 依赖（`llvm spirv-llvm-translator spirv-tools vulkan-loader glslang`）。
 - OrbStack（或 arm64 且带 `--privileged` 的 Docker）：内核、Mesa 和磁盘映像在 Linux 容器中构建。
-- Homebrew 包：`meson ninja pkg-config dtc xz lld sshpass go`（`go`：用于捆绑的 gvproxy/desync 的许可证清单）。
+- Homebrew 包：`meson ninja pkg-config xz sshpass go`（`go`：用于捆绑的 gvproxy/desync 的许可证清单）。
 - libepoxy 1.5.10 由 `host/libepoxy/build.sh` 从锁定源码构建，先于 virglrenderer 和
   libkrun；三者均使用 `MACOSX_DEPLOYMENT_TARGET=15.0`，包括在 macOS 26/27 构建机上。
   打包会拒绝 Mach-O 部署目标高于 macOS 15.0 的文件（仅 KosmicKrisp 可要求 26.0）。

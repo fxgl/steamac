@@ -55,7 +55,7 @@ SDK 根本不启动、不联网（已落盘报告保留在原处、不发送）�
 不发送：客户机控制台（hvc0）、用户与电脑名（`/Users/<name>` → `~`，名与主机名脱敏）、IP 地址（`sendDefaultPii=false`，服务器不暴露 IP）、locale/时区、Steam 账号、游戏标题（仅 App ID）或文件。监管器经通道转发两进程 stderr（终端/日志中照常出现），故崩溃虚拟机进程的末尾行它也能看到。
 
 测试：`--sentry-test-event`（监管器与虚拟机进程各发测试事件；虚拟机进程还发送待处理崩溃报告并退出）、`--sentry-test-crash abort|segv|metal|panic|kill|term|shader`
-（虚拟机进程崩溃：C 调用中 `abort()`、`memset` 中 `EXC_BAD_ACCESS`、Metal 断言、内核命令行过长致 `krun_start_enter` 中 Rust
+（虚拟机进程崩溃：C 调用中 `abort()`、`memset` 中 `EXC_BAD_ACCESS`、Metal 断言、内核命令行过长致 `krun_vmm_builder_build` 中 Rust
 panic——`panic` 需要 `--kernel`，必要时加 `--initrd`；`kill`/`term`——虚拟机进程以 SIGKILL（`vm-killed`
 报告）或 SIGTERM（无报告无窗口）自杀；`shader`——打印示例 MoltenVK 编译错误
 `[mvk-msl]` 与 vkr 行后退出）。这些事件 `environment=development` 且带

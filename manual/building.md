@@ -8,13 +8,12 @@
 
 - Apple Silicon Mac, macOS 15+, ~150 GB of free space (the disk image is sparse).
   The launcher needs Hypervisor.framework on the Mac itself: inside a macOS virtual machine (Paravirtual GPU,
-  `kern.hv_vmm_present`) or without `kern.hv_support` it explains that and exits before starting the VM
-  instead of reporting libkrun's `krun_start_enter failed: -22` (STEAMAC-15).
+  `kern.hv_vmm_present`) or without `kern.hv_support` it explains that and exits before starting the VM (STEAMAC-15).
 - Xcode 26+ (full installation: its `actool` builds the app icon from an Icon Composer document), Homebrew, rustup.
 - KosmicKrisp (optional, alternative Vulkan driver): built only on macOS 26+; `host/kosmickrisp/build.sh`
   installs its Homebrew dependencies (`llvm spirv-llvm-translator spirv-tools vulkan-loader glslang`).
 - OrbStack (or Docker with arm64 and `--privileged`): the kernel, Mesa, and disk image are built in Linux containers.
-- Homebrew packages: `meson ninja pkg-config dtc xz lld sshpass go` (`go`: license inventory of the bundled gvproxy/desync).
+- Homebrew packages: `meson ninja pkg-config xz sshpass go` (`go`: license inventory of the bundled gvproxy/desync).
 - libepoxy 1.5.10 is built from pinned sources by `host/libepoxy/build.sh`, before virglrenderer and
   libkrun; all three use `MACOSX_DEPLOYMENT_TARGET=15.0`, including on macOS 26/27 build hosts.
   Bundling rejects Mach-O deployment targets above macOS 15.0 (KosmicKrisp alone may require 26.0).

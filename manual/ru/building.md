@@ -8,13 +8,12 @@
 
 - Mac на Apple Silicon, macOS 15+, ~150 ГБ свободного места (образ диска разреженный).
   Лаунчеру нужен Hypervisor.framework на самом Mac: внутри виртуальной машины macOS (Paravirtual GPU,
-  `kern.hv_vmm_present`) или без `kern.hv_support` он объясняет это и выходит до запуска ВМ, а не отправляет
-  отчёт об ошибке libkrun `krun_start_enter failed: -22` (STEAMAC-15).
+  `kern.hv_vmm_present`) или без `kern.hv_support` он объясняет это и выходит до запуска ВМ (STEAMAC-15).
 - Xcode 26+ (полный: его `actool` собирает иконку приложения из Icon Composer-документа), Homebrew, rustup.
 - KosmicKrisp (необязательно, альтернативный Vulkan-драйвер): собирается только на macOS 26+;
   `host/kosmickrisp/build.sh` сам ставит Homebrew-зависимости (`llvm spirv-llvm-translator spirv-tools vulkan-loader glslang`).
 - OrbStack (или Docker с arm64 и `--privileged`): ядро, Mesa и образ диска собираются в Linux-контейнерах.
-- Homebrew-пакеты: `meson ninja pkg-config dtc xz lld sshpass go` (`go`: лицензии вложенных gvproxy/desync).
+- Homebrew-пакеты: `meson ninja pkg-config xz sshpass go` (`go`: лицензии вложенных gvproxy/desync).
 - libepoxy 1.5.10 собирается из закреплённых исходников через `host/libepoxy/build.sh` перед
   virglrenderer и libkrun; все три используют `MACOSX_DEPLOYMENT_TARGET=15.0`, в том числе на
   macOS 26/27. Сборка бандла отклоняет Mach-O с deployment target выше macOS 15.0

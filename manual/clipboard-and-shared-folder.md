@@ -76,7 +76,7 @@ not mounted”**; it is not a usable install location until the share returns. T
 both the list and marker alone in that case, never creating a substitute library on the guest
 disk. Keep an external volume connected before starting the VM; reconnect and restart if missing.
 
-The launcher adds the device with `krun_add_virtiofs4` (`KRUN_SEMANTICS_LINUX_SIMPLIFIED`: the
+The launcher adds the device with `krun_fs_device_new` (`KRUN_PERMISSION_SEMANTICS_LINUX_SIMPLIFIED`: the
 guest sees its own uid/gid on every file, so the `steamos` user reads and writes without ownership
 mapping; no DAX window) and passes `steamac.share=PATH` on the kernel command line. The initramfs
 ("shared folder" section) checks the path — a subdirectory of `/home/steamos/`, no empty, `.` or `..`
