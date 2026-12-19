@@ -2,14 +2,13 @@
 """Stage an opt-in GPTK Proton tool without editing the game or stock Proton."""
 
 import os
-from pathlib import Path
 import runpy
 import shlex
 import shutil
 import sys
 import tempfile
 import uuid
-
+from pathlib import Path
 
 TOOL = "steamac_d3dmetal_test"
 PROTON = "Proton 11.0 (ARM64)"
@@ -40,12 +39,12 @@ fi
 # Preserve existing saves. Prefer the original direct prefix when both exist.
 base=${STEAM_COMPAT_DATA_PATH:?}
 export STEAM_COMPAT_DATA_PATH="$base-steamac-d3dmetal"
+for old in "$base-steamac-dozen" "$base-steamac-dozen32"; do
+    if [ ! -d "$STEAM_COMPAT_DATA_PATH" ] && [ -d "$old" ]; then
+        export STEAM_COMPAT_DATA_PATH="$old"
+    fi
+done
 if [ -d "$here/driver" ]; then
-    for old in "$base-steamac-dozen" "$base-steamac-dozen32"; do
-        if [ ! -d "$STEAM_COMPAT_DATA_PATH" ] && [ -d "$old" ]; then
-            export STEAM_COMPAT_DATA_PATH="$old"
-        fi
-    done
     export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}d3d9,d3d10,d3d10_1,d3d10core,d3d11,dxgi,d3d12,vulkan-1=n;nptunix=b;winevulkan,dxcore="
     export STEAMAC_DOZEN_HWND=1
 else

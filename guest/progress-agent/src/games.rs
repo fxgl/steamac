@@ -107,7 +107,7 @@ fn version_token(text: &str) -> Option<String> {
 
 struct WineRun {
     compatdata: Option<PathBuf>,
-    direct_gptk: bool,
+    gptk_suffix: Option<&'static str>,
 }
 
 fn prefix_file(path: &Path) -> Option<String> {
@@ -122,7 +122,7 @@ fn prefix_file(path: &Path) -> Option<String> {
 }
 
 fn proton_info(libraries: &[PathBuf], appid: u32, wine: &WineRun) -> Option<(String, &'static str)> {
-    let suffix = if wine.direct_gptk { "-steamac-d3dmetal" } else { "" };
+    let suffix = wine.gptk_suffix.unwrap_or_default();
     let relative = format!("steamapps/compatdata/{appid}{suffix}");
     let mut resolved_active = None;
     for library in libraries {
@@ -140,7 +140,7 @@ fn proton_info(libraries: &[PathBuf], appid: u32, wine: &WineRun) -> Option<(Str
             }
         }
         let Some(version) = prefix_file(&prefix.join("version")).and_then(|text| version_token(&text)) else { continue };
-        if wine.direct_gptk {
+        if wine.gptk_suffix.is_some() {
             return Some((version, "gptk"));
         }
         // Proton's config_info stores fonts_dir then lib_dir after its version.
@@ -186,7 +186,7 @@ fn process_wine_run(process: &Path, appid: &str) -> Option<WineRun> {
     let env = std::fs::read(process.join("environ")).ok()?;
     let mut compatdata = None;
     let mut prefix = None;
-    let mut direct_gptk = false;
+    let mut gptk_run = false;
     for entry in env.split(|b| *b == 0) {
         if let Some(path) = entry.strip_prefix(b"STEAM_COMPAT_DATA_PATH=") {
             compatdata = Some(Path::new(OsStr::from_bytes(path)));
@@ -197,7 +197,7 @@ fn process_wine_run(process: &Path, appid: &str) -> Option<WineRun> {
             }
             prefix = path.parent();
         } else if entry == b"STEAMAC_GPTK_RUN=1" {
-            direct_gptk = true;
+            gptk_run = true;
         }
     }
     if let Some(path) = compatdata.or(prefix) {
@@ -206,18 +206,17 @@ fn process_wine_run(process: &Path, appid: &str) -> Option<WineRun> {
         }
         let name = path.file_name()?.to_str()?;
         if name == appid {
-            return Some(WineRun { compatdata: Some(path.to_owned()), direct_gptk: false });
+            return Some(WineRun { compatdata: Some(path.to_owned()), gptk_suffix: None });
         }
-        if name.strip_suffix("-steamac-d3dmetal") == Some(appid)
-            && direct_gptk && compatdata.is_some() && prefix.is_some()
-        {
-            return Some(WineRun { compatdata: Some(path.to_owned()), direct_gptk: true });
+        // GPTK can reuse an older prefix. Only a marked game launch counts, never setup.
+        if gptk_run && compatdata.is_some() && prefix.is_some() {
+            let suffix = ["-steamac-d3dmetal", "-steamac-dozen", "-steamac-dozen32"]
+                .into_iter().find(|suffix| name.strip_suffix(*suffix) == Some(appid))?;
+            return Some(WineRun { compatdata: Some(path.to_owned()), gptk_suffix: Some(suffix) });
         }
-        // The D3DMetal wrapper's initialization and the separate Dozen tool can run
-        // Wine in their own prefixes; neither is a direct GPTK game launch.
         return None;
     }
-    Some(WineRun { compatdata: None, direct_gptk: false })
+    Some(WineRun { compatdata: None, gptk_suffix: None })
 }
 
 fn wine_run(proc_root: &Path, scopes: &[PathBuf], appid: u32) -> Option<WineRun> {
@@ -471,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_gptk_requires_live_wine_after_setup() {
+    fn gptk_requires_live_wine_after_setup() {
         let mut f = Fixture::new();
         let scope = f.scope("app-steam-app570-1.scope", 1024);
         f.version(&f.games.steam_root, "570", "10.0-104\n");
@@ -485,7 +484,7 @@ mod tests {
             ("python3", &["python3", "proton", "waitforexitandrun", "C:\\GAME.EXE"][..], &direct, true),
             ("wine64", &["wine64", "winepath", "-w", "/"][..], &direct, false),
             ("wineserver", &["wineserver", "-w"][..], &direct, true),
-            ("wine64", &["wine64", "C:\\GAME.EXE"][..], &dozen, true),
+            ("wine64", &["wine64", "C:\\GAME.EXE"][..], &dozen, false),
         ].into_iter().enumerate() {
             f.process(&scope, exe, args, Some(compat), tagged);
             f.tick(tick as u64);
@@ -512,7 +511,12 @@ mod tests {
 
     #[test]
     fn active_prefix_in_second_library_retries_without_reading_stale_first_library() {
-        for (prefix, gfx) in [("570", "vulkan"), ("570-steamac-d3dmetal", "gptk")] {
+        for (prefix, gfx) in [
+            ("570", "vulkan"),
+            ("570-steamac-d3dmetal", "gptk"),
+            ("570-steamac-dozen", "gptk"),
+            ("570-steamac-dozen32", "gptk"),
+        ] {
             let mut f = Fixture::new();
             f.version(&f.games.steam_root, prefix, "10.0-104\n");
             let library = f.root.join("second library");

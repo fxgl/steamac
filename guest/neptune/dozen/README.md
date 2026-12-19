@@ -76,11 +76,11 @@ The second boot registers the tool in Steam.
 ## Existing games
 
 The previous direct D3DMetal selection keeps its Steam ID. If you selected the former Dozen tool,
-choose **Game Porting Toolkit (GPTK)** once. The tool prefers the existing `-steamac-d3dmetal`
-prefix and reuses `-steamac-dozen` or `-steamac-dozen32` if only an older prefix exists.
-It creates a new `-steamac-d3dmetal` prefix if none exist. It never merges saves.
+choose **Game Porting Toolkit (GPTK)** once. Both the packaged D3D11/12 tool and the extended
+local tool look for `-steamac-d3dmetal` first, then `-steamac-dozen`, then `-steamac-dozen32`.
+They create `-steamac-d3dmetal` only if none exist. They never merge saves.
 Back up local saves before switching. Stock Proton and the installed game files stay untouched.
-On an ordinary boot or after a failed staging attempt, a saved GPTK selection starts stock Proton
-with the original prefix.
+If GPTK is disabled or staging fails, a saved GPTK selection starts stock Proton with the
+original prefix.
 
 For a visual regression check, watch the other runner turn her head on the Mirror's Edge training rooftop. Her eyes, teeth and hair should move with her head. Buffer readback and successful presents alone cannot check the pose.
