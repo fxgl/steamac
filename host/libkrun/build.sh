@@ -61,6 +61,12 @@
 # STEAMAC_SND_CAPTURE_SILENCE=0 restores IO_ERR.
 # Patch 0027 routes Neptune contexts to virglrenderer and advertises capset 7
 # only when the experimental renderer supports it.
+# Patch 0028 removes 0019's 200 ms capture START deadline and the cancellation of late
+# starts (#177: an authorized microphone took 202-418 ms to start on an M1 Pro, so the
+# stream stayed silent). START and STOP only queue a request for the capture worker; the
+# stream records paced silence from START and switches to the microphone when the device
+# is ready. Failed starts and a device that stops delivering are retried once a second.
+# It removes 0026's STEAMAC_SND_CAPTURE_SILENCE switch.
 #
 # Output (work/out/host):
 #   lib/libkrun.1.dylib      install_name @rpath/libkrun.1.dylib, ad-hoc signed
@@ -149,7 +155,7 @@ done
 	# Speaker detection/config consistency, PCM permutations, height routing and downmix.
 	RUSTFLAGS="-L native=$out/lib -C link-args=-Wl,-rpath,$out/lib" \
 		cargo test -q --features snd --test macos_audio
-	# Blocked capture setup must time out; late starts stop, and errors complete promptly.
+	# START/STOP never wait for the device; slow starts go live late, failed ones are retried.
 	RUSTFLAGS="-L native=$out/lib -C link-args=-Wl,-rpath,$out/lib" \
 		cargo test -q --features snd --test macos_capture
 	# Silent capture is paced at the stream's rate, in whole frames.

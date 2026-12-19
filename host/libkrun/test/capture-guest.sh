@@ -2,9 +2,9 @@
 # Run INSIDE a fresh throwaway SteamOS VM with virtio-snd enabled.
 # First free hw:0,0: systemctl --user stop wireplumber pipewire-pulse pipewire
 # Every attempt records 3 s: the microphone, or silence when the host cannot record
-# (denied/pending permission, no input device; patch 0026). Never a control timeout or a
-# broken queue, and playback must still work. With STEAMAC_SND_CAPTURE_SILENCE=0 on the
-# host, run with ALLOW_EIO=1: an unavailable input then fails promptly with EIO instead.
+# (denied/pending permission, no input device; patches 0026 and 0028). Never a control
+# timeout or a broken queue, and playback must still work. ALLOW_EIO=1 accepts EIO from a
+# libkrun without patch 0028 that runs with STEAMAC_SND_CAPTURE_SILENCE=0.
 set -euo pipefail
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

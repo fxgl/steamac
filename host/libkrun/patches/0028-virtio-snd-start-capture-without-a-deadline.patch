@@ -1,0 +1,1060 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Slosh <29084533+CrazyKickBoxer@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 08:32:13 -0700
+Subject: [PATCH] virtio-snd: start capture without a deadline; silence until
+ the device is ready
+
+A capture START waited up to 200 ms for CoreAudio on virtio-snd's control
+thread, canceled a start that took longer and recorded silence until the
+guest stopped the stream. An authorized microphone often needs longer: on
+an M1 Pro (macOS 27.2.1) 32 of 57 starts missed the deadline with 1.11.1,
+and all 15 starts measured with this patch took 202-418 ms (one 3.7 s,
+with the permission prompt open). A game that keeps the microphone open
+then stayed silent (fxgl/steamac#177).
+
+START and STOP now only leave a request with the capture worker. The stream
+records paced silence from START and switches to the microphone, in the same
+stream, when the device reports ready, however long that takes. Only STOP,
+RELEASE, PREPARE or a newer START abandon a start; a START during an earlier
+start is queued instead of failing as busy. A failed start, and a recording
+device that stops delivering, falls back to silence and is retried once a
+second. New log lines: capture requested, ready (ms), failed (reason).
+
+STEAMAC_SND_CAPTURE_SILENCE=0 is removed: a START no longer has a result to
+turn into IO_ERR at the time it is answered.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../src/virtio/snd/audio_backends/capture.rs  | 578 +++++++++++++-----
+ .../snd/audio_backends/capture_silence.rs     |   5 +
+ .../virtio/snd/audio_backends/coreaudio.rs    | 184 ++++--
+ 3 files changed, 575 insertions(+), 192 deletions(-)
+
+diff --git a/src/devices/src/virtio/snd/audio_backends/capture.rs b/src/devices/src/virtio/snd/audio_backends/capture.rs
+index ca1a2cc..53f2c9d 100644
+--- a/src/devices/src/virtio/snd/audio_backends/capture.rs
++++ b/src/devices/src/virtio/snd/audio_backends/capture.rs
+@@ -1,9 +1,14 @@
+ // SPDX-License-Identifier: Apache-2.0 or BSD-3-Clause
+ // Keep potentially blocking microphone/TCC calls off virtio's control and playback threads.
+-use std::sync::{mpsc, Arc, Condvar, Mutex};
++//
++// start() and stop() only leave a request and return: nothing here waits for the device. The
++// worker runs the device calls one at a time and reports each start through `report`, late or
++// not; a start is only abandoned when a later stop() or start() replaced it. A start that
++// failed, and a running capture whose Poll reports an error, is tried again every
++// POLL_INTERVAL until it works or the request is replaced.
++use std::sync::{Arc, Condvar, Mutex};
+ use std::time::{Duration, Instant};
+ 
+-const START_TIMEOUT: Duration = Duration::from_millis(200);
+ const POLL_INTERVAL: Duration = Duration::from_secs(1);
+ 
+ pub(super) enum Operation<P> {
+@@ -12,20 +17,33 @@ pub(super) enum Operation<P> {
+     Poll,
+ }
+ 
+-struct StartRequest<P> {
++/// What became of the newest start request. Reported on the worker thread, only while that
++/// request is still the newest one, with the worker's state lock held: a stop() or start()
++/// racing with it runs entirely before or entirely after the report. Must not block.
++pub(super) enum Outcome<'a> {
++    /// The device records; `waited` since start() asked for it.
++    Ready { waited: Duration, attempts: u32 },
++    /// The device did not start, or stopped delivering; retried every POLL_INTERVAL.
++    Failed { reason: &'a str },
++}
++
++#[derive(Clone)]
++struct Request<P> {
+     params: P,
+-    requested: u64,
+-    reply: mpsc::Sender<Result<(), String>>,
++    generation: u64,
++    since: Instant,
++    attempts: u32,
+ }
+ 
+ struct State<P> {
++    /// Bumped by every start() and stop(); a request of an older generation is abandoned.
+     generation: u64,
+-    /// True while the worker is inside `Operation::Start` (or stopping a canceled/failed start).
+-    /// A blocked HAL/TCC call keeps this true until it returns, so follow-up `start()` calls fail
+-    /// promptly instead of waiting another `START_TIMEOUT`.
+-    start_active: bool,
+     stop_pending: bool,
+-    start_pending: Option<StartRequest<P>>,
++    start_pending: Option<Request<P>>,
++    /// The newest request failed (or its device stalled): start it again at the next poll.
++    retry: Option<Request<P>>,
++    /// The newest request is recording.
++    active: Option<Request<P>>,
+     quit: bool,
+ }
+ 
+@@ -35,7 +53,7 @@ struct Shared<P> {
+ }
+ 
+ enum Work<P> {
+-    Start(StartRequest<P>),
++    Start(Request<P>),
+     Stop,
+     Poll,
+     Quit,
+@@ -45,16 +63,18 @@ pub(super) struct CaptureWorker<P> {
+     shared: Arc<Shared<P>>,
+ }
+ 
+-impl<P: Send + 'static> CaptureWorker<P> {
++impl<P: Clone + Send + 'static> CaptureWorker<P> {
+     pub(super) fn new(
+         mut handle: impl FnMut(Operation<P>) -> Result<(), String> + Send + 'static,
++        mut report: impl FnMut(Outcome) + Send + 'static,
+     ) -> std::io::Result<Self> {
+-        let shared = Arc::new(Shared {
++        let shared: Arc<Shared<P>> = Arc::new(Shared {
+             state: Mutex::new(State {
+                 generation: 0,
+-                start_active: false,
+                 stop_pending: false,
+                 start_pending: None,
++                retry: None,
++                active: None,
+                 quit: false,
+             }),
+             cv: Condvar::new(),
+@@ -78,16 +98,20 @@ impl<P: Send + 'static> CaptureWorker<P> {
+                                 break Work::Stop;
+                             }
+                             if let Some(req) = state.start_pending.take() {
+-                                if req.requested != state.generation {
++                                if req.generation != state.generation {
+                                     continue;
+                                 }
+-                                state.start_active = true;
+                                 break Work::Start(req);
+                             }
+                             let now = Instant::now();
+                             if now >= next_poll {
+                                 next_poll = now + POLL_INTERVAL;
+-                                break Work::Poll;
++                                match state.retry.take() {
++                                    Some(req) if req.generation == state.generation => {
++                                        break Work::Start(req)
++                                    }
++                                    _ => break Work::Poll,
++                                }
+                             }
+                             let (guard, _) =
+                                 worker.cv.wait_timeout(state, next_poll - now).unwrap();
+@@ -100,32 +124,59 @@ impl<P: Send + 'static> CaptureWorker<P> {
+                             let _ = handle(Operation::Stop);
+                         }
+                         Work::Poll => {
+-                            let _ = handle(Operation::Poll);
+-                        }
+-                        Work::Start(req) => {
+-                            let result = handle(Operation::Start(req.params));
+-                            let failed = result.is_err();
+-                            let canceled = {
++                            // An error from a recording device: it stopped delivering (unplugged,
++                            // a failed switch to another input). Back to silence and retry.
++                            let Err(reason) = handle(Operation::Poll) else {
++                                continue;
++                            };
++                            let stalled = {
+                                 let mut state = worker.state.lock().unwrap();
+-                                let canceled = state.generation != req.requested || state.quit;
+-                                if canceled || failed {
+-                                    // Operation::Stop runs immediately below; drop any redundant
+-                                    // stop queued by the timeout/cancel path.
+-                                    state.stop_pending = false;
+-                                } else {
+-                                    // Clear before replying so an immediate follow-up start()
+-                                    // does not race with the worker leaving this branch.
+-                                    state.start_active = false;
++                                let generation = state.generation;
++                                match state.active.take() {
++                                    Some(mut req) if req.generation == generation => {
++                                        req.attempts = 0;
++                                        report(Outcome::Failed { reason: &reason });
++                                        state.retry = Some(req);
++                                        true
++                                    }
++                                    _ => false,
+                                 }
+-                                canceled
+                             };
+-                            if canceled || failed {
++                            if stalled {
+                                 let _ = handle(Operation::Stop);
+-                                worker.state.lock().unwrap().start_active = false;
+-                                if !canceled {
+-                                    let _ = req.reply.send(result);
++                            }
++                        }
++                        Work::Start(mut req) => {
++                            // May take long (device start, the first permission prompt) or
++                            // never return (stuck HAL). Nobody waits for it.
++                            let result = handle(Operation::Start(req.params.clone()));
++                            req.attempts += 1;
++                            let stop = {
++                                let mut state = worker.state.lock().unwrap();
++                                let current = state.generation == req.generation && !state.quit;
++                                match (&result, current) {
++                                    (Ok(()), true) => {
++                                        report(Outcome::Ready {
++                                            waited: req.since.elapsed(),
++                                            attempts: req.attempts,
++                                        });
++                                        state.active = Some(req);
++                                        false
++                                    }
++                                    (Err(reason), true) => {
++                                        report(Outcome::Failed { reason });
++                                        state.retry = Some(req);
++                                        true
++                                    }
++                                    (_, false) => {
++                                        // Replaced while it started. Operation::Stop runs
++                                        // right below: drop the one stop() queued for it.
++                                        state.stop_pending = false;
++                                        true
++                                    }
+                                 }
+-                            } else if req.reply.send(result).is_err() {
++                            };
++                            if stop {
+                                 let _ = handle(Operation::Stop);
+                             }
+                         }
+@@ -136,35 +187,35 @@ impl<P: Send + 'static> CaptureWorker<P> {
+         Ok(Self { shared })
+     }
+ 
+-    pub(super) fn start(&self, params: P) -> Result<(), String> {
+-        let (tx, rx) = mpsc::channel();
+-        {
+-            let mut state = self.shared.state.lock().unwrap();
+-            if state.start_active || state.start_pending.is_some() {
+-                return Err("capture device is still starting/stopping".into());
+-            }
+-            let requested = state.generation;
+-            state.start_pending = Some(StartRequest {
+-                params,
+-                requested,
+-                reply: tx,
+-            });
+-            self.shared.cv.notify_one();
+-        }
+-        match rx.recv_timeout(START_TIMEOUT) {
+-            Ok(result) => result,
+-            Err(_) => {
+-                self.stop();
+-                Err("capture start exceeded 200 ms (microphone permission/device); request failed, late start canceled".into())
+-            }
+-        }
++    /// Ask for the device to record with `params`, replacing any earlier request. Returns at
++    /// once; `report` tells when the device records or why it does not.
++    /// `armed` runs before any report about this request can, with the worker's state lock
++    /// held like the reports: it sets what the stream does until then. Must not block.
++    pub(super) fn start(&self, params: P, armed: impl FnOnce()) {
++        let mut state = self.shared.state.lock().unwrap();
++        state.generation = state.generation.wrapping_add(1);
++        state.retry = None;
++        state.active = None;
++        armed();
++        state.start_pending = Some(Request {
++            params,
++            generation: state.generation,
++            since: Instant::now(),
++            attempts: 0,
++        });
++        self.shared.cv.notify_one();
+     }
+ 
+-    pub(super) fn stop(&self) {
++    /// Stop recording and abandon a start that is queued or under way. Returns at once.
++    /// `disarmed` runs after the last report about the abandoned request, like `armed`.
++    pub(super) fn stop(&self, disarmed: impl FnOnce()) {
+         let mut state = self.shared.state.lock().unwrap();
+         state.generation = state.generation.wrapping_add(1);
+         state.start_pending = None;
++        state.retry = None;
++        state.active = None;
+         state.stop_pending = true;
++        disarmed();
+         self.shared.cv.notify_one();
+     }
+ }
+@@ -174,6 +225,8 @@ impl<P> Drop for CaptureWorker<P> {
+         let mut state = self.shared.state.lock().unwrap();
+         state.generation = state.generation.wrapping_add(1);
+         state.start_pending = None;
++        state.retry = None;
++        state.active = None;
+         state.quit = true;
+         self.shared.cv.notify_one();
+     }
+@@ -182,111 +235,340 @@ impl<P> Drop for CaptureWorker<P> {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use std::sync::atomic::{AtomicBool, Ordering};
++    use std::sync::mpsc;
+ 
+-    #[test]
+-    fn blocked_start_times_out_and_late_start_is_stopped() {
+-        let (entered_tx, entered_rx) = mpsc::channel();
+-        let (unblock_tx, unblock_rx) = mpsc::channel();
+-        let (stopped_tx, stopped_rx) = mpsc::channel();
+-        let worker = CaptureWorker::new(move |op| {
+-            match op {
+-                Operation::Start(()) => {
+-                    entered_tx.send(()).unwrap();
+-                    unblock_rx.recv().unwrap();
++    /// No request may take longer than this to hand over: it runs on virtio's control thread.
++    const PROMPT: Duration = Duration::from_millis(20);
++
++    #[derive(Debug, PartialEq)]
++    enum Event {
++        Start(u32),
++        Stop,
++        Ready(u32),
++        Failed(String),
++    }
++
++    /// What the backend keeps per stream: silence until the report says the device records.
++    #[derive(Default)]
++    struct Stream {
++        silent: AtomicBool,
++        live: AtomicBool,
++    }
++
++    impl Stream {
++        fn start(self: &Arc<Self>, worker: &CaptureWorker<u32>, params: u32) {
++            worker.start(params, || {
++                self.live.store(false, Ordering::SeqCst);
++                self.silent.store(true, Ordering::SeqCst);
++            });
++        }
++
++        fn stop(self: &Arc<Self>, worker: &CaptureWorker<u32>) {
++            worker.stop(|| {
++                self.live.store(false, Ordering::SeqCst);
++                self.silent.store(false, Ordering::SeqCst);
++            });
++        }
++
++        fn state(&self) -> (bool, bool) {
++            (
++                self.silent.load(Ordering::SeqCst),
++                self.live.load(Ordering::SeqCst),
++            )
++        }
++    }
++
++    const SILENT: (bool, bool) = (true, false);
++    const LIVE: (bool, bool) = (false, true);
++    const STOPPED: (bool, bool) = (false, false);
++
++    /// A worker over a fake device: `device(params)` is the (possibly slow) start, `poll()` the
++    /// once-a-second health check. Every device call and report is sent to the receiver.
++    fn rig(
++        mut device: impl FnMut(u32) -> Result<(), String> + Send + 'static,
++        mut poll: impl FnMut() -> Result<(), String> + Send + 'static,
++    ) -> (CaptureWorker<u32>, Arc<Stream>, mpsc::Receiver<Event>) {
++        let (tx, rx) = mpsc::channel();
++        let reports = tx.clone();
++        let stream = Arc::new(Stream::default());
++        let reported = stream.clone();
++        let worker = CaptureWorker::new(
++            move |op| match op {
++                Operation::Start(params) => {
++                    let _ = tx.send(Event::Start(params));
++                    device(params)
+                 }
+                 Operation::Stop => {
+-                    let _ = stopped_tx.send(());
++                    let _ = tx.send(Event::Stop);
++                    Ok(())
+                 }
+-                Operation::Poll => (),
+-            }
+-            Ok(())
+-        })
++                Operation::Poll => poll(),
++            },
++            move |outcome| match outcome {
++                Outcome::Ready { attempts, .. } => {
++                    reported.silent.store(false, Ordering::SeqCst);
++                    reported.live.store(true, Ordering::SeqCst);
++                    let _ = reports.send(Event::Ready(attempts));
++                }
++                Outcome::Failed { reason } => {
++                    reported.live.store(false, Ordering::SeqCst);
++                    reported.silent.store(true, Ordering::SeqCst);
++                    let _ = reports.send(Event::Failed(reason.to_string()));
++                }
++            },
++        )
+         .unwrap();
++        (worker, stream, rx)
++    }
++
++    fn next(rx: &mpsc::Receiver<Event>, within: Duration) -> Event {
++        rx.recv_timeout(within).expect("no event in time")
++    }
++
++    /// The reported bug: a microphone that needs 150 ms, 300 ms or 1 s to start. START returns
++    /// at once, the stream is silent meanwhile, then live in the same stream; nothing cancels.
++    #[test]
++    fn slow_start_is_silent_first_then_live_and_never_canceled() {
++        for delay in [150, 300, 1000] {
++            let delay = Duration::from_millis(delay);
++            let (worker, stream, rx) = rig(
++                move |_| {
++                    std::thread::sleep(delay);
++                    Ok(())
++                },
++                || Ok(()),
++            );
++            let before = Instant::now();
++            stream.start(&worker, 1);
++            assert!(before.elapsed() < PROMPT, "START waited for the device");
++            assert_eq!(stream.state(), SILENT);
++            assert_eq!(next(&rx, PROMPT * 5), Event::Start(1));
++            // Still silent, not failed, halfway through the device start.
++            std::thread::sleep(delay / 2);
++            assert_eq!(stream.state(), SILENT);
++            assert_eq!(next(&rx, delay + Duration::from_millis(500)), Event::Ready(1));
++            assert!(before.elapsed() >= delay);
++            assert_eq!(stream.state(), LIVE);
++            // No late-start cancel: the device is not stopped behind the stream's back.
++            assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
++            assert_eq!(stream.state(), LIVE);
++        }
++    }
++
++    /// A start that never returns (stuck HAL, permission prompt left open): nothing blocks,
++    /// the stream stays silent, and STOP and a following START still return at once.
++    #[test]
++    fn start_that_never_returns_blocks_nothing() {
++        let (unblock_tx, unblock_rx) = mpsc::channel::<()>();
++        let (worker, stream, rx) = rig(
++            move |_| {
++                let _ = unblock_rx.recv();
++                Ok(())
++            },
++            || Ok(()),
++        );
+         let before = Instant::now();
+-        assert!(worker.start(()).unwrap_err().contains("exceeded 200 ms"));
+-        assert!(before.elapsed() < Duration::from_secs(1));
+-        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
++        stream.start(&worker, 1);
++        assert!(before.elapsed() < PROMPT);
++        assert_eq!(next(&rx, PROMPT * 5), Event::Start(1));
++        std::thread::sleep(Duration::from_millis(1500));
++        assert_eq!(stream.state(), SILENT);
++        assert!(rx.try_recv().is_err());
+         let before = Instant::now();
+-        worker.stop();
+-        assert!(worker.start(()).is_err());
+-        assert!(before.elapsed() < Duration::from_millis(100));
+-        unblock_tx.send(()).unwrap();
+-        stopped_rx.recv_timeout(Duration::from_secs(1)).unwrap();
++        stream.stop(&worker);
++        stream.start(&worker, 2);
++        stream.stop(&worker);
++        assert!(before.elapsed() < PROMPT, "STOP/START waited for the device");
++        assert_eq!(stream.state(), STOPPED);
++        // Once the call does return, its start is abandoned and never reported.
++        drop(unblock_tx);
++        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Stop);
++        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
++        assert_eq!(stream.state(), STOPPED);
+     }
+ 
++    /// STOP while the device starts: the late "ready" must not turn a stopped stream live.
+     #[test]
+-    fn successful_and_failed_starts_complete_and_stop_is_nonblocking() {
+-        let seen = Arc::new(Mutex::new(Vec::new()));
+-        let events = seen.clone();
+-        let worker = CaptureWorker::new(move |op| {
+-            match op {
+-                Operation::Start(fail) => {
+-                    events.lock().unwrap().push("start");
+-                    if fail {
+-                        return Err("no input device".into());
+-                    }
+-                }
+-                Operation::Stop => events.lock().unwrap().push("stop"),
+-                Operation::Poll => (),
+-            }
+-            Ok(())
+-        })
+-        .unwrap();
+-        assert!(worker.start(false).is_ok());
+-        assert_eq!(worker.start(true).unwrap_err(), "no input device");
+-        worker.stop();
+-        assert_eq!(seen.lock().unwrap()[0], "start");
++    fn stop_during_start_wins_over_the_late_ready() {
++        let (worker, stream, rx) = rig(
++            |_| {
++                std::thread::sleep(Duration::from_millis(200));
++                Ok(())
++            },
++            || Ok(()),
++        );
++        stream.start(&worker, 1);
++        assert_eq!(next(&rx, PROMPT * 5), Event::Start(1));
++        stream.stop(&worker);
++        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Stop);
++        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
++        assert_eq!(stream.state(), STOPPED);
+     }
+ 
++    /// PipeWire's STOP, RELEASE, PREPARE, START while an earlier start is still under way
++    /// used to fail as "still starting/stopping". The newest START is the one that records.
+     #[test]
+-    fn rapid_stop_release_prepare_start_succeeds() {
+-        let (stop_entered_tx, stop_entered_rx) = mpsc::channel();
+-        let worker = CaptureWorker::new(move |op| {
+-            match op {
+-                Operation::Start(()) => (),
+-                Operation::Stop => {
+-                    let _ = stop_entered_tx.send(());
+-                    std::thread::sleep(Duration::from_millis(25));
+-                }
+-                Operation::Poll => (),
+-            }
+-            Ok(())
+-        })
+-        .unwrap();
+-        assert!(worker.start(()).is_ok());
+-        // Mirror ALSA/PipeWire STOP -> RELEASE -> PREPARE -> START while Stop is in flight.
+-        worker.stop();
+-        stop_entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+-        worker.stop(); // RELEASE
+-        worker.stop(); // PREPARE
+-        assert_eq!(worker.start(()), Ok(()));
++    fn restart_during_start_records_with_the_newest_request() {
++        let (worker, stream, rx) = rig(
++            |_| {
++                std::thread::sleep(Duration::from_millis(150));
++                Ok(())
++            },
++            || Ok(()),
++        );
++        stream.start(&worker, 1);
++        assert_eq!(next(&rx, PROMPT * 5), Event::Start(1));
++        let before = Instant::now();
++        stream.stop(&worker); // STOP
++        stream.stop(&worker); // RELEASE
++        stream.stop(&worker); // PREPARE
++        stream.start(&worker, 2);
++        assert!(before.elapsed() < PROMPT);
++        assert_eq!(stream.state(), SILENT);
++        // The abandoned start is stopped before the device is opened again.
++        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Stop);
++        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Start(2));
++        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Ready(1));
++        assert_eq!(stream.state(), LIVE);
+     }
+ 
++    /// START twice without STOP: the first start is abandoned, not reported as ready.
+     #[test]
+-    fn blocked_stop_times_out_and_cancels_queued_start() {
+-        let (stop_entered_tx, stop_entered_rx) = mpsc::channel();
+-        let (unblock_tx, unblock_rx) = mpsc::channel();
+-        let (started_tx, started_rx) = mpsc::channel();
+-        let worker = CaptureWorker::new(move |op| {
+-            match op {
+-                Operation::Start(()) => {
+-                    let _ = started_tx.send(());
++    fn second_start_replaces_the_first() {
++        let (worker, stream, rx) = rig(
++            |_| {
++                std::thread::sleep(Duration::from_millis(100));
++                Ok(())
++            },
++            || Ok(()),
++        );
++        stream.start(&worker, 1);
++        assert_eq!(next(&rx, PROMPT * 5), Event::Start(1));
++        stream.start(&worker, 2);
++        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Stop);
++        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Start(2));
++        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Ready(1));
++        assert_eq!(stream.state(), LIVE);
++    }
++
++    /// No microphone or permission denied: silent with the reason, retried once a second, and
++    /// live as soon as a start works (microphone plugged in, permission granted).
++    #[test]
++    fn failed_start_stays_silent_and_is_retried_until_it_works() {
++        let mut calls = 0;
++        let (worker, stream, rx) = rig(
++            move |_| {
++                calls += 1;
++                if calls < 3 {
++                    Err("no input device".into())
++                } else {
++                    Ok(())
+                 }
+-                Operation::Stop => {
+-                    let _ = stop_entered_tx.send(());
+-                    let _ = unblock_rx.recv();
++            },
++            || Ok(()),
++        );
++        let before = Instant::now();
++        stream.start(&worker, 7);
++        assert!(before.elapsed() < PROMPT);
++        for _ in 0..2 {
++            assert_eq!(next(&rx, Duration::from_secs(2)), Event::Start(7));
++            assert_eq!(
++                next(&rx, PROMPT * 5),
++                Event::Failed("no input device".into())
++            );
++            assert_eq!(next(&rx, PROMPT * 5), Event::Stop);
++            assert_eq!(stream.state(), SILENT);
++        }
++        assert_eq!(next(&rx, Duration::from_secs(2)), Event::Start(7));
++        assert_eq!(next(&rx, PROMPT * 5), Event::Ready(3));
++        assert_eq!(stream.state(), LIVE);
++    }
++
++    /// The microphone is unplugged while recording: back to silence, then live again.
++    #[test]
++    fn stalled_device_falls_back_to_silence_and_recovers() {
++        let unplugged = Arc::new(AtomicBool::new(false));
++        let poll_sees = unplugged.clone();
++        let (worker, stream, rx) = rig(
++            |_| Ok(()),
++            move || {
++                if poll_sees.swap(false, Ordering::SeqCst) {
++                    Err("the input device stopped delivering audio".into())
++                } else {
++                    Ok(())
+                 }
+-                Operation::Poll => (),
++            },
++        );
++        stream.start(&worker, 1);
++        assert_eq!(next(&rx, PROMPT * 5), Event::Start(1));
++        assert_eq!(next(&rx, PROMPT * 5), Event::Ready(1));
++        unplugged.store(true, Ordering::SeqCst);
++        assert_eq!(
++            next(&rx, Duration::from_secs(2)),
++            Event::Failed("the input device stopped delivering audio".into())
++        );
++        assert_eq!(next(&rx, PROMPT * 5), Event::Stop);
++        assert_eq!(stream.state(), SILENT);
++        assert_eq!(next(&rx, Duration::from_secs(2)), Event::Start(1));
++        assert_eq!(next(&rx, PROMPT * 5), Event::Ready(1));
++        assert_eq!(stream.state(), LIVE);
++    }
++
++    /// A retry is abandoned by STOP like any other start.
++    #[test]
++    fn stop_ends_the_retries() {
++        let (worker, stream, rx) = rig(|_| Err("microphone permission denied".into()), || Ok(()));
++        stream.start(&worker, 1);
++        assert_eq!(next(&rx, PROMPT * 5), Event::Start(1));
++        assert_eq!(
++            next(&rx, PROMPT * 5),
++            Event::Failed("microphone permission denied".into())
++        );
++        assert_eq!(next(&rx, PROMPT * 5), Event::Stop);
++        stream.stop(&worker);
++        assert_eq!(next(&rx, PROMPT * 5), Event::Stop);
++        assert!(rx.recv_timeout(Duration::from_millis(2200)).is_err());
++        assert_eq!(stream.state(), STOPPED);
++    }
++
++    /// Many control threads' worth of START/STOP against a slow device: every call returns at
++    /// once, and the stream ends in the state of the last request.
++    #[test]
++    fn hammering_start_and_stop_never_blocks_and_ends_consistent() {
++        let (worker, stream, rx) = rig(
++            |_| {
++                std::thread::sleep(Duration::from_millis(30));
++                Ok(())
++            },
++            || Ok(()),
++        );
++        let mut slowest = Duration::ZERO;
++        for round in 0..200u32 {
++            let before = Instant::now();
++            if round % 3 == 2 {
++                stream.stop(&worker);
++            } else {
++                stream.start(&worker, round);
+             }
+-            Ok(())
+-        })
+-        .unwrap();
+-        worker.stop();
+-        stop_entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+-        let before = Instant::now();
+-        assert!(worker.start(()).unwrap_err().contains("exceeded 200 ms"));
+-        assert!(before.elapsed() < Duration::from_secs(1));
+-        unblock_tx.send(()).unwrap();
+-        assert!(started_rx.recv_timeout(Duration::from_millis(50)).is_err());
++            slowest = slowest.max(before.elapsed());
++            std::thread::sleep(Duration::from_millis(u64::from(round % 7)));
++        }
++        assert!(slowest < PROMPT, "a request took {slowest:?}");
++        stream.start(&worker, 999);
++        let deadline = Instant::now() + Duration::from_secs(3);
++        let mut last_start = 0;
++        loop {
++            match next(&rx, deadline.saturating_duration_since(Instant::now())) {
++                Event::Start(params) => last_start = params,
++                Event::Ready(_) if last_start == 999 => break,
++                _ => (),
++            }
++        }
++        assert_eq!(stream.state(), LIVE);
++        stream.stop(&worker);
++        assert_eq!(stream.state(), STOPPED);
++        std::thread::sleep(Duration::from_millis(200));
++        assert_eq!(stream.state(), STOPPED);
+     }
+ }
+diff --git a/src/devices/src/virtio/snd/audio_backends/capture_silence.rs b/src/devices/src/virtio/snd/audio_backends/capture_silence.rs
+index 07e01cf..3d389fa 100644
+--- a/src/devices/src/virtio/snd/audio_backends/capture_silence.rs
++++ b/src/devices/src/virtio/snd/audio_backends/capture_silence.rs
+@@ -26,6 +26,11 @@ impl SilentClock {
+         }
+     }
+ 
++    /// When the silence began.
++    pub(super) fn since(&self) -> Instant {
++        self.since
++    }
++
+     /// Time from `now` until `bytes` more are due. Round the total stream position,
+     /// not the length of an individual descriptor or the unwritten tail of a frame.
+     pub(super) fn until(&self, now: Instant, bytes: u64) -> Duration {
+diff --git a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
+index ac76a26..1a32aa9 100644
+--- a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
++++ b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
+@@ -17,12 +17,13 @@
+ // latency), which the guest driver feeds into runtime->delay.
+ //
+ // Capture: a HAL input unit renders Float32 into a ring; the pump converts it into guest
+-// buffers. Device setup/start/stop and TCC interaction run on a separate capture worker.
+-// START waits at most 200 ms for the device/permission. A START the host cannot honor
+-// (permission denied or restricted, still pending, no input device) succeeds and records
+-// silence at the stream's rate until the guest stops the stream (capture_silence.rs);
+-// STEAMAC_SND_CAPTURE_SILENCE=0 returns IO_ERR instead. A timed-out start is canceled;
+-// PREPARE/RELEASE return queued buffers even if HAL is stuck.
++// buffers. Device setup/start/stop and TCC interaction run on a separate capture worker,
++// and no control request waits for it: START returns at once and the stream records silence
++// at its rate (capture_silence.rs) until the device delivers, however long its start takes,
++// then carries on with the microphone in the same stream. It stays silent while the host
++// cannot record (permission denied or restricted, no input device, a device that stopped
++// delivering); the worker tries again once a second. Only STOP, RELEASE, PREPARE or a new
++// START abandon a start. PREPARE/RELEASE return queued buffers even if HAL is stuck.
+ //
+ // Underruns: after START, and again after the ring ran dry, the callback plays silence until
+ // the ring holds a FIFO's worth (or a FIFO's time has passed), then plays on; each gap followed
+@@ -50,7 +51,7 @@ use super::super::{
+     virtio_sound::*,
+     Direction, Error, Result, SndControl, Stream,
+ };
+-use super::capture::{CaptureWorker, Operation};
++use super::capture::{CaptureWorker, Operation, Outcome};
+ use super::capture_silence::SilentClock;
+ use super::channel_layout::{self, Mixer, MAX_CHANNELS, MAX_DEVICE_CHANNELS};
+ use super::{control_stage, AudioBackend};
+@@ -380,11 +381,8 @@ static TRACE: LazyLock<bool> = LazyLock::new(|| {
+     std::env::var_os("STEAMAC_SND_TRACE").is_some_and(|v| !v.is_empty() && v != "0")
+ });
+ static TRACE_EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+-/// STEAMAC_SND_CAPTURE_SILENCE=0: a capture START the host cannot honor fails with IO_ERR
+-/// again instead of recording silence (capture_silence.rs).
+-static CAPTURE_SILENCE: LazyLock<bool> = LazyLock::new(|| {
+-    std::env::var_os("STEAMAC_SND_CAPTURE_SILENCE").is_none_or(|v| v != "0")
+-});
++/// Capture: a start still under way after this long is logged once (stuck HAL, open prompt).
++const CAPTURE_SLOW_START: Duration = Duration::from_secs(3);
+ 
+ macro_rules! trace {
+     ($($arg:tt)*) => {
+@@ -629,9 +627,15 @@ struct Shared {
+     silence_bytes: AtomicU64,
+     /// Capture: the unit to pull the input from.
+     unit: AtomicPtr<c_void>,
+-    /// Capture: set while a started stream records silence because the host could not start
+-    /// recording. Taken without the host lock, which the capture worker holds during TCC calls.
++    /// Capture: set while a started stream records silence because the host does not record
++    /// (yet). Taken without the host lock, which the capture worker holds during TCC calls.
+     silent: Mutex<Option<SilentClock>>,
++    /// Capture: the "still not recording" line was logged for this silence.
++    silent_warned: AtomicBool,
++    /// Capture: format of the started stream, for silence after the device stops delivering.
++    capture_format: Mutex<Option<Format>>,
++    /// Capture: input device and microphone permission of the last start, for the log.
++    capture_device: Mutex<String>,
+     /// Capture: AudioUnitRender target, touched only by the IO thread.
+     scratch: UnsafeCell<Box<[u8]>>,
+     /// Changed only while the output unit is stopped/uninitialized.
+@@ -673,6 +677,9 @@ impl Shared {
+             silence_bytes: AtomicU64::new(0),
+             unit: AtomicPtr::new(ptr::null_mut()),
+             silent: Mutex::new(None),
++            silent_warned: AtomicBool::new(false),
++            capture_format: Mutex::new(None),
++            capture_device: Mutex::new(String::new()),
+             scratch: UnsafeCell::new(scratch),
+             mixer: UnsafeCell::new(Mixer::default()),
+             wake,
+@@ -1584,6 +1591,8 @@ struct HostStream {
+     suspended: bool,
+     /// STEAMAC_SND_TRACE: callback count at the last heartbeat.
+     traced_callbacks: u64,
++    /// Capture: input callback count at the last poll of a recording stream.
++    polled_callbacks: Option<u64>,
+ }
+ 
+ impl HostStream {
+@@ -1623,7 +1632,30 @@ impl HostStream {
+             output_restart_pending: false,
+             suspended: false,
+             traced_callbacks: 0,
++            polled_callbacks: None,
++        }
++    }
++
++    /// Capture, once a second: Err when a recording stream gets nothing from its device (the
++    /// unit did not restart after a device switch, or its callbacks stopped: unplugged).
++    fn capture_stalled(&mut self) -> std::result::Result<(), String> {
++        let recording = self.shared.running.load(Ordering::Acquire)
++            && !self.suspended
++            && !self.control.paused();
++        if !recording {
++            self.polled_callbacks = None;
++            return Ok(());
+         }
++        if self.unit.as_ref().is_none_or(|u| !u.started) {
++            self.polled_callbacks = None;
++            return Err("the input device did not start again".into());
++        }
++        let callbacks = self.shared.callbacks.load(Ordering::Relaxed);
++        if self.polled_callbacks.replace(callbacks) == Some(callbacks) {
++            self.polled_callbacks = None;
++            return Err("the input device stopped delivering audio".into());
++        }
++        Ok(())
+     }
+ 
+     /// STEAMAC_SND_TRACE line with the host side of the stream (and the guest's, if given).
+@@ -2433,9 +2465,18 @@ extern "C" fn route_listener(
+ fn pump_silence(inner: &Inner, id: usize) -> Option<Duration> {
+     let mut silent = inner.shared[id].silent.lock().unwrap();
+     let clock = silent.as_mut()?;
++    let now = Instant::now();
++    if now.saturating_duration_since(clock.since()) >= CAPTURE_SLOW_START
++        && !inner.shared[id].silent_warned.swap(true, Ordering::Relaxed)
++    {
++        log::warn!(
++            "snd: stream {id}: capture still not ready after {} s (device start or microphone \
++             permission prompt); recording silence until it is",
++            CAPTURE_SLOW_START.as_secs()
++        );
++    }
+     let mut streams = inner.streams.write().unwrap();
+     let buffers = &mut streams[id].buffers;
+-    let now = Instant::now();
+     let remaining = |buf: &Buffer| (buf.desc_len() as usize).saturating_sub(buf.pos);
+     while let Some(front) = buffers.front() {
+         // One period may span descriptors, including in the middle of a frame. Wait for
+@@ -2525,38 +2566,88 @@ impl CoreAudioBackend {
+             }
+             let host = lock.clone();
+             let streams = streams.clone();
++            let id = lock.lock().unwrap().id;
++            let sh = lock.lock().unwrap().shared.clone();
++            let mut last_failure = String::new();
+             CaptureWorker::new(move |op| {
+                 let mut host = host.lock().unwrap();
+                 match op {
+                     Operation::Start(fmt) => {
+                         host.stop_unit();
+                         host.shared.ring.clear();
++                        host.polled_callbacks = None;
+                         host.guest_format = Some(fmt);
+                         let device: AudioObjectID = object_property(
+                             kAudioObjectSystemObject, kAudioHardwarePropertyDefaultInputDevice,
+                             kAudioObjectPropertyScopeGlobal,
+                         ).unwrap_or(0);
+                         let (permission, name) = microphone_permission();
+-                        log::warn!("snd: capture start: input device {device} '{}', microphone permission {name}", device_name(device));
++                        *host.shared.capture_device.lock().unwrap() = format!(
++                            "input device {device} '{}', microphone permission {name}",
++                            device_name(device)
++                        );
+                         if permission == 1 || permission == 2 {
+                             return Err(format!("microphone permission {name}"));
+                         }
+-                        let result = host.configure(fmt).and_then(|()| host.start_unit());
+-                        log::warn!("snd: capture start finished: {}", if result.is_ok() { "OK".to_string() } else { format!("{:?}", result.as_ref().err().unwrap()) });
+-                        result.map_err(|err| err.to_string())
++                        host.configure(fmt)
++                            .and_then(|()| host.start_unit())
++                            .map_err(|err| err.to_string())
+                     }
+                     Operation::Stop => {
+                         host.shared.running.store(false, Ordering::Release);
+                         host.stop_unit();
+                         host.shared.ring.clear();
++                        host.polled_callbacks = None;
+                         Ok(())
+                     }
+                     Operation::Poll => {
+                         host.apply_control(true);
+                         host.housekeeping(&streams);
+-                        Ok(())
++                        host.capture_stalled()
+                     }
+                 }
++            }, move |outcome| {
++                // On the worker thread, in order with START/STOP (capture.rs). No HAL calls
++                // and no host lock here: only the stream's silence state.
++                let device = sh.capture_device.lock().unwrap().clone();
++                match outcome {
++                    Outcome::Ready { waited, attempts } => {
++                        // The input callback dropped what the device delivered so far, so the
++                        // ring is empty: the microphone joins at the current time, after the
++                        // silence already handed to the guest, with nothing stale queued.
++                        let mut silent = sh.silent.lock().unwrap();
++                        *silent = None;
++                        sh.running.store(true, Ordering::Release);
++                        drop(silent);
++                        last_failure.clear();
++                        log::warn!(
++                            "snd: stream {id}: capture ready after {} ms{} ({device})",
++                            waited.as_millis(),
++                            if attempts > 1 { format!(", attempt {attempts}") } else { String::new() },
++                        );
++                    }
++                    Outcome::Failed { reason } => {
++                        sh.running.store(false, Ordering::Release);
++                        let mut silent = sh.silent.lock().unwrap();
++                        if silent.is_none() {
++                            if let Some(fmt) = *sh.capture_format.lock().unwrap() {
++                                *silent = Some(SilentClock::new(
++                                    Instant::now(), fmt.rate, fmt.frame_bytes(), fmt.silence(),
++                                ));
++                            }
++                        }
++                        drop(silent);
++                        sh.silent_warned.store(true, Ordering::Relaxed);
++                        if last_failure != reason {
++                            last_failure = reason.to_string();
++                            log::warn!(
++                                "snd: stream {id}: capture failed: {reason} ({device}); \
++                                 recording silence, trying again every second"
++                            );
++                        }
++                    }
++                }
++                sh.wake.signal();
+             }).map(Some).map_err(|err| Error::UnexpectedAudioBackendError(err.to_string()))
+         }).collect::<Result<Vec<_>>>()?;
+         let inner = Arc::new(Inner {
+@@ -2638,6 +2729,17 @@ impl CoreAudioBackend {
+         Ok(())
+     }
+ 
++    /// Capture STOP/RELEASE/PREPARE: back to no recording and no silence, without waiting
++    /// for the device. Ordered with the worker's reports, so a late "ready" cannot undo it.
++    fn stop_capture(&self, capture: &CaptureWorker<Format>, stream_id: u32) {
++        let shared = &self.inner.shared[stream_id as usize];
++        capture.stop(|| {
++            shared.running.store(false, Ordering::Release);
++            *shared.capture_format.lock().unwrap() = None;
++            *shared.silent.lock().unwrap() = None;
++        });
++    }
++
+     fn trace(&self, host: &HostStream, what: &str) {
+         if *TRACE {
+             host.trace_state(what, Some(&self.inner.streams.read().unwrap()[host.id]));
+@@ -2715,9 +2817,7 @@ impl AudioBackend for CoreAudioBackend {
+         control_stage("the stream state lock");
+         self.transition(stream_id, "prepare", PCMState::Prepare, PCMState::prepare)?;
+         if let Some(capture) = &self.inner.capture[stream_id as usize] {
+-            self.inner.shared[stream_id as usize].running.store(false, Ordering::Release);
+-            *self.inner.shared[stream_id as usize].silent.lock().unwrap() = None;
+-            capture.stop();
++            self.stop_capture(capture, stream_id);
+             self.inner.streams.write().unwrap()[stream_id as usize].buffers.clear();
+             return Ok(());
+         }
+@@ -2763,9 +2863,7 @@ impl AudioBackend for CoreAudioBackend {
+     fn release(&self, stream_id: u32) -> Result<()> {
+         self.transition(stream_id, "release", PCMState::Release, PCMState::release)?;
+         if let Some(capture) = &self.inner.capture[stream_id as usize] {
+-            self.inner.shared[stream_id as usize].running.store(false, Ordering::Release);
+-            *self.inner.shared[stream_id as usize].silent.lock().unwrap() = None;
+-            capture.stop();
++            self.stop_capture(capture, stream_id);
+             self.inner.streams.write().unwrap()[stream_id as usize].buffers.clear();
+             return Ok(());
+         }
+@@ -2788,21 +2886,21 @@ impl AudioBackend for CoreAudioBackend {
+                 &self.inner.streams.read().unwrap()[stream_id as usize].params,
+             ).ok_or(Error::UnexpectedAudioBackendConfiguration)?;
+             let shared = &self.inner.shared[stream_id as usize];
+-            shared.running.store(false, Ordering::Release);
+-            *shared.silent.lock().unwrap() = None;
+-            match capture.start(fmt) {
+-                Ok(()) => shared.running.store(true, Ordering::Release),
+-                Err(err) if *CAPTURE_SILENCE => {
+-                    log::warn!(
+-                        "snd: stream {stream_id}: cannot record ({err}); recording silence \
+-                         until the guest stops the stream"
+-                    );
+-                    *shared.silent.lock().unwrap() = Some(SilentClock::new(
+-                        Instant::now(), fmt.rate, fmt.frame_bytes(), fmt.silence(),
+-                    ));
+-                }
+-                Err(err) => return Err(Error::UnexpectedAudioBackendError(err)),
+-            }
++            log::warn!(
++                "snd: stream {stream_id}: capture requested ({} Hz, {} ch); recording silence \
++                 until the input device is ready",
++                fmt.rate, fmt.channels
++            );
++            // Never wait for the device here: this is virtio-snd's control thread. The stream
++            // runs on silence from now; the worker's report switches it to the microphone.
++            capture.start(fmt, || {
++                shared.running.store(false, Ordering::Release);
++                shared.silent_warned.store(false, Ordering::Relaxed);
++                *shared.capture_format.lock().unwrap() = Some(fmt);
++                *shared.silent.lock().unwrap() = Some(SilentClock::new(
++                    Instant::now(), fmt.rate, fmt.frame_bytes(), fmt.silence(),
++                ));
++            });
+             self.inner.wake.signal();
+             return Ok(());
+         }
+@@ -2839,9 +2937,7 @@ impl AudioBackend for CoreAudioBackend {
+     fn stop(&self, stream_id: u32) -> Result<()> {
+         self.transition(stream_id, "stop", PCMState::Stop, PCMState::stop)?;
+         if let Some(capture) = &self.inner.capture[stream_id as usize] {
+-            self.inner.shared[stream_id as usize].running.store(false, Ordering::Release);
+-            *self.inner.shared[stream_id as usize].silent.lock().unwrap() = None;
+-            capture.stop();
++            self.stop_capture(capture, stream_id);
+             return Ok(());
+         }
+         let mut host = self.inner.hosts[stream_id as usize].lock().unwrap();
