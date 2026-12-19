@@ -54,8 +54,8 @@ struct GPTK {
     /// Configure libkrun and its worker together. Inherited environment variables must
     /// never opt a normal VM into an additional guest-to-host graphics channel.
     static func configure(_ runtime: GPTK?) {
-        func set(_ name: String, _ value: String?) {
-            if let value { setenv(name, value, 1) } else { unsetenv(name) }
+        func set(_ name: String, _ value: String?, overwrite: Bool = true) {
+            if let value { setenv(name, value, overwrite ? 1 : 0) } else { unsetenv(name) }
         }
         set("STEAMAC_NEPTUNE", runtime == nil ? nil : "1")
         set("NPT_CAPSET_D3D12", runtime == nil ? nil : "1")
@@ -65,5 +65,7 @@ struct GPTK {
         set("NPT_D3D12_LIBRARY_PATH", runtime?.adapter)
         set("NPT_D3D11_LIBRARY_PATH", runtime?.adapter)
         set("NPT_DXGI_LIBRARY_PATH", runtime?.adapter)
+        // Use per-command-buffer residency. Committing the set for each new buffer stalled Neptune under memory pressure.
+        set("DMN_RESIDENCY_SET", runtime == nil ? nil : "0", overwrite: false)
     }
 }

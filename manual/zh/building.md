@@ -229,8 +229,9 @@ SSH 一键开关：**设置 → 高级 → 启用 SSH**（或 `--ssh-port N` /
 如不创建 SteamOS 磁盘，请依次运行 `./build.sh guest-artifacts` 和 `./build.sh host`。
 `./build.sh d3dmetal` 只重新构建组件，打包前还需重建客户机层和应用。
 
-Windows Vulkan 和 D3D9 仍需单独构建 [Dozen](../../guest/neptune/dozen/README.md) 并提供 DXIL 库。
-诊断前请关闭虚拟机；仅使用 D3D11/12 时不要设置 `DOZEN_DIR`：
+若要使用 [Windows Vulkan 和 D3D9/10](../../guest/neptune/dozen/README.md)，请先设置 `DXIL_DLL` 和
+`DXIL_X86`，再运行 `./build.sh d3dmetal`。诊断脚本会优先使用 `work/out/gptk`，该目录不存在时则使用
+默认的 D3D11/12 组件。请先关闭虚拟机。
 ```sh
 D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
   sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out

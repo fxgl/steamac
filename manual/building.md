@@ -280,8 +280,9 @@ in the app. It does not need or redistribute Apple's framework. [Enable GPTK in 
 For a build without a SteamOS disk, run `./build.sh guest-artifacts` then `./build.sh host`.
 `./build.sh d3dmetal` only rebuilds components; rebuild the layer and app to package them.
 
-The [optional Dozen path](../guest/neptune/dozen/README.md) for Windows Vulkan and D3D9 still requires
-separate DXIL libraries. For diagnostics with a stopped VM, leave `DOZEN_DIR` unset for D3D11/12:
+For [Windows Vulkan and D3D9/10](../guest/neptune/dozen/README.md), set `DXIL_DLL` and `DXIL_X86`
+before running `./build.sh d3dmetal`. The diagnostic runner uses `work/out/gptk` when present
+and the standard D3D11/12 payload otherwise. Shut down the VM first.
 ```sh
 D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
   sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out

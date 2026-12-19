@@ -1,0 +1,27 @@
+Subject: [PATCH] neptune: share a single client across the Windows entry points
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+Link the three sets of exports into steamac-gptk.dll. SteamAC generates
+the export list and import forwarders from the original module definitions.
+
+diff --git a/src/virtio/neptune/meson.build b/src/virtio/neptune/meson.build
+--- a/src/virtio/neptune/meson.build
++++ b/src/virtio/neptune/meson.build
+@@ -123,4 +123,16 @@
+-if npt_is_windows
++if npt_is_windows and fs.exists('steamac-gptk.def')
++  # One COM object table and one device lifetime across DXGI, D3D11 and D3D12.
++  shared_library(
++    'steamac-gptk',
++    [npt_common_src, files('npt_entry_d3d11.c', 'npt_entry_d3d12.c', 'npt_entry_dxgi.c')],
++    include_directories : npt_incs,
++    dependencies : npt_deps,
++    c_args : npt_c_args,
++    vs_module_defs : 'steamac-gptk.def',
++    name_prefix : '',
++    gnu_symbol_visibility : 'hidden',
++  )
++elif npt_is_windows
+   # Windows: produce d3d11.dll and dxgi.dll as native DLLs for Wine
+   # (MinGW cross-compile, installed to Wine prefix system32 like dxvk).
+   # The nptunix.dll helper builtin provides unixlib access.

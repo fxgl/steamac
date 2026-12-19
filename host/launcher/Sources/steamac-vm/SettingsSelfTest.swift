@@ -150,6 +150,17 @@ enum SettingsSelfTest {
             settings.resetAll()
             let reset = LauncherSettings()
             check(!reset.gptk && reset.gptkFramework.isEmpty, "reset retained GPTK")
+
+            let runtime = GPTK(framework: missing)
+            let key = "DMN_RESIDENCY_SET"
+            unsetenv(key)
+            GPTK.configure(runtime)
+            check(ProcessInfo.processInfo.environment[key] == "0", "expected per-command-buffer residency")
+            setenv(key, "1", 1)
+            GPTK.configure(runtime)
+            check(ProcessInfo.processInfo.environment[key] == "1", "ignored residency override")
+            GPTK.configure(nil)
+            check(getenv(key) == nil, "residency setting leaked into a non-GPTK boot")
         } catch { failures.append("GPTK: \(error)") }
         return failures
     }
