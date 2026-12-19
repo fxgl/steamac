@@ -547,3 +547,7 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              reuses one only after its last commit's feedback (STEAMAC-N2/N3: IOGPU
              storage returns racing a sibling's growth aborted the allocator release).
              REPRO_CASE=command-allocator.
+  0130       steamac: a device's queued programs hold at most 1/64 of the Mac's memory
+             (64-512 MiB, MESA_KK_COMPILE_QUEUE_MIB); past it creation waits for the pool
+             (STEAMAC-P4/MQ: the pre-cache's destroyed programs stayed queued, 90-110 GiB).
+             REPRO_CASE=compile-pool.

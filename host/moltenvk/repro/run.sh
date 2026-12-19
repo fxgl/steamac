@@ -232,6 +232,8 @@
 # render pass from one-time-submit frames (async on: left out while compiling, all must land within 30 s);
 # a device destroyed with 300 destroyed programs queued; the pool restarting for a new device; two devices on
 # two threads, one destroyed while the other compiles. Default thread count and MESA_KK_COMPILE_THREADS=1.
+# Then (KK 0130, STEAMAC-P4/MQ) a device that never submits creates and destroys 2000 programs with a 1 MiB
+# queue budget: creation waits for the pool, at most a quarter of them is queued at once, all compile.
 # sentry-bj-destroyed-view.c (KosmicKrisp only, REPRO_CASE=sentry-bj; STEAMAC-BJ/BK): a render pass with a live
 # view clears to green without a log line; one whose framebuffer view was destroyed must be named ("not alive")
 # before Mesa's common vkCmdBeginRenderPass dereferences it (the fault itself remains: invalid application use).
@@ -404,6 +406,7 @@ build_compile_pool() {
 run_compile_pool() {
 	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= "$work/compile_pool" "$work/compile_pool.spv"
 	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= MESA_KK_COMPILE_THREADS=1 "$work/compile_pool" "$work/compile_pool.spv"
+	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_COMPILE_QUEUE_MIB=1 "$work/compile_pool" "$work/compile_pool.spv" flood
 }
 
 if [ "${REPRO_CASE:-}" = compile-pool ]; then

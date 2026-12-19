@@ -18,6 +18,9 @@
  *   background   a device that never submits (the shader pre-cache) compiles 120 programs: the launcher's
  *                counters of what the screen waits for (steamac_kk_compile_activity_on_screen) never see
  *                them, the process-wide ones (steamac_kk_compile_activity) see all of them
+ *   flood        (argument "flood", run with MESA_KK_COMPILE_QUEUE_MIB=1; STEAMAC-P4/MQ) such a device
+ *                creates and destroys 2000 programs as fast as it can: creation waits for the pool, so at
+ *                most about 1 MiB of programs is queued at once, and every program still compiles
  * Order is tested by host/kosmickrisp/test/compile_queue.c; run.sh runs this with the default thread count
  * and with MESA_KK_COMPILE_THREADS=1, and with the Mesa disk cache off so every program compiles.
  * Usage: compile_pool <compile_pool.spv> */
@@ -462,6 +465,35 @@ case_background(uint32_t base, uint32_t count)
 	return failed;
 }
 
+/* STEAMAC-P4/MQ: the pre-cache's created-and-destroyed programs stayed queued without bound */
+static int
+case_flood(uint32_t base, uint32_t count)
+{
+	find_counters();
+	if (!activity) {
+		printf("     flood: the driver's counters were not found\n");
+		return 1;
+	}
+	struct ctx c;
+	ctx_init(&c, 4, 0);
+	uint32_t pending, peak = 0;
+	uint64_t done0, done;
+	activity(&pending, &done0);
+	for (uint32_t i = 0; i < count; i++) {
+		vkDestroyPipeline(c.dev, create_pipeline(&c, prog_n(base, i) + 40, prog_seed(base, i)), NULL);
+		activity(&pending, &done);
+		peak = pending > peak ? pending : peak;
+	}
+	const double deadline = now_s() + 60;
+	while (activity(&pending, &done), done - done0 < count && now_s() < deadline)
+		usleep(2000);
+	ctx_finish(&c);
+	printf("     flood: %u programs created and destroyed, up to %u queued or compiling at once, %llu compiled\n",
+	       count, peak, (unsigned long long)(done - done0));
+	/* About 3 KiB each (MSL and the program) in a 1 MiB budget, plus one compiling per worker */
+	return peak > count / 4 || done - done0 < count;
+}
+
 static void *
 thread_reusable(void *arg)
 {
@@ -566,8 +598,8 @@ on_alarm(int sig)
 int
 main(int argc, char **argv)
 {
-	if (argc != 2 && argc != 4) {
-		fprintf(stderr, "usage: %s <compile_pool.spv> [cache_file save|standalone|warm|cold]\n", argv[0]);
+	if (argc < 2 || argc > 4 || (argc == 3 && strcmp(argv[2], "flood"))) {
+		fprintf(stderr, "usage: %s <compile_pool.spv> [flood | cache_file save|standalone|warm|cold]\n", argv[0]);
 		return 2;
 	}
 	signal(SIGALRM, on_alarm);
@@ -591,6 +623,11 @@ main(int argc, char **argv)
 	if (vkEnumeratePhysicalDevices(inst, &n, &pd) < 0 || !n) { printf("FAIL no physical device\n"); return 1; }
 	const char *threads = getenv("MESA_KK_COMPILE_THREADS");
 	printf("     compile pool threads: %s\n", threads ? threads : "default");
+	if (argc == 3) {
+		report("a flood of destroyed programs waits for the pool", case_flood(10, 2000));
+		vkDestroyInstance(inst, NULL);
+		return failures != 0;
+	}
 
 	struct ctx c;
 	ctx_init(&c, 200, 0);
