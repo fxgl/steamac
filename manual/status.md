@@ -65,12 +65,12 @@ Stutters on the first pass are Metal compilation (~50–100 ms per new pipeline)
   speakers and downmixing missing ones with headroom. Guest channel maps stay fixed for a boot
   (virtio-snd/ALSA cache them): restart the VM to expose more channels or a new layout to games.
   `STEAMAC_SND_DUMP` records guest PCM before speaker mapping. 5.1.2 was tested on hardware, 7.1.4
-  only by automated mapping tests; the microphone stays mono/stereo and has not been tested. Microphone
-  capture uses the macOS default input. If microphone permission is denied or not granted yet, no
-  input device is available, games record silence, as macOS gives apps without microphone access, and
-  the VM's sound control queue is never blocked. A recording starts with silence and switches to the
-  microphone as soon as CoreAudio has started it, however long that takes; a start that fails is
-  retried once a second. Playback is independent of capture (STEAMAC-8N/8P:
+  only by automated mapping tests. The microphone uses the default macOS input (mono or stereo).
+  Recording starts with silence and switches to the microphone as soon as CoreAudio is ready.
+  If permission is pending or denied, or there is no input device, games record silence without
+  blocking the VM's audio controls. If capture fails to start or stops delivering audio, the
+  launcher retries once a second without the game having to reopen the microphone.
+  Playback is independent of capture (STEAMAC-8N/8P:
   a stuck capture start left the guest's capture buffers outstanding). Capture logs include the input
   device and microphone permission state. The playback output unit is created while the guest boots:
   on a cold CoreAudio creating it took 2 s, past the guest's 1 s control timeout, so the first
