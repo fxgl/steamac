@@ -11,29 +11,37 @@
 
 /* Queue an earlier value, then let the CPU complete a higher one first. */
 static BOOL check_mixed_signals(ID3D12Device *device, ID3D12CommandQueue *queue,
-                                ID3D12Fence *gate, HANDLE event)
+                                ID3D12Fence *marker, HANDLE event)
 {
-    ID3D12Fence *fence = NULL;
+    ID3D12Fence *fence = NULL, *gate = NULL;
     if (FAILED(ID3D12Device_CreateFence(device, 0, D3D12_FENCE_FLAG_NONE,
                                         &IID_ID3D12Fence, (void **)&fence)))
         return FALSE;
+    if (FAILED(ID3D12Device_CreateFence(device, 0, D3D12_FENCE_FLAG_NONE,
+                                        &IID_ID3D12Fence, (void **)&gate))) {
+        ID3D12Fence_Release(fence);
+        return FALSE;
+    }
 
-    UINT64 next = ID3D12Fence_GetCompletedValue(gate) + 1;
-    BOOL queued = SUCCEEDED(ID3D12CommandQueue_Wait(queue, gate, next)) &&
+    /* Only the target fence should have two producers. */
+    UINT64 next = ID3D12Fence_GetCompletedValue(marker) + 1;
+    BOOL queued = SUCCEEDED(ID3D12CommandQueue_Wait(queue, gate, 1)) &&
                   SUCCEEDED(ID3D12CommandQueue_Signal(queue, fence, 1)) &&
-                  SUCCEEDED(ID3D12CommandQueue_Signal(queue, gate, next + 1)) &&
+                  SUCCEEDED(ID3D12CommandQueue_Signal(queue, marker, next)) &&
                   SUCCEEDED(ID3D12Fence_Signal(fence, 2)) &&
                   ID3D12Fence_GetCompletedValue(fence) == 2;
 
     /* Give the feedback poller time to publish 2 while the queue is blocked. */
     Sleep(12);
 
-    /* Always unblock the queue. The second gate signal proves the lower value ran. */
-    HRESULT unblock = ID3D12Fence_Signal(gate, next);
+    /* Always unblock the queue, even if an earlier check failed. */
+    HRESULT unblock = ID3D12Fence_Signal(gate, 1);
     BOOL ok = SUCCEEDED(unblock) && queued &&
-              SUCCEEDED(ID3D12Fence_SetEventOnCompletion(gate, next + 1, event)) &&
+              SUCCEEDED(ID3D12Fence_SetEventOnCompletion(marker, next, event)) &&
               WaitForSingleObject(event, 10000) == WAIT_OBJECT_0 &&
+              ID3D12Fence_GetCompletedValue(marker) == next &&
               ID3D12Fence_GetCompletedValue(fence) == 1;
+    ID3D12Fence_Release(gate);
     ID3D12Fence_Release(fence);
     return ok;
 }
