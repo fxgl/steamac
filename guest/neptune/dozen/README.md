@@ -48,3 +48,6 @@ Dozen uses a separate prefix ending in `-steamac-dozen`. Switching tools may cha
 Each tool is enabled only if it was staged successfully on the current boot. If the selected tool failed to stage, it runs stock Proton with the original prefix, even if the other tool is available. Use stock Proton for D3D10 games: the experimental tools disable DXVK's `d3d10core` because Neptune lacks its required D3D11 entry point.
 
 For a visual regression check, watch the other runner turn her head on the Mirror's Edge training rooftop. Her eyes, teeth and hair should move with her head. Buffer readback and successful presents alone cannot check the pose.
+
+In DOOM Eternal, check the logo, text and character in the 3D menu for repeating 8×4 pixel blocks.
+The intro can look normal even when compute writes to the swapchain are broken.
