@@ -265,6 +265,8 @@
 # fp16_denorm.c (KosmicKrisp only, #174): check advertised FP16 denorm preservation and 32-bit-only
 # independence, and dispatch an explicit DenormPreserve 16 compute shader. Subnormal inputs must
 # produce exact normal results, and normal inputs must produce exact subnormal results.
+# doom_eternal.c (KosmicKrisp only, #172): only the game's Vulkan application name gets both
+# depthBounds and wideLines. Check the reported range and create the device with both enabled.
 # All run with Metal API validation in assert mode (MTL_DEBUG_LAYER), so a Metal validation error
 # fails the run instead of aborting a VM later.
 # All applicable tests must pass on MoltenVK. On KosmicKrisp all but 5 and 10 must pass (1 sizes the descriptor pool with
@@ -568,6 +570,12 @@ if [ "${REPRO_CASE:-}" = device-lost ]; then
 	[ "$driver" = kosmickrisp ] || { echo "device-lost requires KosmicKrisp" >&2; exit 2; }
 	build device_lost
 	"$work/device_lost"
+	exit
+fi
+if [ "${REPRO_CASE:-}" = doom-eternal ]; then
+	[ "$driver" = kosmickrisp ] || { echo "doom-eternal requires KosmicKrisp" >&2; exit 2; }
+	build doom_eternal
+	"$work/doom_eternal"
 	exit
 fi
 run_fp16_denorm() {
@@ -881,6 +889,8 @@ fi
 if [ "$driver" = kosmickrisp ]; then
 	build device_lost
 	"$work/device_lost"
+	build doom_eternal
+	"$work/doom_eternal"
 	run_fp16_denorm
 fi
 

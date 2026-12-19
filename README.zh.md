@@ -105,7 +105,7 @@ cd steamac
 | [使用启动器](manual/zh/using.md) | 应用本身、卸载、语言、Steam 客户端、登录 |
 | [设置](manual/zh/settings.md) | 设置窗口的每个标签页与按游戏配置 |
 | [控制器](manual/zh/controllers.md) | 手柄、DualSense 直通、Steam Controller、鼠标与键盘 |
-| [Vulkan 驱动](manual/zh/vulkan-drivers.md) | MoltenVK 与 KosmicKrisp：各自支持什么、如何切换 |
+| [Vulkan 驱动](manual/zh/vulkan-drivers.md) | MoltenVK 与 KosmicKrisp 的功能、切换方法和 DOOM Eternal 启动选项 |
 | [串流与远程畅玩](manual/zh/streaming.md) | 局域网、Steam 远程畅玩与 Moonlight |
 | [挂起与睡眠](manual/zh/suspend-and-sleep.md) | 把 SteamOS 挂起在内存中，以及 SteamOS 自身的睡眠 |
 | [桌面模式](manual/zh/desktop-mode.md) | 虚拟机中的 Plasma 桌面 |
