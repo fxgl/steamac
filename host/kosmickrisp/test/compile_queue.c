@@ -12,7 +12,7 @@
  *   - allocation failures leave a program where it was; zero-byte MSL; 100,000 programs;
  *   - 200,000 random operations over 4 devices against a brute-force model, heap positions checked
  *     after every one.
- * Built and run by host/kosmickrisp/build.sh with the driver build's flags for kk_compile_queue.c. */
+ * Runs in the steamac Meson suite with kk_compile_queue.c. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

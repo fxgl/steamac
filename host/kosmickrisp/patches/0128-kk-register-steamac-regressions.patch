@@ -1,0 +1,42 @@
+Subject: [PATCH] kk: register steamac's driver regressions with Meson
+
+Use the same internal dependencies as the pinned Mesa driver. The
+optional source directory keeps test code in steamac's checkout.
+
+diff --git a/meson.options b/meson.options
+--- a/meson.options
++++ b/meson.options
+@@ -908,3 +908,5 @@
+   value : false,
+   description : 'Build panfrost Rust components.'
+ )
++
++option('steamac-tests', type : 'string', value : '', description : 'Path to steamac regression sources')
+diff --git a/src/kosmickrisp/meson.build b/src/kosmickrisp/meson.build
+--- a/src/kosmickrisp/meson.build
++++ b/src/kosmickrisp/meson.build
+@@ -16,3 +16,24 @@
+     link_with: [libkk],
+     link_args: ['-Wl,-undefined,dynamic_lookup'],
+ )
++
++steamac_tests = get_option('steamac-tests')
++if steamac_tests != ''
++  foreach name, deps : {
++    'util_queue_finish' : [idep_mesautil],
++    'nir_object_ids' : [idep_nir],
++    'compile_queue' : [],
++    'queue_history' : [],
++  }
++    regression = executable(
++      name,
++      steamac_tests / (name + '.c'),
++      name == 'compile_queue' ? files('vulkan/kk_compile_queue.c') : [],
++      include_directories : [inc_include, inc_src, include_directories('vulkan')],
++      dependencies : deps,
++      c_args : name == 'queue_history' ? ['-Wall', '-Wextra', '-Werror'] : [],
++      build_by_default : false,
++    )
++    test(name, regression, suite : 'steamac', timeout : 120)
++  endforeach
++endif
