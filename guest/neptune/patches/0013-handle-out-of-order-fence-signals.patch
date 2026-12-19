@@ -1,0 +1,155 @@
+Subject: [PATCH] neptune: bypass fence feedback when signals can complete out of order
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+A queue can signal 1 after the CPU or another queue has already signalled
+2. The feedback poller stops at 2 and the guest can wake a new waiter too
+early. Use the existing rewind path for mixed or concurrent signals. Single
+producers keep reading the shared slot.
+
+diff --git a/src/virtio/neptune/npt_overrides_d3d12_fence.c b/src/virtio/neptune/npt_overrides_d3d12_fence.c
+--- a/src/virtio/neptune/npt_overrides_d3d12_fence.c
++++ b/src/virtio/neptune/npt_overrides_d3d12_fence.c
+@@ -29,4 +29,5 @@
+ #include "neptune-protocol/npt_protocol_transport.h"
+
++#include "neptune-protocol/npt_protocol_client_id3d12commandqueue.h"
+ #include "neptune-protocol/npt_protocol_client_id3d12device.h"
+ #include "neptune-protocol/npt_protocol_client_id3d12fence.h"
+@@ -45,9 +46,8 @@
+     * Signal to a lower value). */
+    _Atomic uint64_t signal_high;
+-   /* Sticky once any Signal decreases below signal_high.  The feedback
+-    * slot is a non-monotonic snapshot, so after a rewind it can read
+-    * stale-high; a latching wait decision (SetEventOnCompletion) off
+-    * that snapshot would fire early.  Rewound fences bypass the
+-    * snapshot fast paths and use the host-authoritative arm / sync. */
++   /* Zero until the first Signal, then the fence (CPU) or queue object id.
++    * UINT64_MAX marks a call that has not finished submitting. */
++   _Atomic uint64_t signal_source;
++   /* Once completion order is uncertain, never latch a wait from the slot. */
+    _Atomic bool rewound;
+ };
+@@ -64,4 +64,5 @@
+    aux->base.fb_offset = 0;
+    aux->base.registered = false;
++   atomic_store_explicit(&aux->signal_source, 0, memory_order_relaxed);
+    atomic_store_explicit(&aux->signal_high, 0, memory_order_relaxed);
+    atomic_store_explicit(&aux->rewound, false, memory_order_relaxed);
+@@ -72,25 +73,4 @@
+     * can signal it out of the guest's sight. */
+    (void)dev; (void)host_id;
+-}
+-
+-/* Record a requested Signal value and flag the fence non-monotonic on
+- * any decrease.  Cross-TU: the queue's Signal override reaches the
+- * fence aux through npt_d3d12_fence_note_signal below. */
+-static void
+-fence12_note_signal(struct npt_d3d12_fence_aux *aux, UINT64 value)
+-{
+-   if (!aux)
+-      return;
+-   uint64_t hi = atomic_load_explicit(&aux->signal_high, memory_order_relaxed);
+-   for (;;) {
+-      if (value < hi) {
+-         atomic_store_explicit(&aux->rewound, true, memory_order_release);
+-         return;
+-      }
+-      if (atomic_compare_exchange_weak_explicit(
+-             &aux->signal_high, &hi, value, memory_order_relaxed,
+-             memory_order_relaxed))
+-         return;
+-   }
+ }
+
+@@ -267,19 +247,40 @@
+ }
+
++static HRESULT
++fence12_signal(void *queue, ID3D12Fence *fence, UINT64 value)
++{
++   struct npt_d3d12_fence_aux *aux = fence ? fence12_aux(fence) : NULL;
++   const bool track = aux && aux->base.registered &&
++      !atomic_load_explicit(&aux->rewound, memory_order_acquire);
++   const uint64_t source = npt_com_self_id(queue ? queue : fence);
++   if (track) {
++      /* A CPU or second queue can overtake pending GPU work. Concurrent
++       * callers can also submit in the opposite order to this check. */
++      uint64_t previous = atomic_exchange_explicit(
++         &aux->signal_source, UINT64_MAX, memory_order_acq_rel);
++      if ((previous && previous != source) ||
++          value < atomic_load_explicit(&aux->signal_high, memory_order_relaxed))
++         atomic_store_explicit(&aux->rewound, true, memory_order_release);
++      else
++         atomic_store_explicit(&aux->signal_high, value, memory_order_relaxed);
++   }
++
++   HRESULT hr = queue ? npt_id3d12commandqueue_default_Signal(queue, fence, value)
++                      : npt_id3d12fence_default_Signal(fence, value);
++   if (track)
++      atomic_store_explicit(&aux->signal_source, source, memory_order_release);
++   return hr;
++}
++
+ static HRESULT NPT_STDMETHODCALLTYPE
+ fence12_Signal_override(void *self, UINT64 Value)
+ {
+-   fence12_note_signal(fence12_aux(self), Value);
+-   return npt_id3d12fence_default_Signal(self, Value);
+-}
+-
+-/* Cross-TU (npt_overrides_d3d12_queue.c): a CommandQueue::Signal
+- * requests a fence value too, and can rewind it. */
+-void npt_d3d12_fence_note_signal(void *fence_wrapper, UINT64 value);
+-
+-void
+-npt_d3d12_fence_note_signal(void *fence_wrapper, UINT64 value)
+-{
+-   fence12_note_signal(fence12_aux(fence_wrapper), value);
++   return fence12_signal(NULL, self, Value);
++}
++
++static HRESULT NPT_STDMETHODCALLTYPE
++queue12_Signal_override(void *self, ID3D12Fence *pFence, UINT64 Value)
++{
++   return fence12_signal(self, pFence, Value);
+ }
+
+@@ -331,4 +332,6 @@
+                                      fence12_GetCompletedValue_override);
+    NPT_REGISTER_OVERRIDE(id3d12fence, Signal, fence12_Signal_override);
++   NPT_REGISTER_OVERRIDE(id3d12commandqueue, Signal,
++                         queue12_Signal_override);
+    NPT_REGISTER_OVERRIDE(id3d12device, CreateFence,
+                                           dev12_CreateFence_override);
+diff --git a/src/virtio/neptune/npt_overrides_d3d12_queue.c b/src/virtio/neptune/npt_overrides_d3d12_queue.c
+--- a/src/virtio/neptune/npt_overrides_d3d12_queue.c
++++ b/src/virtio/neptune/npt_overrides_d3d12_queue.c
+@@ -33,9 +33,4 @@
+ void npt_d3d12_sync_maps_flush(struct npt_ring *queue_ring);
+
+-/* npt_overrides_d3d12_fence.c: record a queued Signal value so a rewind
+- * (Signal below the fence's high-water mark) disables the snapshot
+- * fast paths. */
+-void npt_d3d12_fence_note_signal(void *fence_wrapper, UINT64 value);
+-
+ static void NPT_STDMETHODCALLTYPE
+ queue12_ExecuteCommandLists_override(void *self, UINT NumCommandLists,
+@@ -66,12 +61,4 @@
+ }
+
+-static HRESULT NPT_STDMETHODCALLTYPE
+-queue12_Signal_override(void *self, ID3D12Fence *pFence, UINT64 Value)
+-{
+-   if (pFence)
+-      npt_d3d12_fence_note_signal(pFence, Value);
+-   return npt_id3d12commandqueue_default_Signal(self, pFence, Value);
+-}
+-
+ void
+ npt_overrides_d3d12_queue_init(void)
+@@ -79,5 +66,3 @@
+    NPT_REGISTER_OVERRIDE(id3d12commandqueue, ExecuteCommandLists,
+                          queue12_ExecuteCommandLists_override);
+-   NPT_REGISTER_OVERRIDE(id3d12commandqueue, Signal,
+-                         queue12_Signal_override);
+ }
