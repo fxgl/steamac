@@ -1,0 +1,40 @@
+Subject: [PATCH] d3d12: isolate framework allocation flags for Neptune presentation textures
+
+On GPTK 4 beta 4 the ordinary SHARED allocation misses the Metal storage
+hooks. For the explicitly marked Neptune BGRA pool the adapter already
+owns the external backing. Preserve its outer share transaction and pass
+no heap flags to the framework allocation alone. Require DMN_TEST_NPT_POOL=1
+until additional clients and toolkit versions have been tested.
+
+Exercise both BGRA formats across processes, including fence reuse,
+resize and retirement. The change does not enable D3D11.
+
+--- a/src/dmn_com_hooks.cpp
++++ b/src/dmn_com_hooks.cpp
+@@ -2345,7 +2345,26 @@
+     auto call = [&] { return orig(This, hp, flags, desc, state, clear, riid, out); };
+     if (dmn_share_is_armed() || !desc || !(flags & D3D12_HEAP_FLAG_SHARED))
+         return call();
++    // Diagnostic opt-in. Neptune owns the external handle for this pool.
++    // The lambda captures the local flags by reference. Keep the outer
++    // arm, validation, fd recording and fail_unshared path intact.
++    constexpr unsigned npt_linear = 0x40000000u;
++    const char* opt = std::getenv("DMN_TEST_NPT_POOL");
++    if (opt && opt[0] == '1' && opt[1] == 0 && hp && out && !clear &&
++        unsigned(flags) == (npt_linear | unsigned(D3D12_HEAP_FLAG_SHARED)) &&
++        hp->Type == D3D12_HEAP_TYPE_DEFAULT &&
++        state == D3D12_RESOURCE_STATE_COMMON &&
++        desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D &&
++        desc->Layout == D3D12_TEXTURE_LAYOUT_UNKNOWN &&
++        desc->Flags == D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET &&
++        desc->MipLevels == 1 && desc->DepthOrArraySize == 1 &&
++        desc->SampleDesc.Count == 1 && desc->SampleDesc.Quality == 0 &&
++        (desc->Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
++         desc->Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)) {
++        DMN_INFO("test: Neptune pool using adapter-owned sharing");
++        flags = D3D12_HEAP_FLAG_NONE;
++    }
+     return d12_create_shared(desc, out, call);
+ }
+
+ HRESULT STDMETHODCALLTYPE hook_d3d12_CreateCommittedResource1(
