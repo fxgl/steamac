@@ -106,6 +106,15 @@ diff --git a/src/microsoft/vulkan/dzn_cmd_buffer.c b/src/microsoft/vulkan/dzn_cm
     } else {
        ID3D12GraphicsCommandList1_SetComputeRoot32BitConstants(cmdbuf->cmdlist, sysval_cbv_param_idx,
                                                      sizeof(cmdbuf->state.sysvals.compute) / 4,
+@@ -3497,7 +3512,7 @@
+    BITSET_FOREACH_RANGE(start, end, cmdbuf->state.vb.dirty, MAX_VBS)
+       ID3D12GraphicsCommandList1_IASetVertexBuffers(cmdbuf->cmdlist, start, end - start, &cmdbuf->state.vb.views[start]);
+
+-   BITSET_CLEAR_RANGE(cmdbuf->state.vb.dirty, 0, MAX_VBS);
++   BITSET_ZERO(cmdbuf->state.vb.dirty);
+ }
+
+ static void
 @@ -4085,6 +4100,8 @@
                                                   max_draw_count,
                                                   draw_buf, draw_buf_offset,
