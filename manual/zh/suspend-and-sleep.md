@@ -7,7 +7,7 @@
 ## 挂起
 
 **方式：** 设置 → 通用 → “关闭窗口时” → **挂起**——之后关闭窗口挂起虚拟机而非关机；或用 **FX Steam Launcher → 挂起**（Ctrl+Cmd+S，
-客户机持有键盘时也可用）。`krun_pause`（libkrun 补丁 0011）停止全部 vCPU 与
+客户机持有键盘时也可用）。`krun_vmm_handle_pause`（libkrun 补丁 0011）停止全部 vCPU 与
 客户机音频，窗口隐藏，菜单栏出现 ⏸ 图标：“SteamOS 已挂起”、
 何时暂停、占用多少内存，**恢复**、**关闭 SteamOS**。挂起的虚拟机不占 CPU（~0%）；Mac 可睡眠。
 
@@ -33,7 +33,7 @@ Steam → 电源 → **睡眠**、Steam 按空闲自动睡眠（设置 → 电�
 `systemd-suspend.service`（及 `systemd-suspend-then-hibernate` /
 `systemd-hybrid-sleep` 同理；休眠在 `sleep.conf.d` 中禁用）的 `ExecStart` 为
 `fx-progress-agent sleep`：它执行 `system-sleep` 钩子（`pre`），向 virtio 端口 `fx.sleep` 写入
-`sleep <action> <token>` 并等待应答。启动器挂起虚拟机（`krun_pause`，同挂起——CPU ~0%，Mac 可睡），窗口保持打开：帧上覆盖“SteamOS 正在睡眠”卡片。点按、按键、手柄按键或程序坞图标唤醒：`krun_resume`，向客户机发送 `wake <token> <unix_ns>`，命令校准墙钟（如 clock-sync），执行 `post` 钩子后退出——logind 发送
+`sleep <action> <token>` 并等待应答。启动器挂起虚拟机（`krun_vmm_handle_pause`，同挂起——CPU ~0%，Mac 可睡），窗口保持打开：帧上覆盖“SteamOS 正在睡眠”卡片。点按、按键、手柄按键或程序坞图标唤醒：`krun_vmm_handle_resume`，向客户机发送 `wake <token> <unix_ns>`，命令校准墙钟（如 clock-sync），执行 `post` 钩子后退出——logind 发送
 PrepareForSleep(false)，Steam 醒来；“正在唤醒…”进度小条持续到首帧。
 唤醒客户机的那次点按/按键不传给客户机。
 

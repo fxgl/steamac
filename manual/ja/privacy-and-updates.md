@@ -96,7 +96,7 @@ VM プロセスの最後の行も把握できます。
 テスト: `--sentry-test-event` (スーパーバイザーと VM プロセスからのテストイベント。VM プロセスは
 保留中のクラッシュレポートも送信して終了します)、`--sentry-test-crash abort|segv|metal|panic|kill|term|shader`
 (VM プロセスがクラッシュします: `abort()` は C の呼び出し内、`EXC_BAD_ACCESS` は `memset` 内、Metal のアサート、長すぎる
-カーネルコマンドラインによる `krun_start_enter` での Rust パニック。`panic` には `--kernel` と、
+カーネルコマンドラインによる `krun_vmm_builder_build` での Rust パニック。`panic` には `--kernel` と、
 必要に応じて `--initrd` が必要です。`kill`/`term` は VM プロセスが SIGKILL (`vm-killed`
 レポート) または SIGTERM (レポートもウィンドウもなし) で自身を kill します。`shader` は MoltenVK のコンパイルエラーの例を
 `[mvk-msl]` と vkr の行付きで出力して終了します)。これらのイベントには `environment=development` と

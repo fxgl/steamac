@@ -59,7 +59,7 @@ Linux 库；请为 SteamOS 使用单独的文件夹。
 安装位置。此时钩子不修改列表或标记，也不会在客户机磁盘上创建替代库。请先连接外置卷再启动虚拟机；
 如果启动时未连接，请连接后重启。
 
-启动器通过 `krun_add_virtiofs4` 添加设备（`KRUN_SEMANTICS_LINUX_SIMPLIFIED`：客户机在每个文件上看到自己的
+启动器通过 `krun_fs_device_new` 添加设备（`KRUN_PERMISSION_SEMANTICS_LINUX_SIMPLIFIED`：客户机在每个文件上看到自己的
 uid/gid，因此 `steamos` 用户无需所有权映射即可读写；无 DAX 窗口），并在内核命令行传入
 `steamac.share=PATH`。initramfs（“shared folder” 一节）检查路径——`/home/steamos/` 的子目录，
 无空组件、`.` 或 `..`，仅 `[A-Za-z0-9/_.-]`——并写入运行时挂载单元

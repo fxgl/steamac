@@ -97,7 +97,7 @@ hostname вырезаются), IP (`sendDefaultPii=false`, сервер не в
 Проверка: `--sentry-test-event` (тестовое событие из супервизора и процесса ВМ, процесс ВМ заодно
 отправляет отложенный отчёт о падении и выходит), `--sentry-test-crash abort|segv|metal|panic|kill|term|shader`
 (процесс ВМ падает: `abort()` внутри вызова C, `EXC_BAD_ACCESS` в `memset`, assert Metal, паника
-Rust в `krun_start_enter` из-за слишком длинной командной строки ядра — для `panic` нужны `--kernel`
+Rust в `krun_vmm_builder_build` из-за слишком длинной командной строки ядра — для `panic` нужны `--kernel`
 и, при необходимости, `--initrd`; `kill`/`term` — процесс ВМ убивает себя SIGKILL (отчёт
 `vm-killed`) или SIGTERM (без отчёта и окна); `shader` — печатает пример ошибки компиляции MoltenVK с
 `[mvk-msl]` и строку vkr и выходит). Такие события идут с `environment=development` и тегом `test=true`.
