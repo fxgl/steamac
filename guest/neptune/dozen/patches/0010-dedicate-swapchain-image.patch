@@ -1,0 +1,32 @@
+Subject: [PATCH] wsi/win32: dedicate swapchain memory to the application image
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+Partial backport of Mesa 69ae37ffe5965d1d866898bb164ea9ba8bfe9c6b (hamb3r).
+
+Dozen uses the dedicated image's description to create the D3D12 resource.
+The DXGI copy has storage usage stripped, so allocating from it loses
+unordered access on the image the game writes. DOOM Eternal then displays
+8x4 blocks when it switches from the intro to compute rendering.
+
+Keep storage on the application image and mark the DXGI image as the copy
+destination. This Mesa pin predates the extended image usage flags.
+
+diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win32.cpp
+--- a/src/vulkan/wsi/wsi_common_win32.cpp
++++ b/src/vulkan/wsi/wsi_common_win32.cpp
+@@ -460,6 +460,7 @@
+    VkImageCreateInfo create = info->create;
+
+    create.usage &= ~VK_IMAGE_USAGE_STORAGE_BIT;
++   create.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    create.initialLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+
+    result = wsi->CreateImage(chain->base.device, &create,
+@@ -478,7 +479,7 @@
+    const VkMemoryDedicatedAllocateInfo memory_dedicated_info = {
+       VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+       nullptr,
+-      image->blit.image,
++      image->image,
+       VK_NULL_HANDLE,
+    };
+    const VkMemoryAllocateInfo memory_info = {
