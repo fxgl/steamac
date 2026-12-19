@@ -531,6 +531,8 @@ fn killed_mid_write_recovers() {
         child.wait().unwrap();
 
         let s = Store::open_with(dir.path(), Options { budget: GB, orphan_age: Duration::ZERO }).unwrap();
+        // The child can die between commit and eviction. Let the reopened store finish evicting before listing keys.
+        s.flush();
         let keys: Vec<Vec<u8>> = {
             let conn = index(dir.path());
             let mut stmt = conn.prepare("SELECT key FROM entries").unwrap();

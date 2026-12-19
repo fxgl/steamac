@@ -38,8 +38,7 @@ export CARGO_PROFILE_RELEASE_STRIP=false
 
 cd "$here"
 cargo build --release --locked
-cargo test --release --locked -q 2>&1 | grep -E '^test result|FAILED|panicked' || true
-cargo test --release --locked -q > /dev/null 2>&1 || { echo "shader-store tests failed" >&2; exit 1; }
+cargo test --release --locked -q
 
 mkdir -p "$out/lib" "$out/include"
 lib=$out/lib/libsteamac_shader_store.dylib
