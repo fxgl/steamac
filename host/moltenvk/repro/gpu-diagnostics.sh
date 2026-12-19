@@ -1,7 +1,7 @@
 #!/bin/sh
 # Focused STEAMAC-G diagnostics regression; no VM and no deliberate GPU hang.
 # REPRO_DRIVER=kosmickrisp sh host/moltenvk/repro/gpu-diagnostics.sh <dylib> [patched Mesa source]
-# Checks raw-clock classification and bounded dispatch records, then exercises real
+# Checks raw-clock classification and bounded draw/dispatch records, then exercises real
 # direct/indirect submissions and the existing runtime device-loss reporting path.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -14,7 +14,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/steamac-gpu-diagnostics.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 xcrun clang -std=c11 -Wall -Wextra -Werror "$src/src/kosmickrisp/vulkan/tests/steamac_gpu_diagnostics.c" -o "$work/records"
 "$work/records"
-echo 'OK   GPU timestamp classification and bounded dispatch records'
+echo 'OK   GPU timestamp classification and bounded draw/dispatch records'
 loader=$(brew --prefix vulkan-loader)/lib
 inc=$root/work/build/host-moltenvk/src/Package/Release/MoltenVK/include
 printf '{"file_format_version":"1.0.1","ICD":{"library_path":"%s","api_version":"1.4.0"}}\n' "$kk" > "$work/icd.json"

@@ -1,0 +1,204 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: keep the largest direct draw in GPU fault records
+
+STEAMAC-G: Deadlock's failed command buffer had 384 direct draws, and
+187 pipeline binds beyond the first eight programs. Keep one shader pair
+and its render context independently of that list. Rank by submitted
+indices or vertices times instances, not estimated GPU time. Skip meta
+and indirect work, and do not read GPU memory. Prefer those shaders when
+logging the existing bounded MSL excerpts.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_cb_record.c b/src/kosmickrisp/vulkan/kk_cb_record.c
+--- a/src/kosmickrisp/vulkan/kk_cb_record.c
++++ b/src/kosmickrisp/vulkan/kk_cb_record.c
+@@ -143,9 +143,13 @@
+ {
+    unsigned lines = 0u;
+    simple_mtx_lock(&kk_msl_excerpts.lock);
+-   for (uint32_t p = 0u; p < record->program_count && lines < max_lines; p++) {
++   /* The largest draw can come long after the first eight programs. The
++    * logged flag also deduplicates its shaders against that list. */
++   for (uint32_t p = 0u; p <= record->program_count && lines < max_lines; p++) {
++      const struct kk_cb_program *program =
++         p == 0 ? &record->largest_draw.program : &record->programs[p - 1];
+       for (uint32_t h = 0u; h < 2u && lines < max_lines; h++) {
+-         const uint32_t hash = record->programs[p].hash[h];
++         const uint32_t hash = program->hash[h];
+          if (hash == 0u)
+             continue;
+          for (uint32_t i = 0u; i < KK_MSL_EXCERPTS; i++) {
+diff --git a/src/kosmickrisp/vulkan/kk_cb_record.h b/src/kosmickrisp/vulkan/kk_cb_record.h
+--- a/src/kosmickrisp/vulkan/kk_cb_record.h
++++ b/src/kosmickrisp/vulkan/kk_cb_record.h
+@@ -12,8 +12,8 @@
+ /* What a command buffer contained, for command queue errors: the queue keeps
+  * in-flight commits and recent feedback (kk_queue_log_failure prints the
+  * failed one and overlapping work of the process) and
+- * MESA_KK_DEBUG=cbs logs every commit's. Recording only counts and ORs bits;
+- * programs are noted when the bound Metal pipeline changes. */
++ * MESA_KK_DEBUG=cbs logs every commit's. Keep bounded counts and workload
++ * samples; programs are noted when the bound Metal pipeline changes. */
+ 
+ /* MSL features of a program that can keep the GPU from making progress
+  * (kk_msl_digest) */
+@@ -67,6 +67,16 @@
+    bool indirect;
+ };
+ 
++/* Metal input counts, not a measure of shaded pixels or elapsed time. */
++struct kk_draw_record {
++   struct kk_cb_program program;
++   uint32_t count, instances;
++   uint32_t width, height;
++   uint16_t pass, draw;
++   uint8_t samples;
++   bool indexed;
++};
++
+ struct kk_cb_record {
+    uint16_t render_passes;
+    uint16_t msaa_render_passes;
+@@ -97,6 +107,7 @@
+     * Indirect group counts are GPU data: never read them back on the CPU. */
+    struct kk_dispatch_record largest_direct, last_indirect;
+    uint64_t largest_direct_groups;
++   struct kk_draw_record largest_draw;
+ };
+ 
+ static inline void
+@@ -113,6 +124,29 @@
+ }
+ 
+ static inline void
++kk_cb_record_direct_draw(struct kk_cb_record *record,
++                         const struct kk_cb_program *program, bool indexed,
++                         uint32_t count, uint32_t instances,
++                         uint32_t width, uint32_t height, uint8_t samples)
++{
++   struct kk_draw_record *d = &record->largest_draw;
++   if ((uint64_t)count * instances <= (uint64_t)d->count * d->instances)
++      return;
++
++   *d = (struct kk_draw_record){
++      .program = *program,
++      .count = count,
++      .instances = instances,
++      .width = width,
++      .height = height,
++      .pass = record->render_passes,
++      .draw = record->draws,
++      .samples = samples,
++      .indexed = indexed,
++   };
++}
++
++static inline void
+ kk_cb_record_dispatch(struct kk_cb_record *record,
+                        const struct kk_dispatch_record *dispatch)
+ {
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -2086,6 +2086,14 @@
+          mtl_draw_primitives_indirect(enc, data.primitive_type, data.grid.addr);
+       }
+    } else {
++      if (!cmd->meta_depth) {
++         const struct kk_graphics_state *gfx = &cmd->state.gfx;
++         const VkExtent2D extent = gfx->render.area.extent;
++         kk_cb_record_direct_draw(&cmd->record, &gfx->pipe->record,
++                                  data.index.el_size_B != 0, data.grid.size.x,
++                                  data.grid.size.y, extent.width, extent.height,
++                                  gfx->render.samples);
++      }
+       if (data.index.el_size_B) {
+          struct kk_addr_range index_range =
+             kk_sanitize_index_range(cmd, data.index.gpu);
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -141,7 +141,25 @@
+    mtx_unlock(&dev->queue.mutex);
+ }
+ 
++/* Separate from the bounded summary: even the list of programs can fill
++ * that line. Include the commit tag for interleaved feedback. */
+ static void
++kk_queue_log_draw(const struct kk_cb_record *cb, uint64_t tag, bool failed)
++{
++   const struct kk_draw_record *d = &cb->largest_draw;
++   if (!d->count)
++      return;
++
++   mesa_log(failed ? MESA_LOG_ERROR : MESA_LOG_INFO, MESA_LOG_TAG,
++            "kk: largest direct draw r%s:%08x/%08x %s=%u instances=%u "
++            "pass=%u draw=%u area=%ux%u samples=%u [#%" PRIu64 "]",
++            d->program.pre_render ? "+" : "", d->program.hash[0],
++            d->program.hash[1], d->indexed ? "indices" : "vertices",
++            d->count, d->instances, d->pass, d->draw, d->width, d->height,
++            d->samples, tag);
++}
++
++static void
+ kk_queue_log_in_flight_record(const struct kk_queue_record *r,
+                               const struct kk_device *dev, const char *app,
+                               struct kk_queue_in_flight *s)
+@@ -174,8 +192,10 @@
+                 "feedback, committed %.1f ms ago: %s",
+                 r->seq, app, (s->now - r->commit_ns) / 1e6, text);
+    }
+-   if (culprit)
++   if (culprit) {
++      kk_queue_log_draw(&r->cb, r->seq, true);
+       kk_cb_record_log_dispatches(&r->cb);
++   }
+    if (!strcmp(r->outcome, "Hang") && s->hangs < ARRAY_SIZE(s->hang))
+       s->hang[s->hangs++] = r->cb;
+ }
+@@ -253,6 +273,7 @@
+       kk_cb_record_format(cb, text, sizeof(text));
+       mesa_loge("kk: it failed with %s and had %s [#%" PRIu64 "]",
+                 outcome, text, data->tag);
++      kk_queue_log_draw(cb, data->tag, true);
+       kk_cb_record_log_dispatches(cb);
+    } else {
+       mesa_loge("kk: it failed with %s (command buffer record unavailable)",
+@@ -423,6 +444,8 @@
+                 data->tag, app, outcome,
+                 (data->gpu_start - data->commit_time) * 1000.0,
+                 (data->gpu_end - data->gpu_start) * 1000.0, text);
++      if (!failed)
++         kk_queue_log_draw(&cb, data->tag, false);
+    }
+ 
+    if (failed) {
+diff --git a/src/kosmickrisp/vulkan/tests/steamac_gpu_diagnostics.c b/src/kosmickrisp/vulkan/tests/steamac_gpu_diagnostics.c
+--- a/src/kosmickrisp/vulkan/tests/steamac_gpu_diagnostics.c
++++ b/src/kosmickrisp/vulkan/tests/steamac_gpu_diagnostics.c
+@@ -56,5 +56,24 @@
+    shape.groups[0] = shape.groups[1] = shape.groups[2] = UINT32_MAX;
+    kk_cb_record_dispatch(&record, &shape);
+    assert(record.largest_direct_groups == UINT64_MAX);
++
++   /* A later instanced draw can exceed UINT32_MAX inputs and be absent
++    * from the bounded program list. Empty and smaller draws must not win. */
++   struct kk_cb_program pipeline = {.hash = {1, 2}};
++   kk_cb_record_direct_draw(&record, &pipeline, false, 3, 0, 1, 1, 1);
++   assert(!record.largest_draw.count);
++   kk_cb_record_direct_draw(&record, &pipeline, false, 90000, 1, 16, 16, 1);
++   record.program_count = KK_CB_RECORD_PROGRAMS;
++   record.render_passes = 42;
++   record.draws = 384;
++   pipeline.hash[1] = 3;
++   kk_cb_record_direct_draw(&record, &pipeline, true, 65536, 65536, 1280, 720, 2);
++   pipeline.hash[1] = 4;
++   kk_cb_record_direct_draw(&record, &pipeline, false, UINT32_MAX, 1, 8, 8, 1);
++   const struct kk_draw_record *d = &record.largest_draw;
++   assert(d->count == 65536 && d->instances == 65536 && d->indexed);
++   assert(d->program.hash[0] == 1 && d->program.hash[1] == 3);
++   assert(d->pass == 42 && d->draw == 384 && d->samples == 2);
++   assert(d->width == 1280 && d->height == 720);
+    return 0;
+ }
