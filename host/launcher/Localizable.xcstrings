@@ -934,6 +934,22 @@
         }
       }
     },
+    "Extra large" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Очень крупный"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超大"
+          }
+        }
+      }
+    },
     "GPTK will stay off. %@" : {
       "localizations" : {
         "ru" : {
@@ -966,6 +982,38 @@
         }
       }
     },
+    "Large" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Крупный"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大"
+          }
+        }
+      }
+    },
+    "Medium" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Средний"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中"
+          }
+        }
+      }
+    },
     "Requires Proton 11.0 (ARM64). GPTK uses a separate prefix. Back up local saves before switching." : {
       "localizations" : {
         "ru" : {
@@ -994,6 +1042,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需要 Rosetta 和你从 Apple 获取的 D3DMetal.framework。重启虚拟机后，在 Steam 的游戏兼容性设置中选择 SteamMac D3DMetal。游戏会向 Mac 上的进程发送图形指令，请仅为可信的虚拟机启用此功能。"
+          }
+        }
+      }
+    },
+    "Small" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Мелкий"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小"
+          }
+        }
+      }
+    },
+    "SteamOS cursor size" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Размер курсора SteamOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS 光标大小"
           }
         }
       }
