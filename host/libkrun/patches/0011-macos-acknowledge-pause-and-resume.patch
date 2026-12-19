@@ -1,0 +1,637 @@
+From: steamac <steamac@local>
+Subject: [PATCH] macos: acknowledge VM pause and resume with a bounded vCPU wait
+
+Use libkrun's native HVF pause, including its stopped guest clock, while
+keeping the launcher's synchronous completion contract. Let a secondary
+vCPU waiting for PSCI CPU_ON handle the same control messages as a
+running vCPU. Bind each acknowledgement to its request, and release
+vCPUs already paused if any fails to acknowledge the pause in time.
+---
+diff --git a/bindings/libkrun-via-cdylib/ffier-krun.json b/bindings/libkrun-via-cdylib/ffier-krun.json
+index b1861c2dd673c065f9ac116951aecb5e937e35ee..96d374de869471379be531a2584a448d5f3819b9 100644
+--- a/bindings/libkrun-via-cdylib/ffier-krun.json
++++ b/bindings/libkrun-via-cdylib/ffier-krun.json
+@@ -2443,8 +2443,8 @@
+         {
+           "name": "pause",
+           "doc": [
+-            " Request a VM pause. Success means the request was queued.",
+-            " The VMM processes it asynchronously and logs any execution failures.",
++            " Pause the VM. On macOS, wait for vCPU acknowledgement.",
++            " On Linux, success means the request was queued.",
+             "",
+             " Returns [`VmControlError::Unsupported`] on Windows, for SEV and TDX",
+             " guests, and with a split irqchip."
+@@ -2462,8 +2462,8 @@
+         {
+           "name": "resume",
+           "doc": [
+-            " Request that a paused VM resume. Success means the request was queued.",
+-            " The VMM processes it asynchronously and logs any execution failures.",
++            " Resume a paused VM. On macOS, wait for vCPU acknowledgement.",
++            " On Linux, success means the request was queued.",
+             "",
+             " Returns [`VmControlError::Unsupported`] where [`VmmHandle::pause`]",
+             " does."
+diff --git a/include/libkrun.h b/include/libkrun.h
+index 22975c0b5a89a3082dc729589a76cf0f2958fad9..1b9182a19a5c441b39c502228ebc118b0867a0a7 100644
+--- a/include/libkrun.h
++++ b/include/libkrun.h
+@@ -943,8 +943,8 @@ typedef void (*krun_vmm_destroy_fn)(KrunVmm handle);
+  * ======================================================================== */
+
+ /**
+- * Request a VM pause. Success means the request was queued.
+- * The VMM processes it asynchronously and logs any execution failures.
++ * Pause the VM. On macOS, wait for vCPU acknowledgement.
++ * On Linux, success means the request was queued.
+  *
+  * Returns [`VmControlError::Unsupported`] on Windows, for SEV and TDX
+  * guests, and with a split irqchip.
+@@ -953,8 +953,8 @@ KrunResult krun_vmm_handle_pause(KrunVmmHandle handle, KrunError* err_out);
+ typedef KrunResult (*krun_vmm_handle_pause_fn)(KrunVmmHandle handle, KrunError* err_out);
+
+ /**
+- * Request that a paused VM resume. Success means the request was queued.
+- * The VMM processes it asynchronously and logs any execution failures.
++ * Resume a paused VM. On macOS, wait for vCPU acknowledgement.
++ * On Linux, success means the request was queued.
+  *
+  * Returns [`VmControlError::Unsupported`] where [`VmmHandle::pause`]
+  * does.
+diff --git a/src/libkrun/src/api/vmm_builder.rs b/src/libkrun/src/api/vmm_builder.rs
+index 855539521f65d933943ad5f69d9e12e201e71b5e..27a9b8f96997c5545d220da620f02f7764ada0ed 100644
+--- a/src/libkrun/src/api/vmm_builder.rs
++++ b/src/libkrun/src/api/vmm_builder.rs
+@@ -347,14 +347,19 @@ impl Clone for VmmHandle {
+
+ #[cfg_attr(feature = "ffi", ffier::export(send))]
+ impl VmmHandle {
+-    /// Request a VM pause. Success means the request was queued.
+-    /// The VMM processes it asynchronously and logs any execution failures.
++    /// Pause the VM. On macOS, wait for vCPU acknowledgement.
++    /// On Linux, success means the request was queued.
+     ///
+     /// Returns [`VmControlError::Unsupported`] on Windows, for SEV and TDX
+     /// guests, and with a split irqchip.
+     pub fn pause(&self) -> Result<(), VmControlError> {
+         let _connection = self.lock_connection()?;
+-        #[cfg(any(target_os = "macos", target_os = "linux"))]
++        #[cfg(target_os = "macos")]
++        {
++            self.check_pause_supported()?;
++            self.request_macos_control(VmCtl::PauseSync)
++        }
++        #[cfg(target_os = "linux")]
+         {
+             self.check_pause_supported()?;
+             self.vm_ctl_tx.send(VmCtl::Pause).map_err(|e| {
+@@ -368,14 +373,19 @@ impl VmmHandle {
+         ))
+     }
+
+-    /// Request that a paused VM resume. Success means the request was queued.
+-    /// The VMM processes it asynchronously and logs any execution failures.
++    /// Resume a paused VM. On macOS, wait for vCPU acknowledgement.
++    /// On Linux, success means the request was queued.
+     ///
+     /// Returns [`VmControlError::Unsupported`] where [`VmmHandle::pause`]
+     /// does.
+     pub fn resume(&self) -> Result<(), VmControlError> {
+         let _connection = self.lock_connection()?;
+-        #[cfg(any(target_os = "macos", target_os = "linux"))]
++        #[cfg(target_os = "macos")]
++        {
++            self.check_pause_supported()?;
++            self.request_macos_control(VmCtl::ResumeSync)
++        }
++        #[cfg(target_os = "linux")]
+         {
+             self.check_pause_supported()?;
+             self.vm_ctl_tx.send(VmCtl::Resume).map_err(|e| {
+@@ -421,6 +431,40 @@ impl VmmHandle {
+ }
+
+ impl VmmHandle {
++    #[cfg(target_os = "macos")]
++    fn request_macos_control(
++        &self,
++        command: impl FnOnce(crate::vmm::VmCtlReply) -> VmCtl,
++    ) -> Result<(), VmControlError> {
++        use crossbeam_channel::{RecvTimeoutError, bounded};
++        use std::time::Duration;
++
++        let (reply, response) = bounded(1);
++        let pending = Arc::new(Mutex::new(Some(reply)));
++        {
++            let mut unsent = pending.lock().unwrap();
++            if let Err(e) = self.vm_ctl_tx.send(command(pending.clone())) {
++                unsent.take();
++                return Err(VmControlError::Internal(
++                    format!("cannot queue VM control request: {e}").into(),
++                ));
++            }
++        }
++        let result = match response.recv_timeout(Duration::from_secs(2)) {
++            Ok(result) => result,
++            Err(RecvTimeoutError::Disconnected) => return Err(VmControlError::Disconnected),
++            Err(RecvTimeoutError::Timeout) => {
++                if pending.lock().unwrap().take().is_some() {
++                    return Err(VmControlError::Internal(
++                        "VM event loop did not start the control request".into(),
++                    ));
++                }
++                response.recv().map_err(|_| VmControlError::Disconnected)?
++            }
++        };
++        result.map_err(|e| VmControlError::Internal(e.into()))
++    }
++
+     fn lock_connection(&self) -> Result<MutexGuard<'_, bool>, VmControlError> {
+         let connected = self.connected.lock().unwrap();
+         if !*connected {
+@@ -866,6 +910,47 @@ mod tests {
+         ));
+     }
+
++    #[cfg(target_os = "macos")]
++    #[test]
++    fn macos_pause_returns_the_vmm_result() {
++        use std::time::{Duration, Instant};
++
++        let connection = ControlConnection::new();
++        let (vm_ctl_tx, receiver) = utils::pollable_channel::pollable_channel().unwrap();
++        let handle = VmmHandle {
++            connected: connection.0.clone(),
++            vm_ctl_tx,
++            pause_supported: true,
++            #[cfg(target_arch = "aarch64")]
++            shutdown_efd: None,
++        };
++
++        let worker = std::thread::spawn(move || {
++            let deadline = Instant::now() + Duration::from_secs(2);
++            loop {
++                if let Some(request) = receiver.try_recv().unwrap() {
++                    let VmCtl::PauseSync(reply) = request else {
++                        panic!("expected pause")
++                    };
++                    reply
++                        .lock()
++                        .unwrap()
++                        .take()
++                        .unwrap()
++                        .send(Err("vCPU pause failed".into()))
++                        .unwrap();
++                    return;
++                }
++                assert!(Instant::now() < deadline, "no VM control request arrived");
++                std::thread::yield_now();
++            }
++        });
++        let result = handle.pause();
++        worker.join().unwrap();
++        assert!(matches!(result, Err(VmControlError::Internal(error))
++            if error.to_string().contains("vCPU pause failed")));
++    }
++
+     #[cfg(all(feature = "gpu", not(any(feature = "tee", feature = "aws-nitro"))))]
+     #[test]
+     fn duplicate_gpu_shm_is_rejected() {
+diff --git a/src/libkrun/src/vmm/macos/vstate.rs b/src/libkrun/src/vmm/macos/vstate.rs
+index e0b8b73ed4c6e04e05c941bf003fbb3e9c649194..8b441480c7008ae578ea1d5b83594b6cf9451171 100644
+--- a/src/libkrun/src/vmm/macos/vstate.rs
++++ b/src/libkrun/src/vmm/macos/vstate.rs
+@@ -578,7 +578,9 @@ impl Vcpu {
+         self.vcpu_list.register(hvf_vcpuid, wfe_sender);
+
+         let entry_addr = if let Some(boot_receiver) = &self.boot_receiver {
+-            boot_receiver.recv().unwrap()
++            wait_for_cpu_on(boot_receiver, &self.event_receiver, |event| {
++                self.handle_control(event, &hvf_vcpu);
++            })
+         } else {
+             self.boot_entry_addr
+         };
+@@ -591,8 +593,8 @@ impl Vcpu {
+             // An out-of-band pause request breaks the vCPU out of HVF via
+             // `vcpu_request_exit` (-> Canceled), so we observe it here between
+             // guest runs and freeze on this thread, where the HvfVcpu lives.
+-            if let Ok(VcpuEvent::Pause) = self.event_receiver.try_recv() {
+-                self.pause_and_park(&hvf_vcpu);
++            if let Ok(event) = self.event_receiver.try_recv() {
++                self.handle_control(event, &hvf_vcpu);
+             }
+             match self.run_emulation(&mut hvf_vcpu) {
+                 // Emulation ran successfully, continue.
+@@ -640,20 +642,30 @@ impl Vcpu {
+         if !self.vcpu_list.should_wait(hvf_vcpuid) {
+             return;
+         }
+-        let paused = if let Some(timeout) = timeout {
+-            select! {
+-                recv(receiver) -> r => { r.expect("WFE channel closed unexpectedly"); false }
+-                recv(self.event_receiver) -> ev => matches!(ev, Ok(VcpuEvent::Pause)),
+-                recv(after(timeout)) -> _ => false,
++        let timeout = timeout.map_or_else(crossbeam_channel::never, after);
++        select! {
++            recv(receiver) -> r => { r.expect("WFE channel closed unexpectedly"); }
++            recv(self.event_receiver) -> event => {
++                if let Ok(event) = event {
++                    self.handle_control(event, hvf_vcpu);
++                }
+             }
+-        } else {
+-            select! {
+-                recv(receiver) -> r => { r.expect("WFE channel closed unexpectedly"); false }
+-                recv(self.event_receiver) -> ev => matches!(ev, Ok(VcpuEvent::Pause)),
++            recv(timeout) -> _ => {},
++        }
++    }
++
++    fn handle_control(&self, event: VcpuEvent, hvf_vcpu: &HvfVcpu) {
++        match event {
++            VcpuEvent::Pause(reply) => {
++                if reply.send(Ok(())).is_ok() {
++                    self.pause_and_park(hvf_vcpu);
++                }
++            }
++            VcpuEvent::Resume { reply, .. } => {
++                if let Some(reply) = reply {
++                    let _ = reply.send(Ok(()));
++                }
+             }
+-        };
+-        if paused {
+-            self.pause_and_park(hvf_vcpu);
+         }
+     }
+
+@@ -664,25 +676,31 @@ impl Vcpu {
+     /// keeps the guest's CNTVCT continuous so armed timers don't fire en masse
+     /// to catch up the gap. The coordinator computes the tick count once for the
+     /// whole VM, so multi-vCPU offsets stay in lockstep.
+-    fn pause_and_park(&mut self, hvf_vcpu: &HvfVcpu) {
+-        self.response_sender
+-            .send(VcpuResponse::Paused)
+-            .expect("failed to send Paused status");
+-        loop {
+-            match self.event_receiver.recv() {
+-                Ok(VcpuEvent::Resume(paused_ticks)) => {
+-                    hvf_vcpu
+-                        .advance_vtimer_offset(paused_ticks)
+-                        .unwrap_or_else(|e| {
+-                            panic!("vCPU {} vtimer advance failed: {e:?}", self.id)
+-                        });
+-                    self.response_sender
+-                        .send(VcpuResponse::Resumed)
+-                        .expect("failed to send Resumed status");
+-                    return;
++    fn pause_and_park(&self, hvf_vcpu: &HvfVcpu) {
++        while let Ok(event) = self.event_receiver.recv() {
++            match event {
++                VcpuEvent::Pause(reply) => {
++                    let _ = reply.send(Ok(()));
++                }
++                VcpuEvent::Resume {
++                    paused_ticks,
++                    reply,
++                } => {
++                    let result = if paused_ticks == 0 {
++                        Ok(())
++                    } else {
++                        hvf_vcpu
++                            .advance_vtimer_offset(paused_ticks)
++                            .map_err(|e| format!("{e:?}"))
++                    };
++                    let resumed = result.is_ok();
++                    if let Some(reply) = reply {
++                        let _ = reply.send(result);
++                    }
++                    if resumed {
++                        return;
++                    }
+                 }
+-                Ok(_) => {}
+-                Err(_) => return,
+             }
+         }
+     }
+@@ -698,6 +716,42 @@ impl Vcpu {
+     }
+ }
+
++fn wait_for_cpu_on(
++    boot: &Receiver<u64>,
++    control: &Receiver<VcpuEvent>,
++    mut handle: impl FnMut(VcpuEvent),
++) -> u64 {
++    loop {
++        select! {
++            recv(boot) -> entry => return entry.expect("CPU_ON channel closed"),
++            recv(control) -> event => handle(event.expect("vCPU control channel closed")),
++        }
++    }
++}
++
++#[cfg(test)]
++#[test]
++fn parked_secondary_observes_pause_before_cpu_on() {
++    let (boot, boot_rx) = unbounded();
++    let (control, control_rx) = unbounded();
++    let (pause, pause_rx) = crossbeam_channel::bounded(1);
++    let thread = thread::spawn(move || {
++        wait_for_cpu_on(&boot_rx, &control_rx, |event| {
++            let VcpuEvent::Pause(reply) = event else {
++                panic!("expected pause");
++            };
++            reply.send(Ok(())).unwrap();
++        })
++    });
++    control.send(VcpuEvent::Pause(pause)).unwrap();
++    pause_rx
++        .recv_timeout(Duration::from_secs(1))
++        .unwrap()
++        .unwrap();
++    boot.send(42).unwrap();
++    assert_eq!(thread.join().unwrap(), 42);
++}
++
+ impl Drop for Vcpu {
+     fn drop(&mut self) {
+         let _ = self.reset_thread_local_data();
+@@ -708,20 +762,19 @@ impl Drop for Vcpu {
+ /// List of events that the Vcpu can receive.
+ pub enum VcpuEvent {
+     /// Pause the Vcpu.
+-    Pause,
++    Pause(Sender<std::result::Result<(), String>>),
+     /// Resume the Vcpu, advancing its vtimer offset by this many host ticks
+     /// (the wall-clock time the VM spent paused). The coordinator sends the
+     /// same value to every vCPU so their counters stay synchronized.
+-    Resume(u64),
++    Resume {
++        paused_ticks: u64,
++        reply: Option<Sender<std::result::Result<(), String>>>,
++    },
+ }
+
+ #[derive(Debug, Eq, PartialEq)]
+ /// List of responses that the Vcpu reports.
+ pub enum VcpuResponse {
+-    /// Vcpu is paused.
+-    Paused,
+-    /// Vcpu is resumed.
+-    Resumed,
+     /// Vcpu is stopped.
+     Exited(u8),
+     /// The guest asked for a reset.
+diff --git a/src/libkrun/src/vmm/mod.rs b/src/libkrun/src/vmm/mod.rs
+index e4c388780576f0d0f5f36c82da4c508e5efda683..63922b87afc6655f73885f775fe94e3865503089 100644
+--- a/src/libkrun/src/vmm/mod.rs
++++ b/src/libkrun/src/vmm/mod.rs
+@@ -229,12 +229,22 @@ enum VcpuRunState {
+     Paused,
+ }
+
++#[cfg(target_os = "macos")]
++pub(crate) type VmCtlReply =
++    Arc<Mutex<Option<crossbeam_channel::Sender<std::result::Result<(), String>>>>>;
++
+ /// Out-of-band request to the running VM's event loop.
+ #[cfg(any(target_os = "macos", target_os = "linux"))]
+ #[derive(Debug, Clone)]
+ pub enum VmCtl {
++    #[cfg(target_os = "linux")]
+     Pause,
++    #[cfg(target_os = "linux")]
+     Resume,
++    #[cfg(target_os = "macos")]
++    PauseSync(VmCtlReply),
++    #[cfg(target_os = "macos")]
++    ResumeSync(VmCtlReply),
+ }
+
+ impl Vmm {
+@@ -301,25 +311,19 @@ impl Vmm {
+     /// Idempotent: pausing an already-paused VM is a no-op.
+     #[cfg(target_os = "macos")]
+     pub fn pause(&mut self) -> std::result::Result<(), String> {
+-        use crate::vmm::vstate::{VcpuEvent, VcpuResponse};
++        use crate::vmm::vstate::VcpuEvent;
+         if self.paused {
+             return Ok(());
+         }
+-        for h in &self.vcpus_handles {
+-            h.send_event(VcpuEvent::Pause)
+-                .map_err(|e| format!("vcpu pause event: {e:?}"))?;
+-            hvf::vcpu_request_exit(h.hvf_id()).map_err(|e| format!("vcpu_request_exit: {e:?}"))?;
+-        }
+-        for h in &self.vcpus_handles {
+-            match h.response_receiver().recv() {
+-                Ok(VcpuResponse::Paused) => {}
+-                Ok(VcpuResponse::Reset) => {
+-                    self.stop_guest(self.reset_exit_code.unwrap_or(FC_EXIT_CODE_OK));
+-                }
+-                Ok(VcpuResponse::Exited(code)) => self.stop_guest(code),
+-                Ok(other) => return Err(format!("unexpected vcpu response: {other:?}")),
+-                Err(e) => return Err(format!("vcpu response: {e:?}")),
++        let result = self.request_macos_vcpus(VcpuEvent::Pause, true);
++        if result.is_err() {
++            for handle in &self.vcpus_handles {
++                let _ = handle.send_event(VcpuEvent::Resume {
++                    paused_ticks: 0,
++                    reply: None,
++                });
+             }
++            return result;
+         }
+         self.paused_at = unsafe { hvf::mach_absolute_time() };
+         self.paused = true;
+@@ -335,26 +339,22 @@ impl Vmm {
+     /// no-op.
+     #[cfg(target_os = "macos")]
+     pub fn resume(&mut self) -> std::result::Result<(), String> {
+-        use crate::vmm::vstate::{VcpuEvent, VcpuResponse};
++        use crate::vmm::vstate::VcpuEvent;
+         if !self.paused {
+             return Ok(());
+         }
+-        let paused_ticks = unsafe { hvf::mach_absolute_time() }.saturating_sub(self.paused_at);
+-        for h in &self.vcpus_handles {
+-            h.send_event(VcpuEvent::Resume(paused_ticks))
+-                .map_err(|e| format!("vcpu resume event: {e:?}"))?;
+-        }
+-        for h in &self.vcpus_handles {
+-            match h.response_receiver().recv() {
+-                Ok(VcpuResponse::Resumed) => {}
+-                Ok(VcpuResponse::Reset) => {
+-                    self.stop_guest(self.reset_exit_code.unwrap_or(FC_EXIT_CODE_OK));
+-                }
+-                Ok(VcpuResponse::Exited(code)) => self.stop_guest(code),
+-                Ok(other) => return Err(format!("unexpected vcpu response: {other:?}")),
+-                Err(e) => return Err(format!("vcpu response: {e:?}")),
+-            }
+-        }
++        let paused_ticks = if std::env::var("STEAMAC_PAUSE_CLOCK").as_deref() == Ok("running") {
++            0
++        } else {
++            unsafe { hvf::mach_absolute_time() }.saturating_sub(self.paused_at)
++        };
++        self.request_macos_vcpus(
++            |reply| VcpuEvent::Resume {
++                paused_ticks,
++                reply: Some(reply),
++            },
++            false,
++        )?;
+         self.paused = false;
+         #[cfg(feature = "snd")]
+         if let Some(control) = &self.snd_control {
+@@ -363,6 +363,44 @@ impl Vmm {
+         Ok(())
+     }
+
++    #[cfg(target_os = "macos")]
++    fn request_macos_vcpus(
++        &mut self,
++        event: impl Fn(crossbeam_channel::Sender<std::result::Result<(), String>>) -> vstate::VcpuEvent,
++        kick: bool,
++    ) -> std::result::Result<(), String> {
++        use crossbeam_channel::{after, bounded, select_biased};
++        use std::time::Duration;
++        use vstate::VcpuResponse;
++
++        let mut responses = Vec::with_capacity(self.vcpus_handles.len());
++        for handle in &self.vcpus_handles {
++            let (reply, response) = bounded(1);
++            handle
++                .send_event(event(reply))
++                .map_err(|e| format!("vCPU control event: {e:?}"))?;
++            if kick {
++                hvf::vcpu_request_exit(handle.hvf_id())
++                    .map_err(|e| format!("vcpu_request_exit: {e:?}"))?;
++            }
++            responses.push(response);
++        }
++
++        let timeout = after(Duration::from_secs(1));
++        for (index, response) in responses.into_iter().enumerate() {
++            select_biased! {
++                recv(self.vcpus_handles[index].response_receiver()) -> event => match event {
++                    Ok(VcpuResponse::Reset) => self.stop_guest(self.reset_exit_code.unwrap_or(FC_EXIT_CODE_OK)),
++                    Ok(VcpuResponse::Exited(code)) => self.stop_guest(code),
++                    Err(e) => return Err(format!("vCPU {index} exit channel: {e}")),
++                },
++                recv(response) -> response => response.map_err(|e| format!("vCPU {index} control reply: {e}"))??,
++                recv(timeout) -> _ => return Err(format!("vCPU {index} did not acknowledge the control request")),
++            }
++        }
++        Ok(())
++    }
++
+     #[cfg(target_os = "linux")]
+     pub fn pause(&mut self) -> std::result::Result<(), String> {
+         if self.vcpu_run_state == VcpuRunState::Paused {
+@@ -629,14 +667,28 @@ impl Subscriber for Vmm {
+         #[cfg(any(target_os = "macos", target_os = "linux"))]
+         if source == self.vm_ctl_rx.as_raw_fd() && event_set == EventSet::IN {
+             while let Ok(Some(req)) = self.vm_ctl_rx.try_recv() {
+-                let res = match req {
+-                    VmCtl::Pause => self.pause(),
+-                    VmCtl::Resume => self.resume(),
+-                };
+-                if let Err(e) = res {
+-                    error!("vm {req:?} failed: {e}");
+-                    #[cfg(target_os = "linux")]
+-                    return;
++                #[cfg(target_os = "macos")]
++                {
++                    let (reply, pause) = match req {
++                        VmCtl::PauseSync(reply) => (reply, true),
++                        VmCtl::ResumeSync(reply) => (reply, false),
++                    };
++                    let reply = reply.lock().unwrap().take();
++                    if let Some(reply) = reply {
++                        let result = if pause { self.pause() } else { self.resume() };
++                        let _ = reply.send(result);
++                    }
++                }
++                #[cfg(target_os = "linux")]
++                {
++                    let result = match req {
++                        VmCtl::Pause => self.pause(),
++                        VmCtl::Resume => self.resume(),
++                    };
++                    if let Err(e) = result {
++                        error!("vm {req:?} failed: {e}");
++                        return;
++                    }
+                 }
+             }
+             return;
+diff --git a/src/libkrun/src/vmm/tests.rs b/src/libkrun/src/vmm/tests.rs
+index 316210bfb9efba2c185a4f9d1631d968cdb5b1af..7075bd0e7e4ad68f120a342150d3885ba8e96278 100644
+--- a/src/libkrun/src/vmm/tests.rs
++++ b/src/libkrun/src/vmm/tests.rs
+@@ -13,7 +13,7 @@ use super::device_manager::irq::IrqAllocator;
+ use super::vstate::VcpuEvent;
+ use super::*;
+
+-fn check_terminal_responses(test_name: &str, control: VmCtl) {
++fn check_terminal_responses(test_name: &str, resume: bool) {
+     const CASE_ENV: &str = "LIBKRUN_TEST_VM_CONTROL_EXIT_CASE";
+     let cases = [
+         (Some(32), VcpuResponse::Reset, i32::MAX, 32),
+@@ -48,15 +48,16 @@ fn check_terminal_responses(test_name: &str, control: VmCtl) {
+     let (event_sender, event_receiver) = unbounded();
+     let (response_sender, response_receiver) = unbounded();
+     let (id_sender, id_receiver) = unbounded();
+-    let resume = matches!(control, VmCtl::Resume);
+     let vcpu_thread = thread::spawn(move || {
+         let vcpu = HvfVcpu::new(0, false).unwrap();
+         id_sender.send(vcpu.id()).unwrap();
+-        match (resume, event_receiver.recv().unwrap()) {
+-            (false, VcpuEvent::Pause) | (true, VcpuEvent::Resume(_)) => {}
++        let event = event_receiver.recv().unwrap();
++        match (resume, &event) {
++            (false, VcpuEvent::Pause(_)) | (true, VcpuEvent::Resume { .. }) => {}
+             (_, event) => panic!("unexpected control event: {event:?}"),
+         }
+         response_sender.send(response).unwrap();
++        drop(event);
+         let _ = event_receiver.recv();
+     });
+     let handle = VcpuHandle::new(
+@@ -91,25 +92,20 @@ fn check_terminal_responses(test_name: &str, control: VmCtl) {
+         ram_in_blocks: false,
+     };
+
+-    match control {
+-        VmCtl::Pause => vmm.pause().unwrap(),
+-        VmCtl::Resume => vmm.resume().unwrap(),
++    if resume {
++        vmm.resume().unwrap();
++    } else {
++        vmm.pause().unwrap();
+     }
+     panic!("VM control returned after a terminal vCPU response");
+ }
+
+ #[test]
+ fn test_pause_handles_terminal_responses() {
+-    check_terminal_responses(
+-        "vmm::tests::test_pause_handles_terminal_responses",
+-        VmCtl::Pause,
+-    );
++    check_terminal_responses("vmm::tests::test_pause_handles_terminal_responses", false);
+ }
+
+ #[test]
+ fn test_resume_handles_terminal_responses() {
+-    check_terminal_responses(
+-        "vmm::tests::test_resume_handles_terminal_responses",
+-        VmCtl::Resume,
+-    );
++    check_terminal_responses("vmm::tests::test_resume_handles_terminal_responses", true);
+ }

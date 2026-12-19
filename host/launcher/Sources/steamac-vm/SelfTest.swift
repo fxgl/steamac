@@ -82,21 +82,24 @@ enum SelfTest {
 
     static func feed(display: DisplayBackend, presenter: Presenter, renderer: Renderer,
                      width W: Int, height H: Int, outDir: String) -> [String] {
-        let cb = display.makeCBackend()
-        var inst: UnsafeMutableRawPointer?
-        guard cb.create!(&inst, cb.create_userdata, nil) == 0 else { return ["create failed"] }
-        let fb = cb.vtable.basic_framebuffer
+        guard let ctx = display.makeKrunContext() else { return ["create display context"] }
+        defer { krun_display_context_destroy(ctx) }
         var failures: [String] = []
 
-        func present(_ w: Int, _ h: Int, _ fmt: UInt32, square: Bool, damage: krun_rect?) throws {
-            var ptr: UnsafeMutablePointer<UInt8>?
-            var size = 0
-            let id = fb.alloc_frame!(inst, 0, &ptr, &size)
-            guard id >= 0, let ptr else { throw Failure(message: "alloc_frame -> \(id)") }
-            guard size == w * h * 4 else { throw Failure(message: "alloc_frame size \(size) != \(w * h * 4)") }
+        func present(_ w: Int, _ h: Int, _ fmt: UInt32, square: Bool, damage: KrunRect?) throws {
+            var id: UInt32 = 0
+            let alloc = krun_display_context_alloc_frame(ctx, 0, &id, nil)
+            guard alloc == 0 else { throw Failure(message: "alloc_frame -> \(alloc)") }
+            var frame = KrunBytesMut()
+            let read = krun_display_context_frame_buffer(ctx, id, &frame, nil)
+            guard read == 0, let ptr = frame.data, frame.len == w * h * 4 else {
+                krun_display_context_release_frame(ctx, id)
+                throw Failure(message: "frame_buffer -> \(read), size \(frame.len)")
+            }
             fill(ptr, width: w, height: h, format: fmt, square: square)
-            var r = damage ?? krun_rect()
-            let rc = damage == nil ? fb.present_frame!(inst, 0, UInt32(id), nil) : fb.present_frame!(inst, 0, UInt32(id), &r)
+            var r = damage ?? KrunRect()
+            let rc = damage == nil ? krun_display_context_present_frame(ctx, 0, id, nil, nil)
+                                   : krun_display_context_present_frame(ctx, 0, id, &r, nil)
             guard rc == 0 else { throw Failure(message: "present_frame -> \(rc)") }
         }
 
@@ -105,12 +108,21 @@ enum SelfTest {
             // Alternate sizes to exercise reconfiguration (new buffers + texture + window resize).
             let (w, h) = i % 2 == 0 ? (W, H) : (W * 3 / 4 / 2 * 2, H * 3 / 4 / 2 * 2)
             do {
-                guard fb.configure_scanout!(inst, 0, UInt32(W), UInt32(H), UInt32(w), UInt32(h), fmt) == 0 else {
+                guard krun_display_context_configure_scanout_frame(ctx, 0, UInt32(w), UInt32(h), fmt, nil) == 0 else {
                     throw Failure(message: "configure_scanout")
+                }
+                var abandoned: UInt32 = 0
+                guard krun_display_context_alloc_frame(ctx, 0, &abandoned, nil) == 0 else {
+                    throw Failure(message: "allocate abandoned frame")
+                }
+                krun_display_context_release_frame(ctx, abandoned)
+                var released = KrunBytesMut()
+                guard krun_display_context_frame_buffer(ctx, abandoned, &released, nil) == STEAMAC_KRUN_DISPLAY_INVALID_PARAM else {
+                    throw Failure(message: "released frame still accessible")
                 }
                 try present(w, h, fmt, square: false, damage: nil)
                 // Second frame: only the center square changed; pass just that damage rect.
-                let sq = krun_rect(x: UInt32(w / 2 - 16), y: UInt32(h / 2 - 16), width: 32, height: 32)
+                let sq = KrunRect(x: UInt32(w / 2 - 16), y: UInt32(h / 2 - 16), width: 32, height: 32)
                 try present(w, h, fmt, square: true, damage: sq)
 
                 let expect: [(Int, Int, RGB)] = [
@@ -158,7 +170,7 @@ enum SelfTest {
                         }
                         if sx == 1.5 {
                             try PNG.write(bgrxLike: Data(bgra), width: rw, height: rh,
-                                          format: UInt32(KRUN_DISPLAY_FORMAT_B8G8R8A8_UNORM),
+                                          format: UInt32(KRUN_RESOURCE_FORMAT_B_G_R_A),
                                           to: "\(outDir)/selftest-\(name)-metal\(sr ? "-metalfx" : "").png")
                         }
                     }
@@ -185,7 +197,7 @@ enum SelfTest {
                             if got != c { failures.append("\(name) window \(dw)x\(dh) (\(px),\(py)) got \(got) want \(c)") }
                         }
                         try PNG.write(bgrxLike: Data(bytes), width: dw, height: dh,
-                                      format: UInt32(KRUN_DISPLAY_FORMAT_B8G8R8A8_UNORM), to: "\(outDir)/selftest-\(name)-window.png")
+                                      format: UInt32(KRUN_RESOURCE_FORMAT_B_G_R_A), to: "\(outDir)/selftest-\(name)-window.png")
                     }
                 }
                 log("selftest: \(name) \(w)x\(h) ok=\(failures.isEmpty)")

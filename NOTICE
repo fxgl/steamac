@@ -84,8 +84,9 @@ Valve's signed image from Valve's servers after the user accepts Valve's End Use
 Agreement for SteamOS and Steam Client Back-Up Image and the Steam Subscriber Agreement.
 
 Third-party software distributed in the app (FX Steam Launcher.app/Contents/Resources/licenses):
-libkrun, virglrenderer, MoltenVK, libepoxy, gvproxy, desync, zstd, ENet, nanors, sentry-cocoa, Sparkle, DXMT, LLVM, wmtr,
-the Linux kernel, busybox, dosfstools, e2fsprogs, btrfs-progs, Mesa and their dependencies, each
+libkrun, rutabaga_gfx, virglrenderer, MoltenVK, libepoxy, gvproxy, desync, zstd, ENet, nanors,
+sentry-cocoa, Sparkle, DXMT, LLVM, wmtr, the Linux kernel, busybox, dosfstools, e2fsprogs,
+btrfs-progs, Mesa and their dependencies, each
 under its own license. The app also includes UTM's d3dmetal-native adapter (MIT), its
 directx-native dependency (Apache-2.0), and Neptune's virglrenderer server and Mesa guest
 components (MIT with Apache-2.0 generated protocol code), Copyright 2026 Turing Software LLC

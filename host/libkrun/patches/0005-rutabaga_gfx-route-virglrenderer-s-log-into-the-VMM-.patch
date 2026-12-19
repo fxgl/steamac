@@ -1,110 +1,61 @@
-From 794b7110e6f2f629a4071ef701fc152a6410ef0b Mon Sep 17 00:00:00 2001
 From: steamac <steamac@local>
-Date: Sat, 3 Oct 2026 21:47:12 +0300
-Subject: [PATCH 10/11] rutabaga_gfx: route virglrenderer's log into the VMM
- log by level
+Subject: [PATCH] rutabaga_gfx: patch the pinned crate and retain Venus INFO in
+ warning logs
 
-rutabaga installed virglrenderer's deprecated level-less debug callback and
-logged everything at debug!, so a VMM at the default warn level never showed
-why Venus marked a guest ring fatal (vkr logs the reason at INFO, then the
-guest driver aborts with 'abort on fatal').
-
-Install virgl_set_log_callback instead: DEBUG -> debug!, INFO and WARNING ->
-warn!, ERROR -> error!. The level-aware callback also bypasses
-virglrenderer's own VIRGL_LOG_LEVEL filter, so nothing is dropped before it
-reaches the log.
+Use the checksum-verified Rutabaga 0.1.90 crate as a local Cargo override.
+Rutabaga now installs virglrenderer's level-aware callback itself. Keep
+Venus INFO visible in SteamAC's default warning log because it carries
+the cause when a guest ring turns fatal.
 ---
- src/rutabaga_gfx/src/virgl_renderer.rs | 56 +++++++++++++-------------
- 1 file changed, 28 insertions(+), 28 deletions(-)
+ Cargo.lock                             | 2 --
+ Cargo.toml                             | 4 ++++
+ src/rutabaga_gfx/src/virgl_renderer.rs | 2 +-
+ 3 files changed, 5 insertions(+), 3 deletions(-)
 
+diff --git a/Cargo.lock b/Cargo.lock
+index c57f3180..8a15aa14 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1356,8 +1356,6 @@ checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
+ [[package]]
+ name = "rutabaga_gfx"
+ version = "0.1.90"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "70cb7d48fd9a6b612304826130dfa1d777f4c31a956d42f1a4045d24c7dd172f"
+ dependencies = [
+  "cfg-if",
+  "libc",
+diff --git a/Cargo.toml b/Cargo.toml
+index fb391049..c0297f35 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -18,6 +18,7 @@ members = [
+     "src/whp",
+ ]
+ exclude = [
++    "src/rutabaga_gfx",
+     # Binding clients pick a linking mode per consuming application, so they
+     # have no single valid configuration for a workspace-wide build.
+     "bindings/init-blob-via-cdylib",
+@@ -29,6 +30,9 @@ exclude = [
+ resolver = "2"
+ #panic = "abort"
+
++[patch.crates-io]
++rutabaga_gfx = { path = "src/rutabaga_gfx" }
++
+ [workspace.dependencies]
+ ffier = "0.4.1"
+ ffier-builtins = "0.4.1"
 diff --git a/src/rutabaga_gfx/src/virgl_renderer.rs b/src/rutabaga_gfx/src/virgl_renderer.rs
-index 56142c9..1e4db66 100644
+index 154337d5..60fb1a38 100644
 --- a/src/rutabaga_gfx/src/virgl_renderer.rs
 +++ b/src/rutabaga_gfx/src/virgl_renderer.rs
-@@ -7,7 +7,6 @@
- 
- #![cfg(feature = "virgl_renderer")]
- 
--use std::cmp::min;
- use std::convert::TryFrom;
- use std::io::Error as SysError;
- use std::io::IoSliceMut;
-@@ -27,7 +26,6 @@ use log::debug;
- use log::error;
- use log::warn;
- 
--use crate::generated::virgl_debug_callback_bindings::*;
- use crate::generated::virgl_renderer_bindings::*;
- use crate::renderer_utils::*;
- use crate::rutabaga_core::RutabagaComponent;
-@@ -159,31 +157,33 @@ impl Drop for VirglRendererContext {
-     }
- }
- 
--extern "C" fn debug_callback(fmt: *const ::std::os::raw::c_char, ap: stdio::va_list) {
--    const BUF_LEN: usize = 256;
--    let mut v = [b' '; BUF_LEN];
--
--    let printed_len = unsafe {
--        let ptr = v.as_mut_ptr() as *mut ::std::os::raw::c_char;
--        #[cfg(any(
--            target_arch = "x86",
--            target_arch = "x86_64",
--            target_arch = "aarch64",
--            target_arch = "riscv64"
--        ))]
--        let size = BUF_LEN as ::std::os::raw::c_ulong;
--        #[cfg(target_arch = "arm")]
--        let size = BUF_LEN as ::std::os::raw::c_uint;
--
--        stdio::vsnprintf(ptr, size, fmt, ap)
--    };
--
--    if printed_len < 0 {
--        debug!("rutabaga_gfx::virgl_renderer::debug_callback: vsnprintf returned {printed_len}");
--    } else {
--        // vsnprintf returns the number of chars that *would* have been printed
--        let len = min(printed_len as usize, BUF_LEN - 1);
--        debug!("{}", String::from_utf8_lossy(&v[..len]));
-+// virglrenderer's level-aware logger (virglrenderer.h, enum virgl_log_level_flags).
-+const VIRGL_LOG_LEVEL_DEBUG: u32 = 0;
-+const VIRGL_LOG_LEVEL_INFO: u32 = 1;
-+const VIRGL_LOG_LEVEL_WARNING: u32 = 2;
-+
-+extern "C" {
-+    fn virgl_set_log_callback(
-+        cb: Option<extern "C" fn(u32, *const c_char, *mut c_void)>,
-+        user_data: *mut c_void,
-+        free_user_data_cb: Option<extern "C" fn(*mut c_void)>,
-+    );
-+}
-+
-+/// Routes virglrenderer's messages into the VMM's log. Venus explains why it marks a
-+/// guest ring fatal (and other protocol errors) at INFO level, and a ring fatal makes
-+/// the guest driver abort, so INFO is logged as a warning to be seen by default.
-+extern "C" fn log_callback(level: u32, message: *const c_char, _user_data: *mut c_void) {
-+    if message.is_null() {
-+        return;
-+    }
-+    // SAFETY: virglrenderer passes a NUL-terminated string valid for this call.
-+    let message = unsafe { std::ffi::CStr::from_ptr(message) }.to_string_lossy();
-+    let message = message.trim_end();
-+    match level {
-+        VIRGL_LOG_LEVEL_DEBUG => debug!("virglrenderer: {message}"),
-+        VIRGL_LOG_LEVEL_INFO | VIRGL_LOG_LEVEL_WARNING => warn!("virglrenderer: {message}"),
-+        _ => error!("virglrenderer: {message}"),
-     }
- }
- 
-@@ -312,7 +312,7 @@ impl VirglRenderer {
-             return Err(RutabagaError::AlreadyInUse);
-         }
- 
--        unsafe { virgl_set_debug_callback(Some(debug_callback)) };
-+        unsafe { virgl_set_log_callback(Some(log_callback), null_mut(), None) };
- 
-         // Cookie is intentionally never freed because virglrenderer never gets uninitialized.
-         // Otherwise, Resource and Context would become invalid because their lifetime is not tied
--- 
-2.50.1 (Apple Git-155)
-
+@@ -309,6 +309,6 @@ extern "C" fn log_callback(
+         VIRGL_LOG_LEVEL_DEBUG => Level::Debug,
+         VIRGL_LOG_LEVEL_WARNING => Level::Warn,
+         VIRGL_LOG_LEVEL_ERROR => Level::Error,
+-        VIRGL_LOG_LEVEL_INFO => Level::Info,
++        VIRGL_LOG_LEVEL_INFO => Level::Warn,
+         _ => Level::Trace,
+     };

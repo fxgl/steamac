@@ -3,16 +3,57 @@ import Darwin
 import Foundation
 import Metal
 
-struct KrunError: Error, CustomStringConvertible {
+struct KrunCallError: Error, CustomStringConvertible {
     let call: String
-    let code: Int32
-    var description: String { "\(call) failed: \(code) (\(String(cString: strerror(-code))))" }
+    let message: String
+
+    var description: String { "\(call) failed: \(message)" }
 }
 
 @discardableResult
-func krun(_ name: String, _ r: Int32) throws -> Int32 {
-    if r < 0 { throw KrunError(call: name, code: r) }
-    return r
+func krun<T>(_ name: String, _ call: (UnsafeMutablePointer<KrunError?>) -> T) throws -> T {
+    var error: KrunError?
+    let value = call(&error)
+    if let error {
+        defer { krun_error_destroy(error) }
+        var message = ""
+        var vtable = KrunPushStrVtable(_num_slots: 1, _reserved1: 0, _reserved2: 0, drop: nil) { data, string in
+            guard let data else { return false }
+            data.assumingMemoryBound(to: String.self).pointee += String(
+                decoding: UnsafeRawBufferPointer(start: string.data, count: string.len), as: UTF8.self)
+            return true
+        }
+        withUnsafeMutablePointer(to: &message) { data in
+            withUnsafePointer(to: &vtable) { table in
+                var writer = KrunVtableHandle(type_tag: UInt32(KRUN_PUSH_STR_TYPE_TAG), metadata: 0,
+                                              vtable_ptr: table, user_data: data)
+                krun_error_message(error, &writer)
+            }
+        }
+        throw KrunCallError(call: name, message: message)
+    }
+    return value
+}
+
+func krunHandle(_ name: String, _ call: (UnsafeMutablePointer<KrunError?>) -> UnsafeMutableRawPointer?) throws
+    -> UnsafeMutableRawPointer {
+    guard let handle = try krun(name, call) else {
+        throw KrunCallError(call: name, message: "missing handle")
+    }
+    return handle
+}
+
+func withKrunString<T>(_ string: String, _ body: (KrunStr) throws -> T) rethrows -> T {
+    try string.withCString { try body(KrunStr(data: $0, len: string.utf8.count)) }
+}
+
+func withKrunPath<T>(_ path: String?, _ body: (KrunPath) throws -> T) rethrows -> T {
+    guard let path else { return try body(KrunPath(data: nil, len: 0)) }
+    return try path.withCString { pointer in
+        try pointer.withMemoryRebound(to: UInt8.self, capacity: path.utf8.count + 1) {
+            try body(KrunPath(data: $0, len: path.utf8.count))
+        }
+    }
 }
 
 /// Input devices handed to the window (nil in headless mode). The gamepads are not among them: the
@@ -23,17 +64,21 @@ struct VMInputs {
     let mouse: InputDevice
 }
 
-/// libkrun context: configuration (boot contract) and the VMM thread.
+/// libkrun device configuration and the VMM thread.
 final class VM {
-    let ctx: UInt32
-    private(set) var shutdownFd: Int32 = -1
+    private var builder: KrunVmmBuilder?
+    private let handleLock = NSLock()
+    private var handle: KrunVmmHandle?
+    private var shutdownPending = false
     private(set) var running = false
-    /// This boot has a virtio-snd device (runtime controls: SoundControl).
-    private(set) var hasSound = false
-    private let displayId: UInt32
+    private(set) var soundControl: KrunSndControl?
+    private var destroySoundControl: krun_snd_control_destroy_fn?
+    private let display: DisplayBackend
+    private let consolePorts: [AnyObject]
     /// Boot EDID; its mm-per-pixel is reused for every resize (constant DPI).
     let edid: EdidSize.Result
     private var displaySize: (Int, Int, Int, Int)   // px w, h, mm w, h
+    private var pendingDisplaySize: (width: Int, height: Int)?
     /// Largest guest display side: Linux virtio-gpu's mode limit. libkrun advertises sides
     /// above 4095 (the EDID detailed timing limit) with a DisplayID extension.
     static let maxDisplaySide = 8192
@@ -85,76 +130,114 @@ final class VM {
          clockPort: ClockPort?, sleepPort: SleepPort?, padPorts: [PadPort], clipboardPort: ClipboardPort?,
          inputs: VMInputs?, netSocket: String?) throws {
         VM.raiseFileLimit()
-        try krun("krun_init_log", krun_init_log(KRUN_LOG_TARGET_DEFAULT, o.krunLogLevel, UInt32(KRUN_LOG_STYLE_AUTO), 0))
-        ctx = UInt32(try krun("krun_create_ctx", krun_create_ctx()))
-        try krun("krun_set_vm_config", krun_set_vm_config(ctx, UInt8(o.cpus), UInt32(o.memMiB)))
-        // Free page reporting (guest CONFIG_PAGE_REPORTING + virtio-balloon): libkrun's default
-        // madvise(MADV_FREE)s the reported pages, which on macOS keeps every page the guest has
-        // written to charged to this process; after a game the RAM it freed stayed in the footprint
-        // and macOS compressed and swapped it (a 12 GiB VM at a 32 GiB footprint, 22 GiB of it
-        // compressed, on a 24 GB Mac). Replace has the VMM swap the reported 2 MiB blocks for fresh
-        // memory, which releases them; the guest's next touch faults a page in again.
-        let freePages = o.freePageReplace ? KRUN_FREE_PAGE_REPORTING_MODE_REPLACE : KRUN_FREE_PAGE_REPORTING_MODE_DEFAULT
-        try krun("krun_set_balloon_free_page_reporting_mode",
-                 krun_set_balloon_free_page_reporting_mode(ctx, UInt32(freePages)))
-        log("memory: free page reporting \(o.freePageReplace ? "replaces freed guest RAM (given back to macOS)" : "madvise()s freed guest RAM (--no-free-page-replace)")")
+        self.display = display
+        // libkrun borrows these descriptors through the end of the VMM run.
+        let ports: [AnyObject?] = [console, progressPort, clockPort, sleepPort, clipboardPort]
+        consolePorts = ports.compactMap { $0 } + padPorts
+        edid = EdidSize.resolve(o)
+        let (gw, gh) = o.guestSize
+        displaySize = (gw, gh, edid.widthMM, edid.heightMM)
 
-        // No TSI/vsock in this guest; hvc0 = our pty (explicit console instead of the implicit
-        // stdio one, so console output also works when stdout is a pipe/file).
-        try krun("krun_disable_implicit_vsock", krun_disable_implicit_vsock(ctx))
-        try krun("krun_disable_implicit_console", krun_disable_implicit_console(ctx))
-        let con = try krun("krun_add_virtio_console_multiport", krun_add_virtio_console_multiport(ctx))
-        try krun("krun_add_console_port_tty", krun_add_console_port_tty(ctx, UInt32(con), "", console.slaveFd))
-        // Guest -> host boot/shutdown progress (FX overlay): guest writes /dev/virtio-ports/fx.progress.
-        if let p = progressPort {
-            try krun("krun_add_console_port_inout(\(ProgressPort.name))",
-                     krun_add_console_port_inout(ctx, UInt32(con), ProgressPort.name, p.guestInputFd, p.guestOutputFd))
-        }
-        // Host -> guest wall-clock time after a resume from suspend (fx-clock-sync.service).
-        if let c = clockPort {
-            try krun("krun_add_console_port_inout(\(ClockPort.name))",
-                     krun_add_console_port_inout(ctx, UInt32(con), ClockPort.name, c.guestInputFd, c.guestOutputFd))
-        }
-        // Guest sleep requests (systemd-suspend.service) -> the launcher pauses the VM, and wakes.
-        if let s = sleepPort {
-            try krun("krun_add_console_port_inout(\(SleepPort.name))",
-                     krun_add_console_port_inout(ctx, UInt32(con), SleepPort.name, s.guestInputFd, s.guestOutputFd))
-        }
-        // The Mac's controllers -> the guest's uinput gamepads (fx-pad.service, fx-pad@.service: one
-        // port per player), their rumble back.
-        for p in padPorts {
-            try krun("krun_add_console_port_inout(\(p.name))",
-                     krun_add_console_port_inout(ctx, UInt32(con), p.name, p.guestInputFd, p.guestOutputFd))
-        }
-        // The Mac's clipboard <-> SteamOS's (fx-clipboard-agent.service, ClipboardSync).
-        if let c = clipboardPort {
-            try krun("krun_add_console_port_inout(\(ClipboardPort.name))",
-                     krun_add_console_port_inout(ctx, UInt32(con), ClipboardPort.name, c.guestInputFd, c.guestOutputFd))
-        }
+        try krun("krun_init_log") { krun_init_log(-1, o.krunLogLevel, UInt32(KRUN_LOG_STYLE_AUTO), 0, $0) }
+        let builder = krun_vmm_builder_new()!
+        var keepBuilder = false
+        defer { if !keepBuilder { krun_vmm_builder_destroy(builder) } }
+        try krun("krun_vmm_builder_vcpus") { krun_vmm_builder_vcpus(builder, UInt8(o.cpus), $0) }
+        try krun("krun_vmm_builder_ram_mib") { krun_vmm_builder_ram_mib(builder, UInt32(o.memMiB), $0) }
+        krun_vmm_builder_shutdown_support(builder, true)
 
-        try krun("krun_set_kernel", krun_set_kernel(ctx, o.kernel, STEAMAC_KERNEL_FORMAT_RAW, o.initrd, o.cmdline))
+        let payload = try withKrunPath(o.kernel) { kernel in
+            try withKrunPath(o.initrd) { initrd in
+                try withKrunString(o.cmdline) { cmdline in
+                    try krunHandle("krun_payload_load_external") {
+                        krun_payload_load_external(kernel, UInt32(KRUN_KERNEL_FORMAT_RAW), initrd, cmdline, $0)
+                    }
+                }
+            }
+        }
+        krun_vmm_builder_payload(builder, payload)
 
+        let devices = krun_mmio_device_manager_new()!
+        var keepDevices = false
+        defer { if !keepDevices { krun_mmio_device_manager_destroy(devices) } }
+
+        // Keep the guest's disk order (vda, vdb, ...) and select the raw format explicitly.
         for (i, d) in o.disks.enumerated() {
             let id = "vd" + String(UnicodeScalar(UInt8(97 + i)))
             if !d.readOnly { try DiskLock.hold(d.path) }
-            try krun("krun_add_disk2(\(d.path))", krun_add_disk2(ctx, id, d.path, STEAMAC_DISK_FORMAT_RAW, d.readOnly))
+            let disk = try withKrunString(id) { name in
+                try withKrunPath(d.path) { path in
+                    try krunHandle("krun_block_device_new(\(d.path))") {
+                        krun_block_device_new(name, path, UInt32(KRUN_DISK_FORMAT_RAW), $0)
+                    }
+                }
+            }
+            krun_block_device_set_read_only(disk, d.readOnly)
+            krun_mmio_device_manager_add(devices, disk)
             log("disk \(id): \(d.path)\(d.readOnly ? " (ro)" : "")")
         }
 
-        // Shared Mac folder → virtio-fs "macshare" (guest: mount -t virtiofs macshare DIR). Simplified
-        // semantics: the guest sees its own uid/gid on every file instead of the Mac's, so the
-        // steamos user reads and writes the folder without ownership mapping; no DAX window.
+        let rng = try krunHandle("krun_rng_device_new", krun_rng_device_new)
+        krun_mmio_device_manager_add(devices, rng)
+        let balloon = try krunHandle("krun_balloon_device_new", krun_balloon_device_new)
+        let freePages = o.freePageReplace ? KRUN_FREE_PAGE_REPORTING_MODE_REPLACE : KRUN_FREE_PAGE_REPORTING_MODE_DEFAULT
+        krun_balloon_device_set_free_page_reporting_mode(balloon, UInt32(freePages))
+        krun_mmio_device_manager_add(devices, balloon)
+        log("memory: free page reporting \(o.freePageReplace ? "replaces freed guest RAM (given back to macOS)" : "madvise()s freed guest RAM (--no-free-page-replace)")")
+
+        // hvc0 uses our PTY. Named ports are separate data channels for host/guest services.
+        do {
+            let con = krun_console_device_builder()!
+            var consumed = false
+            defer { if !consumed { krun_console_builder_destroy(con) } }
+            try krun("krun_console_builder_add_tty_port") {
+                krun_console_builder_add_tty_port(con, KrunStr(data: nil, len: 0), console.slaveFd, $0)
+            }
+            func addPort(_ portName: String, _ input: Int32, _ output: Int32) throws {
+                _ = try withKrunString(portName) { name in
+                    try krun("krun_console_builder_add_inout_port(\(portName))") {
+                        krun_console_builder_add_inout_port(con, name, input, output, nil, $0)
+                    }
+                }
+            }
+            if let p = progressPort { try addPort(ProgressPort.name, p.guestInputFd, p.guestOutputFd) }
+            if let p = clockPort { try addPort(ClockPort.name, p.guestInputFd, p.guestOutputFd) }
+            if let p = sleepPort { try addPort(SleepPort.name, p.guestInputFd, p.guestOutputFd) }
+            for p in padPorts { try addPort(p.name, p.guestInputFd, p.guestOutputFd) }
+            if let p = clipboardPort { try addPort(ClipboardPort.name, p.guestInputFd, p.guestOutputFd) }
+            consumed = true
+            let device = try krunHandle("krun_console_builder_build") { krun_console_builder_build(con, $0) }
+            krun_mmio_device_manager_add(devices, device)
+        }
+
+        // Simplified ownership lets the guest's steamos user read and write the share.
         if let share = o.share {
-            try krun("krun_add_virtiofs4(\(share))",
-                     krun_add_virtiofs4(ctx, Options.shareTag, share, 0, false, UInt32(KRUN_SEMANTICS_LINUX_SIMPLIFIED)))
+            let fs = try withKrunString(Options.shareTag) { tag in
+                try withKrunPath(share) { path in
+                    try krunHandle("krun_fs_device_new(\(share))") { krun_fs_device_new(tag, path, $0) }
+                }
+            }
+            do {
+                // Leave DAX unset. In v2 a size of zero requests a zero-byte mapping.
+                try krun("krun_fs_device_set_permission_semantics") {
+                    krun_fs_device_set_permission_semantics(fs, UInt32(KRUN_PERMISSION_SEMANTICS_LINUX_SIMPLIFIED), $0)
+                }
+            } catch {
+                krun_fs_device_destroy(fs)
+                throw error
+            }
+            krun_mmio_device_manager_add(devices, fs)
             log("share: \(share) → virtio-fs tag \(Options.shareTag)")
         }
 
-        // virtio-snd → CoreAudio default output (and default input while the guest records).
         if o.sound {
-            if krun_has_feature(UInt64(KRUN_FEATURE_SND)) == 1 {
-                try krun("krun_set_snd_device", krun_set_snd_device(ctx, true))
-                hasSound = true
+            if let new = krunSoundSymbol("krun_snd_device_new", krun_snd_device_new_fn.self),
+               let control = krunSoundSymbol("krun_snd_device_control", krun_snd_device_control_fn.self),
+               let destroy = krunSoundSymbol("krun_snd_control_destroy", krun_snd_control_destroy_fn.self) {
+                let sound = new()
+                soundControl = control(sound)
+                destroySoundControl = destroy
+                krun_mmio_device_manager_add(devices, sound)
             } else {
                 log("warning: this libkrun was built without SND=1; no guest audio")
             }
@@ -182,37 +265,48 @@ final class VM {
         }
         GPTK.configure(o.gptk)
         if o.gptk != nil { log("gpu: GPTK enabled (Neptune → D3DMetal)") }
-        let flags = o.gpuFlags ?? (STEAMAC_VIRGL_VENUS | STEAMAC_VIRGL_NO_VIRGL)
-        log("gpu: virgl flags \(String(format: "0x%08x", flags)) (\(o.gpuFlags == nil ? "default" : "command-line override"))")
-        try krun("krun_set_gpu_options2", krun_set_gpu_options2(ctx, flags, UInt64(o.shmMiB) << 20))
-        let (gw, gh) = o.guestSize
-        displayId = UInt32(try krun("krun_add_display", krun_add_display(ctx, UInt32(gw), UInt32(gh))))
-        let did = displayId
-        try krun("krun_display_set_refresh_rate", krun_display_set_refresh_rate(ctx, did, UInt32(o.refreshRate)))
-        // EDID physical size (drives the guest UI scale; libkrun's default of 300 DPI makes Steam ~2x).
-        edid = EdidSize.resolve(o)
-        try krun("krun_display_set_physical_size",
-                 krun_display_set_physical_size(ctx, did, UInt16(clamping: edid.widthMM), UInt16(clamping: edid.heightMM)))
-        displaySize = (gw, gh, edid.widthMM, edid.heightMM)
+        let flags = o.gpuFlags ?? 0xc0 // VENUS | NO_VIRGL
+        var capsets: UInt64 = flags & 0x80 == 0 ? UInt64(KRUN_GPU_CAPSET_VIRGL) : 0
+        if flags & 0x40 != 0 { capsets |= UInt64(KRUN_GPU_CAPSET_VENUS) }
+        if flags & 0x400 != 0 { capsets |= UInt64(KRUN_GPU_CAPSET_DRM) }
+        if let override = o.gpuFlags {
+            let hex = String(override, radix: 16)
+            setenv("STEAMAC_VIRGL_FLAGS", hex, 1)
+            log("gpu: virgl flags 0x\(hex) (command-line override)")
+        } else {
+            unsetenv("STEAMAC_VIRGL_FLAGS")
+        }
+        let gpu = try krunHandle("krun_gpu_device_new") { krun_gpu_device_new(capsets, $0) }
+        do {
+            krun_gpu_device_set_shm_size(gpu, UInt64(o.shmMiB) << 20)
+            display.configureDisplay(width: gw, height: gh, widthMM: edid.widthMM, heightMM: edid.heightMM,
+                                     refreshHz: o.refreshRate)
+            krun_gpu_device_set_display_backend(gpu, try display.makeKrunBackend())
+        } catch {
+            krun_gpu_device_destroy(gpu)
+            throw error
+        }
+        krun_mmio_device_manager_add(devices, gpu)
         log("display: \(gw)x\(gh) px" + (o.pixelScale > 1 ? " (window \(o.displayWidth)x\(o.displayHeight) pt, Retina \(o.pixelScale)x)" : "")
             + " → \(edid.widthMM)x\(edid.heightMM) mm (\(edid.source)); follows the window size at this DPI")
-        var backend = display.makeCBackend()
-        try krun("krun_set_display_backend", krun_set_display_backend(ctx, &backend, MemoryLayout<krun_display_backend>.size))
 
         if let inputs {
-            guard krun_has_feature(UInt64(KRUN_FEATURE_INPUT)) == 1 else {
-                throw OptionError("this libkrun was built without INPUT=1 (krun_has_feature(KRUN_FEATURE_INPUT) != 1); use --headless or the libkrun from work/out/host/lib")
-            }
-            try inputs.keyboard.attach(ctx: ctx)
-            try inputs.tablet.attach(ctx: ctx)
-            try inputs.mouse.attach(ctx: ctx)
+            inputs.keyboard.attach(to: devices)
+            inputs.tablet.attach(to: devices)
+            inputs.mouse.attach(to: devices)
         }
+        if let netSocket { try Gvproxy.attach(to: devices, socket: netSocket) }
 
-        if let netSocket { try Gvproxy.attach(ctx: ctx, socket: netSocket) }
+        krun_vmm_builder_devices(builder, devices)
+        keepDevices = true
+        self.builder = builder
+        keepBuilder = true
+    }
 
-        // macOS/aarch64: an eventfd wired to libkrun's gpio-keys device (graceful shutdown key).
-        shutdownFd = krun_get_shutdown_eventfd(ctx)
-        if shutdownFd < 0 { log("warning: krun_get_shutdown_eventfd: \(shutdownFd)"); shutdownFd = -1 }
+    deinit {
+        if let builder { krun_vmm_builder_destroy(builder) }
+        if let handle { krun_vmm_handle_destroy(handle) }
+        if let soundControl { destroySoundControl?(soundControl) }
     }
 
     /// A Finder launch starts with a soft RLIMIT_NOFILE of 256. virglrenderer runs in this process
@@ -244,11 +338,34 @@ final class VM {
 
     /// Runs the VMM on a dedicated thread. libkrun exit()s the process when the guest stops.
     func start() {
+        guard let builder else { return }
+        self.builder = nil
         running = true
         VMMemoryDiagnostics.shared.start()
-        let t = Thread { [ctx] in
-            let r = krun_start_enter(ctx)
-            fatal("krun_start_enter failed: \(r) (\(String(cString: strerror(-r))))")
+        let t = Thread {
+            do {
+                let vmm = try krunHandle("krun_vmm_builder_build") { krun_vmm_builder_build(builder, $0) }
+                let handle: KrunVmmHandle
+                do {
+                    handle = try krunHandle("krun_vmm_handle") { krun_vmm_handle(vmm, $0) }
+                } catch {
+                    krun_vmm_destroy(vmm)
+                    throw error
+                }
+                let shutdownPending = self.handleLock.withLock {
+                    self.handle = handle
+                    if let size = self.pendingDisplaySize {
+                        self.pendingDisplaySize = nil
+                        self.applyDisplaySize(width: size.width, height: size.height)
+                    }
+                    return self.shutdownPending
+                }
+                if shutdownPending { _ = self.requestShutdown() }
+                try krun("krun_vmm_run_and_exit") { krun_vmm_run_and_exit(vmm, $0) }
+                fatal("libkrun returned without reporting a startup error")
+            } catch {
+                fatal(String(describing: error))
+            }
         }
         t.name = "krun-vmm"
         t.stackSize = 16 << 20
@@ -259,9 +376,21 @@ final class VM {
     /// Ask the guest to switch to `width`x`height` px at the boot DPI, up to the EDID physical
     /// size limit (any thread; libkrun regenerates the EDID and notifies the guest).
     func resizeDisplay(width: Int, height: Int) {
+        handleLock.withLock {
+            guard handle != nil else {
+                // The GPU accepts resizes only after the builder registers it.
+                pendingDisplaySize = (width, height)
+                return
+            }
+            applyDisplaySize(width: width, height: height)
+        }
+    }
+
+    /// Called with handleLock held so newer requests cannot overtake startup replay.
+    private func applyDisplaySize(width: Int, height: Int) {
         let (wmm, hmm) = edid.millimetres(width, height)
         guard (width, height, wmm, hmm) != displaySize else { return }
-        let r = krun_display_resize(ctx, displayId, UInt32(width), UInt32(height), UInt16(clamping: wmm), UInt16(clamping: hmm))
+        let r = display.resize(width: width, height: height, widthMM: wmm, heightMM: hmm)
         if r < 0 {
             log("display: resize to \(width)x\(height) failed: \(r) (\(String(cString: strerror(-r))))")
             return
@@ -270,12 +399,31 @@ final class VM {
         log("display: resized to \(width)x\(height) px (\(wmm)×\(hmm) mm)")
     }
 
-    /// Press the guest power key (gpio-keys, KEY_RESTART in libkrun 1.19.8's FDT; systemd-logind
-    /// shuts down and libkrun exits on PSCI SYSTEM_OFF/RESET). Returns false if unavailable.
+    private func control(_ name: String, _ operation: (KrunVmmHandle?, UnsafeMutablePointer<KrunError?>) -> KrunResult) throws {
+        guard let handle = handleLock.withLock({ handle }) else {
+            throw KrunCallError(call: name, message: "VM is still starting")
+        }
+        try krun(name) { operation(handle, $0) }
+    }
+
+    func pause() throws { try control("krun_vmm_handle_pause", krun_vmm_handle_pause) }
+    func resume() throws { try control("krun_vmm_handle_resume", krun_vmm_handle_resume) }
+
+    /// Press the guest power key (gpio-keys); logind shuts down SteamOS.
     @discardableResult
     func requestShutdown() -> Bool {
-        guard shutdownFd >= 0 else { return false }
-        var one: UInt64 = 1
-        return Darwin.write(shutdownFd, &one, 8) == 8
+        let queued = handleLock.withLock {
+            guard handle == nil else { return false }
+            shutdownPending = true
+            return true
+        }
+        if queued { return true }
+        do {
+            try control("krun_vmm_handle_shutdown", krun_vmm_handle_shutdown)
+            return true
+        } catch {
+            log("shutdown: \(error)")
+            return false
+        }
     }
 }

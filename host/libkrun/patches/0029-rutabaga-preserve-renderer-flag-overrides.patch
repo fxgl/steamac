@@ -1,0 +1,67 @@
+Subject: [PATCH] rutabaga: preserve explicit macOS renderer flag overrides
+
+libkrun 2 no longer accepts raw virglrenderer flags on the GPU API.
+Honor the launcher's explicit override and preserve the thread and
+fence flags needed by the macOS renderer. Without an override, use
+Rutabaga's defaults.
+
+--- a/src/rutabaga_gfx/src/rutabaga_core.rs
++++ b/src/rutabaga_gfx/src/rutabaga_core.rs
+@@ -1456,6 +1456,13 @@
+                     | (1 << RUTABAGA_CAPSET_DRM)
+                     | (1 << RUTABAGA_CAPSET_ROCM);
+                 let has_remote = (self.remote_capset_mask & virgl_mask) != 0;
++                #[cfg(target_os = "macos")]
++                if let Some(flags) = std::env::var("STEAMAC_VIRGL_FLAGS")
++                    .ok()
++                    .and_then(|flags| u32::from_str_radix(&flags, 16).ok())
++                {
++                    self.virglrenderer_flags = VirglRendererFlags::from_steamac_flags(flags);
++                }
+                 // Capset 7 is also assigned to Magma.
+                 #[cfg(all(target_os = "macos", feature = "virgl_renderer"))]
+                 if self.use_neptune
+--- a/src/rutabaga_gfx/src/rutabaga_utils.rs
++++ b/src/rutabaga_gfx/src/rutabaga_utils.rs
+@@ -424,6 +424,19 @@
+     /// Create new virglrenderer flags.
+     pub fn new() -> VirglRendererFlags {
+         VirglRendererFlags(0)
++    }
++
++    #[cfg(target_os = "macos")]
++    pub(crate) fn from_steamac_flags(raw: u32) -> Self {
++        // Venus needs the render-server path and its asynchronous fence callbacks.
++        if raw & VIRGLRENDERER_VENUS != 0 {
++            Self(raw)
++                .use_thread_sync(true)
++                .use_async_fence_cb(true)
++                .use_render_server(true)
++        } else {
++            Self(raw)
++        }
+     }
+
+     fn set_flag(self, bitmask: u32, set: bool) -> VirglRendererFlags {
+@@ -497,6 +510,21 @@
+     pub fn use_render_server(self, v: bool) -> VirglRendererFlags {
+         self.set_flag(VIRGLRENDERER_RENDER_SERVER, v)
+     }
++}
++
++#[cfg(all(test, target_os = "macos"))]
++#[test]
++fn virgl_flags_preserve_overrides_and_venus_requirements() {
++    let raw = VIRGLRENDERER_USE_EGL | VIRGLRENDERER_USE_GLX;
++    assert_eq!(u32::from(VirglRendererFlags::from_steamac_flags(raw)), raw);
++
++    let venus = raw | VIRGLRENDERER_VENUS | VIRGLRENDERER_NO_VIRGL;
++    let required =
++        VIRGLRENDERER_RENDER_SERVER | VIRGLRENDERER_THREAD_SYNC | VIRGLRENDERER_USE_ASYNC_FENCE_CB;
++    assert_eq!(
++        u32::from(VirglRendererFlags::from_steamac_flags(venus)),
++        venus | required
++    );
+ }
+
+ /// Flags for the gfxstream renderer.

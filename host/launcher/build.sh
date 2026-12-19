@@ -12,7 +12,7 @@
 # catalog with the code), reports untranslated keys and compiles both catalogs to
 # work/out/<lang>.lproj (next to the dev binary) and the .app's Resources (bundle.sh).
 #
-# libkrun (v1.19.8 C API, built with GPU=1 INPUT=1 BLK=1 NET=1) is taken from
+# libkrun (v2 C API) is taken from
 # $KRUN_PREFIX (default: work/out/host, produced by host/libkrun). The binary's rpath is
 # @executable_path/host/lib (= work/out/host/lib) first, then $KRUN_PREFIX/lib.
 set -euo pipefail
@@ -22,10 +22,9 @@ ROOT=$(cd "$HERE/../.." && pwd)
 OUT="$ROOT/work/out"
 KRUN_PREFIX="${KRUN_PREFIX:-$OUT/host}"
 
-for h in libkrun.h libkrun_display.h libkrun_input.h; do
-    [[ -f "$KRUN_PREFIX/include/$h" ]] || { echo "missing $KRUN_PREFIX/include/$h (build host/libkrun first or set KRUN_PREFIX)" >&2; exit 1; }
+for path in include/libkrun.h include/libkrun_steamac_gpu.h lib/libkrun.2.dylib; do
+    [[ -f "$KRUN_PREFIX/$path" ]] || { echo "missing $KRUN_PREFIX/$path (build host/libkrun first or set KRUN_PREFIX)" >&2; exit 1; }
 done
-ls "$KRUN_PREFIX"/lib/libkrun*.dylib >/dev/null 2>&1 || { echo "missing $KRUN_PREFIX/lib/libkrun*.dylib" >&2; exit 1; }
 
 # Info.plist embedded into the binary (-sectcreate) and copied into the .app by bundle.sh, plus the
 # build identity crash reports use (CrashReporting): SteamacGitCommit (release name
@@ -85,7 +84,7 @@ DSYMS="$OUT/dSYMs"
 rm -rf "$DSYMS.new"
 mkdir -p "$DSYMS.new"
 dsymutil "$BIN" -o "$DSYMS.new/steamac-vm.dSYM"
-for component in lib/{libkrun.1,libvirglrenderer.1,libMoltenVK,libvulkan_kosmickrisp,libd3dmetal-native}.dylib \
+for component in lib/{libkrun.2,libvirglrenderer.1,libMoltenVK,libvulkan_kosmickrisp,libd3dmetal-native}.dylib \
                  libexec/virgl_render_server; do
     [[ -f "$KRUN_PREFIX/$component" ]] || continue
     dsymutil "$KRUN_PREFIX/$component" -o "$DSYMS.new/${component##*/}.dSYM" 2>&1 | grep -v 'no debug symbols in executable' >&2 || true
@@ -99,7 +98,7 @@ cp -f "$BIN" "$tmp"
 
 # Make the libkrun reference rpath-relative even if the dylib's install name is absolute.
 ref=$(otool -L "$tmp" | awk '/libkrun[.0-9]*\.dylib/ {print $1; exit}')
-[[ -n "$ref" ]] || { echo "steamac-vm does not link libkrun?" >&2; exit 1; }
+[[ ${ref##*/} == libkrun.2.dylib ]] || { echo "steamac-vm must link libkrun.2.dylib" >&2; exit 1; }
 if [[ "$ref" != @rpath/* ]]; then
     install_name_tool -change "$ref" "@rpath/$(basename "$ref")" "$tmp"
 fi

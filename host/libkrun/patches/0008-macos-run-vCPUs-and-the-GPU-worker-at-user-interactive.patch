@@ -8,40 +8,43 @@ virtio-gpu worker ran at the default class and priority next to every other
 default-QoS thread on the host.  They are on the guest's frame path: run them
 at QOS_CLASS_USER_INTERACTIVE like a game's render threads.
 ---
-diff --git a/src/utils/src/macos/mod.rs b/src/utils/src/macos/mod.rs
---- a/src/utils/src/macos/mod.rs
-+++ b/src/utils/src/macos/mod.rs
-@@ -1,2 +1,10 @@
- pub mod epoll;
- pub mod eventfd;
-+
-+/// Run the calling thread at QOS_CLASS_USER_INTERACTIVE. macOS threads start at the
-+/// default QoS whatever their creator runs at; the vCPUs and the GPU worker are on the
-+/// guest's frame path and should get P-cores and priority like a game's threads.
-+pub fn set_thread_qos_user_interactive() {
-+    // SAFETY: only changes the calling thread's scheduling class.
-+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
-+}
-diff --git a/src/vmm/src/macos/vstate.rs b/src/vmm/src/macos/vstate.rs
---- a/src/vmm/src/macos/vstate.rs
-+++ b/src/vmm/src/macos/vstate.rs
-@@ -339,6 +339,7 @@
+---
+diff --git a/src/devices/src/virtio/gpu/worker.rs b/src/devices/src/virtio/gpu/worker.rs
+index 41185d94931dfeff534d8aa13bc174cb87a86004..c995709fad98c742b1e3b4bd26357075b4c67163 100644
+--- a/src/devices/src/virtio/gpu/worker.rs
++++ b/src/devices/src/virtio/gpu/worker.rs
+@@ -139,6 +139,8 @@ impl<F: DisplayBackend + 'static> Worker<F> {
+         backend_config: GpuBackendConfig,
+         #[cfg(target_os = "macos")] display_control: Arc<DisplayControl>,
+     ) {
++        #[cfg(target_os = "macos")]
++        utils::macos::set_thread_qos_user_interactive();
+         let mut virtio_gpu = VirtioGpu::new(
+             self.mem.clone(),
+             self.control_queue.clone(),
+diff --git a/src/libkrun/src/vmm/macos/vstate.rs b/src/libkrun/src/vmm/macos/vstate.rs
+index 880793935a9ac495fe82799cfeb824972e38a285..e0b8b73ed4c6e04e05c941bf003fbb3e9c649194 100644
+--- a/src/libkrun/src/vmm/macos/vstate.rs
++++ b/src/libkrun/src/vmm/macos/vstate.rs
+@@ -458,6 +458,7 @@ impl Vcpu {
          let vcpu_thread = thread::Builder::new()
              .name(format!("fc_vcpu {}", self.cpu_index()))
              .spawn(move || {
 +                utils::macos::set_thread_qos_user_interactive();
                  self.init_thread_local_data()
                      .expect("Cannot cleanly initialize vcpu TLS.");
- 
-diff --git a/src/devices/src/virtio/gpu/worker.rs b/src/devices/src/virtio/gpu/worker.rs
---- a/src/devices/src/virtio/gpu/worker.rs
-+++ b/src/devices/src/virtio/gpu/worker.rs
-@@ -130,6 +130,8 @@
-     }
- 
-     fn work(mut self) {
-+        #[cfg(target_os = "macos")]
-+        utils::macos::set_thread_qos_user_interactive();
-         let mut virtio_gpu = VirtioGpu::new(
-             self.mem.clone(),
-             self.control_queue.clone(),
+
+diff --git a/src/utils/src/macos/mod.rs b/src/utils/src/macos/mod.rs
+index dbdb425f48c1f776869d689817dd20a320c02838..489d7f0fea55eea0354095e39cb42cbffac67fae 100644
+--- a/src/utils/src/macos/mod.rs
++++ b/src/utils/src/macos/mod.rs
+@@ -1,2 +1,9 @@
+ pub mod epoll;
+ pub mod eventfd;
++
++/// Run vCPU and GPU workers on the same scheduling class as frame-critical host work.
++pub fn set_thread_qos_user_interactive() {
++    unsafe {
++        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0)
++    };
++}

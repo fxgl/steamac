@@ -4,198 +4,142 @@ Date: Sun, 4 Oct 2026 12:00:00 +0000
 Subject: [PATCH 15/15] virtio/gpu: report GPU activity counters
  (krun_gpu_get_activity)
 
-Add krun_gpu_get_activity(ctx, &ctrl_cmds, &ring_cmds) so a host can tell
+Add krun_gpu_get_activity(&ctrl_cmds, &ring_cmds) so a host can tell
 whether the guest is still sending GPU work (the steamac launcher shows a
 "still working" indicator when it is not).
 
 ctrl_cmds counts the control-queue commands the GPU worker takes (cursor
-queue excluded), with a relaxed atomic in the DisplayControl that
-krun_start_enter registers per running context (krun_display_resize's
-registry). ring_cmds is virglrenderer's count of dispatched Venus commands
+queue excluded) on the active DisplayControl. The ring counter is
+virglrenderer's count of dispatched Venus commands
 (virgl_steamac_cmd_count, steamac virglrenderer patch 0009), looked up once
 with dlsym: Venus rings run in this process and make progress without new
 virtio-gpu commands. Without that symbol ring_cmds is 0 and the call
 returns -ENOTSUP (ctrl_cmds is still filled in).
 ---
- include/libkrun.h                     | 23 ++++++++++
- src/devices/src/virtio/gpu/display.rs | 23 ++++++++++
- src/devices/src/virtio/gpu/worker.rs  |  1 +
- src/libkrun/src/lib.rs                | 62 +++++++++++++++++++++++++++
- 4 files changed, 109 insertions(+)
-
-diff --git a/include/libkrun.h b/include/libkrun.h
-index 0369d6b..e9c9c3a 100644
---- a/include/libkrun.h
-+++ b/include/libkrun.h
-@@ -762,6 +762,29 @@ int32_t krun_display_set_physical_size(uint32_t ctx_id, uint32_t display_id, uin
- int32_t krun_display_resize(uint32_t ctx_id, uint32_t display_id, uint32_t width, uint32_t height,
+diff --git a/include/libkrun_steamac_gpu.h b/include/libkrun_steamac_gpu.h
+index 3a3848fe94e9a712e256a700f5b4b94df41d8b7e..6c6497b662f47e817fe34fc1dc0b1d525633b42a 100644
+--- a/include/libkrun_steamac_gpu.h
++++ b/include/libkrun_steamac_gpu.h
+@@ -11,6 +11,9 @@ extern "C" {
+ int32_t krun_display_resize(uint32_t display_id, uint32_t width, uint32_t height,
                              uint16_t width_mm, uint16_t height_mm);
- 
-+/**
-+ * Read the GPU activity counters of a running VM (any thread, cheap: two relaxed loads).
-+ * Both are running totals (ring commands count every context of the process); a host
-+ * compares two readings to tell whether the guest sent any GPU work in between.
-+ *
-+ * Arguments:
-+ *  "ctx_id"    - the configuration context ID of a VM in krun_start_enter().
-+ *  "ctrl_cmds" - (may be NULL) virtio-gpu control-queue commands taken by the GPU worker
-+ *                (SUBMIT_3D, RESOURCE_FLUSH, SET_SCANOUT*, transfers, ...; the cursor
-+ *                queue is not counted).
-+ *  "ring_cmds" - (may be NULL) Venus commands virglrenderer dispatched, from its in-process
-+ *                rings and from SUBMIT_3D buffers (a guest feeding only its Venus rings makes
-+ *                progress without control-queue commands). 0 if virglrenderer does not
-+ *                export virgl_steamac_cmd_count().
-+ *
-+ * Returns:
-+ *  Zero on success, or a negative error number:
-+ *  -ENODEV  no such running context, or the context has no virtio-gpu
-+ *  -ENOTSUP libkrun was built without GPU support, or virglrenderer has no command counter
-+ *           ("ctrl_cmds" is still valid then)
-+ */
-+int32_t krun_gpu_get_activity(uint32_t ctx_id, uint64_t *ctrl_cmds, uint64_t *ring_cmds);
+
++/* Return cumulative GPU activity counters. Either output may be NULL. */
++int32_t krun_gpu_get_activity(uint64_t *ctrl_cmds, uint64_t *ring_cmds);
 +
- /**
-  * Configure refresh rate for a display
-  *
-diff --git a/src/devices/src/virtio/gpu/display.rs b/src/devices/src/virtio/gpu/display.rs
-index da58617..98a528c 100644
---- a/src/devices/src/virtio/gpu/display.rs
-+++ b/src/devices/src/virtio/gpu/display.rs
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/devices/src/virtio/gpu/runtime.rs b/src/devices/src/virtio/gpu/runtime.rs
+index c3194bfe5ee3e848b7a41e0e6b42432e8b13029a..1af512f5c5ed6beb243e67312d5c7038e8744c10 100644
+--- a/src/devices/src/virtio/gpu/runtime.rs
++++ b/src/devices/src/virtio/gpu/runtime.rs
 @@ -1,3 +1,4 @@
 +use std::sync::atomic::{AtomicU64, Ordering};
- use std::sync::{Mutex, MutexGuard};
- 
- use super::edid::EdidInfo;
-@@ -147,6 +148,8 @@ pub struct DisplayControl {
-     /// the worker, which waits on it.
+ use std::sync::{Arc, Mutex, Weak};
+
+ use utils::eventfd::EventFd;
+@@ -54,6 +55,7 @@ pub struct DisplayControl {
+     requests: Mutex<Box<[DisplayRequest]>>,
      waker: Mutex<Option<EventFd>>,
      events: Mutex<DisplayEvents>,
-+    /// Control-queue commands the worker has taken (krun_gpu_get_activity).
 +    ctrl_commands: AtomicU64,
  }
- 
- impl DisplayControl {
-@@ -161,6 +164,7 @@ impl DisplayControl {
-             receiver,
+
+ // Hypervisor.framework supports a single VM per process. The device owns
+@@ -73,6 +75,7 @@ impl DisplayControl {
+             ),
              waker: Mutex::new(None),
              events: Mutex::default(),
 +            ctrl_commands: AtomicU64::new(0),
-         }
+         })
      }
- 
-@@ -190,6 +194,16 @@ impl DisplayControl {
-         self.receiver.clone()
+
+@@ -111,6 +114,14 @@ impl DisplayControl {
+         0
      }
- 
-+    /// The worker took a control-queue command off the queue.
-+    pub(crate) fn note_ctrl_command(&self) {
+
++    pub(super) fn note_ctrl_command(&self) {
 +        self.ctrl_commands.fetch_add(1, Ordering::Relaxed);
 +    }
 +
-+    /// Control-queue commands taken so far (cursor queue excluded).
 +    pub fn ctrl_commands(&self) -> u64 {
 +        self.ctrl_commands.load(Ordering::Relaxed)
 +    }
 +
-     fn events(&self) -> MutexGuard<'_, DisplayEvents> {
-         self.events.lock().unwrap()
+     pub(super) fn set_waker(&self, waker: EventFd) {
+         *self.waker.lock().unwrap() = Some(waker);
      }
-@@ -403,4 +417,13 @@ mod tests {
-         control.clear_events(VIRTIO_GPU_EVENT_DISPLAY);
-         assert_eq!(control.read_events(), 0);
-     }
-+
-+    #[test]
-+    fn ctrl_commands_count_up() {
-+        let control = DisplayControl::new(&[DisplayInfo::new(1280, 800)]);
-+        assert_eq!(control.ctrl_commands(), 0);
-+        control.note_ctrl_command();
-+        control.note_ctrl_command();
-+        assert_eq!(control.ctrl_commands(), 2);
-+    }
- }
 diff --git a/src/devices/src/virtio/gpu/worker.rs b/src/devices/src/virtio/gpu/worker.rs
-index bf98d6b..62d7507 100644
+index c995709fad98c742b1e3b4bd26357075b4c67163..29d30971ffdc53009ebc640aa99169334e39a4c6 100644
 --- a/src/devices/src/virtio/gpu/worker.rs
 +++ b/src/devices/src/virtio/gpu/worker.rs
-@@ -442,6 +442,7 @@ impl Worker {
+@@ -170,8 +170,12 @@ impl<F: DisplayBackend + 'static> Worker<F> {
+                     error!("Error signaling display change: {e:?}");
+                 }
+             }
+-            if self.process_queue(&mut virtio_gpu, &self.control_queue.clone())
+-                && let Err(e) = self.interrupt.try_signal_used_queue()
++            if self.process_queue(
++                &mut virtio_gpu,
++                &self.control_queue.clone(),
++                #[cfg(target_os = "macos")]
++                &display_control,
++            ) && let Err(e) = self.interrupt.try_signal_used_queue()
+             {
+                 error!("Error signaling queue: {e:?}");
+             }
+@@ -432,6 +436,7 @@ impl<F: DisplayBackend + 'static> Worker<F> {
+         &mut self,
+         virtio_gpu: &mut VirtioGpu<F::Context>,
+         control_queue: &Arc<Mutex<VirtQueue>>,
++        #[cfg(target_os = "macos")] display_control: &DisplayControl,
+     ) -> bool {
+         let mut used_any = false;
+         let mem = self.mem.clone();
+@@ -440,6 +445,8 @@ impl<F: DisplayBackend + 'static> Worker<F> {
              let head = control_queue.lock().unwrap().pop(&mem);
- 
+
              if let Some(head) = head {
-+                self.display_control.note_ctrl_command();
++                #[cfg(target_os = "macos")]
++                display_control.note_ctrl_command();
                  let mut reader = Reader::new(&mem, head.clone())
                      .map_err(GpuError::QueueReader)
                      .unwrap();
-diff --git a/src/libkrun/src/lib.rs b/src/libkrun/src/lib.rs
-index 2e44976..17f1e72 100644
---- a/src/libkrun/src/lib.rs
-+++ b/src/libkrun/src/lib.rs
-@@ -1961,6 +1961,68 @@ pub extern "C" fn krun_display_resize(
-     -libc::ENOTSUP
+diff --git a/src/libkrun/src/steamac_gpu.rs b/src/libkrun/src/steamac_gpu.rs
+index 1dabe7d8c54da28583219246ba17fc1d1ff7557f..f98fe89e8a25cdeda3c1b20711af4d9df232359c 100644
+--- a/src/libkrun/src/steamac_gpu.rs
++++ b/src/libkrun/src/steamac_gpu.rs
+@@ -19,3 +19,32 @@ pub extern "C" fn krun_display_resize(
+         height_mm,
+     })
  }
- 
-+/// virglrenderer's `uint64_t virgl_steamac_cmd_count(void)` (dispatched Venus commands,
-+/// steamac virglrenderer patch 0009); None with a virglrenderer that does not export it.
-+#[cfg(feature = "gpu")]
++
 +static VIRGL_CMD_COUNT: std::sync::LazyLock<Option<extern "C" fn() -> u64>> =
 +    std::sync::LazyLock::new(|| {
-+        // SAFETY: dlsym with a NUL-terminated name.
-+        let sym = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"virgl_steamac_cmd_count".as_ptr()) };
-+        if sym.is_null() {
-+            warn!("virglrenderer has no virgl_steamac_cmd_count: krun_gpu_get_activity reports no ring commands");
-+            None
-+        } else {
-+            // SAFETY: the exported symbol has this signature.
-+            Some(unsafe { std::mem::transmute::<*mut libc::c_void, extern "C" fn() -> u64>(sym) })
++        let symbol =
++            unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"virgl_steamac_cmd_count".as_ptr()) };
++        if symbol.is_null() {
++            warn!("virglrenderer has no virgl_steamac_cmd_count");
++            return None;
 +        }
++        // This signature is defined in SteamAC's virglrenderer patch 0009.
++        Some(unsafe { std::mem::transmute::<*mut libc::c_void, extern "C" fn() -> u64>(symbol) })
 +    });
 +
-+#[cfg(feature = "gpu")]
-+fn virgl_cmd_count() -> Option<u64> {
-+    VIRGL_CMD_COUNT.map(|f| f())
-+}
-+
-+#[cfg(feature = "gpu")]
-+#[allow(clippy::missing_safety_doc)]
-+#[no_mangle]
-+pub unsafe extern "C" fn krun_gpu_get_activity(
-+    ctx_id: u32,
-+    ctrl_cmds: *mut u64,
-+    ring_cmds: *mut u64,
-+) -> i32 {
-+    let Some(ctrl) = DISPLAY_CONTROLS
-+        .lock()
-+        .unwrap()
-+        .get(&ctx_id)
-+        .map(|c| c.ctrl_commands())
-+    else {
++/// # Safety
++/// Each non-null output pointer must be writable for one u64.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn krun_gpu_get_activity(ctrl_cmds: *mut u64, ring_cmds: *mut u64) -> i32 {
++    let Some(control) = DisplayControl::current() else {
 +        return -libc::ENODEV;
 +    };
-+    let ring = virgl_cmd_count();
++    let ring = VIRGL_CMD_COUNT.map(|count| count());
 +    if !ctrl_cmds.is_null() {
-+        *ctrl_cmds = ctrl;
++        unsafe { ctrl_cmds.write(control.ctrl_commands()) };
 +    }
 +    if !ring_cmds.is_null() {
-+        *ring_cmds = ring.unwrap_or(0);
++        unsafe { ring_cmds.write(ring.unwrap_or(0)) };
 +    }
-+    if ring.is_some() {
-+        KRUN_SUCCESS
-+    } else {
-+        -libc::ENOTSUP
-+    }
++    if ring.is_some() { 0 } else { -libc::ENOTSUP }
 +}
-+
-+#[cfg(not(feature = "gpu"))]
-+#[allow(clippy::missing_safety_doc)]
-+#[no_mangle]
-+pub unsafe extern "C" fn krun_gpu_get_activity(
-+    _ctx_id: u32,
-+    _ctrl_cmds: *mut u64,
-+    _ring_cmds: *mut u64,
-+) -> i32 {
-+    -libc::ENOTSUP
-+}
-+
- #[allow(clippy::missing_safety_doc)]
- #[no_mangle]
- pub unsafe extern "C" fn krun_set_snd_device(ctx_id: u32, enable: bool) -> i32 {

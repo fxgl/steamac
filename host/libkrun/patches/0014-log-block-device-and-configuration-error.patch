@@ -6,19 +6,19 @@ Log the block id and path before initialization, and preserve the concrete
 BlockConfigError in the failure line rather than reducing every failure to
 an unexplained -EINVAL. The identity line uses stderr because the launcher's
 default warn filter suppresses info. No extra disk opens or changed error semantics.
+---
+diff --git a/src/libkrun/src/api/device_builders.rs b/src/libkrun/src/api/device_builders.rs
+index 2f9dd87732397d17761b486be3be6b7d2d37c987..3006262504d872864adc9c0c5bb65fd7a548b152 100644
+--- a/src/libkrun/src/api/device_builders.rs
++++ b/src/libkrun/src/api/device_builders.rs
+@@ -1838,6 +1838,10 @@ impl<'vmm> AttachDevice<'vmm> for BlockDevice {
+     ) -> Result<(), ConfigurationError> {
+         use devices::virtio::CacheType;
 
-diff --git a/src/libkrun/src/lib.rs b/src/libkrun/src/lib.rs
---- a/src/libkrun/src/lib.rs
-+++ b/src/libkrun/src/lib.rs
-@@ -3282,8 +3282,9 @@
- 
-     #[cfg(feature = "blk")]
-     for block_cfg in ctx_cfg.get_block_cfg() {
--        if ctx_cfg.vmr.add_block_device(block_cfg).is_err() {
--            error!("Error configuring virtio-blk for block");
-+        eprintln!("virtio-blk: configuring {}: {}", block_cfg.block_id, block_cfg.disk_image_path);
-+        if let Err(err) = ctx_cfg.vmr.add_block_device(block_cfg) {
-+            error!("Error configuring virtio-blk for block: {err:?}");
-             return -libc::EINVAL;
-         }
-     }
++        eprintln!(
++            "virtio-blk: configuring {}: {}",
++            self.id, self.disk_image_path.display()
++        );
+         let block = devices::virtio::Block::new(
+             self.id,
+             None,

@@ -1,4 +1,5 @@
 import AudioToolbox
+import CKrun
 import CNanors
 import CommonCrypto
 import Darwin
@@ -314,13 +315,30 @@ private final class StreamAudioFEC {
 }
 
 final class StreamAudioStream {
-    private typealias Tap = @convention(c) (UnsafePointer<Float>?, UInt32, UInt32, UInt32, UnsafePointer<UInt8>?, UnsafeMutableRawPointer?) -> Void
-    private typealias SetTap = @convention(c) (UInt32, Tap?, UnsafeMutableRawPointer?) -> Int32
-    private let ctx: UInt32
+    private static let tapVtable: UnsafePointer<KrunSndPlaybackTapVtable> = {
+        let table = UnsafeMutablePointer<KrunSndPlaybackTapVtable>.allocate(capacity: 1)
+        table.initialize(to: KrunSndPlaybackTapVtable(
+            _num_slots: 1, _reserved1: 0, _reserved2: 0,
+            drop: { data in
+                if let data { Unmanaged<StreamAudioRing>.fromOpaque(data).release() }
+            },
+            samples: { data, samples, rate, positions in
+                guard let data, let bytes = samples.data, let channels = positions.data,
+                      positions.len > 0 else { return }
+                let ring = Unmanaged<StreamAudioRing>.fromOpaque(data).takeUnretainedValue()
+                let frames = samples.len / MemoryLayout<Float>.stride / positions.len
+                ring.push(UnsafeRawPointer(bytes).assumingMemoryBound(to: Float.self),
+                          frames: frames, rate: Int(rate),
+                          positions: UnsafeBufferPointer(start: channels, count: positions.len))
+            }))
+        return UnsafePointer(table)
+    }()
+    private let control: KrunSndControl?
     private let sound: SoundControl
     private let config: StreamAudioConfig
     private let launch: StreamLaunch
-    private let setTap: SetTap?
+    private let setTap: krun_snd_control_set_playback_tap_fn?
+    private let clearTap: krun_snd_control_clear_playback_tap_fn?
     private let ring: StreamAudioRing
     private let queue = DispatchQueue(label: "steamac.stream.audio", qos: .userInteractive)
     private let queueKey = DispatchSpecificKey<Bool>()
@@ -347,12 +365,13 @@ final class StreamAudioStream {
     private let packetBytes: Int
     private var frames: Int { config.packetDurationMs * 48 }
 
-    init(ctx: UInt32, sound: SoundControl, config: StreamAudioConfig, launch: StreamLaunch) throws {
+    init(sound: SoundControl, config: StreamAudioConfig, launch: StreamLaunch) throws {
         guard [2, 6, 8].contains(config.channels), config.streams == config.channels / 2,
               config.coupledStreams == config.streams, config.mapping == (0..<config.channels).map(UInt8.init),
               [5, 10].contains(config.packetDurationMs) else { throw StreamError("unsupported audio configuration") }
-        self.ctx = ctx; self.sound = sound; self.config = config; self.launch = launch
-        setTap = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "krun_snd_set_playback_tap").map { unsafeBitCast($0, to: SetTap.self) }
+        self.control = sound.control; self.sound = sound; self.config = config; self.launch = launch
+        setTap = krunSoundSymbol("krun_snd_control_set_playback_tap", krun_snd_control_set_playback_tap_fn.self)
+        clearTap = krunSoundSymbol("krun_snd_control_clear_playback_tap", krun_snd_control_clear_playback_tap_fn.self)
         ring = StreamAudioRing(channels: config.channels, packetDurationMs: config.packetDurationMs)
         fec = try StreamAudioFEC()
         pcm = .allocate(capacity: config.packetDurationMs * 48 * config.channels)
@@ -412,15 +431,16 @@ final class StreamAudioStream {
             clock.schedule(deadline: .now(), repeating: .milliseconds(config.packetDurationMs), leeway: .microseconds(300))
             clock.setEventHandler { [weak self] in self?.tick() }
             timer = clock; clock.resume()
-            if let setTap {
-                let result = setTap(ctx, { samples, frames, rate, channels, positions, context in
-                    guard let samples, let positions, let context else { return }
-                    let ring = Unmanaged<StreamAudioRing>.fromOpaque(context).takeUnretainedValue()
-                    ring.push(samples, frames: Int(frames), rate: Int(rate), positions: UnsafeBufferPointer(start: positions, count: Int(channels)))
-                }, Unmanaged.passUnretained(ring).toOpaque())
-                tapped = result == 0
-                if !tapped { log("stream: guest playback tap unavailable (\(result)); streaming silent audio") }
-            } else { log("stream: libkrun has no krun_snd_set_playback_tap; streaming silent audio (rebuild host/libkrun)") }
+            if let control, let setTap, clearTap != nil {
+                let data = Unmanaged.passRetained(ring)
+                if let tap = krun_vtable_handle_new(UInt32(KRUN_SND_PLAYBACK_TAP_TYPE_TAG), Self.tapVtable, data.toOpaque()) {
+                    setTap(control, tap)
+                    tapped = true
+                } else {
+                    data.release()
+                }
+            }
+            if !tapped { log("stream: guest playback tap unavailable; streaming silent audio") }
             DispatchQueue.main.async { [sound, launch] in sound.setStreamingMuted(!launch.playAudioOnHost) }
         }
     }
@@ -428,7 +448,10 @@ final class StreamAudioStream {
     func stop() {
         let finish = {
             guard !self.stopped else { return }
-            if self.tapped { _ = self.setTap?(self.ctx, nil, nil); self.tapped = false }
+            if self.tapped, let control = self.control {
+                self.clearTap?(control)
+                self.tapped = false
+            }
             self.stopped = true; self.running = false
             self.timer?.cancel(); self.timer = nil
             self.source?.cancel(); self.source = nil

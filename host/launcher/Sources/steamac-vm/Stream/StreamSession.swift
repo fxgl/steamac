@@ -54,7 +54,7 @@ final class StreamSession {
             let video = try StreamVideoStream(config: vc, capture: environment.capture)
             self.video = video
             video.onError = { [weak self] message in DispatchQueue.main.async { self?.finish(message) } }
-            let audio = try StreamAudioStream(ctx: environment.ctx, sound: environment.sound, config: ac, launch: launch)
+            let audio = try StreamAudioStream(sound: environment.sound, config: ac, launch: launch)
             self.audio = audio
             let control = try StreamControl(key: launch.aesKey, clientAddress: launch.clientAddress,
                 connectData: secrets.controlConnectData, onInput: { [input = environment.input] in input.handle($0) },

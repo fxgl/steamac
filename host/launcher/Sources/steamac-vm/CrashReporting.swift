@@ -378,7 +378,7 @@ enum CrashReporting {
         if let rev = Bundle.main.object(forInfoDictionaryKey: "SteamacKosmicKrispRevision") as? String { t["kk_patch"] = rev }
         t["vulkan_driver"] = options.vulkanDriver.rawValue
         t["wmtr"] = options.wmtrLibrary == nil ? "off" : "on"
-        for (tag, lib) in [("libkrun", "libkrun.1.dylib"), ("virglrenderer", "libvirglrenderer.1.dylib"),
+        for (tag, lib) in [("libkrun", "libkrun.2.dylib"), ("virglrenderer", "libvirglrenderer.1.dylib"),
                            ("moltenvk", "libMoltenVK.dylib"), ("kosmickrisp", "libvulkan_kosmickrisp.dylib")] {
             if let uuid = loadedImageUUID(suffix: "/" + lib) { t[tag] = uuid }
         }
@@ -909,7 +909,7 @@ enum CrashReporting {
     /// "VM process killed" report) or SIGTERM (term: none), logs a sample shader compile failure
     /// (shader) or a guest GPU teardown then one real device loss (gpu-teardown: one report, the
     /// device loss), or (panic) boots with a kernel command line longer than libkrun's 2048-byte
-    /// limit: `Cmdline::insert_str().unwrap()` panics inside krun_start_enter, and a panic cannot
+    /// limit: `Cmdline::insert_str().unwrap()` panics inside krun_vmm_builder_build, and a panic cannot
     /// unwind out of the extern "C" function, so Rust aborts the process.
     static func runTests(_ options: inout Options) {
         guard configured, options.sentryTestEvent || options.sentryTestCrash != nil else { return }
@@ -931,7 +931,7 @@ enum CrashReporting {
         }
         guard role == .vm, let mode = options.sentryTestCrash else { return }
         if mode == "panic" {
-            log("sentry test: booting with a 2100-byte kernel command line (libkrun panics in krun_start_enter)")
+            log("sentry test: booting with a 2100-byte kernel command line (libkrun panics in krun_vmm_builder_build)")
             options.cmdline += " steamac.sentrytest=" + String(repeating: "x", count: 2100)
             return
         }

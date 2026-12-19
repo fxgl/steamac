@@ -2,10 +2,10 @@
 // disks, gvproxy virtio-net, Venus GPU, one display, hvc0 + fx.progress console ports) but
 // without a window or input devices, and takes commands on a FIFO while the VM runs:
 //
-//   resize W H WMM HMM   krun_display_resize(ctx, 0, W, H, WMM, HMM)
+//   resize W H WMM HMM   krun_display_resize(0, W, H, WMM, HMM)
 //   dump PATH            write the last presented frame as PNG
 //
-// The display backend logs every configure_scanout (scanout and display size) on stderr.
+// The display backend logs every framebuffer reconfiguration on stderr.
 // Run by resize-test.sh; libkrun exits the process when the guest powers off.
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
@@ -24,7 +24,7 @@
 #include <util.h>
 
 #include <libkrun.h>
-#include <libkrun_display.h>
+#include <libkrun_steamac_gpu.h>
 
 static double start_time;
 
@@ -53,103 +53,193 @@ static void die(const char *what, long r)
 
 #define KRUN(call)                                                                                 \
     do {                                                                                           \
-        int32_t r_ = (call);                                                                       \
-        if (r_ < 0)                                                                                \
-            die(#call, r_);                                                                        \
+        KrunResult r_ = (call);                                                                     \
+        if (r_ != 0) {                                                                             \
+            say("%s failed: %s", #call, krun_result_name_cstr(r_));                                  \
+            exit(1);                                                                               \
+        }                                                                                          \
     } while (0)
 
-// --- display backend: one scanout, double buffered (alloc_frame hands out the back buffer,
-//     present_frame makes it the front one)
+static void *required(void *handle, const char *name)
+{
+    if (!handle)
+        die(name, -1);
+    return handle;
+}
+
+// The worker uses the back buffer until it presents or abandons its frame.
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t *bufs[2];
 static uint32_t width, height, format;
+static uint32_t boot_width, boot_height;
+static uint16_t boot_width_mm, boot_height_mm;
 static int front;
-static int have_frame;
+static bool allocated, have_frame;
 static unsigned long presents;
 
-static int32_t disp_create(void **instance, const void *userdata, const void *reserved)
+static KrunResult disp_info(void *data, uint32_t id, KrunDisplayInfoWriter writer, KrunError *err)
 {
-    (void)userdata;
-    (void)reserved;
-    *instance = NULL;
-    return 0;
+    (void)data;
+    (void)err;
+    if (id == 0) {
+        krun_display_info_writer_size(writer, boot_width, boot_height);
+        krun_display_info_writer_physical_size(writer, boot_width_mm, boot_height_mm);
+    }
+    krun_display_info_writer_destroy(writer);
+    return id == 0 ? 0 : KRUN_ERROR_DISPLAY_BACKEND_INVALID_SCANOUT_ID;
 }
 
-static int32_t disp_configure(void *instance, uint32_t id, uint32_t dw, uint32_t dh, uint32_t w,
-                              uint32_t h, uint32_t fmt)
+static KrunResult disp_configure(void *data, uint32_t id, uint32_t w, uint32_t h,
+                                 uint32_t fmt, KrunError *err)
 {
-    (void)instance;
+    (void)data;
+    (void)err;
     if (id != 0)
-        return KRUN_DISPLAY_ERR_INVALID_SCANOUT_ID;
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_SCANOUT_ID;
+    if (!w || !h || w > 16384 || h > 16384)
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_PARAM;
+
     pthread_mutex_lock(&lock);
-    if (w != width || h != height) {
+    if (w != width || h != height || fmt != format) {
+        uint8_t *next[2] = {calloc((size_t)w * h, 4), calloc((size_t)w * h, 4)};
+        if (!next[0] || !next[1]) {
+            free(next[0]);
+            free(next[1]);
+            pthread_mutex_unlock(&lock);
+            return KRUN_ERROR_DISPLAY_BACKEND_OUT_OF_BUFFERS;
+        }
         for (int i = 0; i < 2; i++) {
             free(bufs[i]);
-            bufs[i] = calloc((size_t)w * h, 4);
+            bufs[i] = next[i];
         }
-        have_frame = 0;
+        allocated = have_frame = false;
     }
     width = w;
     height = h;
     format = fmt;
     pthread_mutex_unlock(&lock);
-    say("configure_scanout: scanout %ux%u format %u, display %ux%u", w, h, fmt, dw, dh);
+    say("configure_scanout: scanout %ux%u format %u", w, h, fmt);
     return 0;
 }
 
-static int32_t disp_disable(void *instance, uint32_t id)
+static KrunResult disp_disable(void *data, uint32_t id, KrunError *err)
 {
-    (void)instance;
+    (void)data;
+    (void)err;
+    if (id != 0)
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_SCANOUT_ID;
+    pthread_mutex_lock(&lock);
+    for (int i = 0; i < 2; i++) {
+        free(bufs[i]);
+        bufs[i] = NULL;
+    }
+    width = height = 0;
+    allocated = have_frame = false;
+    pthread_mutex_unlock(&lock);
     say("disable_scanout %u", id);
     return 0;
 }
 
-static int32_t disp_alloc(void *instance, uint32_t id, uint8_t **buffer, size_t *size)
+static KrunResult disp_alloc(void *data, uint32_t id, uint32_t *frame, KrunError *err)
 {
-    (void)instance;
-    if (id != 0)
-        return KRUN_DISPLAY_ERR_INVALID_SCANOUT_ID;
-    pthread_mutex_lock(&lock);
-    *buffer = bufs[!front];
-    *size = (size_t)width * height * 4;
-    pthread_mutex_unlock(&lock);
+    (void)data;
+    (void)err;
+    if (id != 0 || !width)
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_SCANOUT_ID;
+    if (allocated)
+        return KRUN_ERROR_DISPLAY_BACKEND_OUT_OF_BUFFERS;
+    allocated = true;
+    *frame = 0;
     return 0;
 }
 
-static int32_t disp_present(void *instance, uint32_t id, uint32_t frame_id,
-                            const struct krun_rect *damage)
+static KrunResult disp_buffer(void *data, uint32_t frame, KrunBytesMut *buffer, KrunError *err)
 {
-    (void)instance;
-    (void)frame_id;
+    (void)data;
+    (void)err;
+    if (frame != 0 || !allocated)
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_PARAM;
+    *buffer = (KrunBytesMut){.data = bufs[!front], .len = (size_t)width * height * 4};
+    return 0;
+}
+
+static void disp_release(void *data, uint32_t frame)
+{
+    (void)data;
+    if (frame == 0)
+        allocated = false;
+}
+
+static KrunResult disp_present(void *data, uint32_t id, uint32_t frame, const KrunRect *damage,
+                               KrunError *err)
+{
     (void)damage;
+    (void)err;
+    if (frame != 0 || !allocated)
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_PARAM;
+    disp_release(data, frame);
     if (id != 0)
-        return KRUN_DISPLAY_ERR_INVALID_SCANOUT_ID;
+        return KRUN_ERROR_DISPLAY_BACKEND_INVALID_SCANOUT_ID;
     pthread_mutex_lock(&lock);
     front = !front;
-    have_frame = 1;
+    have_frame = true;
     presents++;
     pthread_mutex_unlock(&lock);
     return 0;
 }
 
+static KrunDisplayContext disp_create(void *data, KrunError *err)
+{
+    (void)err;
+    static const KrunDisplayContextVtable context = KRUN_VTABLE(KrunDisplayContextVtable,
+        .display_info = disp_info,
+        .configure_scanout_frame = disp_configure,
+        .disable_scanout = disp_disable,
+        .alloc_frame = disp_alloc,
+        .frame_buffer = disp_buffer,
+        .present_frame = disp_present,
+        .release_frame = disp_release,
+    );
+    return required(krun_vtable_handle_new(KRUN_DISPLAY_CONTEXT_TYPE_TAG, &context, data),
+                    "create display context");
+}
+
+static uint32_t disp_max_displays(void *data)
+{
+    (void)data;
+    return 1;
+}
+
+static uint64_t disp_features(void *data)
+{
+    (void)data;
+    return KRUN_DISPLAY_FEATURES_BASIC_FRAMEBUFFER;
+}
+
+static const KrunDisplayBackendVtable display_backend = KRUN_VTABLE(KrunDisplayBackendVtable,
+    .max_displays = disp_max_displays,
+    .features = disp_features,
+    .create_context = disp_create,
+);
+
 // Byte offsets of R, G, B in a pixel; virtio-gpu format names give the memory byte order.
 static int rgb_offsets(uint32_t fmt, int off[3])
 {
     switch (fmt) {
-    case KRUN_DISPLAY_FORMAT_B8G8R8A8_UNORM:
-    case KRUN_DISPLAY_FORMAT_B8G8R8X8_UNORM:
+    case KRUN_RESOURCE_FORMAT_B_G_R_A:
+    case KRUN_RESOURCE_FORMAT_B_G_R_X:
         off[0] = 2, off[1] = 1, off[2] = 0;
         return 0;
-    case KRUN_DISPLAY_FORMAT_A8R8G8B8_UNORM:
-    case KRUN_DISPLAY_FORMAT_X8R8G8B8_UNORM:
+    case KRUN_RESOURCE_FORMAT_A_R_G_B:
+    case KRUN_RESOURCE_FORMAT_X_R_G_B:
         off[0] = 1, off[1] = 2, off[2] = 3;
         return 0;
-    case KRUN_DISPLAY_FORMAT_R8G8B8A8_UNORM:
-    case KRUN_DISPLAY_FORMAT_R8G8B8X8_UNORM:
+    case KRUN_RESOURCE_FORMAT_R_G_B_A:
+    case KRUN_RESOURCE_FORMAT_R_G_B_X:
         off[0] = 0, off[1] = 1, off[2] = 2;
         return 0;
-    case KRUN_DISPLAY_FORMAT_X8B8G8R8_UNORM:
-    case KRUN_DISPLAY_FORMAT_A8B8G8R8_UNORM:
+    case KRUN_RESOURCE_FORMAT_X_B_G_R:
+    case KRUN_RESOURCE_FORMAT_A_B_G_R:
         off[0] = 3, off[1] = 2, off[2] = 1;
         return 0;
     }
@@ -199,8 +289,6 @@ static void dump(const char *path)
 }
 
 // --- control FIFO
-static uint32_t ctx;
-
 static void *control_thread(void *arg)
 {
     const char *fifo = arg;
@@ -215,7 +303,7 @@ static void *control_thread(void *arg)
         unsigned w, h, wmm, hmm;
         char path[4000];
         if (sscanf(line, "resize %u %u %u %u", &w, &h, &wmm, &hmm) == 4) {
-            int32_t r = krun_display_resize(ctx, 0, w, h, (uint16_t)wmm, (uint16_t)hmm);
+            int32_t r = krun_display_resize(0, w, h, (uint16_t)wmm, (uint16_t)hmm);
             say("krun_display_resize(%ux%u, %ux%u mm) = %d", w, h, wmm, hmm, r);
         } else if (sscanf(line, "dump %3999s", path) == 1) {
             dump(path);
@@ -290,18 +378,12 @@ int main(int argc, char **argv)
     if (!kernel || !initrd || !ndisks || !net || !console || !control)
         usage();
 
-    KRUN(krun_init_log(KRUN_LOG_TARGET_DEFAULT, KRUN_LOG_LEVEL_WARN, KRUN_LOG_STYLE_AUTO, 0));
-    int32_t c = krun_create_ctx();
-    if (c < 0)
-        die("krun_create_ctx", c);
-    ctx = (uint32_t)c;
-    KRUN(krun_set_vm_config(ctx, (uint8_t)cpus, mem));
-    KRUN(krun_disable_implicit_vsock(ctx));
-    KRUN(krun_disable_implicit_console(ctx));
-
-    int con = krun_add_virtio_console_multiport(ctx);
-    if (con < 0)
-        die("krun_add_virtio_console_multiport", con);
+    KRUN(krun_init_log(-1, KRUN_LOG_LEVEL_WARN, KRUN_LOG_STYLE_AUTO, 0, NULL));
+    KrunVmmBuilder builder = required(krun_vmm_builder_new(), "create VMM builder");
+    KRUN(krun_vmm_builder_vcpus(builder, (uint8_t)cpus, NULL));
+    KRUN(krun_vmm_builder_ram_mib(builder, mem, NULL));
+    KrunMmioDeviceManager devices = required(krun_mmio_device_manager_new(), "create MMIO manager");
+    KrunConsoleBuilder con = required(krun_console_device_builder(), "create console builder");
     int master, slave;
     if (openpty(&master, &slave, NULL, NULL, NULL) < 0)
         die("openpty", -errno);
@@ -312,15 +394,21 @@ int main(int argc, char **argv)
         die("open console log", -errno);
     pthread_t t;
     pthread_create(&t, NULL, console_thread, console_fds);
-    KRUN(krun_add_console_port_tty(ctx, (uint32_t)con, "", slave));
+    KRUN(krun_console_builder_add_tty_port(con, KRUN_STR(""), slave, NULL));
     // The guest's progress agent writes boot progress here; nothing reads it but the sink.
     int progress_in[2];
     if (pipe(progress_in) < 0)
         die("pipe", -errno);
-    KRUN(krun_add_console_port_inout(ctx, (uint32_t)con, "fx.progress", progress_in[0],
-                                     open("/dev/null", O_WRONLY)));
+    int progress_out = open("/dev/null", O_WRONLY);
+    if (progress_out < 0)
+        die("open progress sink", -errno);
+    KRUN(krun_console_builder_add_inout_port(con, KRUN_STR("fx.progress"), progress_in[0],
+                                             progress_out, NULL, NULL));
+    krun_mmio_device_manager_add(devices, required(krun_console_builder_build(con, NULL), "build console"));
 
-    KRUN(krun_set_kernel(ctx, kernel, KRUN_KERNEL_FORMAT_RAW, initrd, cmdline));
+    KrunPayload payload = required(krun_payload_load_external(KRUN_PATH(kernel), KRUN_KERNEL_FORMAT_RAW,
+                                  KRUN_PATH(initrd), KRUN_STR(cmdline), NULL), "load kernel payload");
+    krun_vmm_builder_payload(builder, payload);
     for (int i = 0; i < ndisks; i++) {
         char path[4096], id[4] = {'v', 'd', (char)('a' + i), 0};
         snprintf(path, sizeof(path), "%s", disks[i]);
@@ -328,30 +416,33 @@ int main(int argc, char **argv)
         bool ro = len > 3 && !strcmp(path + len - 3, ":ro");
         if (ro)
             path[len - 3] = 0;
-        KRUN(krun_add_disk2(ctx, id, path, KRUN_DISK_FORMAT_RAW, ro));
+        KrunBlockDevice disk = required(krun_block_device_new(KRUN_STR(id), KRUN_PATH(path),
+                                        KRUN_DISK_FORMAT_RAW, NULL), "create block device");
+        krun_block_device_set_read_only(disk, ro);
+        krun_mmio_device_manager_add(devices, disk);
     }
 
-    KRUN(krun_set_gpu_options2(ctx, VIRGLRENDERER_VENUS | VIRGLRENDERER_NO_VIRGL,
-                               (uint64_t)shm << 20));
-    KRUN(krun_add_display(ctx, w, h));
-    KRUN(krun_display_set_physical_size(ctx, 0, (uint16_t)wmm, (uint16_t)hmm));
-    struct krun_display_backend display = {
-        .features = KRUN_DISPLAY_FEATURE_BASIC_FRAMEBUFFER,
-        .create = disp_create,
-        .vtable.basic_framebuffer = {
-            .disable_scanout = disp_disable,
-            .configure_scanout = disp_configure,
-            .alloc_frame = disp_alloc,
-            .present_frame = disp_present,
-        },
-    };
-    KRUN(krun_set_display_backend(ctx, &display, sizeof(display)));
+    boot_width = w;
+    boot_height = h;
+    boot_width_mm = (uint16_t)wmm;
+    boot_height_mm = (uint16_t)hmm;
+    KrunGpuDevice gpu = required(krun_gpu_device_new(KRUN_GPU_CAPSET_VENUS, NULL), "create GPU");
+    krun_gpu_device_set_shm_size(gpu, (uint64_t)shm << 20);
+    krun_gpu_device_set_display_backend(gpu, required(krun_vtable_handle_new(
+        KRUN_DISPLAY_BACKEND_TYPE_TAG, &display_backend, NULL), "create display backend"));
+    krun_mmio_device_manager_add(devices, gpu);
 
     uint8_t mac[6] = {0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee}; // gvproxy's static lease
-    KRUN(krun_add_net_unixgram(ctx, net, -1, mac, COMPAT_NET_FEATURES, NET_FLAG_VFKIT));
+    // Virtio-net checksum and TSO4/UFO offload bits used by gvproxy.
+    const uint32_t features = (1u << 0) | (1u << 1) | (1u << 7) | (1u << 10) | (1u << 11) | (1u << 14);
+    KrunNetDevice nic = required(krun_net_device_new_unixgram_path(KRUN_STR("net0"), KRUN_PATH(net), mac,
+                                  features, KRUN_NET_FLAGS_VFKIT, NULL), "create network device");
+    krun_mmio_device_manager_add(devices, nic);
+    krun_vmm_builder_devices(builder, devices);
+    KrunVmm vm = required(krun_vmm_builder_build(builder, NULL), "build VMM");
 
     pthread_create(&t, NULL, control_thread, (void *)control);
     say("booting: display %ux%u, %ux%u mm", w, h, wmm, hmm);
-    int32_t r = krun_start_enter(ctx);
-    die("krun_start_enter", r);
+    KRUN(krun_vmm_run_and_exit(vm, NULL));
+    die("krun_vmm_run_and_exit returned", 0);
 }
