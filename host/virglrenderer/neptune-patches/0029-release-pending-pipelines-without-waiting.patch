@@ -1,0 +1,44 @@
+Subject: [PATCH] neptune: release pending pipelines without waiting for compilation
+Source: UTM Neptune, pinned by guest/neptune/source.env
+
+A final COM release used to run a queued pipeline job on the ring or
+wait for a busy worker. This held up unrelated commands during shader
+warmup. The release is already ordered after earlier uses. A pending
+job owns its inputs, so let it finish on a worker and drop the result
+if the guest has released the id or assigned it to a different job.
+
+diff --git a/src/neptune/npt_context.c b/src/neptune/npt_context.c
+--- a/src/neptune/npt_context.c
++++ b/src/neptune/npt_context.c
+@@ -527,11 +527,10 @@
+    mtx_lock(&ctx->object_mutex);
+    struct hash_entry *entry =
+       _mesa_hash_table_search(ctx->object_table, &job->guest_id);
+-   /* Every path that removes an id settles it first, so the entry is
+-    * still there and still ours. */
++   /* The guest can release the pipeline, or reuse its id, before
++    * compilation finishes. Only publish to this job's own entry. */
+    struct npt_object *e = entry ? entry->data : NULL;
+-   assert(e && e->pending == job);
+-   if (e) {
++   if (e && e->pending == job) {
+       e->pending = NULL;
+       if (obj) {
+          e->host_ptr = obj;
+@@ -893,13 +892,13 @@
+    mtx_lock(&ctx->object_mutex);
+    struct hash_entry *entry =
+       _mesa_hash_table_search(ctx->object_table, &guest_id);
+-   struct npt_object *e =
+-      npt_context_settle_locked(ctx, entry ? entry->data : NULL);
++   /* A pending pipeline owns its inputs. The worker will drop the
++    * result if this was the final release. */
++   struct npt_object *e = entry ? entry->data : NULL;
+    if (!e) {
+       mtx_unlock(&ctx->object_mutex);
+       return;
+    }
+-   entry = _mesa_hash_table_search(ctx->object_table, &guest_id);
+    void *obj = e->host_ptr;
+    if (obj && e->regs > 1) {
+       /* A surplus registration: the id stays, with the state keyed by
