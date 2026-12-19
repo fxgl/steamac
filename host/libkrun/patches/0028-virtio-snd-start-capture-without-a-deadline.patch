@@ -25,16 +25,16 @@ turn into IO_ERR at the time it is answered.
 
 Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
 ---
- .../src/virtio/snd/audio_backends/capture.rs  | 578 +++++++++++++-----
- .../snd/audio_backends/capture_silence.rs     |   5 +
- .../virtio/snd/audio_backends/coreaudio.rs    | 184 ++++--
- 3 files changed, 575 insertions(+), 192 deletions(-)
+ .../src/virtio/snd/audio_backends/capture.rs       | 623 ++++++++++++++++-----
+ .../virtio/snd/audio_backends/capture_silence.rs   |   5 +
+ .../src/virtio/snd/audio_backends/coreaudio.rs     | 176 ++++--
+ 3 files changed, 611 insertions(+), 193 deletions(-)
 
 diff --git a/src/devices/src/virtio/snd/audio_backends/capture.rs b/src/devices/src/virtio/snd/audio_backends/capture.rs
-index ca1a2cc..53f2c9d 100644
+index ca1a2cc..d5349a8 100644
 --- a/src/devices/src/virtio/snd/audio_backends/capture.rs
 +++ b/src/devices/src/virtio/snd/audio_backends/capture.rs
-@@ -1,9 +1,14 @@
+@@ -1,31 +1,78 @@
  // SPDX-License-Identifier: Apache-2.0 or BSD-3-Clause
  // Keep potentially blocking microphone/TCC calls off virtio's control and playback threads.
 -use std::sync::{mpsc, Arc, Condvar, Mutex};
@@ -44,14 +44,44 @@ index ca1a2cc..53f2c9d 100644
 +// not; a start is only abandoned when a later stop() or start() replaced it. A start that
 +// failed, and a running capture whose Poll reports an error, is tried again every
 +// POLL_INTERVAL until it works or the request is replaced.
++use std::sync::atomic::{AtomicBool, Ordering};
 +use std::sync::{Arc, Condvar, Mutex};
  use std::time::{Duration, Instant};
  
 -const START_TIMEOUT: Duration = Duration::from_millis(200);
  const POLL_INTERVAL: Duration = Duration::from_secs(1);
  
++/// Input callbacks can keep firing while every render fails. Track actual device
++/// delivery, not callback activity or ring writes (a slow guest can fill the ring).
++#[derive(Default)]
++pub(super) struct InputProgress(AtomicBool);
++
++impl InputProgress {
++    /// The first poll after a start or pause may cover only part of an interval.
++    pub(super) fn reset(&self) {
++        self.0.store(true, Ordering::Relaxed);
++    }
++
++    pub(super) fn rendered(&self, status: i32, bytes: usize) -> bool {
++        if status != 0 || bytes == 0 {
++            return false;
++        }
++        self.0.store(true, Ordering::Relaxed);
++        true
++    }
++
++    pub(super) fn poll(&self) -> Result<(), String> {
++        if self.0.swap(false, Ordering::Relaxed) {
++            Ok(())
++        } else {
++            Err("the input device stopped delivering audio".into())
++        }
++    }
++}
++
  pub(super) enum Operation<P> {
-@@ -12,20 +17,33 @@ pub(super) enum Operation<P> {
+     Start(P),
+     Stop,
      Poll,
  }
  
@@ -93,7 +123,7 @@ index ca1a2cc..53f2c9d 100644
      quit: bool,
  }
  
-@@ -35,7 +53,7 @@ struct Shared<P> {
+@@ -35,7 +82,7 @@ struct Shared<P> {
  }
  
  enum Work<P> {
@@ -102,7 +132,7 @@ index ca1a2cc..53f2c9d 100644
      Stop,
      Poll,
      Quit,
-@@ -45,16 +63,18 @@ pub(super) struct CaptureWorker<P> {
+@@ -45,16 +92,18 @@ pub(super) struct CaptureWorker<P> {
      shared: Arc<Shared<P>>,
  }
  
@@ -124,7 +154,7 @@ index ca1a2cc..53f2c9d 100644
                  quit: false,
              }),
              cv: Condvar::new(),
-@@ -78,16 +98,20 @@ impl<P: Send + 'static> CaptureWorker<P> {
+@@ -78,16 +127,20 @@ impl<P: Send + 'static> CaptureWorker<P> {
                                  break Work::Stop;
                              }
                              if let Some(req) = state.start_pending.take() {
@@ -148,7 +178,7 @@ index ca1a2cc..53f2c9d 100644
                              }
                              let (guard, _) =
                                  worker.cv.wait_timeout(state, next_poll - now).unwrap();
-@@ -100,32 +124,59 @@ impl<P: Send + 'static> CaptureWorker<P> {
+@@ -100,32 +153,59 @@ impl<P: Send + 'static> CaptureWorker<P> {
                              let _ = handle(Operation::Stop);
                          }
                          Work::Poll => {
@@ -229,7 +259,7 @@ index ca1a2cc..53f2c9d 100644
                                  let _ = handle(Operation::Stop);
                              }
                          }
-@@ -136,35 +187,35 @@ impl<P: Send + 'static> CaptureWorker<P> {
+@@ -136,35 +216,35 @@ impl<P: Send + 'static> CaptureWorker<P> {
          Ok(Self { shared })
      }
  
@@ -288,7 +318,7 @@ index ca1a2cc..53f2c9d 100644
          self.shared.cv.notify_one();
      }
  }
-@@ -174,6 +225,8 @@ impl<P> Drop for CaptureWorker<P> {
+@@ -174,6 +254,8 @@ impl<P> Drop for CaptureWorker<P> {
          let mut state = self.shared.state.lock().unwrap();
          state.generation = state.generation.wrapping_add(1);
          state.start_pending = None;
@@ -297,14 +327,13 @@ index ca1a2cc..53f2c9d 100644
          state.quit = true;
          self.shared.cv.notify_one();
      }
-@@ -182,111 +235,340 @@ impl<P> Drop for CaptureWorker<P> {
+@@ -182,111 +264,358 @@ impl<P> Drop for CaptureWorker<P> {
  #[cfg(test)]
  mod tests {
      use super::*;
-+    use std::sync::atomic::{AtomicBool, Ordering};
 +    use std::sync::mpsc;
  
--    #[test]
+     #[test]
 -    fn blocked_start_times_out_and_late_start_is_stopped() {
 -        let (entered_tx, entered_rx) = mpsc::channel();
 -        let (unblock_tx, unblock_rx) = mpsc::channel();
@@ -314,6 +343,24 @@ index ca1a2cc..53f2c9d 100644
 -                Operation::Start(()) => {
 -                    entered_tx.send(()).unwrap();
 -                    unblock_rx.recv().unwrap();
++    fn failed_or_empty_renders_do_not_keep_capture_alive() {
++        let input = InputProgress::default();
++        input.reset();
++        assert_eq!(input.poll(), Ok(()));
++        assert!(input.rendered(0, 512));
++        assert!(!input.rendered(-1, 512));
++        assert_eq!(input.poll(), Ok(())); // One good buffer is enough.
++        for _ in 0..10 {
++            assert!(!input.rendered(-1, 512)); // Unchanged buffer size on failure.
++            assert!(!input.rendered(0, 0));
++        }
++        assert_eq!(input.poll(), Err("the input device stopped delivering audio".into()));
++        input.reset();
++        assert_eq!(input.poll(), Ok(()));
++        assert!(input.rendered(0, 512));
++        assert_eq!(input.poll(), Ok(()));
++    }
++
 +    /// No request may take longer than this to hand over: it runs on virtio's control thread.
 +    const PROMPT: Duration = Duration::from_millis(20);
 +
@@ -562,18 +609,10 @@ index ca1a2cc..53f2c9d 100644
 +        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Start(2));
 +        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Ready(1));
 +        assert_eq!(stream.state(), LIVE);
-     }
- 
++    }
++
 +    /// START twice without STOP: the first start is abandoned, not reported as ready.
-     #[test]
--    fn blocked_stop_times_out_and_cancels_queued_start() {
--        let (stop_entered_tx, stop_entered_rx) = mpsc::channel();
--        let (unblock_tx, unblock_rx) = mpsc::channel();
--        let (started_tx, started_rx) = mpsc::channel();
--        let worker = CaptureWorker::new(move |op| {
--            match op {
--                Operation::Start(()) => {
--                    let _ = started_tx.send(());
++    #[test]
 +    fn second_start_replaces_the_first() {
 +        let (worker, stream, rx) = rig(
 +            |_| {
@@ -589,11 +628,19 @@ index ca1a2cc..53f2c9d 100644
 +        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Start(2));
 +        assert_eq!(next(&rx, Duration::from_secs(1)), Event::Ready(1));
 +        assert_eq!(stream.state(), LIVE);
-+    }
-+
+     }
+ 
 +    /// No microphone or permission denied: silent with the reason, retried once a second, and
 +    /// live as soon as a start works (microphone plugged in, permission granted).
-+    #[test]
+     #[test]
+-    fn blocked_stop_times_out_and_cancels_queued_start() {
+-        let (stop_entered_tx, stop_entered_rx) = mpsc::channel();
+-        let (unblock_tx, unblock_rx) = mpsc::channel();
+-        let (started_tx, started_rx) = mpsc::channel();
+-        let worker = CaptureWorker::new(move |op| {
+-            match op {
+-                Operation::Start(()) => {
+-                    let _ = started_tx.send(());
 +    fn failed_start_stays_silent_and_is_retried_until_it_works() {
 +        let mut calls = 0;
 +        let (worker, stream, rx) = rig(
@@ -742,7 +789,7 @@ index 07e01cf..3d389fa 100644
      /// not the length of an individual descriptor or the unwritten tail of a frame.
      pub(super) fn until(&self, now: Instant, bytes: u64) -> Duration {
 diff --git a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
-index ac76a26..1a32aa9 100644
+index ac76a26..4a3440c 100644
 --- a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
 +++ b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
 @@ -17,12 +17,13 @@
@@ -770,7 +817,7 @@ index ac76a26..1a32aa9 100644
      Direction, Error, Result, SndControl, Stream,
  };
 -use super::capture::{CaptureWorker, Operation};
-+use super::capture::{CaptureWorker, Operation, Outcome};
++use super::capture::{CaptureWorker, InputProgress, Operation, Outcome};
  use super::capture_silence::SilentClock;
  use super::channel_layout::{self, Mixer, MAX_CHANNELS, MAX_DEVICE_CHANNELS};
  use super::{control_stage, AudioBackend};
@@ -788,7 +835,7 @@ index ac76a26..1a32aa9 100644
  
  macro_rules! trace {
      ($($arg:tt)*) => {
-@@ -629,9 +627,15 @@ struct Shared {
+@@ -629,9 +627,16 @@ struct Shared {
      silence_bytes: AtomicU64,
      /// Capture: the unit to pull the input from.
      unit: AtomicPtr<c_void>,
@@ -803,60 +850,54 @@ index ac76a26..1a32aa9 100644
 +    capture_format: Mutex<Option<Format>>,
 +    /// Capture: input device and microphone permission of the last start, for the log.
 +    capture_device: Mutex<String>,
++    input_progress: InputProgress,
      /// Capture: AudioUnitRender target, touched only by the IO thread.
      scratch: UnsafeCell<Box<[u8]>>,
      /// Changed only while the output unit is stopped/uninitialized.
-@@ -673,6 +677,9 @@ impl Shared {
+@@ -673,6 +678,10 @@ impl Shared {
              silence_bytes: AtomicU64::new(0),
              unit: AtomicPtr::new(ptr::null_mut()),
              silent: Mutex::new(None),
 +            silent_warned: AtomicBool::new(false),
 +            capture_format: Mutex::new(None),
 +            capture_device: Mutex::new(String::new()),
++            input_progress: InputProgress::default(),
              scratch: UnsafeCell::new(scratch),
              mixer: UnsafeCell::new(Mixer::default()),
              wake,
-@@ -1584,6 +1591,8 @@ struct HostStream {
-     suspended: bool,
-     /// STEAMAC_SND_TRACE: callback count at the last heartbeat.
-     traced_callbacks: u64,
-+    /// Capture: input callback count at the last poll of a recording stream.
-+    polled_callbacks: Option<u64>,
- }
- 
- impl HostStream {
-@@ -1623,7 +1632,30 @@ impl HostStream {
-             output_restart_pending: false,
-             suspended: false,
-             traced_callbacks: 0,
-+            polled_callbacks: None,
-+        }
-+    }
-+
-+    /// Capture, once a second: Err when a recording stream gets nothing from its device (the
-+    /// unit did not restart after a device switch, or its callbacks stopped: unplugged).
-+    fn capture_stalled(&mut self) -> std::result::Result<(), String> {
-+        let recording = self.shared.running.load(Ordering::Acquire)
-+            && !self.suspended
-+            && !self.control.paused();
-+        if !recording {
-+            self.polled_callbacks = None;
-+            return Ok(());
+@@ -818,10 +827,10 @@ extern "C" fn render_input(
+             &mut abl,
+         )
+     };
+-    if status != 0 || !sh.running.load(Ordering::Acquire) {
++    let got = (abl.mBuffers[0].mDataByteSize as usize).min(scratch.len());
++    if !sh.running.load(Ordering::Acquire) || !sh.input_progress.rendered(status, got) {
+         return status;
+     }
+-    let got = (abl.mBuffers[0].mDataByteSize as usize).min(scratch.len());
+     let mut off = 0;
+     // SAFETY: the input callback is the ring's only producer.
+     let n = unsafe {
+@@ -1626,6 +1635,18 @@ impl HostStream {
          }
-+        if self.unit.as_ref().is_none_or(|u| !u.started) {
-+            self.polled_callbacks = None;
-+            return Err("the input device did not start again".into());
-+        }
-+        let callbacks = self.shared.callbacks.load(Ordering::Relaxed);
-+        if self.polled_callbacks.replace(callbacks) == Some(callbacks) {
-+            self.polled_callbacks = None;
-+            return Err("the input device stopped delivering audio".into());
-+        }
-+        Ok(())
      }
  
++    /// Check device delivery once per second while recording.
++    fn check_capture(&self) -> std::result::Result<(), String> {
++        if !self.shared.running.load(Ordering::Acquire) || self.suspended || self.control.paused() {
++            self.shared.input_progress.reset();
++            return Ok(());
++        }
++        if self.unit.as_ref().is_none_or(|u| !u.started) {
++            return Err("the input device did not start again".into());
++        }
++        self.shared.input_progress.poll()
++    }
++
      /// STEAMAC_SND_TRACE line with the host side of the stream (and the guest's, if given).
-@@ -2433,9 +2465,18 @@ extern "C" fn route_listener(
+     fn trace_state(&self, what: &str, guest: Option<&Stream>) {
+         if !*TRACE {
+@@ -2433,9 +2454,18 @@ extern "C" fn route_listener(
  fn pump_silence(inner: &Inner, id: usize) -> Option<Duration> {
      let mut silent = inner.shared[id].silent.lock().unwrap();
      let clock = silent.as_mut()?;
@@ -876,7 +917,7 @@ index ac76a26..1a32aa9 100644
      let remaining = |buf: &Buffer| (buf.desc_len() as usize).saturating_sub(buf.pos);
      while let Some(front) = buffers.front() {
          // One period may span descriptors, including in the middle of a frame. Wait for
-@@ -2525,38 +2566,88 @@ impl CoreAudioBackend {
+@@ -2525,25 +2555,32 @@ impl CoreAudioBackend {
              }
              let host = lock.clone();
              let streams = streams.clone();
@@ -889,7 +930,7 @@ index ac76a26..1a32aa9 100644
                      Operation::Start(fmt) => {
                          host.stop_unit();
                          host.shared.ring.clear();
-+                        host.polled_callbacks = None;
++                        host.shared.input_progress.reset();
                          host.guest_format = Some(fmt);
                          let device: AudioObjectID = object_property(
                              kAudioObjectSystemObject, kAudioHardwarePropertyDefaultInputDevice,
@@ -913,16 +954,12 @@ index ac76a26..1a32aa9 100644
                      }
                      Operation::Stop => {
                          host.shared.running.store(false, Ordering::Release);
-                         host.stop_unit();
-                         host.shared.ring.clear();
-+                        host.polled_callbacks = None;
-                         Ok(())
-                     }
+@@ -2554,9 +2591,51 @@ impl CoreAudioBackend {
                      Operation::Poll => {
                          host.apply_control(true);
                          host.housekeeping(&streams);
 -                        Ok(())
-+                        host.capture_stalled()
++                        host.check_capture()
                      }
                  }
 +            }, move |outcome| {
@@ -970,7 +1007,7 @@ index ac76a26..1a32aa9 100644
              }).map(Some).map_err(|err| Error::UnexpectedAudioBackendError(err.to_string()))
          }).collect::<Result<Vec<_>>>()?;
          let inner = Arc::new(Inner {
-@@ -2638,6 +2729,17 @@ impl CoreAudioBackend {
+@@ -2638,6 +2717,17 @@ impl CoreAudioBackend {
          Ok(())
      }
  
@@ -988,7 +1025,7 @@ index ac76a26..1a32aa9 100644
      fn trace(&self, host: &HostStream, what: &str) {
          if *TRACE {
              host.trace_state(what, Some(&self.inner.streams.read().unwrap()[host.id]));
-@@ -2715,9 +2817,7 @@ impl AudioBackend for CoreAudioBackend {
+@@ -2715,9 +2805,7 @@ impl AudioBackend for CoreAudioBackend {
          control_stage("the stream state lock");
          self.transition(stream_id, "prepare", PCMState::Prepare, PCMState::prepare)?;
          if let Some(capture) = &self.inner.capture[stream_id as usize] {
@@ -999,7 +1036,7 @@ index ac76a26..1a32aa9 100644
              self.inner.streams.write().unwrap()[stream_id as usize].buffers.clear();
              return Ok(());
          }
-@@ -2763,9 +2863,7 @@ impl AudioBackend for CoreAudioBackend {
+@@ -2763,9 +2851,7 @@ impl AudioBackend for CoreAudioBackend {
      fn release(&self, stream_id: u32) -> Result<()> {
          self.transition(stream_id, "release", PCMState::Release, PCMState::release)?;
          if let Some(capture) = &self.inner.capture[stream_id as usize] {
@@ -1010,7 +1047,7 @@ index ac76a26..1a32aa9 100644
              self.inner.streams.write().unwrap()[stream_id as usize].buffers.clear();
              return Ok(());
          }
-@@ -2788,21 +2886,21 @@ impl AudioBackend for CoreAudioBackend {
+@@ -2788,21 +2874,21 @@ impl AudioBackend for CoreAudioBackend {
                  &self.inner.streams.read().unwrap()[stream_id as usize].params,
              ).ok_or(Error::UnexpectedAudioBackendConfiguration)?;
              let shared = &self.inner.shared[stream_id as usize];
@@ -1047,7 +1084,7 @@ index ac76a26..1a32aa9 100644
              self.inner.wake.signal();
              return Ok(());
          }
-@@ -2839,9 +2937,7 @@ impl AudioBackend for CoreAudioBackend {
+@@ -2839,9 +2925,7 @@ impl AudioBackend for CoreAudioBackend {
      fn stop(&self, stream_id: u32) -> Result<()> {
          self.transition(stream_id, "stop", PCMState::Stop, PCMState::stop)?;
          if let Some(capture) = &self.inner.capture[stream_id as usize] {
