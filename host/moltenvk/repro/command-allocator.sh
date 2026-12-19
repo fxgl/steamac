@@ -1,6 +1,8 @@
 #!/bin/sh
 # STEAMAC-AK/AP/AN/AX: command storage diagnostics, not a reproduction of the
-# reported IOGPU allocation abort. Uses a private executable/ICD and no VM.
+# reported IOGPU allocation abort. STEAMAC-N2/N3: storage returns overlapping
+# a sibling's storage growth (IOGPUMetalDeviceShmemPool dealloc abort).
+# Uses a private executable/ICD and no VM.
 set -eu
 [ "${REPRO_DRIVER:-kosmickrisp}" = kosmickrisp ] || exit 2
 here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
@@ -18,7 +20,9 @@ printf '{"file_format_version":"1.0.1","ICD":{"library_path":"%s","api_version":
 export VK_DRIVER_FILES=$work/icd.json MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert
 export MTL_HUD_ENABLED=0
 export VKR_VULKAN_DRIVER="$kk"
-unset VK_ICD_FILENAMES MESA_KK_DEBUG REPRO_ALLOCATOR_PAIRS REPRO_ALLOCATOR_ROUNDS REPRO_ALLOCATOR_IDLE
+unset VK_ICD_FILENAMES MESA_KK_DEBUG REPRO_ALLOCATOR_PAIRS REPRO_ALLOCATOR_ROUNDS REPRO_ALLOCATOR_IDLE REPRO_ALLOCATOR_RACE
+REPRO_ALLOCATOR_RACE=1 env -u MTL_DEBUG_LAYER -u MTL_DEBUG_LAYER_ERROR_MODE "$work/command_allocator" > "$work/race.log" 2>&1 || { cat "$work/race.log"; exit 1; }
+grep '^OK command_allocator: .* rounds, no storage returned' "$work/race.log"
 REPRO_ALLOCATOR_IDLE=1 "$work/command_allocator" > "$work/idle.log" 2>&1 || { cat "$work/idle.log"; exit 1; }
 grep '^OK command_allocator: burst=' "$work/idle.log"
 MESA_KK_DEBUG=cbs "$work/command_allocator" > "$work/full.log" 2>&1 || { cat "$work/full.log"; exit 1; }
@@ -51,5 +55,5 @@ print(f'OK command storage: {len(records)} explicit snapshots, {len(limited)} bo
 PY
 if [ -n "${COMMAND_ALLOCATOR_LOG_DIR:-}" ]; then
     mkdir -p "$COMMAND_ALLOCATOR_LOG_DIR"
-    cp "$work/full.log" "$work/bounded.log" "$work/idle.log" "$COMMAND_ALLOCATOR_LOG_DIR/"
+    cp "$work/full.log" "$work/bounded.log" "$work/idle.log" "$work/race.log" "$COMMAND_ALLOCATOR_LOG_DIR/"
 fi

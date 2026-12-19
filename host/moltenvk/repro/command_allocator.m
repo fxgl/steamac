@@ -2,8 +2,10 @@
  * in MTLDevice.currentAllocatedSize) with the launcher's sampled peak.
  * Check bounded storage over completed render/compute recordings and readback
  * across implicit/explicit/pool resets, replay and abandoned recordings.
- * Sharing an allocator without resetting it is legal: do not assert exclusive
- * ownership or introduce a reset that could invalidate an executable sibling.
+ * STEAMAC-N2/N3 (REPRO_ALLOCATOR_RACE): a commit's storage returned on the
+ * feedback thread while a sibling grew storage in the same allocator broke
+ * IOGPU's accounting; releasing the allocator aborted in
+ * -[IOGPUMetalDeviceShmemPool dealloc].
  */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -12,7 +14,10 @@
 #include <vulkan/vulkan.h>
 #include <inttypes.h>
 #include <dlfcn.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -20,7 +25,13 @@
 #define REQUIRE(x, text) do { if (!(x)) { fprintf(stderr, "FAIL %s\n", text); exit(1); } } while (0)
 /* Strong test references would keep the very heaps we want to see freed. */
 static NSHashTable *allocators;
-static IMP original_new, original_reset;
+static IMP original_new, original_reset, original_return, original_begin, original_end;
+static atomic_bool hold_returns;
+static atomic_uint feedback_returns_in_flight, overlapping_returns;
+/* Metal command buffers between begin and end, and their allocators */
+static pthread_mutex_t encoding_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { id cmd, allocator; } encoding[64];
+static unsigned encoding_count;
 static uint64_t resets;
 static VkDevice dev;
 static VkQueue queue;
@@ -40,6 +51,50 @@ static void track_reset(id self, SEL selector)
     @synchronized(allocators) { if ([allocators containsObject:self]) resets++; }
     ((void (*)(id, SEL))original_reset)(self, selector);
 }
+static void track_begin(id self, SEL selector, id allocator)
+{
+    pthread_mutex_lock(&encoding_lock);
+    REQUIRE(encoding_count < 64, "too many Metal command buffers encoding");
+    encoding[encoding_count].cmd = self;
+    encoding[encoding_count++].allocator = allocator;
+    pthread_mutex_unlock(&encoding_lock);
+    ((void (*)(id, SEL, id))original_begin)(self, selector, allocator);
+}
+static void track_end(id self, SEL selector)
+{
+    ((void (*)(id, SEL))original_end)(self, selector);
+    pthread_mutex_lock(&encoding_lock);
+    for (unsigned i = 0; i < encoding_count; i++) {
+        if (encoding[i].cmd == self) {
+            encoding[i] = encoding[--encoding_count];
+            break;
+        }
+    }
+    pthread_mutex_unlock(&encoding_lock);
+}
+static bool allocator_encoding(id allocator)
+{
+    bool found = false;
+    pthread_mutex_lock(&encoding_lock);
+    for (unsigned i = 0; i < encoding_count && !found; i++)
+        found = encoding[i].allocator == allocator;
+    pthread_mutex_unlock(&encoding_lock);
+    return found;
+}
+/* IOGPU's return of a completed commit's storage on Metal's feedback thread.
+ * Beginning a reused Metal command buffer returns its old storage on the
+ * encoding (main) thread: never hold that one. */
+static void hold_return(id self, SEL selector, void *storage, uint32_t generation)
+{
+    const bool feedback = !pthread_main_np();
+    if (feedback) {
+        atomic_fetch_add(&feedback_returns_in_flight, 1);
+        while (atomic_load(&hold_returns)) usleep(50);
+        if (allocator_encoding(self)) atomic_fetch_add(&overlapping_returns, 1);
+    }
+    ((void (*)(id, SEL, void *, uint32_t))original_return)(self, selector, storage, generation);
+    if (feedback) atomic_fetch_sub(&feedback_returns_in_flight, 1);
+}
 static uint64_t reset_count(void)
 {
     @synchronized(allocators) { return resets; }
@@ -53,6 +108,16 @@ static uint64_t allocated_bytes(void)
         }
     }
     return bytes;
+}
+static uint64_t largest_allocator_bytes(void)
+{
+    uint64_t largest = 0;
+    @autoreleasepool {
+        @synchronized(allocators) {
+            for (id<MTL4CommandAllocator> allocator in allocators) largest = MAX(largest, allocator.allocatedSize);
+        }
+    }
+    return largest;
 }
 static void print_interposers(void)
 {
@@ -70,6 +135,23 @@ static uint32_t memory_type(VkPhysicalDevice pd, uint32_t bits, VkMemoryProperty
         if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & flags) == flags) return i;
     REQUIRE(false, "no memory type"); return 0;
 }
+/* One render pass (a Metal render encoder) clearing the image */
+static void clear_pass(VkCommandBuffer cmd)
+{
+    VkImageMemoryBarrier b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = image, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        0, 0, NULL, 0, NULL, 1, &b);
+    VkRenderingAttachmentInfo att = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view,
+        .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE, .clearValue.color.float32 = { 0, 0.5f, 1, 1 } };
+    VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = { { 0, 0 }, { 16, 16 } },
+        .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &att };
+    vkCmdBeginRendering(cmd, &ri); vkCmdEndRendering(cmd);
+}
 static void record(VkCommandBuffer cmd, VkCommandBufferUsageFlags flags, uint32_t slot, uint32_t value)
 {
     VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = flags };
@@ -77,19 +159,7 @@ static void record(VkCommandBuffer cmd, VkCommandBufferUsageFlags flags, uint32_
     const unsigned pairs = getenv("REPRO_ALLOCATOR_PAIRS") ? (unsigned)strtoul(getenv("REPRO_ALLOCATOR_PAIRS"), NULL, 10) : 64;
     REQUIRE(pairs > 0 && pairs <= 4096, "REPRO_ALLOCATOR_PAIRS must be 1..4096");
     for (unsigned i = 0; i < pairs; i++) {
-        VkImageMemoryBarrier b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = image, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-            0, 0, NULL, 0, NULL, 1, &b);
-        VkRenderingAttachmentInfo att = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view,
-            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-            .storeOp = VK_ATTACHMENT_STORE_OP_STORE, .clearValue.color.float32 = { 0, 0.5f, 1, 1 } };
-        VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = { { 0, 0 }, { 16, 16 } },
-            .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &att };
-        vkCmdBeginRendering(cmd, &ri); vkCmdEndRendering(cmd);
+        clear_pass(cmd);
         vkCmdFillBuffer(cmd, buffer, slot * sizeof(uint32_t), sizeof(uint32_t), value);
     }
     VkMemoryBarrier host = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -148,6 +218,75 @@ static void idle_pools(void)
     printf("OK command_allocator: burst=%" PRIu64 " idle=%" PRIu64 " trim/release and reuse\n", burst, idle);
 }
 
+/* STEAMAC-N2/N3: IOGPU's storage accounting races when a commit's storage
+ * comes back on the feedback thread while a command buffer encodes with the
+ * same allocator; releasing the allocator then aborted. The race itself is
+ * rare, so check its precondition: hold the returns of 16 completed command
+ * buffers until another one, recorded from the same pool while they are
+ * executable, has begun, then let them through while it encodes. None may go
+ * to its allocator. The 16 are not reset first: that would hand their Metal
+ * command buffers to the last one, whose begin returns their storage on this
+ * thread. Without Metal API validation, which wraps allocators. */
+static void storage_return_race(void)
+{
+    Class iogpu = NSClassFromString(@"IOGPUMetal4CommandAllocator");
+    Method ret = iogpu ? class_getInstanceMethod(iogpu,
+        NSSelectorFromString(@"returnCommandBufferStorage:commandAllocatorGeneration:")) : NULL;
+    REQUIRE(ret, "IOGPU command storage return not found");
+    original_return = method_setImplementation(ret, (IMP)hold_return);
+    id<MTLDevice> metal = MTLCreateSystemDefaultDevice();
+    id<MTL4CommandBuffer> sample = [metal newCommandBuffer];
+    Method begin = class_getInstanceMethod([sample class], @selector(beginCommandBufferWithAllocator:));
+    Method end = class_getInstanceMethod([sample class], @selector(endCommandBuffer));
+    original_begin = method_setImplementation(begin, (IMP)track_begin);
+    original_end = method_setImplementation(end, (IMP)track_end);
+    [sample release]; [metal release];
+
+    VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
+    VkCommandPool pool; CK(vkCreateCommandPool(dev, &pci, NULL, &pool));
+    enum { COMMITTED = 16 };
+    VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = COMMITTED + 1 };
+    VkCommandBuffer cmd[COMMITTED + 1]; CK(vkAllocateCommandBuffers(dev, &ai, cmd));
+    VkCommandBuffer growing = cmd[COMMITTED];
+    VkFenceCreateInfo fci = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    VkFence fence; CK(vkCreateFence(dev, &fci, NULL, &fence));
+    VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+    const unsigned rounds = 20;
+    for (unsigned round = 0; round < rounds; round++) {
+        atomic_store(&hold_returns, true);
+        for (unsigned i = 0; i < COMMITTED; i++) {
+            CK(vkBeginCommandBuffer(cmd[i], &bi));
+            clear_pass(cmd[i]);
+            CK(vkEndCommandBuffer(cmd[i]));
+        }
+        VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = COMMITTED, .pCommandBuffers = cmd };
+        CK(vkQueueSubmit(queue, 1, &si, fence));
+        CK(vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX));
+        CK(vkResetFences(dev, 1, &fence));
+        CK(vkBeginCommandBuffer(growing, &bi));
+        clear_pass(growing);
+        for (unsigned wait = 0; !atomic_load(&feedback_returns_in_flight); wait++) {
+            REQUIRE(wait < 40000, "no command storage came back on the feedback thread");
+            usleep(50);
+        }
+        atomic_store(&hold_returns, false);
+        while (atomic_load(&feedback_returns_in_flight)) usleep(50);
+        for (unsigned pass = 1; pass < 24; pass++) clear_pass(growing);
+        CK(vkEndCommandBuffer(growing));
+        CK(vkQueueWaitIdle(queue));
+    }
+    vkDestroyFence(dev, fence, NULL);
+    vkDestroyCommandPool(dev, pool, NULL);
+    const unsigned overlaps = atomic_load(&overlapping_returns);
+    if (overlaps) {
+        fprintf(stderr, "FAIL %u command storage returns to an allocator a command buffer was encoding with\n", overlaps);
+        exit(1);
+    }
+    printf("OK command_allocator: %u rounds, no storage returned to an allocator being encoded\n", rounds);
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -193,6 +332,10 @@ int main(void)
             idle_pools();
             goto cleanup;
         }
+        if (getenv("REPRO_ALLOCATOR_RACE")) {
+            storage_return_race();
+            goto cleanup;
+        }
         VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT };
         VkCommandPool pool; CK(vkCreateCommandPool(dev, &pci, NULL, &pool));
         VkCommandBufferAllocateInfo cai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
@@ -209,7 +352,7 @@ int main(void)
         record(cmd[0], VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, 2, 303);
         observed = MAX(observed, allocated_bytes());
         submit(cmd[1], 1, 202, true); submit(cmd[0], 2, 303, false);
-        uint64_t warm = 0;
+        uint64_t warm = 0, warm_largest = 0;
         const unsigned rounds = getenv("REPRO_ALLOCATOR_ROUNDS") ? (unsigned)strtoul(getenv("REPRO_ALLOCATOR_ROUNDS"), NULL, 10) : 64;
         REQUIRE(rounds >= 4 && rounds <= 256, "REPRO_ALLOCATOR_ROUNDS must be 4..256");
         for (unsigned round = 0; round < rounds; round++) {
@@ -219,7 +362,7 @@ int main(void)
             submit(cmd[0], 0, 1000 + round, round % 2);
             uint64_t bytes = allocated_bytes();
             observed = MAX(observed, bytes);
-            if (round == 3) warm = bytes;
+            if (round == 3) { warm = bytes; warm_largest = largest_allocator_bytes(); }
         }
         uint64_t final = allocated_bytes();
         void *driver = dlopen(getenv("VKR_VULKAN_DRIVER"), RTLD_NOLOAD | RTLD_LOCAL | RTLD_LAZY);
@@ -228,7 +371,8 @@ int main(void)
         REQUIRE(storage_peak, "missing command allocator peak");
         uint64_t peak = storage_peak();
         REQUIRE(peak && peak <= observed, "reported more storage than the observed Metal heaps");
-        REQUIRE(peak >= warm / 2, "command allocator growth missing from VM memory history");
+        /* A recording owns its allocators: the peak is one recording's pair */
+        REQUIRE(peak >= warm_largest / 2, "command allocator growth missing from VM memory history");
         fprintf(stderr, "command_allocator: %u rounds warm=%" PRIu64 " final=%" PRIu64 " resets=%" PRIu64 "\n", rounds, warm, final, reset_count());
         REQUIRE(final <= warm + 8u * 1024 * 1024,
             "allocator heaps grow across completed recordings instead of being reused");
