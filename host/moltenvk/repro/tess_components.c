@@ -14,6 +14,7 @@
  * must still pad its input to the vertex output stride. tc.frag writes (TEXCOORD, 0.5, depth, 1).
  * Every pixel of each 16x16 RGBA8 target must hold (64, 128, 128, 255).
  */
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,11 +57,24 @@ static uint32_t memory_type(VkPhysicalDevice pd, uint32_t bits, VkMemoryProperty
 	exit(1);
 }
 
+/* Keep counters, indirect command and optional indices separate from readback. */
+struct probe_data {
+	uint32_t vs, tcs, last_base;
+	VkDrawIndexedIndirectCommand draw;
+	uint32_t indices[3];
+};
+
+struct indirect_case {
+	uint32_t vertices, instances;
+	int indexed;
+};
+
 static int run_pipeline(const char *dir, const char *tesc, VkQueue queue, VkFormat cf,
-                        VkImage img, VkImageView view, VkBuffer buf, uint8_t *px)
+                        VkImage img, VkImageView view, VkBuffer buf, uint8_t *px,
+                        const struct indirect_case *test)
 {
 	/* tessellation pipeline */
-	const char *names[4] = { "tc.vert.spv", tesc, "tc.tese.spv", "tc.frag.spv" };
+	const char *names[4] = { test ? "count_tc.vert.spv" : "tc.vert.spv", tesc, "tc.tese.spv", "tc.frag.spv" };
 	const VkShaderStageFlagBits stages[4] = { VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,
 		VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, VK_SHADER_STAGE_FRAGMENT_BIT };
 	VkPipelineShaderStageCreateInfo st[4];
@@ -68,6 +82,16 @@ static int run_pipeline(const char *dir, const char *tesc, VkQueue queue, VkForm
 		st[i] = (VkPipelineShaderStageCreateInfo){ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = stages[i],
 			.module = module(dir, names[i]), .pName = "main" };
 	VkPipelineLayoutCreateInfo plci = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+	VkDescriptorSetLayout set = VK_NULL_HANDLE;
+	if (test) {
+		VkDescriptorSetLayoutBinding binding = { .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+			.descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT };
+		VkDescriptorSetLayoutCreateInfo ci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+			.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, .bindingCount = 1, .pBindings = &binding };
+		CK(vkCreateDescriptorSetLayout(dev, &ci, NULL, &set));
+		plci.setLayoutCount = 1;
+		plci.pSetLayouts = &set;
+	}
 	VkPipelineLayout layout;
 	CK(vkCreatePipelineLayout(dev, &plci, NULL, &layout));
 	VkPipelineVertexInputStateCreateInfo vi = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
@@ -94,16 +118,17 @@ static int run_pipeline(const char *dir, const char *tesc, VkQueue queue, VkForm
 		.layout = layout };
 	VkPipeline p;
 	VkResult r = vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gci, NULL, &p);
-	printf("%-4s create tc.vert + %s + tc.tese + tc.frag (VkResult %d)\n",
-	       r == VK_SUCCESS ? "OK" : "FAIL", tesc, r);
+	printf("%-4s create %s + %s + tc.tese + tc.frag (VkResult %d)\n",
+	       r == VK_SUCCESS ? "OK" : "FAIL", names[0], tesc, r);
 	for (int i = 0; i < 4; i++)
 		vkDestroyShaderModule(dev, st[i].module, NULL);
 	if (r) {
 		vkDestroyPipelineLayout(dev, layout, NULL);
+		vkDestroyDescriptorSetLayout(dev, set, NULL);
 		return 1;
 	}
 
-	/* draw one patch, copy the target out */
+	/* Draw patches, copy the target out. */
 	VkCommandPoolCreateInfo cpci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
 	VkCommandPool pool;
 	CK(vkCreateCommandPool(dev, &cpci, NULL, &pool));
@@ -125,7 +150,27 @@ static int run_pipeline(const char *dir, const char *tesc, VkQueue queue, VkForm
 		.colorAttachmentCount = 1, .pColorAttachments = &att };
 	vkCmdBeginRendering(cmd, &rinfo);
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
-	vkCmdDraw(cmd, 3, 1, 0, 0);
+	struct probe_data *probe = (struct probe_data *)px;
+	if (test) {
+		*probe = (struct probe_data){
+			.last_base = test->vertices ? test->vertices - 3 : 0,
+			.draw = { test->vertices, test->instances, 0, 0, 0 }, .indices = { 0, 1, 2 },
+		};
+		PFN_vkCmdPushDescriptorSetKHR push = (PFN_vkCmdPushDescriptorSetKHR)vkGetDeviceProcAddr(dev, "vkCmdPushDescriptorSetKHR");
+		VkDescriptorBufferInfo bi = { buf, 0, offsetof(struct probe_data, draw) };
+		VkWriteDescriptorSet wr = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .descriptorCount = 1,
+			.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi };
+		push(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &wr);
+		if (test->indexed) {
+			vkCmdBindIndexBuffer(cmd, buf, offsetof(struct probe_data, indices), VK_INDEX_TYPE_UINT32);
+			vkCmdDrawIndexedIndirect(cmd, buf, offsetof(struct probe_data, draw), 1, sizeof(probe->draw));
+		} else {
+			/* With both offsets zero the first four words are a VkDrawIndirectCommand. */
+			vkCmdDrawIndirect(cmd, buf, offsetof(struct probe_data, draw), 1, sizeof(VkDrawIndirectCommand));
+		}
+	} else {
+		vkCmdDraw(cmd, 3, 1, 0, 0);
+	}
 	vkCmdEndRendering(cmd);
 	VkImageMemoryBarrier to_src = to_color;
 	to_src.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -135,17 +180,24 @@ static int run_pipeline(const char *dir, const char *tesc, VkQueue queue, VkForm
 	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
 		0, NULL, 0, NULL, 1, &to_src);
 	VkBufferImageCopy rc = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { W, H, 1 } };
+	if (test) {
+		rc.bufferOffset = sizeof(*probe);
+		px += rc.bufferOffset;
+	}
 	vkCmdCopyImageToBuffer(cmd, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &rc);
 	VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
 		.dstAccessMask = VK_ACCESS_HOST_READ_BIT };
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+	if (test)
+		mb.srcAccessMask |= VK_ACCESS_SHADER_WRITE_BIT;
+	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
 	CK(vkEndCommandBuffer(cmd));
 	VkSubmitInfo sinfo = { VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };
 	CK(vkQueueSubmit(queue, 1, &sinfo, VK_NULL_HANDLE));
 	CK(vkQueueWaitIdle(queue));
 
 	/* (0.25, 0.5, 0.5, 1) in UNORM8, +-1 for rounding */
-	const int want[4] = { 64, 128, 128, 255 };
+	const int color[4] = { 64, 128, 128, 255 }, clear[4] = { 0 };
+	const int *want = test && (!test->vertices || !test->instances) ? clear : color;
 	uint32_t bad = 0, first = ~0u;
 	for (uint32_t i = 0; i < W * H; i++)
 		for (int c = 0; c < 4; c++)
@@ -158,19 +210,29 @@ static int run_pipeline(const char *dir, const char *tesc, VkQueue queue, VkForm
 	vkDestroyCommandPool(dev, pool, NULL);
 	vkDestroyPipeline(dev, p, NULL);
 	vkDestroyPipelineLayout(dev, layout, NULL);
+	vkDestroyDescriptorSetLayout(dev, set, NULL);
+	if (test) {
+		uint32_t expected = test->vertices * test->instances;
+		int ok = probe->vs == expected && probe->tcs == expected;
+		printf("%-4s indirect %s%u x %u: VS=%u TCS=%u (want %u each)\n", ok ? "OK" : "FAIL",
+		       test->indexed ? "indexed " : "", test->vertices, test->instances, probe->vs, probe->tcs, expected);
+		if (!ok)
+			return 1;
+	}
 	if (bad) {
-		printf("FAIL %s: %u of %u pixels not (64, 128, 128, 255), first at (%u, %u) = (%d, %d, %d, %d)\n",
+		printf("FAIL %s: %u of %u pixels differ, first at (%u, %u) = (%d, %d, %d, %d)\n",
 		       tesc, bad, W * H, first % W, first / W,
 		       px[first * 4], px[first * 4 + 1], px[first * 4 + 2], px[first * 4 + 3]);
 		return 1;
 	}
-	printf("OK   %s: %u pixels (64, 128, 128, 255)\n", tesc, W * H);
+	printf("OK   %s: %u pixels (%d, %d, %d, %d)\n", tesc, W * H, want[0], want[1], want[2], want[3]);
 	return 0;
 }
 
 int main(int argc, char **argv)
 {
-	if (argc != 2) { fprintf(stderr, "usage: %s <spv dir>\n", argv[0]); return 2; }
+	int indirect = argc == 3 && !strcmp(argv[2], "indirect");
+	if (argc != 2 && !indirect) { fprintf(stderr, "usage: %s <spv dir> [indirect]\n", argv[0]); return 2; }
 	VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3 };
 	VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
 	VkInstance inst;
@@ -188,6 +250,12 @@ int main(int argc, char **argv)
 	float prio = 1;
 	VkDeviceQueueCreateInfo qci = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &prio };
 	VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci };
+	const char *push = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
+	if (indirect) {
+		f2.features.vertexPipelineStoresAndAtomics = VK_TRUE;
+		dci.enabledExtensionCount = 1;
+		dci.ppEnabledExtensionNames = &push;
+	}
 	CK(vkCreateDevice(pd, &dci, NULL, &dev));
 	VkQueue queue;
 	vkGetDeviceQueue(dev, 0, 0, &queue);
@@ -213,6 +281,10 @@ int main(int argc, char **argv)
 	CK(vkCreateImageView(dev, &ivci, NULL, &view));
 	VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = W * H * 4, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT };
 	VkBuffer buf;
+	if (indirect) {
+		bci.size += sizeof(struct probe_data);
+		bci.usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+	}
 	CK(vkCreateBuffer(dev, &bci, NULL, &buf));
 	vkGetBufferMemoryRequirements(dev, buf, &mr);
 	mai.allocationSize = mr.size;
@@ -225,8 +297,18 @@ int main(int argc, char **argv)
 	CK(vkMapMemory(dev, bmem, 0, VK_WHOLE_SIZE, 0, (void **)&px));
 	memset(px, 0, W * H * 4);
 
-	int fails = run_pipeline(argv[1], "tc.tesc.spv", queue, cf, img, view, buf, px);
-	fails += run_pipeline(argv[1], "tc_position.tesc.spv", queue, cf, img, view, buf, px);
+	int fails = 0;
+	if (indirect) {
+		const struct indirect_case cases[] = {
+			{ 3, 1, 0 }, { 3, 2, 1 }, { 66, 2, 0 }, { 3 * 1024, 1, 0 },
+			{ 3 * 1025, 1, 0 }, { 3, 0, 0 }, { 0, 1, 0 },
+		};
+		for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+			fails += run_pipeline(argv[1], "count_tc.tesc.spv", queue, cf, img, view, buf, px, &cases[i]);
+	} else {
+		fails = run_pipeline(argv[1], "tc.tesc.spv", queue, cf, img, view, buf, px, NULL);
+		fails += run_pipeline(argv[1], "tc_position.tesc.spv", queue, cf, img, view, buf, px, NULL);
+	}
 	vkUnmapMemory(dev, bmem);
 	vkDestroyBuffer(dev, buf, NULL);
 	vkFreeMemory(dev, bmem, NULL);

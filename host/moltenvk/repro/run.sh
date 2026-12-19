@@ -14,6 +14,7 @@
 #   REPRO_CASE=sentry-94-uploads ...                    compressed mip upload + sync stress only
 #   REPRO_CASE=sentry-g-brackets ...                    deep KK control flow + ALU control only
 #   REPRO_CASE=fp16-denorm ...                          KK FP16 denormal properties + arithmetic only
+#   REPRO_CASE=tess-components ...                      direct + KK indirect tessellation invocation counts
 # 1. gamescope_cs.c: fetches gamescope 3.16.28 (pinned), compiles src/shaders/cs_*.comp with
 #    glslang like gamescope's meson build (glslangValidator -V) and creates every pipeline
 #    variant; cs_composite_blit must write the expected pixels from s_samplers[0] and from
@@ -422,6 +423,27 @@ if [ "${REPRO_CASE:-}" = pipeline-cache ]; then
 	exit 0
 fi
 
+run_tess_components() {
+	tspv=$work/tess-spv
+	mkdir -p "$tspv"
+	for s in "$here"/shaders/tess_components/*; do
+		glslangValidator -V --quiet "$s" -o "$tspv/$(basename "$s").spv"
+	done
+	build tess_components
+	"$work/tess_components" "$tspv"
+	if [ "$driver" = kosmickrisp ]; then
+		for s in tc.vert tc.tesc; do
+			glslangValidator -V --quiet -DCOUNT_INVOCATIONS "$here/shaders/tess_components/$s" -o "$tspv/count_$s.spv"
+		done
+		"$work/tess_components" "$tspv" indirect
+	fi
+}
+
+if [ "${REPRO_CASE:-}" = tess-components ]; then
+	run_tess_components
+	exit 0
+fi
+
 run_split_queries() {
 	"$work/queries" "$1" 2x
 	"$work/queries" "$1" 4x
@@ -773,14 +795,7 @@ fi
 build device_address
 "$work/device_address" "$gspv"
 
-tspv=$work/tess-spv
-rm -rf "$tspv"
-mkdir -p "$tspv"
-for s in "$here"/shaders/tess_components/*; do
-	glslangValidator -V --quiet "$s" -o "$tspv/$(basename "$s").spv"
-done
-build tess_components
-"$work/tess_components" "$tspv"
+run_tess_components
 
 # 25./26./27.: Dragon's Dogma 2's shader gaps and 64-bit image atomics. shaders/dd2_wave/ is
 # compiled here because subgroup ops need SPIR-V 1.3 (the generic .vert/.frag loop above targets

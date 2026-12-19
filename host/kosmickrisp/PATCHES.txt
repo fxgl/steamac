@@ -546,6 +546,9 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0127       steamac: report the largest direct draw by input count times instances,
              including its shader pair beyond the first eight programs (STEAMAC-G).
              Diagnostic only. host/moltenvk/repro/gpu-diagnostics.sh.
+  0128       steamac: dispatch indirect tessellation by exact VS threads and one TCS
+             group per patch. Fence the device-memory prefix sum before reading the
+             indirect draw count (STEAMAC-G). REPRO_CASE=tess-components.
   0129       steamac: a recording keeps its command allocators until reset; the pool
              reuses one only after its last commit's feedback (STEAMAC-N2/N3: IOGPU
              storage returns racing a sibling's growth aborted the allocator release).
