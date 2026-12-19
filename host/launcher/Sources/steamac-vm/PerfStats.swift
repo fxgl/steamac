@@ -328,9 +328,13 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
         } else {
             line += " task-info-error=\(result)"
         }
-        var malloc = malloc_statistics_t()
-        malloc_zone_statistics(nil, &malloc)
-        line += " malloc-in-use=\(malloc.size_in_use >> 20) malloc-allocated=\(malloc.size_allocated >> 20)"
+        if host.pressure != "normal" {
+            var malloc = malloc_statistics_t()
+            malloc_zone_statistics(nil, &malloc)
+            line += " malloc-in-use=\(malloc.size_in_use >> 20) malloc-allocated=\(malloc.size_allocated >> 20)"
+        } else {
+            line += " malloc-in-use=? malloc-allocated=?"
+        }
         if let counts = ShaderCompileMonitor.driverActivity(includeBackground: true) {
             line += " kk-pending=\(counts.pending) kk-compiled=\(counts.done)"
         }
