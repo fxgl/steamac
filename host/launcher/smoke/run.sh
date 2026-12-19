@@ -15,15 +15,17 @@ MODE=window
 
 [[ -x "$OUT/steamac-vm" ]] || { echo "build host/launcher first (build.sh)" >&2; exit 1; }
 [[ -f "$OUT/Image" ]] || { echo "missing $OUT/Image (guest/kernel)" >&2; exit 1; }
-[[ -f "$OUT/smoke/initramfs.cpio.gz" ]] || "$HERE/build-initramfs.sh"
+[[ "$OUT/smoke/initramfs.cpio.gz" -nt "$HERE/init" ]] || "$HERE/build-initramfs.sh"
 
-mkdir -p "$S/$MODE"
+mkdir -p "$S/$MODE" "$S/share"
+echo "virtiofs: read macshare" > "$S/share/marker"
 rm -f "$S/vda.img" "$S/vdb.img" "$S/$MODE"/*.png
 truncate -s 64m "$S/vda.img"
 truncate -s 16m "$S/vdb.img"
 
 args=(--kernel "$OUT/Image" --initrd "$OUT/smoke/initramfs.cpio.gz"
       --disk "$S/vda.img" --disk "$S/vdb.img:ro" --cpus 4 --mem 2048 --ssh-port 0
+      --share "$S/share" --no-share-library
       --frame-dump "$S/$MODE/frame.png")
 if [[ $MODE == headless ]]; then
     args+=(--headless --cmdline "console=tty0 console=hvc0 loglevel=4 smoke.timeout=15")
@@ -49,6 +51,7 @@ set -e
 markers=(
     "init running on hvc0"
     "vdb 32768 sectors ro=1"
+    "virtiofs: read macshare"
     "fb0: virtio_gpudrmfb"
     "lease of 192.168.127.2"
     "internet: fetched"

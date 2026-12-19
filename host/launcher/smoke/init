@@ -19,6 +19,8 @@ echo "cmdline: $(cat /proc/cmdline)"
 echo "cpus: $(grep -c ^processor /proc/cpuinfo)  $(grep MemTotal /proc/meminfo)"
 echo "--- block devices"
 for b in /sys/block/*; do echo "${b##*/} $(cat $b/size) sectors ro=$(cat $b/ro)"; done
+mkdir -p /mnt
+mount -t virtiofs -o ro macshare /mnt && cat /mnt/marker
 echo "--- drm"
 ls /sys/class/drm
 for m in /sys/class/drm/card*-*/modes; do [ -f "$m" ] && echo "$m: $(cat $m | tr '\n' ' ')"; done
