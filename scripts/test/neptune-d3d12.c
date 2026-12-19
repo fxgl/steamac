@@ -198,6 +198,20 @@ int main(void)
         if (FAILED(hr))
             goto done;
 
+        if (value == 1) {
+            /* Keep the event alive but close the handle that Neptune received.
+             * The notification must reach the same object even if Wine recycles the handle. */
+            HANDLE observer;
+            operation = "DuplicateHandle";
+            if (!DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(), &observer,
+                                 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+                hr = HRESULT_FROM_WIN32(GetLastError());
+                goto done;
+            }
+            CloseHandle(event);
+            event = observer;
+        }
+
         operation = "Queue signal";
         hr = ID3D12CommandQueue_Signal(queue, fence, value);
         if (FAILED(hr))
