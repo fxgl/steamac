@@ -10,69 +10,79 @@ explicitly saturating it at 3.55 (lossy for more extreme ratios); there
 is no unspecified aspect sentinel. Use 1:1 only when neither ratio is
 usable. Keep the Type I timing bytes and the legacy EDID path unchanged.
 
-Applies after patch 0015 to SteaMac's libkrun v1.19.8 series. Extend the
-existing tests for units, bounds, portrait ratios, rounding and fallback.
+libkrun 2 already supports high pixel clocks. Retain Aaron Reisman's
+base timing fallback from 0022 and test the size and timing bounds.
 ---
-diff --git a/src/devices/src/virtio/gpu/display.rs b/src/devices/src/virtio/gpu/display.rs
---- a/src/devices/src/virtio/gpu/display.rs
-+++ b/src/devices/src/virtio/gpu/display.rs
-@@ -306,7 +306,7 @@
-         let width_mm = hi(dtd[12], dtd[14] >> 4) as u16;
-         let height_mm = hi(dtd[13], dtd[14] & 0xf) as u16;
-         let refresh = if edid.len() == 256 {
--            let t = &edid[136..156];
-+            let t = &edid[151..171];
-             let clock = (u32::from(t[0]) | (u32::from(t[1]) << 8) | (u32::from(t[2]) << 16)) + 1;
-             let dimension = |i| u32::from(u16::from_le_bytes([t[i], t[i + 1]])) + 1;
-             assert_eq!((dimension(4), dimension(12)), (width, height));
-diff --git a/src/devices/src/virtio/gpu/edid.rs b/src/devices/src/virtio/gpu/edid.rs
---- a/src/devices/src/virtio/gpu/edid.rs
-+++ b/src/devices/src/virtio/gpu/edid.rs
-@@ -93,8 +93,9 @@
-         (clock + 5) / 10 * 10
-     }
- 
--    /// The pixel clock stored in the EDID: clamped to the field, which lowers
--    /// the refresh rate of modes too large for it even with reduced blanking.
-+    /// The legacy base-EDID clock, clamped to its 16-bit field. Base-only readers
-+    /// see a lower refresh for modes that exceed it even with reduced blanking;
-+    /// the DisplayID extension advertises the requested high-refresh timing.
-     fn pixel_clock(&self) -> u16 {
-         self.wanted_pixel_clock().min(MAX_PIXEL_CLOCK) as u16
-     }
-@@ -144,11 +145,12 @@
-     assert_eq!(ext.len(), EDID_DATA_LENGTH);
- 
-     ext[0] = DISPLAYID_EXTENSION_TAG;
--    // Version, payload size, product type, extension count,
--    // timing block tag, revision, timing payload length.
--    ext[1..8].copy_from_slice(&[0x13, 23, 3, 0, 3, 0, 20]);
--
--    let timing = &mut ext[8..28];
-+    // Version, payload size, standalone display product type, extension count.
-+    ext[1..5].copy_from_slice(&[0x13, 38, 3, 0]);
-+    populate_displayid_parameters(&mut ext[5..20], info);
-+    // Type I timing block: tag, revision, payload length.
-+    ext[20..23].copy_from_slice(&[3, 0, 20]);
-+    let timing = &mut ext[23..43];
- 
-     // Pixel clock in 10 kHz units minus one, stored as 24-bit little-endian.
-     let clock = info.wanted_pixel_clock().saturating_sub(1).min(0x00ff_ffff) as u32;
-@@ -169,13 +171,63 @@
-     timing[18..20].copy_from_slice(&encoded(info.vertical_sync as u32));
- 
-     // DisplayID internal checksum, excluding extension tag.
--    let sum = ext[1..28]
-+    let sum = ext[1..43]
-         .iter()
-         .fold(0u8, |sum, &byte| sum.wrapping_add(byte));
--    ext[28] = sum.wrapping_neg();
-+    ext[43] = sum.wrapping_neg();
- 
-     // Standard EDID extension block checksum.
-     calculate_checksum(ext);
+---
+diff --git a/src/devices/src/display/edid.rs b/src/devices/src/display/edid.rs
+index 90fe38bd7ff81a9e9142d82de319745ecd5bc7a5..1846070eaea44a92b731a1bd087a6d34e1510047 100644
+--- a/src/devices/src/display/edid.rs
++++ b/src/devices/src/display/edid.rs
+@@ -125,16 +125,11 @@ impl EdidInfo {
+         populate_size(edid, &self);
+         populate_standard_timings(edid, &self);
+
+-        // 4 available descriptor blocks. EDID 1.4 requires a timing in the
+-        // first, so for a guest that doesn't read DisplayID it holds the mode
+-        // divided by the smallest whole factor that fits, with its clock capped
+-        // (a lower refresh rate). Linux marks it preferred too, but sorts the
+-        // DisplayID mode first when the sizes match, and virtio-gpu drops a
+-        // preferred mode of another size.
+-        let factor = self.width.max(self.height) / 4096 + 1;
++        // The base EDID needs a timing even when DisplayID holds the preferred mode.
++        let (width, height) = legacy_mode(self.width, self.height);
+         let fallback = EdidInfo {
+-            width: (self.width / factor).max(1),
+-            height: (self.height / factor).max(1),
++            width,
++            height,
+             ..self.clone()
+         };
+         populate_detailed_timing(&mut edid[54..72], &fallback);
+@@ -244,18 +239,30 @@ fn populate_detailed_timing(edid_block: &mut [u8], info: &EdidInfo) {
+
+ // A DisplayID 1.3 extension block with the mode as its one Type I detailed
+ // timing, marked preferred.
++fn legacy_mode(width: u32, height: u32) -> (u32, u32) {
++    let long = u64::from(width.max(height));
++    if long <= 4095 {
++        return (width, height);
++    }
++    let fit = |side: u32| (u64::from(side) * 4095 / long).max(1) as u32;
++    (fit(width), fit(height))
 +}
 +
+ fn populate_displayid(extension: &mut [u8], info: &EdidInfo) {
+     const TIMING_LENGTH: u8 = 20;
+     const BLOCK_LENGTH: u8 = 3 + TIMING_LENGTH;
++    const PARAMETERS_LENGTH: u8 = 3 + 12;
+
+     extension[0] = 0x70; // DisplayID extension
+     let section = &mut extension[1..];
+     section[0] = 0x13; // version 1.3
+-    section[1] = BLOCK_LENGTH;
+-    section[2] = 0x00; // no product type
++    section[1] = PARAMETERS_LENGTH + BLOCK_LENGTH;
++    section[2] = 0x03; // standalone display
+     section[3] = 0; // no further sections
+
+-    let block = &mut section[4..4 + BLOCK_LENGTH as usize];
++    let timing_offset = 4 + PARAMETERS_LENGTH as usize;
++    populate_displayid_parameters(&mut section[4..timing_offset], info);
++    let block = &mut section[timing_offset..timing_offset + BLOCK_LENGTH as usize];
+     block[0] = 0x03; // Type I detailed timing
+     block[1] = 0x00;
+     block[2] = TIMING_LENGTH;
+@@ -276,11 +283,61 @@ fn populate_displayid(extension: &mut [u8], info: &EdidInfo) {
+         timing[4 + 2 * i..6 + 2 * i].copy_from_slice(&((field - 1) as u16).to_le_bytes());
+     }
+
+-    let end = 4 + BLOCK_LENGTH as usize;
++    let end = timing_offset + BLOCK_LENGTH as usize;
+     let sum = section[..end].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+     section[end] = sum.wrapping_neg();
+ }
+
 +// DisplayID 1.3 Display Parameters (tag 0x01, revision 0, 12-byte payload).
 +// These dimensions are direct values, NOT the Type I timing's value-minus-one.
 +fn populate_displayid_parameters(block: &mut [u8], info: &EdidInfo) {
@@ -121,165 +131,47 @@ diff --git a/src/devices/src/virtio/gpu/edid.rs b/src/devices/src/virtio/gpu/edi
 +        return 0;
 +    }
 +    (((long - short) * 100 + short / 2) / short).min(u64::from(u8::MAX)) as u8
- }
- 
- fn populate_display_name(edid_block: &mut [u8]) {
-@@ -406,10 +458,10 @@
-         }
-         if edid.len() > 128 {
-             let ext = &edid[128..];
--            assert_eq!(&ext[..8], &[0x70, 0x13, 23, 3, 0, 3, 0, 20]);
-+            assert_eq!(&ext[..8], &[0x70, 0x13, 38, 3, 0, 1, 0, 12]);
-             // Internal DisplayID checksum excludes the extension tag and padding.
--            assert_eq!(ext[1..29].iter().fold(0u8, |s, &b| s.wrapping_add(b)), 0);
--            assert!(ext[29..127].iter().all(|&b| b == 0));
-+            assert_eq!(ext[1..44].iter().fold(0u8, |s, &b| s.wrapping_add(b)), 0);
-+            assert!(ext[44..127].iter().all(|&b| b == 0));
-         }
-     }
- 
-@@ -428,7 +480,7 @@
-             let edid = EdidInfo::new(width, height, &params).bytes();
-             assert_eq!(edid.len(), 256);
-             checksums(&edid);
--            let t = &edid[136..156];
-+            let t = &edid[151..171];
-             // Decode as Linux DRM does, including the pixel clock's +1.
-             let clock = (u32::from(t[0]) | (u32::from(t[1]) << 8) | (u32::from(t[2]) << 16)) + 1;
-             assert_eq!(clock, expected_clock);
-@@ -492,6 +544,132 @@
-         };
-         let edid = EdidInfo::new(3840, 2160, &params).bytes();
-         checksums(&edid);
--        assert_eq!(&edid[136..139], &[0xff, 0xff, 0xff]);
--    }
--}
-+        assert_eq!(&edid[151..154], &[0xff, 0xff, 0xff]);
-+    }
-+
-+    #[test]
-+    fn displayid_parameters_describe_the_virtual_display() {
-+        let params = EdidParams {
-+            refresh_rate: 240,
-+            physical_size: PhysicalSize::DimensionsMillimeters(600, 340),
-+        };
-+        let edid = EdidInfo::new(3840, 2160, &params).bytes();
-+        checksums(&edid);
-+        assert_eq!(
-+            &edid[133..148],
-+            &[
-+                1, 0, 12, 0x70, 0x17, 0x48, 0x0d, // 600.0 x 340.0 mm
-+                0x00, 0x0f, 0x70, 0x08, // Direct native counts: 3840 x 2160
-+                0, 0xff, 76, 0x77, // No features; unspecified gamma; 1.76 aspect; 8 bpc
-+            ]
-+        );
-+        assert_eq!(&edid[148..151], &[3, 0, 20]);
-+    }
-+
-+    #[test]
-+    fn displayid_physical_size_preserves_existing_dpi_units() {
-+        let params = EdidParams {
-+            refresh_rate: 240,
-+            ..Default::default()
-+        };
-+        let info = EdidInfo::new(3840, 2160, &params);
-+        // Existing 300-DPI conversion truncates to whole millimetres. Do not
-+        // reinterpret those values as centimetres or change legacy conversion.
-+        assert_eq!(
-+            (info.width_millimeters, info.height_millimeters),
-+            (325, 182)
-+        );
-+        let edid = info.bytes();
-+        assert_eq!(u16::from_le_bytes([edid[136], edid[137]]), 3250);
-+        assert_eq!(u16::from_le_bytes([edid[138], edid[139]]), 1820);
-+        checksums(&edid);
-+    }
-+
-+    #[test]
-+    fn displayid_physical_sizes_do_not_wrap_or_invent_dimensions() {
-+        for (wmm, hmm, expected) in [
-+            (6553, 6553, (65530u16, 65530u16)),
-+            (6554, 340, (0, 0)),
-+            (600, 6554, (0, 0)),
-+            (u16::MAX, u16::MAX, (0, 0)),
-+            (0, 340, (0, 0)),
-+            (600, 0, (0, 0)),
-+            (0, 0, (0, 0)),
-+        ] {
-+            let params = EdidParams {
-+                refresh_rate: 240,
-+                physical_size: PhysicalSize::DimensionsMillimeters(wmm, hmm),
-+            };
-+            let edid = EdidInfo::new(3840, 2160, &params).bytes();
-+            assert_eq!(&edid[136..138], &expected.0.to_le_bytes());
-+            assert_eq!(&edid[138..140], &expected.1.to_le_bytes());
-+            assert_eq!(edid[146], if expected.0 == 0 { 78 } else { 0 });
-+            checksums(&edid);
-+        }
-+        // Invalid/extreme configured DPI remains unchanged in the legacy path,
-+        // but saturated/zero millimetres must not become misleading DisplayID sizes.
-+        for dpi in [0, 1, u32::MAX] {
-+            let params = EdidParams {
-+                refresh_rate: 240,
-+                physical_size: PhysicalSize::Dpi(dpi),
-+            };
-+            let edid = EdidInfo::new(3840, 2160, &params).bytes();
-+            assert_eq!(&edid[136..140], &[0, 0, 0, 0]);
-+            assert_eq!(edid[146], 78); // Fall back to native 16:9 ratio.
-+            checksums(&edid);
-+        }
-+    }
-+
-+    #[test]
-+    fn displayid_native_pixel_counts_use_checked_direct_values() {
-+        let mut info = EdidInfo::new(3840, 2160, &EdidParams::default());
-+        for (width, height, expected) in [
-+            (1, 1, (1u16, 1u16)),
-+            (65535, 65535, (65535, 65535)),
-+            (65536, 2160, (0, 0)),
-+            (3840, 65536, (0, 0)),
-+            (u32::MAX, u32::MAX, (0, 0)),
-+            (0, 2160, (0, 0)),
-+            (3840, 0, (0, 0)),
-+        ] {
-+            info.width = width;
-+            info.height = height;
-+            let mut block = [0; 15];
-+            populate_displayid_parameters(&mut block, &info);
-+            assert_eq!(&block[7..9], &expected.0.to_le_bytes());
-+            assert_eq!(&block[9..11], &expected.1.to_le_bytes());
-+        }
-+    }
-+
-+    #[test]
-+    fn displayid_aspect_ratios_have_explicit_rounding_and_saturation() {
-+        for (w, h, expected) in [
-+            (1, 1, 0),
-+            (16, 9, 78),
-+            (9, 16, 78),
-+            (600, 340, 76),
-+            (340, 600, 76),
-+            (355, 100, 255),
-+            (356, 100, 255),
-+            (100, 356, 255),
-+            (u32::MAX, 1, 255),
-+            (1, u32::MAX, 255),
-+            (u32::MAX, u32::MAX, 0),
-+            (0, 1, 0),
-+            (1, 0, 0),
-+            (0, 0, 0),
-+        ] {
-+            assert_eq!(displayid_aspect_ratio(w, h), expected, "{w}:{h}");
-+        }
-+        // Exercise the encoder, not just its ratio helper, at the upper boundary.
-+        for (wmm, hmm, expected) in [(355, 100, 255), (356, 100, 255), (100, 356, 255)] {
-+            let params = EdidParams {
-+                refresh_rate: 240,
-+                physical_size: PhysicalSize::DimensionsMillimeters(wmm, hmm),
-+            };
-+            let edid = EdidInfo::new(3840, 2160, &params).bytes();
-+            assert_eq!(edid[146], expected);
-+            checksums(&edid);
-+        }
-+    }
 +}
++
+ // The EDID header. This is defined by the EDID spec.
+ fn populate_header(edid: &mut [u8], manufacturer_name: &[u8; 3]) {
+     edid[0] = 0x00;
+@@ -488,10 +545,17 @@ mod tests {
+     }
+
+     /// What a guest that doesn't read DisplayID gets: the size divided by the
+-    /// smallest whole factor that fits 12 bits, its clock capped at 16 bits.
++    /// largest mode at the original aspect ratio that fits 12 bits.
+     fn expected_base_block(width: u32, height: u32, refresh_rate: u32) -> (u64, u32, u32) {
+-        let factor = width.max(height) / 4096 + 1;
+-        let (width, height) = ((width / factor).max(1), (height / factor).max(1));
++        let long = width.max(height);
++        let (width, height) = if long <= 4095 {
++            (width, height)
++        } else {
++            (
++                (u64::from(width) * 4095 / u64::from(long)).max(1) as u32,
++                (u64::from(height) * 4095 / u64::from(long)).max(1) as u32,
++            )
++        };
+         let clock = expected_clock(width, height, refresh_rate).min(u16::MAX as u64);
+         (clock, width, height)
+     }
+@@ -507,13 +571,14 @@ mod tests {
+         assert_eq!(ext[0], 0x70);
+         let section = &ext[1..];
+         let section_length = section[1] as usize;
+-        assert_eq!(section_length, 23);
++        assert_eq!(section_length, 38);
+         let sum = section[..4 + section_length + 1]
+             .iter()
+             .fold(0u8, |a, &b| a.wrapping_add(b));
+         assert_eq!(sum, 0, "DisplayID section checksum");
+-        assert_eq!(section[4], 0x03, "Type I timing");
+-        let timing = &ext[8..];
++        assert_eq!(&section[4..7], &[1, 0, 12], "display parameters");
++        assert_eq!(section[19], 0x03, "Type I timing");
++        let timing = &ext[23..];
+         assert_eq!(timing[3] & 0x80, 0x80, "preferred");
+         let field = |i: usize| u16::from_le_bytes([timing[i], timing[i + 1]]) as u32 + 1;
+         let clock = u32::from_le_bytes([timing[0], timing[1], timing[2], 0]) as u64 + 1;

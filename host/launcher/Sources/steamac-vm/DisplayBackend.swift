@@ -30,32 +30,32 @@ final class FrameBuffer {
 enum ScanoutFormat {
     /// Byte offsets of R, G, B within a 4-byte pixel, or nil for unknown formats.
     static func rgbOffsets(_ format: UInt32) -> (r: Int, g: Int, b: Int)? {
-        switch Int32(format) {
-        case KRUN_DISPLAY_FORMAT_B8G8R8A8_UNORM, KRUN_DISPLAY_FORMAT_B8G8R8X8_UNORM: return (2, 1, 0)
-        case KRUN_DISPLAY_FORMAT_A8R8G8B8_UNORM, KRUN_DISPLAY_FORMAT_X8R8G8B8_UNORM: return (1, 2, 3)
-        case KRUN_DISPLAY_FORMAT_R8G8B8A8_UNORM, KRUN_DISPLAY_FORMAT_R8G8B8X8_UNORM: return (0, 1, 2)
-        case KRUN_DISPLAY_FORMAT_X8B8G8R8_UNORM, KRUN_DISPLAY_FORMAT_A8B8G8R8_UNORM: return (3, 2, 1)
+        switch Int32(bitPattern: format) {
+        case KRUN_RESOURCE_FORMAT_B_G_R_A, KRUN_RESOURCE_FORMAT_B_G_R_X: return (2, 1, 0)
+        case KRUN_RESOURCE_FORMAT_A_R_G_B, KRUN_RESOURCE_FORMAT_X_R_G_B: return (1, 2, 3)
+        case KRUN_RESOURCE_FORMAT_R_G_B_A, KRUN_RESOURCE_FORMAT_R_G_B_X: return (0, 1, 2)
+        case KRUN_RESOURCE_FORMAT_X_B_G_R, KRUN_RESOURCE_FORMAT_A_B_G_R: return (3, 2, 1)
         default: return nil
         }
     }
 
     static let all: [UInt32] = [
-        KRUN_DISPLAY_FORMAT_B8G8R8A8_UNORM, KRUN_DISPLAY_FORMAT_B8G8R8X8_UNORM,
-        KRUN_DISPLAY_FORMAT_A8R8G8B8_UNORM, KRUN_DISPLAY_FORMAT_X8R8G8B8_UNORM,
-        KRUN_DISPLAY_FORMAT_R8G8B8A8_UNORM, KRUN_DISPLAY_FORMAT_X8B8G8R8_UNORM,
-        KRUN_DISPLAY_FORMAT_A8B8G8R8_UNORM, KRUN_DISPLAY_FORMAT_R8G8B8X8_UNORM,
+        KRUN_RESOURCE_FORMAT_B_G_R_A, KRUN_RESOURCE_FORMAT_B_G_R_X,
+        KRUN_RESOURCE_FORMAT_A_R_G_B, KRUN_RESOURCE_FORMAT_X_R_G_B,
+        KRUN_RESOURCE_FORMAT_R_G_B_A, KRUN_RESOURCE_FORMAT_X_B_G_R,
+        KRUN_RESOURCE_FORMAT_A_B_G_R, KRUN_RESOURCE_FORMAT_R_G_B_X,
     ].map { UInt32($0) }
 
     static func name(_ format: UInt32) -> String {
-        switch Int32(format) {
-        case KRUN_DISPLAY_FORMAT_B8G8R8A8_UNORM: return "B8G8R8A8"
-        case KRUN_DISPLAY_FORMAT_B8G8R8X8_UNORM: return "B8G8R8X8"
-        case KRUN_DISPLAY_FORMAT_A8R8G8B8_UNORM: return "A8R8G8B8"
-        case KRUN_DISPLAY_FORMAT_X8R8G8B8_UNORM: return "X8R8G8B8"
-        case KRUN_DISPLAY_FORMAT_R8G8B8A8_UNORM: return "R8G8B8A8"
-        case KRUN_DISPLAY_FORMAT_X8B8G8R8_UNORM: return "X8B8G8R8"
-        case KRUN_DISPLAY_FORMAT_A8B8G8R8_UNORM: return "A8B8G8R8"
-        case KRUN_DISPLAY_FORMAT_R8G8B8X8_UNORM: return "R8G8B8X8"
+        switch Int32(bitPattern: format) {
+        case KRUN_RESOURCE_FORMAT_B_G_R_A: return "B8G8R8A8"
+        case KRUN_RESOURCE_FORMAT_B_G_R_X: return "B8G8R8X8"
+        case KRUN_RESOURCE_FORMAT_A_R_G_B: return "A8R8G8B8"
+        case KRUN_RESOURCE_FORMAT_X_R_G_B: return "X8R8G8B8"
+        case KRUN_RESOURCE_FORMAT_R_G_B_A: return "R8G8B8A8"
+        case KRUN_RESOURCE_FORMAT_X_B_G_R: return "X8B8G8R8"
+        case KRUN_RESOURCE_FORMAT_A_B_G_R: return "A8B8G8R8"
+        case KRUN_RESOURCE_FORMAT_R_G_B_X: return "R8G8B8X8"
         default: return "format\(format)"
         }
     }
@@ -138,7 +138,7 @@ final class Scanout {
 
     func alloc() -> (Int32, UnsafeMutableRawPointer, Int)? {
         locked {
-            guard !buffers.isEmpty else { return nil }
+            guard writing == nil else { return nil }
             for i in 0..<buffers.count where i != ready && i != displaying && i != lastPresented {
                 writing = i
                 return (Int32(i), buffers[i].ptr, buffers[i].size)
@@ -147,10 +147,21 @@ final class Scanout {
         }
     }
 
-    /// Returns false if frameId was not the outstanding allocation.
+    var writeBuffer: FrameBuffer? {
+        locked { writing.map { buffers[$0] } }
+    }
+
+    func cancelWrite() {
+        locked { writing = nil }
+    }
+
     func present(frameId: Int32, rect: DamageRect?) -> Bool {
+        presentWrite(frameId: Int(frameId), rect: rect)
+    }
+
+    func presentWrite(frameId: Int? = nil, rect: DamageRect?) -> Bool {
         locked {
-            guard let w = writing, w == Int(frameId) else { return false }
+            guard let w = writing, frameId == nil || w == frameId else { return false }
             writing = nil
             ready = w
             lastPresented = w
@@ -243,64 +254,103 @@ protocol DisplaySink: AnyObject {
     func framePresented(_ scanout: Scanout)
 }
 
-/// libkrun display backend (KRUN_DISPLAY_FEATURE_BASIC_FRAMEBUFFER), all callbacks arrive on
-/// libkrun's GPU worker thread.
+/// libkrun invokes the framebuffer callbacks on its GPU worker thread.
 final class DisplayBackend {
-    let scanouts: [Scanout] = (0..<UInt32(KRUN_MAX_DISPLAYS)).map { Scanout(id: $0) }
+    let scanouts: [Scanout] = (0..<UInt32(16)).map { Scanout(id: $0) }
     weak var sink: DisplaySink?
     var verbose = false
+    private var bootMode: (width: UInt32, height: UInt32, widthMM: UInt16, heightMM: UInt16, refreshHz: UInt32)?
 
-    init() {}
+    /// Set before handing the backend to libkrun. The GPU worker tracks subsequent mode changes.
+    func configureDisplay(width: Int, height: Int, widthMM: Int, heightMM: Int, refreshHz: Int) {
+        bootMode = (UInt32(width), UInt32(height), UInt16(clamping: widthMM), UInt16(clamping: heightMM), UInt32(refreshHz))
+    }
 
-    /// The C struct handed to krun_set_display_backend. `self` must outlive the VM (it does:
-    /// the backend is kept in a global for the process lifetime).
-    func makeCBackend() -> krun_display_backend {
-        var b = krun_display_backend()
-        b.features = UInt64(KRUN_DISPLAY_FEATURE_BASIC_FRAMEBUFFER)
-        b.create_userdata = Unmanaged.passUnretained(self).toOpaque()
-        b.create = { instance, userdata, _ in
-            instance?.pointee = UnsafeMutableRawPointer(mutating: userdata)
+    func resize(width: Int, height: Int, widthMM: Int, heightMM: Int) -> Int32 {
+        krun_display_resize(0, UInt32(width), UInt32(height), UInt16(clamping: widthMM), UInt16(clamping: heightMM))
+    }
+
+    // libkrun borrows each shared vtable for the lifetime of its owned handle.
+    private static let backendVtable: UnsafePointer<KrunDisplayBackendVtable> = {
+        let table = UnsafeMutablePointer<KrunDisplayBackendVtable>.allocate(capacity: 1)
+        table.initialize(to: KrunDisplayBackendVtable(
+            _num_slots: 3, _reserved1: 0, _reserved2: 0,
+            drop: { Unmanaged<DisplayBackend>.fromOpaque($0!).release() },
+            max_displays: { _ in 1 },
+            features: { _ in UInt64(KRUN_DISPLAY_FEATURES_BASIC_FRAMEBUFFER) },
+            create_context: { data, err in
+                guard let context = from(data).makeKrunContext() else {
+                    err?.pointee = krun_error_new(STEAMAC_KRUN_DISPLAY_INVALID_PARAM)
+                    return nil
+                }
+                return context
+            }
+        ))
+        return UnsafePointer(table)
+    }()
+
+    private static let contextVtable: UnsafePointer<KrunDisplayContextVtable> = {
+        var vtable = KrunDisplayContextVtable()
+        vtable._num_slots = 7
+        vtable.drop = { Unmanaged<DisplayBackend>.fromOpaque($0!).release() }
+        vtable.display_info = { data, id, writer, _ in
+            defer { krun_display_info_writer_destroy(writer) }
+            guard id == 0 else { return STEAMAC_KRUN_DISPLAY_INVALID_SCANOUT_ID }
+            guard let mode = from(data).bootMode else { return STEAMAC_KRUN_DISPLAY_INVALID_PARAM }
+            krun_display_info_writer_size(writer, mode.width, mode.height)
+            krun_display_info_writer_physical_size(writer, mode.widthMM, mode.heightMM)
+            krun_display_info_writer_refresh_rate(writer, mode.refreshHz)
             return 0
         }
-        b.vtable.basic_framebuffer.destroy = { _ in 0 }
-        b.vtable.basic_framebuffer.configure_scanout = { inst, id, dw, dh, w, h, fmt in
-            DisplayBackend.from(inst).configureScanout(id: id, displayWidth: dw, displayHeight: dh, width: w, height: h, format: fmt)
+        vtable.configure_scanout_frame = { data, id, width, height, format, _ in
+            from(data).configureScanout(id: id, width: width, height: height, format: format)
         }
-        b.vtable.basic_framebuffer.disable_scanout = { inst, id in
-            DisplayBackend.from(inst).disableScanout(id: id)
+        vtable.disable_scanout = { data, id, _ in from(data).disableScanout(id: id) }
+        vtable.alloc_frame = { data, id, result, _ in from(data).allocFrame(id: id, result: result) }
+        vtable.frame_buffer = { data, id, result, _ in from(data).frameBuffer(frameId: id, result: result) }
+        vtable.present_frame = { data, id, frame, rect, _ in from(data).presentFrame(id: id, frameId: frame, rect: rect) }
+        vtable.release_frame = { from($0).releaseFrame(frameId: $1) }
+        let table = UnsafeMutablePointer<KrunDisplayContextVtable>.allocate(capacity: 1)
+        table.initialize(to: vtable)
+        return UnsafePointer(table)
+    }()
+
+    func makeKrunBackend() throws -> KrunDisplayBackend {
+        let retained = Unmanaged.passRetained(self)
+        guard let backend = krun_vtable_handle_new(UInt32(KRUN_DISPLAY_BACKEND_TYPE_TAG), Self.backendVtable, retained.toOpaque()) else {
+            retained.release()
+            throw OptionError("could not create libkrun display backend")
         }
-        b.vtable.basic_framebuffer.alloc_frame = { inst, id, buffer, size in
-            DisplayBackend.from(inst).allocFrame(id: id, buffer: buffer, size: size)
-        }
-        b.vtable.basic_framebuffer.present_frame = { inst, id, frame, rect in
-            DisplayBackend.from(inst).presentFrame(id: id, frameId: frame, rect: rect)
-        }
-        return b
+        return backend
     }
 
-    static func from(_ inst: UnsafeMutableRawPointer?) -> DisplayBackend {
-        Unmanaged<DisplayBackend>.fromOpaque(inst!).takeUnretainedValue()
+    func makeKrunContext() -> KrunDisplayContext? {
+        let retained = Unmanaged.passRetained(self)
+        let context = krun_vtable_handle_new(UInt32(KRUN_DISPLAY_CONTEXT_TYPE_TAG), Self.contextVtable, retained.toOpaque())
+        if context == nil { retained.release() }
+        return context
     }
 
-    func configureScanout(id: UInt32, displayWidth: UInt32, displayHeight: UInt32,
-                          width: UInt32, height: UInt32, format: UInt32) -> Int32 {
-        guard Int(id) < scanouts.count else { return KRUN_DISPLAY_ERR_INVALID_SCANOUT_ID }
+    private static func from(_ data: UnsafeMutableRawPointer?) -> DisplayBackend {
+        Unmanaged<DisplayBackend>.fromOpaque(data!).takeUnretainedValue()
+    }
+
+    private func configureScanout(id: UInt32, width: UInt32, height: UInt32, format: UInt32) -> KrunResult {
+        guard scanouts.indices.contains(Int(id)) else { return STEAMAC_KRUN_DISPLAY_INVALID_SCANOUT_ID }
         guard ScanoutFormat.rgbOffsets(format) != nil else {
             log("display: scanout \(id): unsupported format \(format)")
-            return KRUN_DISPLAY_ERR_INVALID_PARAM
+            return STEAMAC_KRUN_DISPLAY_INVALID_PARAM
         }
-        guard width > 0, height > 0, width <= 16384, height <= 16384 else { return KRUN_DISPLAY_ERR_INVALID_PARAM }
+        guard width > 0, height > 0, width <= 16384, height <= 16384 else { return STEAMAC_KRUN_DISPLAY_INVALID_PARAM }
         let s = scanouts[Int(id)]
         let changed = s.configure(width: Int(width), height: Int(height), format: format)
-        if changed {
-            log("display: scanout \(id) \(width)x\(height) \(ScanoutFormat.name(format)) (display \(displayWidth)x\(displayHeight))")
-        }
+        if changed { log("display: scanout \(id) \(width)x\(height) \(ScanoutFormat.name(format))") }
         sink?.scanoutConfigured(s, changed: changed)
         return 0
     }
 
-    func disableScanout(id: UInt32) -> Int32 {
-        guard Int(id) < scanouts.count else { return KRUN_DISPLAY_ERR_INVALID_SCANOUT_ID }
+    private func disableScanout(id: UInt32) -> KrunResult {
+        guard scanouts.indices.contains(Int(id)) else { return STEAMAC_KRUN_DISPLAY_INVALID_SCANOUT_ID }
         let s = scanouts[Int(id)]
         s.disable()
         log("display: scanout \(id) disabled")
@@ -308,26 +358,43 @@ final class DisplayBackend {
         return 0
     }
 
-    func allocFrame(id: UInt32, buffer: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?,
-                    size: UnsafeMutablePointer<Int>?) -> Int32 {
-        guard Int(id) < scanouts.count else { return KRUN_DISPLAY_ERR_INVALID_SCANOUT_ID }
-        guard let (frameId, ptr, len) = scanouts[Int(id)].alloc() else {
-            return scanouts[Int(id)].geometry == nil ? KRUN_DISPLAY_ERR_INVALID_SCANOUT_ID : KRUN_DISPLAY_ERR_OUT_OF_BUFFERS
+    private func allocFrame(id: UInt32, result: UnsafeMutablePointer<UInt32>?) -> KrunResult {
+        guard scanouts.indices.contains(Int(id)), scanouts[Int(id)].geometry != nil else {
+            return STEAMAC_KRUN_DISPLAY_INVALID_SCANOUT_ID
         }
-        buffer?.pointee = ptr.assumingMemoryBound(to: UInt8.self)
-        size?.pointee = len
+        guard let result else { return STEAMAC_KRUN_DISPLAY_INVALID_PARAM }
+        guard scanouts[Int(id)].alloc() != nil else { return STEAMAC_KRUN_DISPLAY_OUT_OF_BUFFERS }
+        // One outstanding frame per scanout. The scanout ID is unique among live frames.
+        result.pointee = id
         if id == 0 { PerfStats.shared?.frameAllocated() }
-        return frameId
+        return 0
     }
 
-    func presentFrame(id: UInt32, frameId: UInt32, rect: UnsafePointer<krun_rect>?) -> Int32 {
-        guard Int(id) < scanouts.count else { return KRUN_DISPLAY_ERR_INVALID_SCANOUT_ID }
-        let s = scanouts[Int(id)]
-        var damage: DamageRect?
-        if let r = rect?.pointee {
-            damage = DamageRect(x0: Int(r.x), y0: Int(r.y), x1: Int(r.x) + Int(r.width), y1: Int(r.y) + Int(r.height))
+    private func frameBuffer(frameId: UInt32, result: UnsafeMutablePointer<KrunBytesMut>?) -> KrunResult {
+        guard let result, scanouts.indices.contains(Int(frameId)), let b = scanouts[Int(frameId)].writeBuffer else {
+            return STEAMAC_KRUN_DISPLAY_INVALID_PARAM
         }
-        guard s.present(frameId: Int32(bitPattern: frameId), rect: damage) else { return KRUN_DISPLAY_ERR_INVALID_PARAM }
+        // The built-in GPU reads back the whole image even when it supplies a damage hint.
+        result.pointee = KrunBytesMut(data: b.ptr.assumingMemoryBound(to: UInt8.self), len: b.size)
+        return 0
+    }
+
+    private func releaseFrame(frameId: UInt32) {
+        guard scanouts.indices.contains(Int(frameId)) else { return }
+        scanouts[Int(frameId)].cancelWrite()
+    }
+
+    private func presentFrame(id: UInt32, frameId: UInt32, rect: UnsafePointer<KrunRect>?) -> KrunResult {
+        guard id == frameId, scanouts.indices.contains(Int(id)) else {
+            releaseFrame(frameId: frameId)
+            return STEAMAC_KRUN_DISPLAY_INVALID_SCANOUT_ID
+        }
+        let s = scanouts[Int(id)]
+        let damage = rect.map { p in
+            let r = p.pointee
+            return DamageRect(x0: Int(r.x), y0: Int(r.y), x1: Int(r.x) + Int(r.width), y1: Int(r.y) + Int(r.height))
+        }
+        guard s.presentWrite(rect: damage) else { return STEAMAC_KRUN_DISPLAY_INVALID_PARAM }
         if id == 0 {
             PerfStats.shared?.framePresented()
             FrameMeter.flushed()

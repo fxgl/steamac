@@ -8,13 +8,12 @@
 
 - Apple Silicon Mac、macOS 15 以降、約 150 GB の空き容量 (ディスクイメージはスパースファイルです)。
   ランチャーには Mac 本体の Hypervisor.framework が必要です: macOS の仮想マシン内 (Paravirtual GPU、
-  `kern.hv_vmm_present`) や `kern.hv_support` がない環境では、その旨を説明して VM の起動前に終了します。
-  libkrun の `krun_start_enter failed: -22` を報告することはありません (STEAMAC-15)。
+  `kern.hv_vmm_present`) や `kern.hv_support` がない環境では、その旨を説明して VM の起動前に終了します (STEAMAC-15)。
 - Xcode 26 以降 (フルインストール: その `actool` が Icon Composer のドキュメントからアプリアイコンをビルドします)、Homebrew、rustup。
 - KosmicKrisp (任意、代替の Vulkan ドライバー): macOS 26 以降でのみビルドされます。`host/kosmickrisp/build.sh`
   が Homebrew の依存関係 (`llvm spirv-llvm-translator spirv-tools vulkan-loader glslang`) をインストールします。
 - OrbStack (または arm64 と `--privileged` に対応した Docker): カーネル、Mesa、ディスクイメージは Linux コンテナ内でビルドされます。
-- Homebrew パッケージ: `meson ninja pkg-config dtc xz lld sshpass go` (`go`: 同梱の gvproxy/desync のライセンス一覧用)。
+- Homebrew パッケージ: `meson ninja pkg-config xz sshpass go` (`go`: 同梱の gvproxy/desync のライセンス一覧用)。
 - libepoxy 1.5.10 は、virglrenderer と libkrun より前に、`host/libepoxy/build.sh` によって固定されたソースからビルドされます。
   3 つとも `MACOSX_DEPLOYMENT_TARGET=15.0` を使います。macOS 26/27 のビルドホストでも同様です。
   バンドル時には、デプロイメントターゲットが macOS 15.0 を超える Mach-O は拒否されます (KosmicKrisp だけは 26.0 を要求できます)。

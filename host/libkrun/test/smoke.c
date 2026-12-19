@@ -1,200 +1,87 @@
-// Configuration-path smoke test for work/out/host/lib/libkrun.1.dylib: every call the
-// launcher makes before krun_start_enter() must succeed with the GPU/input build.
-// It never starts a VM.
+// Configure the devices the launcher links against, without creating or starting a VM.
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include <libkrun.h>
-#include <libkrun_display.h>
-#include <libkrun_input.h>
+#include <libkrun_steamac_gpu.h>
 
-static int failures;
-
-static void check(const char *what, long got, long want)
+static bool write_error(void *data, KrunStr message)
 {
-    printf("%-44s = %ld%s\n", what, got, got == want ? "" : "  <-- FAIL");
-    if (got != want)
-        failures++;
+    (void)data;
+    return fwrite(message.data, 1, message.len, stderr) == message.len;
 }
 
-// Display backend: accepts everything, hands out one static frame.
-static uint8_t frame[1280 * 800 * 4];
-static int32_t disp_create(void **instance, const void *userdata, const void *reserved)
+static void check(const char *what, bool success, KrunError error)
 {
-    (void)userdata;
-    (void)reserved;
-    *instance = frame;
-    return 0;
-}
-static int32_t disp_disable(void *instance, uint32_t scanout_id)
-{
-    (void)instance;
-    (void)scanout_id;
-    return 0;
-}
-static int32_t disp_configure(void *instance, uint32_t scanout_id, uint32_t dw, uint32_t dh,
-                              uint32_t w, uint32_t h, uint32_t format)
-{
-    (void)instance;
-    (void)scanout_id;
-    (void)dw;
-    (void)dh;
-    (void)w;
-    (void)h;
-    (void)format;
-    return 0;
-}
-static int32_t disp_alloc(void *instance, uint32_t scanout_id, uint8_t **buffer, size_t *size)
-{
-    (void)instance;
-    (void)scanout_id;
-    *buffer = frame;
-    *size = sizeof(frame);
-    return 0;
-}
-static int32_t disp_present(void *instance, uint32_t scanout_id, uint32_t frame_id,
-                            const struct krun_rect *damage)
-{
-    (void)instance;
-    (void)scanout_id;
-    (void)frame_id;
-    (void)damage;
-    return 0;
-}
+    if (success && !error)
+        return;
 
-// Input backend: a device with no capabilities that never has events.
-static int32_t in_create(void **instance, const void *userdata, const void *reserved)
-{
-    (void)userdata;
-    (void)reserved;
-    *instance = NULL;
-    return 0;
-}
-static int32_t in_name(void *instance, uint8_t *buf, size_t len)
-{
-    (void)instance;
-    const char name[] = "steamac smoke input";
-    size_t n = sizeof(name) - 1 < len ? sizeof(name) - 1 : len;
-    memcpy(buf, name, n);
-    return (int32_t)n;
-}
-static int32_t in_serial(void *instance, uint8_t *buf, size_t len)
-{
-    (void)instance;
-    (void)buf;
-    (void)len;
-    return 0;
-}
-static int32_t in_ids(void *instance, struct krun_input_device_ids *ids)
-{
-    (void)instance;
-    memset(ids, 0, sizeof(*ids));
-    return 0;
-}
-static int32_t in_caps(void *instance, uint8_t type, uint8_t *bitmap, size_t len)
-{
-    (void)instance;
-    (void)type;
-    memset(bitmap, 0, len);
-    return 0;
-}
-static int32_t in_abs(void *instance, uint8_t axis, struct krun_input_absinfo *info)
-{
-    (void)instance;
-    (void)axis;
-    memset(info, 0, sizeof(*info));
-    return 0;
-}
-static int32_t in_props(void *instance, uint8_t *bitmap, size_t len)
-{
-    (void)instance;
-    memset(bitmap, 0, len);
-    return 0;
-}
-static int in_ready_efd(void *instance)
-{
-    (void)instance;
-    return -1;
-}
-static int32_t in_next(void *instance, struct krun_input_event *ev)
-{
-    (void)instance;
-    (void)ev;
-    return KRUN_INPUT_ERR_EAGAIN;
+    fprintf(stderr, "%s failed", what);
+    if (error) {
+        KrunPushStrVtable vtable = KRUN_VTABLE(KrunPushStrVtable, .push = write_error);
+        KrunVtableHandle writer = KRUN_TEMP_OBJ(KRUN_PUSH_STR_TYPE_TAG, &vtable, NULL);
+        fputs(": ", stderr);
+        krun_error_message(error, &writer);
+        krun_error_destroy(error);
+    }
+    fputc('\n', stderr);
+    exit(EXIT_FAILURE);
 }
 
 int main(void)
 {
-    check("krun_has_feature(KRUN_FEATURE_GPU)", krun_has_feature(KRUN_FEATURE_GPU), 1);
-    check("krun_has_feature(KRUN_FEATURE_INPUT)", krun_has_feature(KRUN_FEATURE_INPUT), 1);
-    check("krun_has_feature(KRUN_FEATURE_BLK)", krun_has_feature(KRUN_FEATURE_BLK), 1);
-    check("krun_has_feature(KRUN_FEATURE_NET)", krun_has_feature(KRUN_FEATURE_NET), 1);
+    KrunError error = NULL;
+    KrunVmmBuilder builder = krun_vmm_builder_new();
+    KrunMmioDeviceManager devices = krun_mmio_device_manager_new();
+    check("krun_vmm_builder_new", builder != NULL, NULL);
+    check("krun_mmio_device_manager_new", devices != NULL, NULL);
 
-    int32_t ctx = krun_create_ctx();
-    check("krun_create_ctx", ctx, 0);
-    if (ctx < 0)
-        return 1;
+    KrunResult result = krun_vmm_builder_vcpus(builder, 4, &error);
+    check("krun_vmm_builder_vcpus", result == KRUN_RESULT_SUCCESS, error);
+    result = krun_vmm_builder_ram_mib(builder, 4096, &error);
+    check("krun_vmm_builder_ram_mib", result == KRUN_RESULT_SUCCESS, error);
+    krun_vmm_builder_shutdown_support(builder, true);
 
-    check("krun_set_vm_config(4 vcpus, 4096 MiB)", krun_set_vm_config(ctx, 4, 4096), 0);
-    check("krun_set_gpu_options2(VENUS|NO_VIRGL, 8 GiB)",
-          krun_set_gpu_options2(ctx, VIRGLRENDERER_VENUS | VIRGLRENDERER_NO_VIRGL, 1ULL << 33),
-          0);
-    check("krun_add_display(1280x800) [display id]", krun_add_display(ctx, 1280, 800), 0);
-    check("krun_display_resize(0, 1600x1000, 423x265 mm)",
-          krun_display_resize(ctx, 0, 1600, 1000, 423, 265), 0);
-    check("krun_display_resize(display 1) [no such display]",
-          krun_display_resize(ctx, 1, 1600, 1000, 423, 265), -EINVAL);
-    check("krun_display_resize(8193x1000) [too wide]",
-          krun_display_resize(ctx, 0, 8193, 1000, 423, 265), -EINVAL);
-    check("krun_display_resize(unknown ctx)",
-          krun_display_resize(ctx + 1000, 0, 1600, 1000, 423, 265), -ENODEV);
-    uint64_t ctrl_cmds = 1, ring_cmds = 1;
-    check("krun_gpu_get_activity(not started) [no running context]",
-          krun_gpu_get_activity(ctx, &ctrl_cmds, &ring_cmds), -ENODEV);
-    check("krun_pause(not started) [no running context]", krun_pause(ctx), -ENODEV);
-    check("krun_resume(not started) [no running context]", krun_resume(ctx), -ENODEV);
+    KrunGpuDevice gpu = krun_gpu_device_new(KRUN_GPU_CAPSET_VENUS, &error);
+    check("krun_gpu_device_new", gpu != NULL, error);
+    krun_gpu_device_set_shm_size(gpu, 1ULL << 33);
 
-    struct krun_display_backend display = {
-        .features = KRUN_DISPLAY_FEATURE_BASIC_FRAMEBUFFER,
-        .create = disp_create,
-        .vtable.basic_framebuffer = {
-            .disable_scanout = disp_disable,
-            .configure_scanout = disp_configure,
-            .alloc_frame = disp_alloc,
-            .present_frame = disp_present,
-        },
-    };
-    check("krun_set_display_backend", krun_set_display_backend(ctx, &display, sizeof(display)),
-          0);
+    // The GPU and input workers never start, so these backends have no callbacks.
+    KrunDisplayBackendVtable display_vtable = KRUN_VTABLE(KrunDisplayBackendVtable);
+    KrunDisplayBackend display = krun_vtable_handle_new(KRUN_DISPLAY_BACKEND_TYPE_TAG, &display_vtable, NULL);
+    check("display backend handle", display != NULL, NULL);
+    krun_gpu_device_set_display_backend(gpu, display);
+    krun_mmio_device_manager_add(devices, gpu);
 
-    struct krun_input_config config = {
-        .features = KRUN_INPUT_CONFIG_FEATURE_QUERY,
-        .create = in_create,
-        .vtable = {
-            .query_device_name = in_name,
-            .query_serial_name = in_serial,
-            .query_device_ids = in_ids,
-            .query_event_capabilities = in_caps,
-            .query_abs_info = in_abs,
-            .query_properties = in_props,
-        },
-    };
-    struct krun_input_event_provider events = {
-        .features = KRUN_INPUT_EVENT_PROVIDER_FEATURE_QUEUE,
-        .create = in_create,
-        .vtable = {
-            .get_ready_efd = in_ready_efd,
-            .next_event = in_next,
-        },
-    };
-    check("krun_add_input_device",
-          krun_add_input_device(ctx, &config, sizeof(config), &events, sizeof(events)), 0);
+    KrunInputBackendVtable input_vtable = KRUN_VTABLE(KrunInputBackendVtable);
+    KrunInputBackend input = krun_vtable_handle_new(KRUN_INPUT_BACKEND_TYPE_TAG, &input_vtable, NULL);
+    check("input backend handle", input != NULL, NULL);
+    KrunInputDevice input_device = krun_input_device_new(input);
+    check("krun_input_device_new", input_device != NULL, NULL);
+    krun_mmio_device_manager_add(devices, input_device);
 
-    check("krun_free_ctx", krun_free_ctx(ctx), 0);
+    check("krun_display_resize before VM start",
+          krun_display_resize(0, 1600, 1000, 423, 265) == -ENODEV, NULL);
+    check("krun_gpu_get_activity before VM start", krun_gpu_get_activity(NULL, NULL) == -ENODEV, NULL);
 
-    printf("%s\n", failures ? "FAILED" : "OK");
-    return failures ? 1 : 0;
+    KrunBalloonDevice balloon = krun_balloon_device_new(&error);
+    check("krun_balloon_device_new", balloon != NULL, error);
+    krun_balloon_device_set_free_page_reporting_mode(balloon, KRUN_FREE_PAGE_REPORTING_MODE_REPLACE);
+    krun_mmio_device_manager_add(devices, balloon);
+
+    KrunConsoleBuilder con = krun_console_device_builder();
+    check("krun_console_device_builder", con != NULL, NULL);
+    result = krun_console_builder_add_inout_port(con, KRUN_STR("fx.progress"), -1, 2, NULL, &error);
+    check("krun_console_builder_add_inout_port", result == KRUN_RESULT_SUCCESS, error);
+    KrunConsoleDevice console = krun_console_builder_build(con, &error);
+    check("krun_console_builder_build", console != NULL, error);
+    krun_mmio_device_manager_add(devices, console);
+
+    krun_vmm_builder_devices(builder, devices);
+    krun_vmm_builder_destroy(builder);
+
+    puts("OK");
+    return 0;
 }

@@ -146,15 +146,17 @@ final class Gvproxy {
     /// otherwise bind and connect only when the guest activates virtio-net, and turn any failure
     /// there (no space for the socket, gvproxy gone) into a Rust panic (STEAMAC-82). The local
     /// socket lives next to gvproxy's, in the run directory removed on exit.
-    static func attach(ctx: UInt32, socket: String) throws {
+    static func attach(to devices: KrunMmioDeviceManager, socket: String) throws {
         let fd = try connect(peer: socket, local: (socket as NSString).deletingLastPathComponent + "/vm-net-\(getpid()).sock")
-        var mac = Gvproxy.guestMAC
-        // libkrun owns the descriptor from here (it closes it with the device).
-        let r = krun_add_net_unixgram(ctx, nil, fd, &mac, STEAMAC_COMPAT_NET_FEATURES, 0)
-        if r < 0 {
-            close(fd)
-            throw KrunError(call: "krun_add_net_unixgram", code: r)
+        var mac = guestMAC
+        // Virtio net checksum, IPv4 TCP segmentation and UDP fragmentation for gvproxy.
+        let features: UInt32 = (1 << 0) | (1 << 1) | (1 << 7) | (1 << 10) | (1 << 11) | (1 << 14)
+        let net = try withKrunString("eth0") { id in
+            try krunHandle("krun_net_device_new_unixgram_fd") {
+                krun_net_device_new_unixgram_fd(id, fd, &mac, features, 0, $0)
+            }
         }
+        krun_mmio_device_manager_add(devices, net)
     }
 
     /// A unixgram socket bound at `local`, connected to gvproxy's vfkit socket `peer`, after the

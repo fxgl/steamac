@@ -374,7 +374,7 @@ final class ReportBundle: @unchecked Sendable {
         add("mac", "\(ReportBundle.sysctl("hw.model") ?? "?"), \(ReportBundle.sysctl("machdep.cpu.brand_string") ?? "?"), "
             + "\(ProcessInfo.processInfo.activeProcessorCount) cores, \(ProcessInfo.processInfo.physicalMemory >> 30) GB")
         add("gpu", MTLCreateSystemDefaultDevice()?.name ?? "none")
-        for (label, lib) in [("libkrun", "libkrun.1.dylib"), ("virglrenderer", "libvirglrenderer.1.dylib"), ("MoltenVK", "libMoltenVK.dylib"),
+        for (label, lib) in [("libkrun", "libkrun.2.dylib"), ("virglrenderer", "libvirglrenderer.1.dylib"), ("MoltenVK", "libMoltenVK.dylib"),
                              ("KosmicKrisp", "libvulkan_kosmickrisp.dylib")] {
             add(label, ReportBundle.libraryIdentity(lib))
         }
@@ -473,7 +473,7 @@ final class ReportBundle: @unchecked Sendable {
         for i in 0..<_dyld_image_count() {
             guard let n = _dyld_get_image_name(i) else { continue }
             let name = String(cString: n)
-            if name.hasSuffix("/libkrun.1.dylib") || name.hasSuffix("/libkrun.dylib") { dir = (name as NSString).deletingLastPathComponent }
+            if name.hasSuffix("/libkrun.2.dylib") || name.hasSuffix("/libkrun.dylib") { dir = (name as NSString).deletingLastPathComponent }
         }
         guard let dir else { return nil }
         let path = dir + "/" + lib

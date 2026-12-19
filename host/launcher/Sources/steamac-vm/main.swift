@@ -449,8 +449,8 @@ do {
     // The store commits within a second anyway; libkrun ends this process with _exit (no atexit)
     progress.onShutdown = { [weak gamepad] _ in gamepad?.guestStopping(); ShaderStore.flush() }
     let sound = SoundControl()
-    if vm.hasSound {
-        sound.attach(ctx: vm.ctx, settings: settings)
+    if let control = vm.soundControl {
+        sound.attach(control: control, settings: settings)
         if let missing = sound.missingAPILogReason { log("sound: live controls unavailable: \(missing)") }
     } else {
         if options.sound {
@@ -553,10 +553,9 @@ do {
         sendCursorTracking(wc?.view.cursorTracking ?? false)
     }
     sendCursorTracking(wc.view.cursorTracking)
-    let ctxId = vm.ctx
     let gpuCounters: () -> StallMonitor.Counters? = {
         var ctrl: UInt64 = 0, ring: UInt64 = 0
-        let r = krun_gpu_get_activity(ctxId, &ctrl, &ring)
+        let r = krun_gpu_get_activity(&ctrl, &ring)
         return r == 0 || r == -ENOTSUP ? (ctrl, ring) : nil
     }
     let stall = StallMonitor(view: wc.stallView, sample: gpuCounters)
@@ -593,14 +592,14 @@ do {
         wc?.beginStreamDisplay(width: min(maxSide, max(2, width & ~1)),
                                height: min(maxSide, max(2, height & ~1)))
     }, end: { [weak wc] in wc?.endStreamDisplay() })
-    let streamEnvironment = StreamEnvironment(ctx: vm.ctx, capture: streamCapture, input: streamInput,
+    let streamEnvironment = StreamEnvironment(capture: streamCapture, input: streamInput,
                                               sound: sound, display: streamDisplay)
     let streamHost = GameStreamHost(environment: streamEnvironment, hostName: StreamPairingPrompt.hostName)
     let streamPrompt = StreamPairingPrompt(host: streamHost)
     let streamStatusSubscription = streamHost.$status.sink { status in
         if case .streaming = status { gamePause.streaming = true } else { gamePause.streaming = false }
     }
-    let suspender = SuspendController(ctx: vm.ctx, clock: clockPort, sleepPort: sleepPort, window: wc, presenter: presenter,
+    let suspender = SuspendController(vm: vm, clock: clockPort, sleepPort: sleepPort, window: wc, presenter: presenter,
                                       stall: stall, gamePause: gamePause, gpuCounters: gpuCounters)
     suspender.onShutdown = { lifecycle.requestShutdown() }
     // Suspended or asleep: the Mac may sleep.
@@ -628,7 +627,7 @@ do {
     wc.onWakeRequest = { what in suspender.resume(origin: what) }
     wc.onGuestSizeRequest = { w, h in vm.resizeDisplay(width: w, height: h) }
     let settingsContext = SettingsContext(settings: settings, sound: sound, restart: { lifecycle.requestRestart() },
-                                          vmHasPad: gamepad != nil, vmHasSound: vm.hasSound,
+                                          vmHasPad: gamepad != nil, vmHasSound: vm.soundControl != nil,
                                           diskPath: options.disks.first?.path, streamHost: streamHost,
                                           compactDisk: diskCompact)
     gamepad?.onInputMonitoringNeeded = { needed in

@@ -320,14 +320,14 @@ enum SettingsSelfTest {
             return rep
         }
 
-        /// Background mute: a SoundControl with a recording krun_snd_set_volume shim, driven by
+        /// Background mute: a SoundControl with a recording krun_snd_control_set_volume shim, driven by
         /// simulated NSApplication resign/become-active notifications and user mute changes.
         func backgroundMute(then done: @escaping () -> Void) {
             var calls: [(Float, Bool)] = []
             let sound = SoundControl(volumeShim: { _, g, m in calls.append((g, m)); return 0 })
             let nc = NotificationCenter.default
             var steps: [(String, () -> Void, ([(Float, Bool)]) -> Bool)] = [
-                ("attach", { sound.attach(ctx: 7, volume: 0.8, mute: false, muteInBackground: true) },
+                ("attach", { sound.attach(control: UnsafeMutableRawPointer(bitPattern: 7)!, volume: 0.8, mute: false, muteInBackground: true) },
                  { $0.count == 1 && $0[0] == (0.8, false) }),
                 ("resign active: fade out + mute", { nc.post(name: NSApplication.didResignActiveNotification, object: nil) },
                  { c in c.last! == (0.8, true) && c.count >= 3 && c.dropLast().allSatisfy { !$0.1 }

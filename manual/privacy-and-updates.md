@@ -98,7 +98,7 @@ VM process.
 Testing: `--sentry-test-event` (a test event from the supervisor and VM process; the VM process also
 sends a pending crash report and exits), `--sentry-test-crash abort|segv|metal|panic|kill|term|shader`
 (the VM process crashes: `abort()` inside a C call, `EXC_BAD_ACCESS` in `memset`, Metal assert, Rust
-panic in `krun_start_enter` due to an overly long kernel command line — `panic` requires `--kernel`
+panic in `krun_vmm_builder_build` due to an overly long kernel command line — `panic` requires `--kernel`
 and, if necessary, `--initrd`; `kill`/`term` — the VM process kills itself with SIGKILL (`vm-killed`
 report) or SIGTERM (no report or window); `shader` — prints an example MoltenVK compilation error
 with `[mvk-msl]` and a vkr line, then exits). These events have `environment=development` and the

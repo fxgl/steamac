@@ -1,127 +1,228 @@
-Subject: [PATCH] virtio-gpu: route opted-in Neptune contexts
+Subject: [PATCH] virtio-gpu: advertise and route local Neptune contexts on
+ macOS
 
-Use the same Neptune check for the advertised capset count and context routing. Only offer capset 7 on the macOS VirglRenderer path with an unmasked capset list, where Gfxstream Magma is absent.
+Capset 7 is reserved for Magma in upstream Rutabaga. Keep SteamAC's
+Neptune route scoped to the local macOS Venus backend without Magma or
+Gfxstream. Use the same configuration bit for the virtio capset count
+and the renderer, and require explicit opt-in and renderer support.
+The renderer exposes capset size before initialization. It checks the
+Neptune init flag only when filling the payload or creating a context.
+---
+ src/devices/src/virtio/gpu/device.rs     |  2 ++
+ src/devices/src/virtio/gpu/virtio_gpu.rs | 22 ++++++++++++++---
+ src/rutabaga_gfx/src/lib.rs              |  3 +++
+ src/rutabaga_gfx/src/rutabaga_core.rs    | 31 ++++++++++++++++++++++++
+ src/rutabaga_gfx/src/rutabaga_utils.rs   |  9 +++++++
+ src/rutabaga_gfx/src/virgl_renderer.rs   | 26 +++++++++++++-------
+ 6 files changed, 81 insertions(+), 12 deletions(-)
 
 diff --git a/src/devices/src/virtio/gpu/device.rs b/src/devices/src/virtio/gpu/device.rs
+index 4d1346f4..bf5996f0 100644
 --- a/src/devices/src/virtio/gpu/device.rs
 +++ b/src/devices/src/virtio/gpu/device.rs
-@@ -181,9 +181,9 @@
-             },
-             events_clear: 0,
-             num_scanouts: self.displays.len() as u32,
--            // virgl, virgl2, venus, drm, cross-domain, plus wmtr when it is enabled: the driver
--            // only asks for capset indices below this count.
--            num_capsets: 5 + u32::from(rutabaga_gfx::wmtr_enabled()),
-+            // The guest asks only for capset indices below this count.
-+            num_capsets: 5 + u32::from(rutabaga_gfx::wmtr_enabled())
-+                + u32::from(rutabaga_gfx::neptune_enabled()),
-             blob_alignment: self.blob_alignment,
-         };
+@@ -59,6 +59,8 @@ impl<F: DisplayBackend + 'static> Gpu<F> {
+         let num_capsets = backend_config.capset_mask.count_ones();
+         #[cfg(target_os = "macos")]
+         let num_capsets = num_capsets + u32::from(backend_config.wmtr);
++        #[cfg(all(target_os = "macos", feature = "gpu-virglrenderer"))]
++        let num_capsets = num_capsets + u32::from(backend_config.neptune);
+         Ok(Gpu {
+             avail_features: AVAIL_FEATURES,
+             acked_features: 0,
+diff --git a/src/devices/src/virtio/gpu/virtio_gpu.rs b/src/devices/src/virtio/gpu/virtio_gpu.rs
+index bdffe603..310828ae 100644
+--- a/src/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/src/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -47,6 +47,8 @@ pub struct GpuBackendConfig {
+     pub(crate) capset_mask: u64,
+     #[cfg(target_os = "macos")]
+     pub(crate) wmtr: bool,
++    #[cfg(all(target_os = "macos", feature = "gpu-virglrenderer"))]
++    pub(crate) neptune: bool,
+     use_egl: bool,
+     use_gles: bool,
+     use_surfaceless: bool,
+@@ -58,12 +60,21 @@ pub struct GpuBackendConfig {
 
+ impl GpuBackendConfig {
+     pub fn new(capset_mask: u64) -> Self {
++        #[cfg(target_os = "macos")]
++        let local_venus = cfg!(feature = "gpu-virglrenderer")
++            && capset_mask & (1 << RUTABAGA_CAPSET_VENUS) != 0
++            && capset_mask
++                & ((1 << rutabaga_gfx::RUTABAGA_CAPSET_MAGMA)
++                    | (1 << rutabaga_gfx::RUTABAGA_CAPSET_GFXSTREAM_VULKAN)
++                    | (1 << rutabaga_gfx::RUTABAGA_CAPSET_GFXSTREAM_GLES)
++                    | (1 << rutabaga_gfx::RUTABAGA_CAPSET_GFXSTREAM_COMPOSER))
++                == 0;
+         Self {
+             capset_mask,
+             #[cfg(target_os = "macos")]
+-            wmtr: cfg!(feature = "gpu-virglrenderer")
+-                && capset_mask & (1 << RUTABAGA_CAPSET_VENUS) != 0
+-                && rutabaga_gfx::wmtr_enabled(),
++            wmtr: local_venus && rutabaga_gfx::wmtr_enabled(),
++            #[cfg(all(target_os = "macos", feature = "gpu-virglrenderer"))]
++            neptune: local_venus && rutabaga_gfx::neptune_enabled(),
+             ..Self::default()
+         }
+     }
+@@ -418,6 +429,11 @@ impl<B: DisplayContext> VirtioGpu<B> {
+             builder = builder.set_use_wmtr(config.wmtr);
+         }
+
++        #[cfg(all(target_os = "macos", feature = "gpu-virglrenderer"))]
++        {
++            builder = builder.set_use_neptune(config.neptune);
++        }
++
+         builder = builder.set_server_descriptor(config.render_server_fd.map(Into::into));
+
+         if let Some(export_table) = export_table {
 diff --git a/src/rutabaga_gfx/src/lib.rs b/src/rutabaga_gfx/src/lib.rs
+index 20911624..c41f7520 100644
 --- a/src/rutabaga_gfx/src/lib.rs
 +++ b/src/rutabaga_gfx/src/lib.rs
-@@ -38,6 +38,13 @@
- pub use crate::rutabaga_os::MappedRegion as RutabagaMappedRegion;
- pub use crate::rutabaga_os::SafeDescriptor as RutabagaDescriptor;
- pub use crate::rutabaga_utils::*;
-+#[cfg(all(target_os = "macos", feature = "virgl_renderer", feature = "virgl_renderer_next"))]
+@@ -23,6 +23,9 @@ mod rutabaga_gralloc;
+ mod rutabaga_utils;
+ mod snapshot;
+ mod virgl_renderer;
++
++#[cfg(all(target_os = "macos", feature = "virgl_renderer"))]
 +pub use crate::virgl_renderer::neptune_enabled;
-+/// Neptune is only integrated with the macOS VirglRenderer configuration.
-+#[cfg(not(all(target_os = "macos", feature = "virgl_renderer", feature = "virgl_renderer_next")))]
-+pub fn neptune_enabled() -> bool {
-+    false
-+}
  #[cfg(target_os = "macos")]
- pub use crate::wmtr::enabled as wmtr_enabled;
- /// The wmtr context type exists only on macOS.
+ mod wmtr;
+
 diff --git a/src/rutabaga_gfx/src/rutabaga_core.rs b/src/rutabaga_gfx/src/rutabaga_core.rs
+index 1a72b3e5..7c08b537 100644
 --- a/src/rutabaga_gfx/src/rutabaga_core.rs
 +++ b/src/rutabaga_gfx/src/rutabaga_core.rs
-@@ -1211,6 +1211,15 @@
-         #[allow(unused_mut)]
-         let mut rutabaga_capsets: Vec<RutabagaCapsetInfo> = Default::default();
+@@ -1186,6 +1186,8 @@ pub struct RutabagaBuilder {
+     use_shareable_ring_blob: bool,
+     #[cfg(target_os = "macos")]
+     use_wmtr: bool,
++    #[cfg(all(target_os = "macos", feature = "virgl_renderer"))]
++    use_neptune: bool,
+     paths: Option<RutabagaPaths>,
+     debug_handler: Option<RutabagaDebugHandler>,
+     renderer_features: Option<String>,
+@@ -1212,6 +1214,8 @@ impl RutabagaBuilder {
+             use_shareable_ring_blob: false,
+             #[cfg(target_os = "macos")]
+             use_wmtr: false,
++            #[cfg(all(target_os = "macos", feature = "virgl_renderer"))]
++            use_neptune: false,
+             paths: None,
+             debug_handler: None,
+             renderer_features: None,
+@@ -1226,6 +1230,12 @@ impl RutabagaBuilder {
+         self
+     }
 
-+        #[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
-+        let neptune = self.default_component == RutabagaComponentType::VirglRenderer
-+            && self.capset_mask == 0
-+            && crate::neptune_enabled();
-+        #[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
-+        if neptune {
-+            self.virglrenderer_flags = self.virglrenderer_flags.use_neptune();
-+        }
++    #[cfg(all(target_os = "macos", feature = "virgl_renderer"))]
++    pub fn set_use_neptune(mut self, enable: bool) -> RutabagaBuilder {
++        self.use_neptune = enable;
++        self
++    }
 +
-         let capset_enabled =
-             |capset_id: u32| -> bool { (self.capset_mask & (1 << capset_id)) != 0 };
+     /// Set the remote capset mask for contexts routed to the render server.
+     pub fn set_remote_capset_mask(mut self, remote_capset_mask: u64) -> RutabagaBuilder {
+         self.remote_capset_mask = remote_capset_mask;
+@@ -1446,6 +1456,14 @@ impl RutabagaBuilder {
+                     | (1 << RUTABAGA_CAPSET_DRM)
+                     | (1 << RUTABAGA_CAPSET_ROCM);
+                 let has_remote = (self.remote_capset_mask & virgl_mask) != 0;
++                // Capset 7 is also assigned to Magma.
++                #[cfg(all(target_os = "macos", feature = "virgl_renderer"))]
++                if self.use_neptune
++                    && self.remote_capset_mask == 0
++                    && !capset_enabled(RUTABAGA_CAPSET_MAGMA)
++                {
++                    self.virglrenderer_flags = self.virglrenderer_flags.use_neptune();
++                }
 
-@@ -1335,6 +1344,17 @@
-                 rutabaga_components.insert(RutabagaComponentType::Wmtr, wmtr);
-                 push_capset(RUTABAGA_CAPSET_WMTR);
-             }
-+        }
-+
-+        // Capset 7 is also assigned to Gfxstream Magma. Only opt in for the Mac
-+        // VirglRenderer configuration with no explicit capset mask.
-+        #[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
-+        if neptune {
+                 if has_remote {
+                     let component = RemoteComponent::new(
+@@ -1554,6 +1572,19 @@ impl RutabagaBuilder {
+             rutabaga_components.insert(RutabagaComponentType::Rutabaga2D, rutabaga_2d);
+         }
+
++        #[cfg(all(target_os = "macos", feature = "virgl_renderer"))]
++        if self.use_neptune
++            && self.default_component == RutabagaComponentType::VirglRenderer
++            && self.remote_capset_mask == 0
++            && !capset_enabled(RUTABAGA_CAPSET_MAGMA)
++        {
 +            rutabaga_capsets.push(RutabagaCapsetInfo {
-+                capset_id: RUTABAGA_CAPSET_NEPTUNE,
++                capset_id: crate::RUTABAGA_CAPSET_NEPTUNE,
 +                component: RutabagaComponentType::VirglRenderer,
 +                name: "neptune",
 +            });
-         }
-
-         Ok(Rutabaga {
++        }
++
+         #[cfg(target_os = "macos")]
+         if self.use_wmtr {
+             if let Some(wmtr) = crate::wmtr::Wmtr::init(self.fence_handler.clone()) {
 diff --git a/src/rutabaga_gfx/src/rutabaga_utils.rs b/src/rutabaga_gfx/src/rutabaga_utils.rs
+index 7588deb2..11db2a7d 100644
 --- a/src/rutabaga_gfx/src/rutabaga_utils.rs
 +++ b/src/rutabaga_gfx/src/rutabaga_utils.rs
-@@ -172,6 +172,8 @@
+@@ -219,6 +219,8 @@ pub const RUTABAGA_CAPSET_VENUS: u32 = 4;
  pub const RUTABAGA_CAPSET_CROSS_DOMAIN: u32 = 5;
  pub const RUTABAGA_CAPSET_DRM: u32 = 6;
- pub const RUTABAGA_CAPSET_GFXSTREAM_MAGMA: u32 = 7;
-+#[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
+ pub const RUTABAGA_CAPSET_MAGMA: u32 = 7;
++#[cfg(all(target_os = "macos", feature = "virgl_renderer"))]
 +pub const RUTABAGA_CAPSET_NEPTUNE: u32 = 7;
  pub const RUTABAGA_CAPSET_GFXSTREAM_GLES: u32 = 8;
  pub const RUTABAGA_CAPSET_GFXSTREAM_COMPOSER: u32 = 9;
- /// steamac: remoted DXMT winemetal calls executed against Metal (see wmtr.rs).
-@@ -361,6 +363,8 @@
+ pub const RUTABAGA_CAPSET_ROCM: u32 = 10;
+@@ -383,6 +385,8 @@ const VIRGLRENDERER_USE_GLES: u32 = 1 << 4;
+ const VIRGLRENDERER_USE_EXTERNAL_BLOB: u32 = 1 << 5;
+ const VIRGLRENDERER_VENUS: u32 = 1 << 6;
+ const VIRGLRENDERER_NO_VIRGL: u32 = 1 << 7;
++#[cfg(all(target_os = "macos", feature = "virgl_renderer"))]
++const VIRGLRENDERER_NEPTUNE: u32 = 1 << 15;
  const VIRGLRENDERER_USE_ASYNC_FENCE_CB: u32 = 1 << 8;
  const VIRGLRENDERER_RENDER_SERVER: u32 = 1 << 9;
  const VIRGLRENDERER_DRM: u32 = 1 << 10;
-+#[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
-+const VIRGLRENDERER_NEPTUNE: u32 = 1 << 15;
+@@ -440,6 +444,11 @@ impl VirglRendererFlags {
+         self.0 & VIRGLRENDERER_NO_VIRGL == 0
+     }
 
- /// virglrenderer flag struct.
- #[derive(Copy, Clone)]
-@@ -417,6 +421,11 @@
++    #[cfg(all(target_os = "macos", feature = "virgl_renderer"))]
++    pub(crate) fn use_neptune(self) -> VirglRendererFlags {
++        self.set_flag(VIRGLRENDERER_NEPTUNE, true)
++    }
++
      /// Enable venus support
      pub fn use_venus(self, v: bool) -> VirglRendererFlags {
          self.set_flag(VIRGLRENDERER_VENUS, v)
-+    }
-+
-+    #[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
-+    pub(crate) fn use_neptune(self) -> VirglRendererFlags {
-+        self.set_flag(VIRGLRENDERER_NEPTUNE, true)
-     }
-
-     /// Enable drm native context support
 diff --git a/src/rutabaga_gfx/src/virgl_renderer.rs b/src/rutabaga_gfx/src/virgl_renderer.rs
+index 60fb1a38..5c6fd7c5 100644
 --- a/src/rutabaga_gfx/src/virgl_renderer.rs
 +++ b/src/rutabaga_gfx/src/virgl_renderer.rs
-@@ -421,16 +421,24 @@
+@@ -63,6 +63,8 @@ use crate::rutabaga_utils::RutabagaIovec;
+ use crate::rutabaga_utils::RutabagaResult;
+ use crate::rutabaga_utils::Transfer3D;
+ use crate::rutabaga_utils::VirglRendererFlags;
++#[cfg(target_os = "macos")]
++use crate::rutabaga_utils::RUTABAGA_CAPSET_NEPTUNE;
+ use crate::rutabaga_utils::RUTABAGA_FLAG_FENCE;
+ use crate::rutabaga_utils::RUTABAGA_FLAG_FENCE_HOST_SHAREABLE;
+ use crate::rutabaga_utils::RUTABAGA_FLAG_INFO_RING_IDX;
+@@ -597,17 +599,23 @@ impl Drop for VirglRenderer {
      }
  }
 
 +fn capset_info(capset_id: u32) -> (u32, u32) {
 +    let mut version = 0;
 +    let mut size = 0;
-+    // This query works before renderer initialization. Both output pointers refer to u32s.
++    // Capset size is available before init, even when the payload requires init flags.
 +    unsafe { virgl_renderer_get_cap_set(capset_id, &mut version, &mut size) };
 +    (version, size)
 +}
 +
-+/// Whether the opted-in renderer provides the Neptune capset.
-+#[cfg(all(target_os = "macos", feature = "virgl_renderer_next"))]
++#[cfg(target_os = "macos")]
 +pub fn neptune_enabled() -> bool {
 +    std::env::var("STEAMAC_NEPTUNE").as_deref() == Ok("1")
 +        && capset_info(RUTABAGA_CAPSET_NEPTUNE).1 != 0
@@ -131,6 +232,7 @@ diff --git a/src/rutabaga_gfx/src/virgl_renderer.rs b/src/rutabaga_gfx/src/virgl
      fn get_capset_info(&self, capset_id: u32) -> (u32, u32) {
 -        let mut version = 0;
 -        let mut size = 0;
+-        // SAFETY:
 -        // Safe because virglrenderer is initialized by now and properly size stack variables are
 -        // used for the pointers.
 -        unsafe {

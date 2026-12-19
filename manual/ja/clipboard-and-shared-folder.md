@@ -76,7 +76,7 @@ not mounted” をログに記録します**。共有が戻るまで、そこは
 リストとマーカーの両方に手を加えず、ゲストのディスク上に代わりのライブラリを作成することもありません。
 外部ボリュームは VM を起動する前に接続しておいてください。接続されていない場合は、接続し直して再起動してください。
 
-ランチャーは `krun_add_virtiofs4` でデバイスを追加し (`KRUN_SEMANTICS_LINUX_SIMPLIFIED`: ゲストには
+ランチャーは `krun_fs_device_new` でデバイスを追加し (`KRUN_PERMISSION_SEMANTICS_LINUX_SIMPLIFIED`: ゲストには
 すべてのファイルが自身の uid/gid に見えるため、`steamos` ユーザーは所有者の
 マッピングなしで読み書きできます。DAX ウィンドウはありません)、カーネルコマンドラインで `steamac.share=PATH` を渡します。initramfs
 (「shared folder」セクション) はパスを確認し — `/home/steamos/` のサブディレクトリで、空、`.`、`..` の

@@ -1,6 +1,5 @@
 import CKrun
 import Darwin
-import Foundation
 import os
 
 struct AbsAxis {
@@ -11,19 +10,18 @@ struct AbsAxis {
     var res: Int32 = 0
 }
 
-/// A virtio-input device backed by libkrun's krun_input_config / krun_input_event_provider
-/// vtables. Events are queued from any thread; libkrun's input worker drains them after it
-/// sees the ready pipe become readable (its epoll emulation is level-triggered kqueue).
+/// A virtio-input device backed by libkrun's input backend and event source vtables.
+/// Events are queued from any thread. The input worker drains them when the pipe is readable.
 final class InputDevice {
     let name: String
     let serial: String
-    let ids: krun_input_device_ids
+    let ids: KrunInputDeviceIds
     let properties: [UInt16]
     let capabilities: [UInt16: [UInt16]]   // EV type -> codes
     let absInfo: [UInt16: AbsAxis]
 
     private var lock = os_unfair_lock()
-    private var queue: [krun_input_event]
+    private var queue: [KrunInputEvent]
     private var head = 0
     private var count = 0
     private var active = false
@@ -31,7 +29,7 @@ final class InputDevice {
     private let writeFd: Int32
     static let capacity = 4096
 
-    init(name: String, serial: String, ids: krun_input_device_ids, properties: [UInt16] = [],
+    init(name: String, serial: String, ids: KrunInputDeviceIds, properties: [UInt16] = [],
          capabilities: [UInt16: [UInt16]], absInfo: [UInt16: AbsAxis] = [:]) {
         self.name = name
         self.serial = serial
@@ -39,7 +37,7 @@ final class InputDevice {
         self.properties = properties
         self.capabilities = capabilities
         self.absInfo = absInfo
-        queue = Array(repeating: krun_input_event(), count: InputDevice.capacity)
+        queue = Array(repeating: KrunInputEvent(), count: InputDevice.capacity)
         var fds: [Int32] = [0, 0]
         guard pipe(&fds) == 0 else { fatal("pipe: \(String(cString: strerror(errno)))") }
         readFd = fds[0]
@@ -48,6 +46,11 @@ final class InputDevice {
             _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         }
+    }
+
+    deinit {
+        Darwin.close(readFd)
+        Darwin.close(writeFd)
     }
 
     // MARK: producer side
@@ -61,92 +64,84 @@ final class InputDevice {
         guard active, count + events.count + 1 <= InputDevice.capacity else { return }
         let wasEmpty = count == 0
         for (type, code, value) in events {
-            push(krun_input_event(type: type, code: code, value: UInt32(bitPattern: value)))
+            push(KrunInputEvent(type_: type, code: code, value: value))
         }
-        push(krun_input_event(type: EV.SYN, code: SYN.REPORT, value: 0))
+        push(KrunInputEvent(type_: EV.SYN, code: SYN.REPORT, value: 0))
         if wasEmpty {
             var b: UInt8 = 1
-            _ = Darwin.write(writeFd, &b, 1)
+            while Darwin.write(writeFd, &b, 1) < 0 && errno == EINTR {}
         }
     }
 
-    private func push(_ e: krun_input_event) {
+    private func push(_ e: KrunInputEvent) {
         queue[(head + count) % InputDevice.capacity] = e
         count += 1
     }
 
     // MARK: consumer side (libkrun input worker thread)
 
-    fileprivate func activate() {
+    private func setActive(_ active: Bool) {
         os_unfair_lock_lock(&lock)
-        active = true
+        self.active = active
         head = 0
         count = 0
         drainPipe()
         os_unfair_lock_unlock(&lock)
     }
 
-    fileprivate func nextEvent(_ out: UnsafeMutablePointer<krun_input_event>) -> Int32 {
+    private func nextEvent() -> KrunInputEvent? {
         os_unfair_lock_lock(&lock)
         defer { os_unfair_lock_unlock(&lock) }
         guard count > 0 else {
             drainPipe()
-            return 0
+            return nil
         }
-        out.pointee = queue[head]
+        let event = queue[head]
         head = (head + 1) % InputDevice.capacity
         count -= 1
         if count == 0 { drainPipe() }
-        return 1
+        return event
     }
 
     private func drainPipe() {
-        var buf = [UInt8](repeating: 0, count: 64)
-        while Darwin.read(readFd, &buf, buf.count) > 0 {}
+        // The empty-to-nonempty transition writes one byte under the same lock.
+        var byte: UInt8 = 0
+        while Darwin.read(readFd, &byte, 1) < 0 && errno == EINTR {}
     }
 
-    // MARK: config queries (libkrun device thread). Never fail: libkrun before 1.19.7 loses the
-    // guest's select byte after an error (InputConfig::invalidate), so unsupported
-    // selections answer "0 bytes" instead.
+    // MARK: config queries (libkrun device thread)
 
-    private static func writeBitmap(_ codes: [UInt16], _ buf: UnsafeMutablePointer<UInt8>?, _ len: Int) -> Int32 {
-        guard let buf, let maxCode = codes.max() else { return 0 }
-        let bytes = min(Int(maxCode) / 8 + 1, len)
+    private static func writeBitmap(_ codes: [UInt16], _ buffer: KrunBytesMut) -> UInt8 {
+        guard let buf = buffer.data, let maxCode = codes.max() else { return 0 }
+        let bytes = min(Int(maxCode) / 8 + 1, buffer.len, Int(UInt8.max))
         for i in 0..<bytes { buf[i] = 0 }
         for c in codes where Int(c) / 8 < bytes {
             buf[Int(c) / 8] |= UInt8(1 << (c % 8))
         }
-        return Int32(bytes)
+        return UInt8(bytes)
     }
 
-    private static func writeString(_ s: String, _ buf: UnsafeMutablePointer<UInt8>?, _ len: Int) -> Int32 {
-        guard let buf else { return 0 }
-        let bytes = Array(s.utf8.prefix(len))
+    private static func writeString(_ s: String, _ buffer: KrunBytesMut) -> UInt8 {
+        guard let buf = buffer.data else { return 0 }
+        let bytes = s.utf8.prefix(min(buffer.len, Int(UInt8.max)))
         for (i, b) in bytes.enumerated() { buf[i] = b }
-        return Int32(bytes.count)
+        return UInt8(bytes.count)
     }
 
-    fileprivate func queryCapabilities(_ type: UInt8, _ buf: UnsafeMutablePointer<UInt8>?, _ len: Int) -> Int32 {
+    private func queryCapabilities(_ type: UInt8, _ buffer: KrunBytesMut) -> UInt8 {
         if UInt16(type) == EV.REP {
             // Advertise EV_REP (1 zero byte, like QEMU): guest input core does soft autorepeat.
-            guard capabilities[EV.REP] != nil, let buf, len >= 1 else { return 0 }
+            guard capabilities[EV.REP] != nil, let buf = buffer.data, buffer.len >= 1 else { return 0 }
             buf[0] = 0
             return 1
         }
         guard let codes = capabilities[UInt16(type)] else { return 0 }
-        return InputDevice.writeBitmap(codes, buf, len)
+        return InputDevice.writeBitmap(codes, buffer)
     }
 
-    fileprivate func queryAbs(_ axis: UInt8, _ out: UnsafeMutablePointer<krun_input_absinfo>?) -> Int32 {
-        guard let out else { return 0 }
-        if let a = absInfo[UInt16(axis)] {
-            out.pointee = krun_input_absinfo(min: UInt32(bitPattern: a.min), max: UInt32(bitPattern: a.max),
-                                             fuzz: UInt32(bitPattern: a.fuzz), flat: UInt32(bitPattern: a.flat),
-                                             res: UInt32(bitPattern: a.res))
-        } else {
-            out.pointee = krun_input_absinfo()
-        }
-        return 0
+    private func queryAbs(_ axis: UInt8) -> KrunInputAbsInfo {
+        guard let a = absInfo[UInt16(axis)] else { return KrunInputAbsInfo() }
+        return KrunInputAbsInfo(min: a.min, max: a.max, fuzz: a.fuzz, flat: a.flat, res: a.res)
     }
 
     // MARK: C vtables
@@ -155,58 +150,68 @@ final class InputDevice {
         Unmanaged<InputDevice>.fromOpaque(p!).takeUnretainedValue()
     }
 
-    /// Register with libkrun. The device is retained for the process lifetime.
-    func attach(ctx: UInt32) throws {
-        let me = Unmanaged.passRetained(self).toOpaque()
+    // libkrun borrows each immutable vtable for the lifetime of its handles.
+    private static let backendVtable: UnsafePointer<KrunInputBackendVtable> = {
+        let vtable = UnsafeMutablePointer<KrunInputBackendVtable>.allocate(capacity: 1)
+        vtable.initialize(to: KrunInputBackendVtable(
+            _num_slots: 7, _reserved1: 0, _reserved2: 0,
+            drop: { Unmanaged<InputDevice>.fromOpaque($0!).release() },
+            device_name: { inst, buf, result, _ in
+                result?.pointee = writeString(dev(inst).name, buf)
+                return 0
+            },
+            serial_number: { inst, buf, result, _ in
+                result?.pointee = writeString(dev(inst).serial, buf)
+                return 0
+            },
+            device_ids: { inst, ids, _ in
+                ids?.pointee = dev(inst).ids
+                return 0
+            },
+            event_capabilities: { inst, type, buf, result, _ in
+                result?.pointee = dev(inst).queryCapabilities(type, buf)
+                return 0
+            },
+            abs_info: { inst, axis, info, _ in
+                info?.pointee = dev(inst).queryAbs(axis)
+                return 0
+            },
+            properties: { inst, buf, result, _ in
+                result?.pointee = writeBitmap(dev(inst).properties, buf)
+                return 0
+            },
+            create_event_source: { inst, _ in
+                let device = dev(inst)
+                device.setActive(true)
+                return krun_vtable_handle_new(UInt32(KRUN_INPUT_EVENT_SOURCE_TYPE_TAG), sourceVtable,
+                                              Unmanaged.passRetained(device).toOpaque())
+            }
+        ))
+        return UnsafePointer(vtable)
+    }()
 
-        var config = krun_input_config()
-        config.features = UInt64(KRUN_INPUT_CONFIG_FEATURE_QUERY)
-        config.create_userdata = me
-        config.create = { instance, userdata, _ in
-            instance?.pointee = UnsafeMutableRawPointer(mutating: userdata)
-            return 0
-        }
-        config.vtable.destroy = { _ in 0 }
-        config.vtable.query_device_name = { inst, buf, len in
-            InputDevice.writeString(InputDevice.dev(inst).name, buf, len)
-        }
-        config.vtable.query_serial_name = { inst, buf, len in
-            InputDevice.writeString(InputDevice.dev(inst).serial, buf, len)
-        }
-        config.vtable.query_device_ids = { inst, ids in
-            ids?.pointee = InputDevice.dev(inst).ids
-            return 0
-        }
-        config.vtable.query_event_capabilities = { inst, type, buf, len in
-            InputDevice.dev(inst).queryCapabilities(type, buf, len)
-        }
-        config.vtable.query_abs_info = { inst, axis, info in
-            InputDevice.dev(inst).queryAbs(axis, info)
-        }
-        config.vtable.query_properties = { inst, buf, len in
-            InputDevice.writeBitmap(InputDevice.dev(inst).properties, buf, len)
-        }
+    private static let sourceVtable: UnsafePointer<KrunInputEventSourceVtable> = {
+        let vtable = UnsafeMutablePointer<KrunInputEventSourceVtable>.allocate(capacity: 1)
+        vtable.initialize(to: KrunInputEventSourceVtable(
+            _num_slots: 2, _reserved1: 0, _reserved2: 0,
+            drop: { inst in
+                Unmanaged<InputDevice>.fromOpaque(inst!).takeRetainedValue().setActive(false)
+            },
+            notification_event: { inst, _ in krun_event_rx_from_fd(dev(inst).readFd, 0, 0) },
+            next_event: { inst, present, out, _ in
+                let event = dev(inst).nextEvent()
+                present?.pointee = event != nil
+                if let event { out?.pointee = event }
+                return 0
+            }
+        ))
+        return UnsafePointer(vtable)
+    }()
 
-        var events = krun_input_event_provider()
-        events.features = UInt64(KRUN_INPUT_EVENT_PROVIDER_FEATURE_QUEUE)
-        events.create_userdata = me
-        events.create = { instance, userdata, _ in
-            // Called on libkrun's input worker thread when the guest driver activates the device.
-            let p = UnsafeMutableRawPointer(mutating: userdata)
-            InputDevice.dev(p).activate()
-            instance?.pointee = p
-            return 0
-        }
-        events.vtable.destroy = { _ in 0 }
-        events.vtable.get_ready_efd = { inst in InputDevice.dev(inst).readFd }
-        events.vtable.next_event = { inst, out in
-            guard let out else { return KRUN_INPUT_ERR_INVALID_PARAM }
-            return InputDevice.dev(inst).nextEvent(out)
-        }
-
-        let r = krun_add_input_device(ctx, &config, MemoryLayout<krun_input_config>.size,
-                                      &events, MemoryLayout<krun_input_event_provider>.size)
-        if r < 0 { throw KrunError(call: "krun_add_input_device(\(name))", code: r) }
+    func attach(to devices: KrunMmioDeviceManager) {
+        let backend = krun_vtable_handle_new(UInt32(KRUN_INPUT_BACKEND_TYPE_TAG), Self.backendVtable,
+                                             Unmanaged.passRetained(self).toOpaque())
+        krun_mmio_device_manager_add(devices, krun_input_device_new(backend))
     }
 }
 
@@ -224,20 +229,20 @@ enum InputDevices {
 
     static func keyboard() -> InputDevice {
         InputDevice(name: "steamac virtio keyboard", serial: "steamac-kbd",
-                    ids: krun_input_device_ids(bustype: BUS.VIRTUAL, vendor: 0x1af4, product: 0x0001, version: 1),
+                    ids: KrunInputDeviceIds(bustype: BUS.VIRTUAL, vendor: 0x1af4, product: 0x0001, version: 1),
                     capabilities: [EV.KEY: Keymap.allCodes, EV.REP: []])
     }
 
     static func tablet() -> InputDevice {
         InputDevice(name: "steamac virtio tablet", serial: "steamac-tablet",
-                    ids: krun_input_device_ids(bustype: BUS.VIRTUAL, vendor: 0x1af4, product: 0x0003, version: 1),
+                    ids: KrunInputDeviceIds(bustype: BUS.VIRTUAL, vendor: 0x1af4, product: 0x0003, version: 1),
                     capabilities: [EV.KEY: tabletButtons, EV.REL: wheels, EV.ABS: [ABS.X, ABS.Y], EV.MSC: [MSC_SCAN]],
                     absInfo: [ABS.X: AbsAxis(min: 0, max: absMax), ABS.Y: AbsAxis(min: 0, max: absMax)])
     }
 
     static func mouse() -> InputDevice {
         InputDevice(name: "steamac virtio mouse", serial: "steamac-mouse",
-                    ids: krun_input_device_ids(bustype: BUS.VIRTUAL, vendor: 0x1af4, product: 0x0002, version: 1),
+                    ids: KrunInputDeviceIds(bustype: BUS.VIRTUAL, vendor: 0x1af4, product: 0x0002, version: 1),
                     capabilities: [EV.KEY: mouseButtons, EV.REL: [REL.X, REL.Y] + wheels])
     }
 }

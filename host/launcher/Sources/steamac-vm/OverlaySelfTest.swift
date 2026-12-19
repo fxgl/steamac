@@ -100,17 +100,16 @@ enum OverlaySelfTest {
 
         let driver = Thread {
             // Guest picture behind the overlay (quadrants), through the real display vtable.
-            let cb = display.makeCBackend()
-            var inst: UnsafeMutableRawPointer?
-            _ = cb.create!(&inst, cb.create_userdata, nil)
-            let fb = cb.vtable.basic_framebuffer
-            let fmt = UInt32(KRUN_DISPLAY_FORMAT_B8G8R8X8_UNORM)
-            _ = fb.configure_scanout!(inst, 0, UInt32(W), UInt32(H), UInt32(W), UInt32(H), fmt)
-            var ptr: UnsafeMutablePointer<UInt8>?
-            var size = 0
-            let id = fb.alloc_frame!(inst, 0, &ptr, &size)
-            SelfTest.fill(ptr!, width: W, height: H, format: fmt, square: true)
-            _ = fb.present_frame!(inst, 0, UInt32(id), nil)
+            let ctx = display.makeKrunContext()!
+            defer { krun_display_context_destroy(ctx) }
+            let fmt = UInt32(KRUN_RESOURCE_FORMAT_B_G_R_X)
+            _ = krun_display_context_configure_scanout_frame(ctx, 0, UInt32(W), UInt32(H), fmt, nil)
+            var id: UInt32 = 0
+            _ = krun_display_context_alloc_frame(ctx, 0, &id, nil)
+            var frame = KrunBytesMut()
+            _ = krun_display_context_frame_buffer(ctx, id, &frame, nil)
+            SelfTest.fill(frame.data!, width: W, height: H, format: fmt, square: true)
+            _ = krun_display_context_present_frame(ctx, 0, id, nil, nil)
 
             var failures = DispatchQueue.main.sync { captureIntro(wc.overlay, in: outDir) }
             for step in steps {
