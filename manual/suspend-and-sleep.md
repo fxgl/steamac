@@ -17,6 +17,8 @@ no CPU (~0%); the Mac can sleep.
 icon, or choose **Resume** from the menu. The window returns (including full-screen mode, if it was
 active), mouse capture is restored; the “Resuming…” progress pill stays until the first new guest
 frame (if the guest GPU is idle, as with a static Steam interface, 0.5 s; at most 2.5 s).
+If any virtual CPU fails to prepare for resume, the VM stops rather than running with inconsistent
+clocks. Unsaved progress is lost. Save your game before suspending.
 
 **Clocks:** the guest's monotonic clock does not see the pause (libkrun shifts the virtual timer,
 as QEMU does) — the sched_ext scheduler and watchdogs do not fire. Immediately after resume,

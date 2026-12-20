@@ -109,7 +109,8 @@ done
 	cargo test -q --locked -p krun-devices --features "$FEATURES" \
 		--test macos_audio --test macos_capture --test macos_capture_silence --test macos_control_watchdog
 	cargo test -q --locked -p libkrun --features "$FEATURES" --lib -- \
-		parked_secondary_observes_pause_before_cpu_on macos_pause_returns_the_vmm_result control_retains_the_tap_until_cleared
+		parked_secondary_observes_pause_before_cpu_on preparing_resume_does_not_unpark_vcpu \
+		macos_pause_returns_the_vmm_result control_retains_the_tap_until_cleared
 	# wmtr context type against a stand-in executor (fence order per ring, the WAITs of each
 	# EXECBUFFER, blob limits and detach/reuse/footprint, host ABI version, executor start and
 	# teardown, command checks).
