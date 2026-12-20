@@ -400,8 +400,8 @@ int main(int argc, char **argv)
         die("open console log", -errno);
     pthread_t t;
     pthread_create(&t, NULL, console_thread, &console_log);
+    // The VMM borrows the console descriptors until krun_vmm_run_and_exit exits the process.
     KRUN(krun_console_builder_add_tty_port(con, krun_str(""), slave, &error));
-    close(slave);
     // The guest's progress agent writes boot progress here; nothing reads it but the sink.
     int progress_in[2];
     if (pipe(progress_in) < 0)
@@ -411,8 +411,6 @@ int main(int argc, char **argv)
         die("open /dev/null", -errno);
     KRUN(krun_console_builder_add_inout_port(con, krun_str("fx.progress"), progress_in[0],
                                             discard, NULL, &error));
-    close(progress_in[0]);
-    close(discard);
     KrunConsoleDevice console_device;
     KRUN_HANDLE(console_device, krun_console_builder_build(con, &error));
     krun_mmio_device_manager_add(devices, console_device);
