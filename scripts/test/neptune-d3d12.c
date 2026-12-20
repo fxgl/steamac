@@ -1,6 +1,7 @@
 /* Verify D3D12 replies, concurrent root signatures and fence feedback across Neptune.
  * Build with x86_64-w64-mingw32-clang neptune-d3d12.c -ld3d12 -o neptune-d3d12.exe.
- * Run under the D3DMetal Proton tool or pass the executable to run-d3dmetal-vm.sh.
+ * Run without arguments for the standalone D3D12 client, with --unified for the
+ * extended payload, or pass the executable to run-d3dmetal-vm.sh.
  */
 #define COBJMACROS
 #include <windows.h>
@@ -8,6 +9,7 @@
 #include <d3d12.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <string.h>
 
 /* Queue an earlier value, then let the CPU complete a higher one first. */
 static BOOL check_mixed_signals(ID3D12Device *device, ID3D12CommandQueue *queue,
@@ -167,18 +169,37 @@ static BOOL check_footprints(ID3D12Device *device, const D3D12_RESOURCE_DESC *te
     return ok && count == workers;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    BOOL unified = argc == 2 && !strcmp(argv[1], "--unified");
+    if (argc != 1 && !unified) {
+        fputs("Usage: neptune-d3d12.exe [--unified]\n", stderr);
+        return 1;
+    }
     if (!freopen("d3d12-windowless.log", "w", stdout)) {
         perror("d3d12-windowless.log");
         return 1;
     }
-    /* Tekken also loads D3D9. Resolving that entry point must not pull in
-     * Vulkan on a D3D12 path. Keep the module loaded through the fence test. */
-    HMODULE d3d9 = LoadLibraryA("d3d9.dll");
-    if (!d3d9 || !GetProcAddress(d3d9, "Direct3DCreate9")) {
-        puts("Could not resolve Direct3DCreate9");
-        return 1;
+    HMODULE d3d9 = NULL;
+    if (unified) {
+        HMODULE client = GetModuleHandleA("steamac-gptk.dll");
+        if (!client) {
+            puts("Expected the shared steamac-gptk.dll client");
+            return 1;
+        }
+        HMODULE api = GetModuleHandleA("d3d12.dll");
+        FARPROC create_device = GetProcAddress(client, "D3D12CreateDevice");
+        if (!create_device || GetProcAddress(api, MAKEINTRESOURCEA(101)) != create_device) {
+            puts("D3D12 ordinal 101 did not resolve to the shared client");
+            return 1;
+        }
+        /* Tekken also loads D3D9. Resolving that entry point must not pull in
+         * Vulkan on a D3D12 path. Keep the module loaded through the fence test. */
+        d3d9 = LoadLibraryA("d3d9.dll");
+        if (!d3d9 || !GetProcAddress(d3d9, "Direct3DCreate9")) {
+            puts("Could not resolve Direct3DCreate9");
+            return 1;
+        }
     }
     ID3D12Device *device = NULL;
     ID3D12Device4 *device4 = NULL;
@@ -341,13 +362,6 @@ int main(void)
         status = 2;
         goto done;
     }
-    HMODULE client = GetModuleHandleA("steamac-gptk.dll");
-    HMODULE api = GetModuleHandleA("d3d12.dll");
-    if (!client || !api || !GetProcAddress(client, "D3D12CreateDevice") ||
-        GetProcAddress(api, MAKEINTRESOURCEA(101)) != GetProcAddress(client, "D3D12CreateDevice")) {
-        puts("D3D12 ordinal 101 did not resolve to the shared client");
-        goto done;
-    }
     if (GetModuleHandleA("vulkan_dzn.dll") || GetModuleHandleA("vulkan-1.dll")) {
         puts("Unexpected Vulkan driver in direct D3D12 probe");
         goto done;
@@ -372,6 +386,7 @@ done:
         ID3D12Device4_Release(device4);
     if (device)
         ID3D12Device_Release(device);
-    FreeLibrary(d3d9);
+    if (d3d9)
+        FreeLibrary(d3d9);
     return status;
 }

@@ -35,11 +35,11 @@ for arch in i386 x86_64; do
         '[graphics] --out graphics.log --colour-mode none --durations yes'
     run_probe "d3d9-$arch" "$arch-windows/d3d9.exe" d3d9-present.log
     grep -Fq 'D3D9 presented 120 frames via Dozen and D3D12' "d3d9-$arch.log"
-    run_probe "d3d11-$arch" "$arch-windows/d3d11.exe" d3d11-device.log
+    run_probe "d3d11-$arch" "$arch-windows/d3d11.exe" d3d11-device.log --unified
     grep -Fq 'D3D11 device created without Vulkan' "d3d11-$arch.log"
     grep -Fq 'D3D11 large staging map passed' "d3d11-$arch.log"
 done
-run_probe d3d12 d3d12.exe d3d12-windowless.log
+run_probe d3d12 d3d12.exe d3d12-windowless.log --unified
 grep -Fq 'D3D12 queue fence signalled' d3d12.log
 run_probe d3d10 d3d10.exe d3d10-device.log
 grep -Fq 'D3D10 GPU readback passed' d3d10.log

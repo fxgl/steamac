@@ -71,7 +71,11 @@ gets the right reply for its texture width. The [graphics regressions](../../../
 cover scaled vertex fetches and Neptune display buffer exports. Check the runner’s exit status
 because the host checks the kernel log after the guest exits.
 
-The second boot registers the tool in Steam.
+The second boot registers the tool in Steam. To also run the direct D3D12 probe at boot,
+compile `scripts/test/neptune-d3d12.c` as described in its header and pass the executable
+as the third argument. The runner passes `--unified` when using the extended payload to
+check the shared client and D3D9 loading. With the standard payload it runs the probe
+without arguments; the direct D3D12 checks still run.
 
 ## Existing games
 

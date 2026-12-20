@@ -108,11 +108,13 @@ if [ -n "$tool" ] && [ -f /mnt/probe.exe ]; then
         sleep 1
     done
     cd "$tmp"
+    set -- "$tmp/probe.exe"
+    if [ -f /mnt/unified ]; then set -- "$@" --unified; fi
     status=0
     runuser -u steamos -- env HOME=/home/steamos DISPLAY=:0 XDG_RUNTIME_DIR="$tmp/runtime" \
         STEAM_COMPAT_CLIENT_INSTALL_PATH=/home/steamos/.local/share/Steam \
         STEAM_COMPAT_DATA_PATH="$tmp/compat" WINEDLLOVERRIDES='mscoree,mshtml=' WINEDEBUG=-all \
-        timeout --kill-after=5 45 "$tool/run" run "$tmp/probe.exe" || status=$?
+        timeout --kill-after=5 45 "$tool/run" run "$@" || status=$?
     if [ -f d3d12-windowless.log ]; then
         cat d3d12-windowless.log
     fi
@@ -120,6 +122,7 @@ if [ -n "$tool" ] && [ -f /mnt/probe.exe ]; then
         printf 'D3DMetal round-trip probe passed\n'
     else
         printf 'D3DMetal round-trip probe failed (runner status %s)\n' "$status"
+        exit 1
     fi
 fi
 GUEST

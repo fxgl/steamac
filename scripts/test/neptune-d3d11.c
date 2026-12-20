@@ -1,8 +1,9 @@
-/* Confirm that D3D11 still reaches Neptune directly with Dozen installed. */
+/* Verify direct D3D11 through Neptune, with or without the extended payload. */
 #define COBJMACROS
 #include <windows.h>
 #include <d3d11.h>
 #include <stdio.h>
+#include <string.h>
 
 /* Exercise a map just beyond the 16 MiB pool, including the final partial page. */
 static int check_staging(ID3D11Device *device, ID3D11DeviceContext *context)
@@ -41,8 +42,13 @@ done:
     return ok;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    BOOL unified = argc == 2 && !strcmp(argv[1], "--unified");
+    if (argc != 1 && !unified) {
+        fputs("Usage: neptune-d3d11.exe [--unified]\n", stderr);
+        return 1;
+    }
     if (!freopen("d3d11-device.log", "w", stdout))
         return 1;
     ID3D11Device *device = NULL;
@@ -52,10 +58,16 @@ int main(void)
                                    D3D11_SDK_VERSION, &device, &level, &context);
     printf("D3D11 result %#lx, level %#x\n", (unsigned long)hr, level);
     int ok = 0;
-    if (FAILED(hr) || !device || !context || !GetModuleHandleA("steamac-gptk.dll"))
+    if (FAILED(hr) || !device || !context)
         goto done;
-    if (GetModuleHandleA("vulkan-1.dll") || GetModuleHandleA("vulkan_dzn.dll"))
+    if (unified && !GetModuleHandleA("steamac-gptk.dll")) {
+        puts("Expected the shared steamac-gptk.dll client");
         goto done;
+    }
+    if (GetModuleHandleA("vulkan-1.dll") || GetModuleHandleA("vulkan_dzn.dll")) {
+        puts("Unexpected Vulkan driver in direct D3D11 probe");
+        goto done;
+    }
     puts("D3D11 device created without Vulkan");
     ok = check_staging(device, context);
     printf("D3D11 large staging map %s\n", ok ? "passed" : "failed");
