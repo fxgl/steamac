@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Builds the guest Venus (virtio) Vulkan ICD and a zink-only GL stack for the Steam Frame
-# SteamOS image, from the pinned Mesa plus the backports in patches/:
-#   0001 zink: update pipelines when only vertex input changes (upstream backport).
-#   0002 Venus: 386f3238, zero external image handleType behaves as absent (#58).
+# SteamOS image, from the pinned Mesa plus the local fixes in patches/:
 #   0003 Venus: ask KosmicKrisp about external legacy tiling (#58); requires KK 0088
 #        and virglrenderer 0020, not a native dma-buf tiling workaround.
 #   0004 Venus: a blocking acquire no longer holds acquire_mutex while the async

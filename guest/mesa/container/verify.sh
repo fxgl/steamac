@@ -155,7 +155,13 @@ check_runtime() {
 # (no locals in sh, and check_deps/resolve set r, f, d, so this uses gl_* names)
 check_gl() {
     gl_root=$1 gl_dir=$2 gl_machine=$3 gl_class=$4
-    gl_gallium=$(cd "$gl_root$gl_dir" && ls libgallium-*.so)
+    # The stock root can also contain its own versioned libgallium.
+    set -- "/out${gl_root#/merged}$gl_dir"/libgallium-*.so
+    if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+        fail "gl $gl_dir (root ${gl_root#/merged}): expected one staged libgallium"
+        return
+    fi
+    gl_gallium=${1##*/}
     for gl_f in "$gl_gallium" libGLX_mesa.so.0 libEGL_mesa.so.0 libgbm.so.1 gbm/dri_gbm.so dri/zink_dri.so; do
         gl_real=$(resolve "$gl_root" "$gl_dir/$gl_f") || { fail "gl $gl_dir/$gl_f (root ${gl_root#/merged}) missing"; continue; }
         check_elf "$gl_root$gl_real" "$gl_machine" "$gl_class"

@@ -248,9 +248,9 @@ the previous swapchain's create info.
        /* only update swapchain when there is no current acquire to avoid flickering,
 --- a/src/gallium/drivers/zink/zink_kopper.h
 +++ b/src/gallium/drivers/zink/zink_kopper.h
-@@ -63,6 +63,12 @@
-    uint32_t last_present_prune;
-    struct hash_table_u64 *presents;
+@@ -65,6 +65,12 @@
+    unsigned num_images;
+    uint32_t present_batch; // wait for this batch before destroying the swapchain
     VkSwapchainCreateInfoKHR scci;
 +   /* VK_EXT_swapchain_maintenance1: present modes this swapchain can switch
 +    * between per present (scci.presentMode first); 0 = only scci.presentMode

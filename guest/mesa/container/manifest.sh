@@ -11,8 +11,10 @@ steamac guest Mesa tree: Venus (virtio-gpu) Vulkan ICD + patched zink GL stack
 Overlay: copy usr/ onto guest "/" (paths below are final in-guest paths). MANIFEST.txt is not part of the overlay.
 Built by guest/mesa/build.sh on $(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-Mesa:            $MESA_URL @ $MESA_COMMIT (26.3.0-devel, contains 4cf0989083d "venus: honor the virtio-gpu blob alignment", MR !44783)
+Mesa:            $MESA_URL @ $MESA_COMMIT (26.3.2, includes the virtio-gpu blob alignment fix, MR !44783)
 venus-protocol:  v1.1.3 @ $VENUS_PROTOCOL_COMMIT
+Wayland XML:     system wayland-protocols if >= 1.49, otherwise 1.49 from Mesa's checksummed wrap
+Build tools:     aarch64 Meson 1.8.2 from PyPI, x86 Wayland scanner 1.26.0 from upstream (build-only)
 aarch64 build:   $AARCH64_IMAGE (holo-deckard base-devel = Steam Frame userspace)
 x86 builds:      $X86_IMAGE re-pointed at $STEAMOS_X86_MIRROR/{core,extra,multilib}-$STEAMOS_X86_BRANCH
 Meson (Venus):   -Dvulkan-drivers=virtio -Dgallium-drivers= -Dplatforms=x11,wayland -Dllvm=disabled -Dvideo-codecs= --buildtype=release

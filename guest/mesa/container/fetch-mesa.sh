@@ -44,3 +44,34 @@ else
     fetch_commit "$vp_dir" "$VENUS_PROTOCOL_URL" "$VENUS_PROTOCOL_COMMIT"
     echo "venus-protocol ($vp_rev): $(git -C "$vp_dir" log -1 --format='%H %s')"
 fi
+
+# Cache the verified archive before publishing it to the read-only build mounts.
+fetch_archive() (
+    url=$1 archive=$2 hash=$3
+    if [ -f "$archive" ] && printf '%s  %s\n' "$hash" "$archive" | sha256sum -cs -; then
+        return
+    fi
+    tmp=$(mktemp "$archive.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    wget -q -O "$tmp" "$url"
+    printf '%s  %s\n' "$hash" "$tmp" | sha256sum -c -
+    mv "$tmp" "$archive"
+)
+
+# The Deckard image supplies Meson 1.4. Mesa now requires at least 1.5.
+fetch_archive https://files.pythonhosted.org/packages/source/m/meson/meson-1.8.2.tar.gz \
+    /src/meson.tar.gz c105816d8158c76b72adcb9ff60297719096da7d07f6b1f000fd8c013cd387af
+
+# Wayland 1.23's scanner rejects the new color-management XML in strict mode.
+fetch_archive https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.26.0/downloads/wayland-1.26.0.tar.xz \
+    /src/wayland.tar.xz 64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3
+
+# Preload Mesa's Wayland XML wrap when the SteamOS toolchain lacks version 1.49.
+wrap=/src/mesa/subprojects/wayland-protocols.wrap
+url=$(sed -n 's/^source_url *= *//p' "$wrap")
+name=$(sed -n 's/^source_filename *= *//p' "$wrap")
+hash=$(sed -n 's/^source_hash *= *//p' "$wrap")
+: "${url:?}" "${name:?}" "${hash:?}"
+cache=/src/mesa/subprojects/packagecache
+mkdir -p "$cache"
+fetch_archive "$url" "$cache/$name" "$hash"
