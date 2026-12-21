@@ -45,10 +45,21 @@ pacman -Syuu --noconfirm
 pacman -S --noconfirm --needed \
     base-devel meson ninja python-mako python-yaml python-packaging \
     libdrm wayland wayland-protocols libx11 libxcb libxshmfence libxrandr libxext libxfixes libxxf86vm libglvnd \
-    systemd-libs zstd expat zlib xcb-proto xorgproto vulkan-headers \
+    systemd-libs zstd expat zlib libxml2 xcb-proto xorgproto vulkan-headers \
     lib32-gcc-libs lib32-glibc lib32-libdrm lib32-wayland lib32-libx11 lib32-libxcb lib32-libxshmfence \
     lib32-libxrandr lib32-libxext lib32-libxfixes lib32-libxxf86vm lib32-libglvnd \
     lib32-systemd lib32-zstd lib32-expat lib32-zlib
+
+# The XML wrap needs a newer scanner for strict enum generation.
+mkdir /tmp/wayland-src
+tar -xf /src/wayland.tar.xz -C /tmp/wayland-src --strip-components=1
+scanner=/tmp/wayland-scanner
+meson setup /tmp/build-wayland-scanner /tmp/wayland-src --prefix="$scanner" --libdir=lib \
+    --wrap-mode=nodownload -Dlibraries=false -Dtests=false -Ddocumentation=false
+meson install -C /tmp/build-wayland-scanner
+# The Mesa Wayland module finds the scanner matching the SteamOS runtime on PATH.
+export PKG_CONFIG_PATH="$scanner/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export PKG_CONFIG_PATH_FOR_BUILD="$scanner/lib/pkgconfig${PKG_CONFIG_PATH_FOR_BUILD:+:$PKG_CONFIG_PATH_FOR_BUILD}"
 
 # Paths inside the provider root; pressure-vessel/FEX resolve them relative to it,
 # matching the provider's freedreno_icd.{x86_64,x86}.json.
@@ -80,5 +91,5 @@ gcc -O1 -g -Wall -o /work/bin/fault-report-test /scripts/fault-report-test.c
 pacman -Q glibc lib32-glibc gcc-libs lib32-gcc-libs libdrm lib32-libdrm wayland lib32-wayland libxcb lib32-libxcb \
     libxext lib32-libxext libxfixes lib32-libxfixes libxxf86vm lib32-libxxf86vm libglvnd lib32-libglvnd \
     systemd-libs lib32-systemd zstd lib32-zstd expat lib32-expat \
-    meson python-mako vulkan-headers > /work/packages-x86.txt
-gcc --version | head -1 > /work/toolchain-x86.txt
+    meson wayland-protocols python-mako vulkan-headers > /work/packages-x86.txt
+{ gcc --version | head -1; "$scanner/bin/wayland-scanner" --version 2>&1; } > /work/toolchain-x86.txt
