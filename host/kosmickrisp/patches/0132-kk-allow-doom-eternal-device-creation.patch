@@ -1,0 +1,72 @@
+Subject: [PATCH] kk: allow DOOM Eternal to create its Vulkan device
+
+DOOM Eternal (Steam 782330) requests depthBounds and wideLines even
+when unavailable. Either missing bit fails device creation in Venus.
+For the exact Vulkan application name, report both as available. Keep
+lineWidthRange at [1, 1] and use the actual GPU family to guard the
+Metal depth bounds command, including on devices with native support.
+
+This is a compatibility workaround for #172. The startup trace used
+only [0, 1] depth bounds and unit line widths. Narrower bounds on
+older hardware and genuinely wide lines are not emulated.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index ce63a60..268fb11 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1577,7 +1577,7 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+
+    if ((IS_DIRTY(DS_DEPTH_BOUNDS_TEST_ENABLE) ||
+         IS_DIRTY(DS_DEPTH_BOUNDS_TEST_BOUNDS)) &&
+-       pdev->vk.supported_features.depthBounds) {
++       kk_physical_device_has_depth_bounds(pdev)) {
+       /* Metal does not expose a separate flag for enabling the depth bounds
+        * test. Instead, it treats [0, 1] as disabled. */
+       bool bounds_enable = dyn->ds.depth.bounds_test.enable;
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 3646425..a591144 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -246,7 +246,7 @@ kk_get_device_features(
+       /* Vulkan 1.0 */
+       .alphaToOne = true,
+       .depthBiasClamp = true,
+-      .depthBounds = pdev->info.gpu_apple_family >= 10,
++      .depthBounds = kk_physical_device_has_depth_bounds(pdev),
+       .depthClamp = true,
+       .fillModeNonSolid = true,
+       .drawIndirectFirstInstance = true,
+@@ -1257,6 +1257,16 @@ kk_enumerate_physical_devices(struct vk_instance *_instance)
+    struct vk_features supported_features;
+    kk_get_device_features(pdev, &supported_extensions, &supported_features);
+
++   /* DOOM Eternal requests both features unconditionally. Its startup
++    * pipelines use the full depth range and one-pixel lines. Keep the
++    * native line width limits and only encode depth bounds on Apple10+.
++    */
++   const char *app = instance->vk.app_info.app_name;
++   if (app && strcmp(app, "DOOMEternal") == 0) {
++      supported_features.depthBounds = true;
++      supported_features.wideLines = true;
++   }
++
+    struct vk_properties properties;
+    kk_get_device_properties(pdev, instance, &supported_extensions, &properties);
+
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.h b/src/kosmickrisp/vulkan/kk_physical_device.h
+index 65eba8d..fa3ba94 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.h
++++ b/src/kosmickrisp/vulkan/kk_physical_device.h
+@@ -97,6 +97,12 @@ kk_physical_device_has_int64_minmax_atomics(const struct kk_physical_device *pde
+    return pdev->info.gpu_apple_family >= 8;
+ }
+
++static inline bool
++kk_physical_device_has_depth_bounds(const struct kk_physical_device *pdev)
++{
++   return pdev->info.gpu_apple_family >= 10;
++}
++
+ static inline uint32_t
+ kk_min_cbuf_alignment()
+ {
