@@ -558,6 +558,8 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              (STEAMAC-P4/MQ: the pre-cache's destroyed programs stayed queued, 90-110 GiB).
              REPRO_CASE=compile-pool.
   0131       steamac: register the four native regressions with Mesa’s Meson build.
+  0132       steamac (#172): allow DOOM Eternal's depthBounds and wideLines requests
+             without issuing unsupported Metal commands. REPRO_CASE=doom-eternal.
   0133       steamac: the pool takes a recording's Metal objects back once its commit retired,
              a secondary's at End, and releases allocators a burst left over (0129 kept
              them until reset: CS2's 4000 command buffers grew the VM to 76 GiB).
