@@ -14,15 +14,15 @@ Assisted-by: Claude Code
  2 files changed, 7 insertions(+), 2 deletions(-)
 
 diff --git a/docs/features.txt b/docs/features.txt
-index 72f41a5..3acac37 100644
+index 30e1114..3959c42 100644
 --- a/docs/features.txt
 +++ b/docs/features.txt
-@@ -707,7 +707,7 @@ Khronos extensions that are not part of any Vulkan version:
+@@ -709,7 +709,7 @@ Khronos extensions that are not part of any Vulkan version:
    VK_EXT_surface_maintenance1                           DONE (anv, hk, kk, lvp, nvk, panvk, pvr, radv, tu, v3dv, vn)
    VK_EXT_swapchain_colorspace                           DONE (anv, hk, kk, lvp, nvk, panvk, pvr, radv, tu, v3dv, vn)
    VK_EXT_swapchain_maintenance1                         DONE (anv, hk, kk, lvp, nvk, panvk, pvr, radv, tu, v3dv, vn)
--  VK_EXT_transform_feedback                             DONE (anv, hasvk, hk, lvp, nvk, radv, tu, vn)
-+  VK_EXT_transform_feedback                             DONE (anv, hasvk, hk, kk, lvp, nvk, radv, tu, vn)
+-  VK_EXT_transform_feedback                             DONE (anv, hasvk, hk, lvp, nvk, pvr, radv, tu, vn)
++  VK_EXT_transform_feedback                             DONE (anv, hasvk, hk, kk, lvp, nvk, pvr, radv, tu, vn)
    VK_EXT_vertex_attribute_divisor                       DONE (anv, dzn, hasvk, hk, kk, lvp, nvk, panvk, pvr, radv, tu, v3dv, vn)
    VK_EXT_vertex_attribute_robustness                    DONE (kk, vn)
    VK_EXT_vertex_input_dynamic_state                     DONE (anv, hk, lvp, nvk, panvk, radv, tu, vn)

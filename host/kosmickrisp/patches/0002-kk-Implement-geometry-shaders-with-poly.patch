@@ -570,7 +570,7 @@ index 050206a..3b54ffd 100644
        return lower_sysval_to_per_draw(b, intrin, index_size);
     case nir_intrinsic_load_first_vertex:
 diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
-index cab3359..282daf3 100644
+index f5dd748..1551cb8 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.c
 +++ b/src/kosmickrisp/vulkan/kk_shader.c
 @@ -386,12 +386,9 @@ kk_lower_vs_vbo(nir_shader *nir, const struct vk_graphics_pipeline_state *state,
@@ -668,7 +668,7 @@ index cab3359..282daf3 100644
  static VkResult
  kk_compile_shader(struct kk_device *dev, nir_shader *nir,
                    struct kk_shader *prev_stage,
-@@ -1005,16 +1059,21 @@ kk_compile_shader(struct kk_device *dev, nir_shader *nir,
+@@ -1007,16 +1061,21 @@ kk_compile_shader(struct kk_device *dev, nir_shader *nir,
  
     unsigned num_cull_distances =
        prev_stage ? prev_stage->info.num_cull_distances : 0;
@@ -693,9 +693,9 @@ index cab3359..282daf3 100644
 -      if (nir->info.next_stage == MESA_SHADER_TESS_CTRL) {
 +      if (nir->info.next_stage == MESA_SHADER_TESS_CTRL ||
 +          nir->info.next_stage == MESA_SHADER_GEOMETRY) {
-          NIR_PASS(_, nir, poly_nir_lower_vs_before_gs);
-          NIR_PASS(_, nir, kk_nir_lower_vertex_id_zero_base);
-          nir->info.stage = MESA_SHADER_COMPUTE;
+          /* TODO_KOSMICKRISP: Poly lowering breaks with vectorized I/O less than
+           * 32-bit, which we support. Lower vertex outputs to scalar. */
+          NIR_PASS(_, nir, nir_lower_io_to_scalar, nir_var_shader_out, NULL,
 @@ -1046,53 +1105,47 @@ kk_compile_shader(struct kk_device *dev, nir_shader *nir,
        shader->info.tess.info.spacing = nir->info.tess.spacing;
        shader->info.tess.info.mode = nir->info.tess._primitive_mode;

@@ -6,9 +6,9 @@ optional source directory keeps test code in steamac's checkout.
 diff --git a/meson.options b/meson.options
 --- a/meson.options
 +++ b/meson.options
-@@ -908,3 +908,5 @@
-   value : false,
-   description : 'Build panfrost Rust components.'
+@@ -923,3 +923,5 @@ option(
+   value : true,
+   description : 'Build panfrost disassemblers. Explicitly setting this option to false will cause the panfrost stack to build without disassemblers. This should be left enabled for distro builds.'
  )
 +
 +option('steamac-tests', type : 'string', value : '', description : 'Path to steamac regression sources')

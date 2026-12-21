@@ -34,15 +34,15 @@ index 52f0f9b..99e86a1 100644
  
  Metal workarounds
 diff --git a/docs/features.txt b/docs/features.txt
-index 3acac37..215a88d 100644
+index 3959c42..3754127 100644
 --- a/docs/features.txt
 +++ b/docs/features.txt
 @@ -661,7 +661,7 @@ Khronos extensions that are not part of any Vulkan version:
    VK_EXT_image_compression_control_swapchain            DONE (radv, tu)
    VK_EXT_image_drm_format_modifier                      DONE (anv, hasvk, hk, lvp, nvk, panvk, pvr, radv, tu, v3dv, vn)
    VK_EXT_image_sliced_view_of_3d                        DONE (anv, hk, lvp, nvk, panvk, pvr, radv/gfx10+, vn)
--  VK_EXT_image_view_min_lod                             DONE (anv, hasvk, hk, nvk, panvk, radv, tu, vn)
-+  VK_EXT_image_view_min_lod                             DONE (anv, hasvk, hk, kk, nvk, panvk, radv, tu, vn)
+-  VK_EXT_image_view_min_lod                             DONE (anv, hasvk, hk, lvp, nvk, panvk, radv, tu, vn)
++  VK_EXT_image_view_min_lod                             DONE (anv, hasvk, hk, kk, lvp, nvk, panvk, radv, tu, vn)
    VK_EXT_index_type_uint8                               DONE (anv, hasvk, hk, kk, nvk, lvp, panvk, pvr, radv/gfx8+, tu, v3dv, vn)
    VK_EXT_legacy_dithering                               DONE (anv, panvk, tu, vn)
    VK_EXT_legacy_vertex_attributes                       DONE (anv, lvp, nvk, radv, tu, vn)

@@ -29,7 +29,7 @@
 set -eu
 
 MESA_REPO=https://gitlab.freedesktop.org/mesa/mesa.git
-MESA_COMMIT=ce576c29ed90822ea15564e1e60cb48e455881bb
+MESA_COMMIT=959338a325b2ef29977b68cd67fd34df39a97093
 MAKO_VERSION=1.3.10
 PYYAML_VERSION=6.0.3
 PACKAGING_VERSION=25.0
@@ -157,7 +157,7 @@ mkdir -p "$out/lib"
 	echo "KosmicKrisp for steamac (alternative host Venus driver)"
 	echo
 	echo "source:          $MESA_REPO"
-	echo "commit:          $MESA_COMMIT (main, 2026-10-05)"
+	echo "commit:          $MESA_COMMIT (Mesa 26.3.2, 2026-12-09)"
 	echo "patch revision:  $patch_rev (sha256 of host/kosmickrisp/patches/*.patch)"
 	echo "driver:          $(VK_DRIVER_FILES=$icd "$probe" 2> /dev/null | sed -n 's/^driver: *//p')"
 	echo "Xcode:           $(xcodebuild -version | tr '\n' ' ')"
