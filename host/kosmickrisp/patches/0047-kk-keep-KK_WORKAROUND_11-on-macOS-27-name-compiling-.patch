@@ -366,14 +366,14 @@ index e34471a..a9c5c8c 100644
  
  extern enum kk_debug kk_mesa_debug_flags;
 diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
-index 7f421b0..9e99176 100644
+index 7d56dd9..842d67a 100644
 --- a/src/kosmickrisp/vulkan/kk_physical_device.c
 +++ b/src/kosmickrisp/vulkan/kk_physical_device.c
-@@ -1131,7 +1131,6 @@ kk_parse_environment_options(struct kk_physical_device *pdev)
+@@ -1130,7 +1130,6 @@ kk_parse_environment_options(struct kk_physical_device *pdev)
        settings->disabled_workarounds |= BITFIELD64_MASK(7);
  
        settings->disabled_workarounds |= BITFIELD64_BIT(8);
 -      settings->disabled_workarounds |= BITFIELD64_BIT(11);
        settings->disabled_workarounds |= BITFIELD64_BIT(12);
-       settings->disabled_workarounds |= BITFIELD64_BIT(17);
        settings->disabled_workarounds |= BITFIELD64_BIT(18);
+    }

@@ -33,14 +33,13 @@ Generated-by: LLM
 ---
  docs/drivers/kosmickrisp.rst                | 11 +++-
  docs/features.txt                           |  2 +-
- docs/relnotes/new_features.txt              |  1 +
  src/kosmickrisp/compiler/nir_to_msl.c       | 73 ++++++++++++++++++++-
  src/kosmickrisp/vulkan/kk_debug.c           |  1 +
  src/kosmickrisp/vulkan/kk_debug.h           |  4 ++
  src/kosmickrisp/vulkan/kk_format.c          | 15 +++++
  src/kosmickrisp/vulkan/kk_image.c           | 18 +++++
  src/kosmickrisp/vulkan/kk_physical_device.c | 15 +++++
- 9 files changed, 135 insertions(+), 5 deletions(-)
+ 8 files changed, 134 insertions(+), 5 deletions(-)
 
 diff --git a/docs/drivers/kosmickrisp.rst b/docs/drivers/kosmickrisp.rst
 index ff09656..bbbea90 100644
@@ -84,15 +83,6 @@ index a6442c9..769e8c2 100644
    VK_EXT_shader_module_identifier                       DONE (anv, hasvk, hk, nvk, panvk, radv, tu, v3dv)
    VK_EXT_shader_object                                  DONE (anv, lvp, hk, nvk, radv)
    VK_EXT_shader_replicated_composites                   DONE (anv, dzn, hasvk, hk, kk, lvp, nvk, panvk, pvr, radv, tu, vn)
-diff --git a/docs/relnotes/new_features.txt b/docs/relnotes/new_features.txt
-index ddfcaae..85ded20 100644
---- a/docs/relnotes/new_features.txt
-+++ b/docs/relnotes/new_features.txt
-@@ -81,3 +81,4 @@ VK_QCOM_rotated_copy_commands on Turnip
- VK_KHR_maintenance10 on panvk
- VK_KHR_map_memory2 on v3dv
- VK_KHR_shader_atomic_int64 on KosmicKrisp
-+VK_EXT_shader_image_atomic_int64 on KosmicKrisp
 diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
 index d89c8f4..6ba5818 100644
 --- a/src/kosmickrisp/compiler/nir_to_msl.c

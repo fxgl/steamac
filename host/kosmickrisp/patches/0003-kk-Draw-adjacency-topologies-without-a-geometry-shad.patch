@@ -10,11 +10,10 @@ Subject: [PATCH 03/19] kk: Draw adjacency topologies without a geometry shader
  3 files changed, 114 insertions(+), 12 deletions(-)
 
 diff --git a/src/kosmickrisp/bridge/vk_to_mtl_map.c b/src/kosmickrisp/bridge/vk_to_mtl_map.c
-index 86bb1fe..d47e64d 100644
+index 0740c29..7e5e6d6 100644
 --- a/src/kosmickrisp/bridge/vk_to_mtl_map.c
 +++ b/src/kosmickrisp/bridge/vk_to_mtl_map.c
 @@ -71,9 +71,14 @@ vk_primitive_topology_to_mtl_primitive_topology_class(
-       return MTL_PRIMITIVE_TOPOLOGY_CLASS_POINT;
     case VK_PRIMITIVE_TOPOLOGY_LINE_LIST:
     case VK_PRIMITIVE_TOPOLOGY_LINE_STRIP:
 +   /* Adjacency draws are unrolled to lines or triangles */
@@ -23,6 +22,7 @@ index 86bb1fe..d47e64d 100644
        return MTL_PRIMITIVE_TOPOLOGY_CLASS_LINE;
     case VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST:
     case VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP:
+    case VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN:
 +   case VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY:
 +   case VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP_WITH_ADJACENCY:
  #pragma GCC diagnostic push

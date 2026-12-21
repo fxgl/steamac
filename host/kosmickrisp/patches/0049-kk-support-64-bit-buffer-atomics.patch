@@ -29,13 +29,12 @@ Generated-by: LLM
 ---
  docs/drivers/kosmickrisp.rst                | 11 ++++-
  docs/features.txt                           |  2 +-
- docs/relnotes/new_features.txt              |  1 +
  src/kosmickrisp/compiler/nir_to_msl.c       | 53 +++++++++++++++++++++
  src/kosmickrisp/vulkan/kk_debug.c           |  1 +
  src/kosmickrisp/vulkan/kk_debug.h           |  4 ++
  src/kosmickrisp/vulkan/kk_physical_device.c | 11 +++++
  src/kosmickrisp/vulkan/kk_physical_device.h | 13 +++++
- 8 files changed, 94 insertions(+), 2 deletions(-)
+ 7 files changed, 93 insertions(+), 2 deletions(-)
 
 diff --git a/docs/drivers/kosmickrisp.rst b/docs/drivers/kosmickrisp.rst
 index 144fb85..ff09656 100644
@@ -79,15 +78,6 @@ index 215a88d..a6442c9 100644
    VK_KHR_shader_float16_int8                            DONE (anv, dzn, hasvk, kk, lvp, nvk, panvk, radv, tu, v3dv/vc7+, vn)
    VK_KHR_shader_float_controls                          DONE (anv, dzn, hasvk, kk, lvp, nvk, panvk, pvr, radv, tu, v3dv, vn)
    VK_KHR_shader_subgroup_extended_types                 DONE (anv, hasvk, kk, lvp, nvk, panvk, pvr, radv, tu, v3dv, vn)
-diff --git a/docs/relnotes/new_features.txt b/docs/relnotes/new_features.txt
-index a9237cd..ddfcaae 100644
---- a/docs/relnotes/new_features.txt
-+++ b/docs/relnotes/new_features.txt
-@@ -80,3 +80,4 @@ GLES 3.0 on etnaviv/HALTI5
- VK_QCOM_rotated_copy_commands on Turnip
- VK_KHR_maintenance10 on panvk
- VK_KHR_map_memory2 on v3dv
-+VK_KHR_shader_atomic_int64 on KosmicKrisp
 diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
 index 4de6d5c..47687c3 100644
 --- a/src/kosmickrisp/compiler/nir_to_msl.c

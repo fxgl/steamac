@@ -38,12 +38,12 @@ drawable removes what it added.
  10 files changed, 97 insertions(+), 7 deletions(-)
 
 diff --git a/src/kosmickrisp/bridge/mtl_texture.h b/src/kosmickrisp/bridge/mtl_texture.h
-index 53e016e..8501828 100644
+index dc3bbef..9d06547 100644
 --- a/src/kosmickrisp/bridge/mtl_texture.h
 +++ b/src/kosmickrisp/bridge/mtl_texture.h
-@@ -16,6 +16,11 @@ struct kk_view_layout;
+@@ -16,5 +16,10 @@ struct kk_view_layout;
  
- /* Utils*/
+ /* Utils */
  uint64_t mtl_texture_get_gpu_resource_id(mtl_texture *texture);
 +/* The texture a view was made from (parentTexture, recursively), else the
 + * texture itself. Not retained. Metal 4 validation accepts an attachment only
@@ -51,8 +51,7 @@ index 53e016e..8501828 100644
 + * the buffer it was made from do not count. */
 +mtl_texture *mtl_texture_get_base(mtl_texture *texture);
  
- /* Texture view creation */
- mtl_texture *mtl_new_texture_view_with(mtl_texture *texture,
+ uint32_t mtl_texture_first_mipmap_in_tail(mtl_texture *texture);
 diff --git a/src/kosmickrisp/bridge/mtl_texture.m b/src/kosmickrisp/bridge/mtl_texture.m
 index c410a42..d000860 100644
 --- a/src/kosmickrisp/bridge/mtl_texture.m
@@ -74,10 +73,10 @@ index c410a42..d000860 100644
  static uint32_t
  mtl_texture_view_type(uint32_t type, uint8_t sample_count)
 diff --git a/src/kosmickrisp/bridge/stubs/mtl_texture.c b/src/kosmickrisp/bridge/stubs/mtl_texture.c
-index b05c000..6636261 100644
+index f3c3e02..b5c04e4 100644
 --- a/src/kosmickrisp/bridge/stubs/mtl_texture.c
 +++ b/src/kosmickrisp/bridge/stubs/mtl_texture.c
-@@ -13,6 +13,12 @@ mtl_texture_get_gpu_resource_id(mtl_texture *texture)
+@@ -19,6 +19,12 @@ mtl_texture_first_mipmap_in_tail(mtl_texture *texture)
     return 0u;
  }
  
