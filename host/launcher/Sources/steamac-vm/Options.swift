@@ -123,12 +123,17 @@ struct Options {
     var gvproxyPath: String?
     var frameDumpPath = "steamac-frame.png"
     var mouseMode: MouseMode = .auto
-    private static let cursorScaleKey = "steamac.cursor_scale_height"
+    private static let cursorScalePrefix = "steamac.cursor_scale_height="
+    private var cursorScaleOverride: String? {
+        // Match gamescope-session: ASCII space, tab and newline, with the last assignment winning.
+        cmdline.unicodeScalars.split { $0 == " " || $0 == "\t" || $0 == "\n" }
+            .last { $0.starts(with: Self.cursorScalePrefix.unicodeScalars) }
+            .map { String($0) }
+    }
     var cursorSize: LauncherSettings.CursorSize {
-        let prefix = Self.cursorScaleKey + "="
-        let value = cmdline.split(separator: " ").last { $0.hasPrefix(prefix) }
-        return value.flatMap { Int($0.dropFirst(prefix.count)) }
-            .flatMap(LauncherSettings.CursorSize.init(rawValue:)) ?? .standard
+        guard let value = cursorScaleOverride?.dropFirst(Self.cursorScalePrefix.count),
+              let height = Int(value), value == String(height) else { return .standard }
+        return LauncherSettings.CursorSize(rawValue: height) ?? .standard
     }
     var controlFifo: String?
     var autoCapture: Bool?
@@ -206,7 +211,7 @@ struct Options {
 
     Without a flag, next-start values come from the Settings window (defaults domain es.fxgam.steamac):
     vCPUs, RAM, SSH port, network, sound, virtual pad, refresh, window size, physical size (DPI),
-    fullscreen, perf stats, Steam client, Vulkan driver, Mac time zone and 12/24-hour format
+    fullscreen, perf stats, SteamOS cursor size, Steam client, Vulkan driver, Mac time zone and 12/24-hour format
     (Settings > General: adds steamac.tz= and steamac.clock24= unless --cmdline sets them).
     Inside FX Steam Launcher.app, --kernel/--initrd/--disk default to the bundled Image, initramfs and
     layer plus the disk image chosen in Settings > Advanced.
@@ -599,10 +604,6 @@ struct Options {
                 guard !words.contains(where: { $0.hasPrefix(key + "=") }), let v = value() else { return }
                 o.cmdline += " \(key)=\(v)"
             }
-            if let override = words.last(where: { $0.hasPrefix(Self.cursorScaleKey + "=") }) {
-                overrides[.cursorSize] = "--cmdline " + override
-            }
-            add(Self.cursorScaleKey, String(settings.cursorSize.rawValue))
             add("steamac.ssh", o.sshPort == 0 ? "0" : "1")
             add("steamac.steam_client", o.steamClient.rawValue)
             add("steamac.gfx", o.wmtrLibrary == nil ? "vulkan" : "dxmt")
@@ -665,6 +666,11 @@ struct Options {
             ov[.lanRemotePlay] = lanRemotePlay ? "--lan-remote-play" : "--no-lan-remote-play"
         } else { lanRemotePlay = s.lanRemotePlay }
         macTime = s.followMacTime
+        if let override = cursorScaleOverride {
+            ov[.cursorSize] = "--cmdline " + override
+        } else {
+            cmdline += " \(Self.cursorScalePrefix)\(s.cursorSize.rawValue)"
+        }
         if given("--steam-client") { ov[.steamClient] = "--steam-client \(steamClient.rawValue)" } else { steamClient = s.steamClient }
         if given("--vulkan-driver") { ov[.vulkanDriver] = "--vulkan-driver \(vulkanDriver.rawValue)" } else { vulkanDriver = s.vulkanDriver }
         if given("--wmtr-lib") || given("--no-wmtr") {

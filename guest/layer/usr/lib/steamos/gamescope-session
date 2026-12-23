@@ -57,34 +57,38 @@ export QT_QPA_PLATFORMTHEME=kde
 
 # Settings > Mouse passes one of these Gamescope reference heights at boot.
 cursor_preset=720
-if read -r -a kernel_args < /proc/cmdline; then
-  for arg in "${kernel_args[@]}"; do
-    case "$arg" in
-      steamac.cursor_scale_height=0|steamac.cursor_scale_height=30|steamac.cursor_scale_height=240|steamac.cursor_scale_height=360|steamac.cursor_scale_height=720)
-        cursor_preset=${arg#*=} ;;
-      steamac.cursor_scale_height=*)
-        cursor_preset=720 ;;
-    esac
-  done
-fi
+# Read all arguments, including any embedded newlines; EOF ends the read.
+IFS=$' \t\n' read -r -d '' -a kernel_args < /proc/cmdline || :
+for arg in "${kernel_args[@]}"; do
+  case "$arg" in
+    steamac.cursor_scale_height=0|steamac.cursor_scale_height=30|steamac.cursor_scale_height=240|steamac.cursor_scale_height=360|steamac.cursor_scale_height=720)
+      cursor_preset=${arg#*=} ;;
+    steamac.cursor_scale_height=*)
+      cursor_preset=720 ;;
+  esac
+done
 
 cursor=/usr/share/steamos/steamos-cursor.png
 cursor_hotspot=5,3
-cursor_scale_height=$cursor_preset
+cursor_scale_height=720
 cursor_pixels=
 case "$cursor_preset" in
   0) cursor_pixels=24; resized_hotspot=4,2 ;;
   30) cursor_pixels=48; resized_hotspot=8,5 ;;  # Keep the saved Medium preset ID.
+  *) cursor_scale_height=$cursor_preset ;;
 esac
-if [[ -n ${cursor_pixels:-} ]]; then
-  # Disable Gamescope's 36px scaling floor for the smaller presets.
-  cursor_scale_height=0
-  export XCURSOR_SIZE=$cursor_pixels
+if [[ -n $cursor_pixels ]]; then
   resized_cursor="$tmpdir/cursor.png"
-  if ffmpeg -nostdin -loglevel error -i "$cursor" -vf "scale=$cursor_pixels:$cursor_pixels:flags=lanczos" \
-      -frames:v 1 -c:v png -threads 1 -update 1 "$resized_cursor"; then
+  if command -v ffmpeg >/dev/null &&
+      ffmpeg -nostdin -loglevel error -i "$cursor" -vf "scale=$cursor_pixels:$cursor_pixels:flags=lanczos" \
+        -frames:v 1 -c:v png -threads 1 -update 1 "$resized_cursor"; then
+    # Disable Gamescope's 36px scaling floor only when the native-size cursor is ready.
     cursor=$resized_cursor
     cursor_hotspot=$resized_hotspot
+    cursor_scale_height=0
+    export XCURSOR_SIZE=$cursor_pixels
+  else
+    echo >&2 "Failed to resize the SteamOS cursor; using the default cursor size"
   fi
 fi
 
