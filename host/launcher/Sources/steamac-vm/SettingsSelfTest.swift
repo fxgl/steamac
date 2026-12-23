@@ -126,21 +126,41 @@ enum SettingsSelfTest {
         }
         var failures: [String] = []
         func check(_ ok: Bool, _ name: String) { if !ok { failures.append("notch: \(name)") } }
-        let builtin = NSRect(x: 0, y: 0, width: 1736, height: 1133), external = NSRect(x: 1736, y: 0, width: 2560, height: 1440)
-        let screens: [(frame: NSRect, topInset: CGFloat)] = [(builtin, 40), (external, 0)]
-        func frame(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect {
-            VMWindow.frameCoveringNotch(NSRect(x: x, y: y, width: w, height: h), screens: screens)
+        let builtin = NSRect(x: -1736, y: -200, width: 1736, height: 1133)
+        func frame(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, inset: CGFloat = 40) -> NSRect? {
+            let proposed = NSRect(x: builtin.minX + x, y: builtin.minY + y, width: w, height: h)
+            return VMWindow.frameCoveringNotch(proposed, on: builtin, topInset: inset)
         }
-        check(frame(0, 0, 1736, 1088) == builtin, "full screen covers the whole display")
-        check(frame(0, 0, 868, 1088).height == 1088, "a Split View tile is left alone")
-        check(frame(200, 200, 800, 532).height == 532, "a window is left alone")
-        check(frame(1736, 0, 2560, 1410).height == 1410, "a display without a notch is left alone")
-        func inset(_ w: CGFloat, _ h: CGFloat) -> CGFloat {
-            VMWindow.notchInset(NSRect(x: 0, y: 0, width: w, height: h), screens: screens)
-        }
-        check(inset(1736, 1133) == 40, "a window over the whole display is behind the notch")
-        check(inset(1736, 1088) == 0 && inset(868, 1133) == 0, "a shorter window or a Split View tile is not")
-        check(VMWindow.notchInset(external, screens: screens) == 0, "nor is one on a display without a notch")
+        check(frame(0, 0, 1736, 1133) == builtin, "an already expanded frame is recognized")
+        check(frame(0, 0, 1736, 1093) == builtin, "full screen excluding only the safe area expands")
+        check(frame(0, 0, 1736, 1088) == builtin, "AppKit can exclude more than the safe area")
+        check(frame(0, 0, 1736, 1084) == nil, "extra allowance is bounded")
+        check(frame(0, 0, 1736, 950) == nil, "full-width partial-height windows do not expand")
+        check(frame(0, 0, 868, 1088) == nil && frame(868, 0, 868, 1088) == nil, "neither Split View tile expands")
+        check(frame(0, 1, 1736, 1088) == nil, "a frame shifted off the bottom edge does not expand")
+        check(frame(0, 0, 1736, 1134) == nil, "a frame extending past the display does not expand")
+        check(frame(0, 0, 1736, 1128, inset: 0) == nil, "even a nearly full frame on a display without a notch is untouched")
+        let rect = NSRect(x: 0, y: 0, width: 100, height: 100)
+        let vm = VMWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        let update = VMCompanionPanel(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        let stats = VMCompanionPanel(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        let unrelated = NSPanel(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        vm.level = .floating
+        unrelated.level = .floating
+        unrelated.becomesKeyOnlyIfNeeded = true
+        update.followNotchLevel(of: vm)
+        vm.setNotchLevel(raised: false)
+        check(vm.level == .floating && update.level == .normal, "the native VM and panel keep their own levels")
+        vm.setNotchLevel(raised: true)
+        stats.followNotchLevel(of: vm)
+        check(vm.level == VMWindow.aboveMenuBar && update.level == vm.level && stats.level == vm.level,
+              "only the VM and its attached panels rise, including panels opened while raised")
+        check(unrelated.level == .floating, "an unrelated non-key panel is not raised")
+        stats.followNotchLevel(of: nil)
+        check(stats.level == .normal, "a panel shown without the VM returns to its own level")
+        vm.setNotchLevel(raised: false)
+        check(vm.level == .floating && update.level == .normal && unrelated.level == .floating,
+              "lowering restores the native levels rather than assuming normal")
         check(!settings.fullscreenBehindNotch, "default is off")
         check(settings.set("fullscreenBehindNotch", "on") && LauncherSettings().fullscreenBehindNotch, "on is saved and loaded")
         settings.resetAll()

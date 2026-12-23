@@ -315,7 +315,7 @@ private struct Applies: View {
 private struct Label2: View {
     let title: LocalizedStringResource
     var detail: String? = nil
-    let now: Bool
+    var now: Bool? = nil
     var key: LauncherSettings.Key? = nil
     /// Unfinished feature: an "Experimental" badge next to the title.
     var experimental = false
@@ -327,7 +327,7 @@ private struct Label2: View {
                 if experimental { ExperimentalBadge() }
             }
             if let detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-            Applies(now: now, key: key)
+            if let now { Applies(now: now, key: key) }
         }
     }
 }
@@ -674,8 +674,7 @@ private struct DisplayTab: View {
                 }
                 Toggle(isOn: $settings.fullscreenBehindNotch) {
                     Label2(title: "Use the area behind the notch in full screen",
-                           detail: String(localized: "On MacBooks with a notch, the window fills the whole display and the notch hides a small part of its top edge. The menu bar does not appear at the top of the screen; Ctrl+Cmd+F leaves full screen. If the window is already in full screen, leave it and enter it again."),
-                           now: true)
+                           detail: String(localized: "On the built-in display of MacBooks with a notch, the notch hides part of the full-screen picture and the picture covers the menu bar while the VM window has focus. Press Ctrl+Cmd+F to leave full screen. Changes take effect the next time you enter full screen."))
                 }
                 Picker(selection: preset) {
                     ForEach(LauncherSettings.sizePresets) { Text(verbatim: presetTitle($0)).tag($0.id) }

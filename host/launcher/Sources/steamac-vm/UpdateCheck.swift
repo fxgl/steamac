@@ -482,7 +482,7 @@ final class UpdatePanel {
         @Published var state: State = .checking
     }
 
-    let window: NSPanel
+    let window: VMCompanionPanel
     let model = Model()
     private let actions: Actions
     private let host: NSHostingView<UpdateView>
@@ -491,8 +491,8 @@ final class UpdatePanel {
 
     init(actions: Actions) {
         self.actions = actions
-        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: UpdatePanel.width, height: 200),
-                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window = VMCompanionPanel(contentRect: NSRect(x: 0, y: 0, width: UpdatePanel.width, height: 200),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
         host = NSHostingView(rootView: UpdateView(model: model, actions: actions))
         window.title = String(localized: "Software Update")
         window.isReleasedWhenClosed = false
@@ -519,7 +519,7 @@ final class UpdatePanel {
         } else {
             window.setFrame(UpdatePanel.placement(frame.size, beside: vm), display: false)
         }
-        window.level = vm?.level ?? .normal   // the VM window may be above the menu bar (VMWindow)
+        window.followNotchLevel(of: vm)
         if activate {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
@@ -531,11 +531,12 @@ final class UpdatePanel {
     /// Right of the VM window, else left, below, above (top-aligned with it where possible); the
     /// top-right corner of its screen when none fits.
     static func placement(_ size: NSSize, beside vm: NSWindow?) -> NSRect {
-        let screen = vm?.screen ?? NSScreen.main
-        guard let vf = screen?.visibleFrame else { return NSRect(origin: .zero, size: size) }
+        guard let screen = vm?.screen ?? NSScreen.main else { return NSRect(origin: .zero, size: size) }
+        let vf = screen.visibleFrame
         let gap: CGFloat = 12
         guard let vm, vm.isVisible, !vm.styleMask.contains(.fullScreen) else {
-            return NSRect(x: vf.maxX - size.width - gap, y: vf.maxY - size.height - gap, width: size.width, height: size.height)
+            let top = min(vf.maxY, screen.frame.maxY - ((vm as? VMWindow)?.notchInset ?? 0))
+            return NSRect(x: vf.maxX - size.width - gap, y: top - size.height - gap, width: size.width, height: size.height)
         }
         let v = vm.frame
         let topY = min(vf.maxY, v.maxY) - size.height

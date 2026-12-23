@@ -389,12 +389,12 @@ final class GameStatsStore: ObservableObject {
 /// The one-time "Share game statistics?" question: a panel beside the VM window that does not
 /// take the keyboard or a captured mouse (as UpdatePanel).
 final class GameStatsConsentPanel {
-    let window: NSPanel
+    let window: VMCompanionPanel
     static let width: CGFloat = 480
 
     init(answer: @escaping (Bool) -> Void) {
-        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: GameStatsConsentPanel.width, height: 200),
-                         styleMask: [.titled], backing: .buffered, defer: false)
+        window = VMCompanionPanel(contentRect: NSRect(x: 0, y: 0, width: GameStatsConsentPanel.width, height: 200),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
         window.title = String(localized: "Game Statistics")
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
@@ -409,7 +409,7 @@ final class GameStatsConsentPanel {
         size.width = GameStatsConsentPanel.width
         let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
         window.setFrame(UpdatePanel.placement(frame.size, beside: vm), display: false)
-        window.level = vm?.level ?? .normal   // the VM window may be above the menu bar (VMWindow)
+        window.followNotchLevel(of: vm)
         window.orderFront(nil)
     }
 }

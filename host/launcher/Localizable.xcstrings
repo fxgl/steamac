@@ -1014,18 +1014,18 @@
         }
       }
     },
-    "On MacBooks with a notch, the window fills the whole display and the notch hides a small part of its top edge. The menu bar does not appear at the top of the screen; Ctrl+Cmd+F leaves full screen. If the window is already in full screen, leave it and enter it again." : {
+    "On the built-in display of MacBooks with a notch, the notch hides part of the full-screen picture and the picture covers the menu bar while the VM window has focus. Press Ctrl+Cmd+F to leave full screen. Changes take effect the next time you enter full screen." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На MacBook с вырезом окно занимает весь экран, а вырез закрывает небольшую часть верхнего края. Строка меню у верхнего края не появляется; выйти из полноэкранного режима можно с помощью Ctrl+Cmd+F. Если окно уже в полноэкранном режиме, выйдите из него и войдите снова."
+            "value" : "На встроенном экране MacBook с вырезом вырез закрывает часть полноэкранного изображения. Пока окно ВМ в фокусе, изображение закрывает строку меню. Для выхода из полноэкранного режима нажмите Ctrl+Cmd+F. Изменения вступят в силу при следующем входе в полноэкранный режим."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在带刘海的 MacBook 上，窗口铺满整个屏幕，刘海会遮住顶部边缘的一小部分。屏幕顶部不会显示菜单栏；按 Ctrl+Cmd+F 退出全屏。如果窗口已处于全屏状态，请退出全屏后重新进入。"
+            "value" : "在带刘海的 MacBook 内建显示屏上，刘海会遮住全屏画面的一部分；虚拟机窗口处于焦点时，画面会盖住菜单栏。按 Ctrl+Cmd+F 退出全屏。更改将在下次进入全屏时生效。"
           }
         }
       }

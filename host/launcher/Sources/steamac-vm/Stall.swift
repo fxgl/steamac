@@ -515,7 +515,9 @@ final class StallIndicatorView: OverlayCardView {
         CATransaction.setDisableActions(true)
         for l in [layer!, card, titleLayer, detailLayer, linkLayer] { l.contentsScale = scale }
         let x = placement == .topLeft ? 16 * k : (b.width - width) / 2
-        let y = placement == .topLeft ? b.height - height - 16 * k : (b.height * 0.26 - height / 2).rounded()
+        let y = placement == .topLeft
+            ? b.height - ((window as? VMWindow)?.notchInset ?? 0) - height - 16 * k
+            : (b.height * 0.26 - height / 2).rounded()
         placeCard(CGRect(x: x, y: y, width: width, height: height).integral)
         let spinFrame = CGRect(x: pad, y: (height - spin) / 2, width: spin, height: spin)
         spinner.layout(in: spinFrame, lineWidth: max(2, 2.6 * k), scale: scale)
