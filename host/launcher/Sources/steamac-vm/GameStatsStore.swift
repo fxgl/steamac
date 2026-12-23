@@ -354,7 +354,7 @@ final class GameStatsStore: ObservableObject {
                     + g.sessions.map { "\($0.report.sid.prefix(8)):\($0.state.rawValue)" }.joined(separator: ","))
             }
         case "flush": flush()
-        case "ask": showConsent(beside: NSApp.windows.first { $0.isVisible && $0 !== panel?.window })
+        case "ask": showConsent(beside: NSApp.windows.first { $0.isVisible && $0 is VMWindow })
         case "press":
             guard panel?.window.isVisible == true else { log("control: stats: the question is not shown"); return }
             switch args.dropFirst().first {
@@ -409,6 +409,7 @@ final class GameStatsConsentPanel {
         size.width = GameStatsConsentPanel.width
         let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
         window.setFrame(UpdatePanel.placement(frame.size, beside: vm), display: false)
+        window.level = vm?.level ?? .normal   // the VM window may be above the menu bar (VMWindow)
         window.orderFront(nil)
     }
 }

@@ -672,6 +672,11 @@ private struct DisplayTab: View {
                            detail: String(localized: "Off: the guest keeps its resolution and the picture is scaled to the window."),
                            now: true)
                 }
+                Toggle(isOn: $settings.fullscreenBehindNotch) {
+                    Label2(title: "Use the area behind the notch in full screen",
+                           detail: String(localized: "On MacBooks with a notch, the window fills the whole display and the notch hides a small part of its top edge. The menu bar does not appear at the top of the screen; Ctrl+Cmd+F leaves full screen. If the window is already in full screen, leave it and enter it again."),
+                           now: true)
+                }
                 Picker(selection: preset) {
                     ForEach(LauncherSettings.sizePresets) { Text(verbatim: presetTitle($0)).tag($0.id) }
                     Divider()

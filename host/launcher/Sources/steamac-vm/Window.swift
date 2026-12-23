@@ -16,8 +16,50 @@ final class SteamacApplication: NSApplication {
     }
 }
 
+/// The VM window. AppKit keeps a native full-screen window below the camera housing; with
+/// `coversNotch` it gets the whole display instead and stays native full screen (Game Mode,
+/// its own Space). macOS also draws an opaque strip for the hidden menu bar beside the housing,
+/// so the window has to be above it (WindowController.updateLevel).
+final class VMWindow: NSWindow {
+    /// Set before AppKit lays out the full-screen window (windowWillEnterFullScreen). Once it has
+    /// settled below the housing, AppKit clamps every later frame to that height, so a change of
+    /// the setting shows the next time the window enters full screen.
+    var coversNotch = false
+    /// Above the menu bar's windows (levels 24 to 26 on macOS 27).
+    static let aboveMenuBar = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        guard coversNotch else { return super.setFrame(frameRect, display: flag) }
+        let target = VMWindow.frameCoveringNotch(frameRect, screens: VMWindow.screens)
+        // AppKit asks for the shorter frame again whenever the window is ordered front or its Space
+        // returns. Passing on even an unchanged full-height frame would be clamped.
+        if target == frame && notchInset > 0 {
+            if flag { displayIfNeeded() }
+            return
+        }
+        super.setFrame(target, display: flag)
+    }
+
+    /// Height of the camera housing's strip at the window's top edge, 0 unless the window covers it.
+    var notchInset: CGFloat { VMWindow.notchInset(frame, screens: VMWindow.screens) }
+
+    private static var screens: [(frame: NSRect, topInset: CGFloat)] {
+        NSScreen.screens.map { ($0.frame, $0.safeAreaInsets.top) }
+    }
+
+    static func notchInset(_ r: NSRect, screens: [(frame: NSRect, topInset: CGFloat)]) -> CGFloat {
+        screens.first { $0.frame == r }?.topInset ?? 0
+    }
+
+    /// The whole screen for a frame that fills the width of a screen with a camera housing from
+    /// its bottom edge up; any other frame (Split View, another display) unchanged.
+    static func frameCoveringNotch(_ r: NSRect, screens: [(frame: NSRect, topInset: CGFloat)]) -> NSRect {
+        screens.first { $0.topInset > 0 && $0.frame.origin == r.origin && $0.frame.width == r.width }?.frame ?? r
+    }
+}
+
 final class WindowController: NSObject, NSWindowDelegate {
-    let window: NSWindow
+    let window: VMWindow
     let view: VMView
     private let inputs: VMInputs?
     private let mouseMode: MouseMode
@@ -106,6 +148,8 @@ final class WindowController: NSObject, NSWindowDelegate {
     private var preStreamGuestSize: (Int, Int)
     private var guestResizeWork: DispatchWorkItem?
     private var inFullScreenTransition = false
+    /// `coversNotch` before the window began to leave full screen, for a failed exit.
+    private var coveredNotch = false
     static let minGuestSize = NSSize(width: 800, height: 500)
     /// Guest pixels per window point for this session (Settings > Display > Retina resolution:
     /// the screen's backing scale at boot, else 1).
@@ -126,7 +170,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         self.preStreamGuestSize = guest
         let rect = NSRect(x: 0, y: 0, width: width, height: height)
         let screen = WindowController.targetScreen()
-        window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        window = VMWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false, screen: screen)
         view = VMView(frame: rect, renderer: renderer, contentPixelSize: CGSize(width: guest.0, height: guest.1))
         overlay = OverlayView(frame: rect)
@@ -142,6 +186,8 @@ final class WindowController: NSObject, NSWindowDelegate {
         window.title = title
         window.contentView = view
         window.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(windowDidChangeScreen),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
         window.collectionBehavior = [.fullScreenPrimary, .managed]
         window.acceptsMouseMovedEvents = true
         window.isReleasedWhenClosed = false
@@ -312,13 +358,23 @@ final class WindowController: NSObject, NSWindowDelegate {
     /// Programmatic / zoom-button resizes (no live resize session).
     func windowDidResize(_ notification: Notification) {
         if !window.inLiveResize && !inFullScreenTransition { scheduleGuestResize() }
+        updateLevel()
         refreshHostCursor()
     }
 
-    func windowWillEnterFullScreen(_ notification: Notification) { inFullScreenTransition = true }
-    func windowWillExitFullScreen(_ notification: Notification) { inFullScreenTransition = true }
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        inFullScreenTransition = true
+        window.coversNotch = settings.fullscreenBehindNotch
+    }
+    func windowWillExitFullScreen(_ notification: Notification) {
+        inFullScreenTransition = true
+        coveredNotch = window.coversNotch
+        window.coversNotch = false
+        updateLevel()
+    }
     func windowDidEnterFullScreen(_ notification: Notification) {
         inFullScreenTransition = false
+        updateLevel()
         scheduleGuestResize()
         refreshHostCursor()
     }
@@ -331,8 +387,29 @@ final class WindowController: NSObject, NSWindowDelegate {
             done()
         }
     }
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) { inFullScreenTransition = false }
-    func windowDidFailToExitFullScreen(_ window: NSWindow) { inFullScreenTransition = false }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        inFullScreenTransition = false
+        self.window.coversNotch = false
+    }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        inFullScreenTransition = false
+        self.window.coversNotch = coveredNotch
+        updateLevel()
+    }
+
+    /// Over the menu bar strip beside the camera housing, only while the window is key: Settings,
+    /// alerts and other apps must be able to come in front of it. The panels that open beside it
+    /// without taking the keyboard (UpdatePanel, GameStatsConsentPanel) stay on its level.
+    private func updateLevel() {
+        let raise = window.coversNotch && !inFullScreenTransition && window.isKeyWindow && window.notchInset > 0
+        let old = window.level, level = raise ? VMWindow.aboveMenuBar : .normal
+        guard level != old else { return }
+        window.level = level
+        for case let panel as NSPanel in NSApp.windows where panel.becomesKeyOnlyIfNeeded && panel.level == old {
+            panel.level = level
+        }
+    }
+    func windowDidChangeScreen(_ notification: Notification) { updateLevel() }
 
     func setStatus(_ status: String?) {
         let title = status.map { String(localized: "\(baseTitle) — \($0)", comment: "Window title: app name and current status") } ?? baseTitle
@@ -676,8 +753,14 @@ final class WindowController: NSObject, NSWindowDelegate {
         return false
     }
 
-    func windowDidResignKey(_ notification: Notification) { releaseAll() }
-    func windowDidBecomeKey(_ notification: Notification) { refreshHostCursor() }
+    func windowDidResignKey(_ notification: Notification) {
+        releaseAll()
+        updateLevel()
+    }
+    func windowDidBecomeKey(_ notification: Notification) {
+        updateLevel()
+        refreshHostCursor()
+    }
     func windowDidMiniaturize(_ notification: Notification) { releaseAll() }
 
     // MARK: keyboard

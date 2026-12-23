@@ -966,6 +966,22 @@
         }
       }
     },
+    "On MacBooks with a notch, the window fills the whole display and the notch hides a small part of its top edge. The menu bar does not appear at the top of the screen; Ctrl+Cmd+F leaves full screen. If the window is already in full screen, leave it and enter it again." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На MacBook с вырезом окно занимает весь экран, а вырез закрывает небольшую часть верхнего края. Строка меню у верхнего края не появляется; выйти из полноэкранного режима можно с помощью Ctrl+Cmd+F. Если окно уже в полноэкранном режиме, выйдите из него и войдите снова."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在带刘海的 MacBook 上，窗口铺满整个屏幕，刘海会遮住顶部边缘的一小部分。屏幕顶部不会显示菜单栏；按 Ctrl+Cmd+F 退出全屏。如果窗口已处于全屏状态，请退出全屏后重新进入。"
+          }
+        }
+      }
+    },
     "Requires Proton 11.0 (ARM64). GPTK uses a separate prefix. Back up local saves before switching." : {
       "localizations" : {
         "ru" : {
@@ -9782,6 +9798,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "用作 Steam 库"
+          }
+        }
+      }
+    },
+    "Use the area behind the notch in full screen" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать область за вырезом в полноэкранном режиме"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全屏时使用刘海后方的区域"
           }
         }
       }
