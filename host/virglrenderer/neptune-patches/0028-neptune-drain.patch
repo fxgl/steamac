@@ -1,25 +1,209 @@
-Subject: [PATCH] neptune: end the command stream before reaping a macOS worker
+Subject: [PATCH] neptune: drain workers without blocking the render server
 
-The proxy used to send a destroy request while the child still waited
-for another command. The server killed the worker before normal teardown.
-Half-close only the command writer. Leave the read side to the sync
-thread until join, then close normally. Bound the wait in the sole
-reaper, check once more before signalling and log timeout escalation.
+End the proxy command stream before dropping the context record. Continue
+serving the control socket while Neptune workers finish, using the next
+drain deadline to bound the server poll. At each deadline, check for exit
+before signalling, and leave all worker reaping with the server. On
+shutdown, honor outstanding grace periods in parallel and reap the
+remaining children before freeing the jail.
 
-Apply after SteamMac host/virglrenderer/neptune-patches/0027. The wait
-can occupy the server for up to two seconds per stuck worker.
+Apply after SteamMac host/virglrenderer/neptune-patches/0027.
 
+diff --git a/server/render_client.c b/server/render_client.c
+--- a/server/render_client.c
++++ b/server/render_client.c
+@@ -19,11 +19,9 @@
+ 
+ /* There is a render_context_record for each worker.
+  *
+- * When the client process destroys a context, it closes the connection to the
+- * worker, which leads to worker termination.  It also sends a
+- * RENDER_CLIENT_OP_DESTROY_CONTEXT to us to remove the record.  Because we
+- * are responsible for cleaning up the worker, we don't care if the worker has
+- * terminated or not.  We always kill, reap, and remove the record.
++ * When the client destroys a context, it ends the worker's command stream
++ * and sends a RENDER_CLIENT_OP_DESTROY_CONTEXT to remove this record. The
++ * worker jail handles termination and owns the worker record until reaping.
+  */
+ struct render_context_record {
+    uint32_t ctx_id;
+diff --git a/server/render_server.c b/server/render_server.c
+--- a/server/render_server.c
++++ b/server/render_server.c
+@@ -42,16 +42,17 @@
+ }
+ 
+ static bool
+-render_server_poll(UNUSED struct render_server *srv,
++render_server_poll(struct render_server *srv,
+                    struct pollfd *poll_fds,
+                    int poll_fd_count)
+ {
+    int ret;
+    do {
+-      ret = poll(poll_fds, poll_fd_count, -1);
++      const int timeout = render_worker_jail_service_drains(srv->worker_jail);
++      ret = poll(poll_fds, poll_fd_count, timeout);
+    } while (ret < 0 && (errno == EINTR || errno == EAGAIN));
+ 
+-   if (ret <= 0) {
++   if (ret < 0) {
+       render_log("failed to poll in the main loop");
+       return false;
+    }
+diff --git a/server/render_worker.c b/server/render_worker.c
 --- a/server/render_worker.c
 +++ b/server/render_worker.c
-@@ -7,6 +7,7 @@
- #include <sys/signalfd.h>
- #else
- #include <sys/event.h>
+@@ -36,6 +36,11 @@
+ #include <signal.h>
+ #include <sys/types.h>
+ #include <sys/wait.h>
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++#include <poll.h>
 +#include <time.h>
- #undef LIST_ENTRY
++#define NEPTUNE_WORKER_DRAIN_NS 2000000000ull
++#endif
+ #ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
+ #include "c11/threads.h"
  #endif
- #include "render_worker.h"
-@@ -669,10 +670,21 @@
+@@ -51,6 +56,9 @@
+ 
+    struct list_head workers;
+    int worker_count;
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++   struct list_head draining_workers; /* earliest deadline first */
++#endif
+ };
+ 
+ struct render_worker {
+@@ -63,6 +71,10 @@
+    bool destroyed;
+    bool reaped;
+ 
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++   uint64_t drain_deadline_ns;
++   struct list_head drain_head;
++#endif
+    struct list_head head;
+ 
+    char thread_data[];
+@@ -260,6 +272,10 @@
+ render_worker_jail_remove_worker(struct render_worker_jail *jail,
+                                  struct render_worker *worker)
+ {
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++   if (worker->drain_deadline_ns)
++      list_del(&worker->drain_head);
++#endif
+    list_del(&worker->head);
+    jail->worker_count--;
+ 
+@@ -290,8 +306,54 @@
+    }
+    return true;
+ }
++
++static void
++render_worker_end_drain(struct render_worker_jail *jail,
++                        struct render_worker *worker,
++                        bool timed_out)
++{
++   /* Wait only for our child. If it exits after this check, its PID stays
++    * reserved until this server, the sole reaper, collects its status. */
++   if (render_worker_reap_neptune(worker, false)) {
++      render_worker_jail_remove_worker(jail, worker);
++      return;
++   }
++
++   list_del(&worker->drain_head);
++   worker->drain_deadline_ns = 0;
++   if (timed_out)
++      render_log("Neptune worker %d did not exit within 2 seconds, sending SIGKILL", worker->pid);
++   if (kill(worker->pid, SIGKILL) < 0 && errno != ESRCH)
++      render_log("failed to kill Neptune worker %d: %s", worker->pid, strerror(errno));
++   /* Keep the worker in the jail until it is reaped. */
++}
+ #endif
+ 
++int
++render_worker_jail_service_drains(struct render_worker_jail *jail)
++{
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++   if (list_is_empty(&jail->draining_workers))
++      return -1;
++
++   const uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
++   do {
++      struct render_worker *worker =
++         list_first_entry(&jail->draining_workers, struct render_worker, drain_head);
++      if (worker->drain_deadline_ns > now) {
++         /* Round up to milliseconds so poll does not spin before the deadline. */
++         return (worker->drain_deadline_ns - now + 999999) / 1000000;
++      }
++
++      render_worker_end_drain(jail, worker, true /* timed_out */);
++   } while (!list_is_empty(&jail->draining_workers));
++#else
++   (void)jail;
++#endif
++
++   return -1;
++}
++
+ static struct render_worker *
+ render_worker_jail_reap_any_worker(struct render_worker_jail *jail, bool block)
+ {
+@@ -359,6 +421,9 @@
+    jail->max_worker_count = max_worker_count;
+    jail->sigchld_fd = -1;
+    list_inithead(&jail->workers);
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++   list_inithead(&jail->draining_workers);
++#endif
+ 
+ #if !defined(ENABLE_RENDER_SERVER_WORKER_THREAD) || defined(ENABLE_DARWIN_NEPTUNE_WORKER)
+    jail->sigchld_fd = create_sigchld_fd();
+@@ -399,9 +464,39 @@
+    }
+ }
+ 
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++static void
++render_worker_jail_finish_drains(struct render_worker_jail *jail)
++{
++   /* The client has closed. Keep honoring everyone's grace period in
++    * parallel, now polling only for child exits and drain deadlines. */
++   struct pollfd fd = { .fd = jail->sigchld_fd, .events = POLLIN };
++   int timeout;
++   while ((timeout = render_worker_jail_service_drains(jail)) >= 0) {
++      const int ret = poll(&fd, 1, timeout);
++      if (ret < 0 && (errno == EINTR || errno == EAGAIN))
++         continue;
++      if (ret < 0 || (ret > 0 && !render_worker_jail_reap_workers(jail))) {
++         render_log("failed to monitor Neptune workers during shutdown");
++         break;
++      }
++   }
++
++   /* On an event-loop failure, escalate everyone before blocking in waitpid. */
++   while (!list_is_empty(&jail->draining_workers)) {
++      struct render_worker *worker =
++         list_first_entry(&jail->draining_workers, struct render_worker, drain_head);
++      render_worker_end_drain(jail, worker, false /* timed_out */);
++   }
++}
++#endif
++
+ void
+ render_worker_jail_destroy(struct render_worker_jail *jail)
+ {
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++   render_worker_jail_finish_drains(jail);
++#endif
+    render_worker_jail_wait_workers(jail);
+ 
+ #if defined(ENABLE_RENDER_SERVER_WORKER_MINIJAIL)
+@@ -669,10 +764,13 @@
  #ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
  #ifdef ENABLE_DARWIN_NEPTUNE_WORKER
     if (worker->pid > 0) {
@@ -27,30 +211,38 @@ can occupy the server for up to two seconds per stuck worker.
 -       * Leave the killed child's record in the jail until SIGCHLD is drained. */
 -      if (!worker->reaped && !render_worker_reap_neptune(worker, false))
 -         kill(worker->pid, SIGKILL);
-+      /* The proxy has half-closed the command stream. Give the child a
-+       * bounded window for context destruction. Only this server reaps it. */
-+      const uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC);
-+      const struct timespec tick = { .tv_nsec = 5000000 };
-+      while (!worker->reaped && !render_worker_reap_neptune(worker, false)) {
-+         if (clock_gettime_nsec_np(CLOCK_MONOTONIC) - start >= 2000000000ull) {
-+            if (!render_worker_reap_neptune(worker, false)) {
-+               render_log("Neptune worker %d did not exit within 2 seconds, sending SIGKILL", worker->pid);
-+               if (kill(worker->pid, SIGKILL) < 0)
-+                  render_log("failed to kill Neptune worker %d, errno %d", worker->pid, errno);
-+            }
-+            break;
-+         }
-+         nanosleep(&tick, NULL);
++      if (!worker->reaped && !render_worker_reap_neptune(worker, false)) {
++         /* The proxy has half-closed the command stream. Let the server
++          * continue handling other contexts while this worker exits. */
++         worker->drain_deadline_ns =
++            clock_gettime_nsec_np(CLOCK_MONOTONIC) + NEPTUNE_WORKER_DRAIN_NS;
++         list_addtail(&worker->drain_head, &jail->draining_workers);
 +      }
     } else
  #endif
     {
+diff --git a/server/render_worker.h b/server/render_worker.h
+--- a/server/render_worker.h
++++ b/server/render_worker.h
+@@ -29,6 +29,10 @@
+ int
+ render_worker_jail_get_sigchld_fd(const struct render_worker_jail *jail);
+ 
++/* Escalate expired drains; return the poll timeout in ms, or -1 if none. */
++int
++render_worker_jail_service_drains(struct render_worker_jail *jail);
++
+ bool
+ render_worker_jail_reap_workers(struct render_worker_jail *jail);
+ 
+diff --git a/src/proxy/proxy_context.c b/src/proxy/proxy_context.c
 --- a/src/proxy/proxy_context.c
 +++ b/src/proxy/proxy_context.c
-@@ -616,6 +616,21 @@
+@@ -616,7 +616,22 @@
  {
     struct proxy_context *ctx = (struct proxy_context *)base;
-
+ 
+-   /* ask the server process to terminate the context process */
 +#if defined(__APPLE__) && defined(ENABLE_NEPTUNE) && defined(ENABLE_SAME_PROCESS_RENDER_SERVER)
 +   /* End the command stream at a request boundary before the independent
 +    * control channel asks the server to reap this worker. Keep the read
@@ -66,6 +258,7 @@ can occupy the server for up to two seconds per stuck worker.
 +   }
 +#endif
 +
-    /* ask the server process to terminate the context process */
++   /* Release the server's context record. */
     if (!proxy_client_destroy_context(ctx->client, ctx->base.ctx_id))
        proxy_log("failed to destroy ctx %d", ctx->base.ctx_id);
+ 
