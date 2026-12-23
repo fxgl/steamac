@@ -3,23 +3,94 @@ SPDX-License-Identifier: MIT
 
 Based on d3dmetal-native by Turing Software LLC (MIT). Retain the
 original notices. Enable only with DMN_TEST_B4_LEGACY_BGRA=1.
-Keep the external sharing flags in the registered texture metadata
-and return them through both descriptor methods. Leave NT handles,
-keyed mutexes and other formats on the original path.
+Handle exact legacy SHARED with or without Neptune's linear-export bit.
+Keep both bits in the registered texture metadata, but expose only SHARED
+through GetDesc and GetDesc1. Leave NT handles, keyed mutexes and other
+formats on the original path.
 
 --- a/src/dmn_com_hooks.cpp
 +++ b/src/dmn_com_hooks.cpp
-@@ -1221,6 +1221,76 @@
+@@ -119,7 +119,11 @@
+ 
+ /* == Live-handle registries =============================================== */
+ std::mutex g_reg_mtx;
+-std::unordered_map<void*, dxn_shared_texture> g_tex_reg; /* identity -> POD */
++struct TextureRegistration {
++    dxn_shared_texture pod;
++    bool restore_legacy_flags;
++};
++std::unordered_map<void*, TextureRegistration> g_tex_reg;
+ std::unordered_map<void*, dxn_shared_buffer>  g_buf_reg;
+ std::unordered_map<void*, int> g_owned_fds; /* identity -> registry-owned dup */
+ 
+@@ -1019,26 +1023,32 @@
+ 
+ /* Record a shared texture (producer, or consumer re-registration for
+  * re-export). `init_kmtx` distinguishes who initializes the mutex page. */
+-void record_texture_pod(IUnknown* tex, const dxn_shared_texture& pod,
+-                        bool init_kmtx) {
++bool record_texture_pod(IUnknown* tex, const dxn_shared_texture& pod,
++                        bool init_kmtx, bool restore_legacy_flags = false) {
+     void* id = dmn_com_identity(tex);
+     dxn_shared_texture rec = pod;
+     rec.fd = register_owned_fd(id, pod.fd);
+     {
+         std::lock_guard<std::mutex> lk(g_reg_mtx);
+-        g_tex_reg[id] = rec;
++        g_tex_reg[id] = {rec, restore_legacy_flags};
+     }
+     patch_shared_resource_exports(tex);
+     if (wants_kmtx(rec.meta.misc_flags))
+         dmn_kmtx_register(id, rec.fd, dmn_share_page_align((size_t)rec.size),
+                           init_kmtx);
+-    attach_evict_sentinel(tex, id, EV_TEX);
++    if (!attach_evict_sentinel(tex, id, EV_TEX) && restore_legacy_flags) {
++        // A recycled identity must never recover a previous texture's flags.
++        evict_identity(id, EV_TEX);
++        return false;
++    }
+     DMN_INFO("hooks: recorded shared texture identity=%p fd=%d %ux%u stride=%llu",
+              id, rec.fd, rec.meta.width, rec.meta.height, (unsigned long long)rec.planes[0].pitch);
++    return true;
  }
-
+ 
+-void record_texture(IUnknown* tex, const D3D11_TEXTURE2D_DESC& d,
+-                    const DmnShareArm& arm, uint64_t offset = 0) {
++bool record_texture(IUnknown* tex, const D3D11_TEXTURE2D_DESC& d,
++                    const DmnShareArm& arm, uint64_t offset = 0,
++                    bool restore_legacy_flags = false) {
+     dxn_shared_texture pod{};
+     pod.magic = DXN_SHARED_TEXTURE_MAGIC;
+     pod.version = DXN_SHARED_VERSION;
+@@ -1060,7 +1070,7 @@
+     pod.plane_count = 1;
+     pod.planes[0].pitch = arm.out_stride;
+     pod.size = arm.out_size;
+-    record_texture_pod(tex, pod, /*init_kmtx=*/true);
++    return record_texture_pod(tex, pod, /*init_kmtx=*/true, restore_legacy_flags);
+ }
+ 
+ /* Register `res` as a shared buffer under `pod` (whose fd is the transport
+@@ -1134,7 +1144,7 @@
+         auto it = g_tex_reg.find(id);
+         if (it == g_tex_reg.end())
+             return E_FAIL; /* not one of ours; caller falls back */
+-        pod = it->second;
++        pod = it->second.pod;
+     }
+     HRESULT hr = nt ? vend_pod_owned(pod, out)
+                     : vend_pod(id, &pod, sizeof(pod), out);
+@@ -1221,6 +1231,71 @@
+ }
+ 
  /* == Import (consumer reconstruction) ===================================== */
-+// Independently gated Beta 4 experiment. Preserve the external POD and
-+// strip legacy SHARED only on the framework-facing allocation descriptor.
-+// Never remove keyed mutex, NT handle or other flags.
++// Independently gated Beta 4 experiment. Keep the two exact legacy sharing
++// forms in the POD and pass neither bit to the framework allocation.
 +static bool legacy_bgra(const D3D11_TEXTURE2D_DESC& t) {
 +    const char* flag = std::getenv("DMN_TEST_B4_LEGACY_BGRA");
 +    return flag && std::strcmp(flag, "1") == 0 &&
-+        t.MiscFlags == D3D11_RESOURCE_MISC_SHARED &&
++        (t.MiscFlags == D3D11_RESOURCE_MISC_SHARED ||
++         t.MiscFlags == (D3D11_RESOURCE_MISC_SHARED | DXN_MISC_LINEAR_EXPORT)) &&
 +        t.Format == DXGI_FORMAT_B8G8R8A8_UNORM &&
 +        t.Usage == D3D11_USAGE_DEFAULT && !t.CPUAccessFlags &&
 +        t.BindFlags == (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET) &&
@@ -27,9 +98,9 @@ keyed mutexes and other formats on the original path.
 +        t.SampleDesc.Count == 1 && !t.SampleDesc.Quality;
 +}
 +
-+// Preserve the public legacy share bit on both descriptor interfaces.
-+// The class vtable can also serve ordinary textures. Only a live, registered
-+// BGRA alias with a matching original description qualifies for restoration.
++// The class vtable can also serve ordinary textures. Restore SHARED only on
++// live aliases whose allocation descriptor was changed. LINEAR_EXPORT is
++// transport metadata, not a public descriptor flag.
 +template<class Desc>
 +static void restore_legacy_misc(IUnknown* texture, Desc* desc) {
 +    if (!desc || desc->MiscFlags != 0 ||
@@ -42,13 +113,8 @@ keyed mutexes and other formats on the original path.
 +    void* id = dmn_com_identity(texture); // No COM calls under the registry lock.
 +    std::lock_guard<std::mutex> lk(g_reg_mtx);
 +    auto it = g_tex_reg.find(id);
-+    if (it == g_tex_reg.end())
-+        return;
-+    const auto& m = it->second.meta;
-+    if (m.misc_flags == D3D11_RESOURCE_MISC_SHARED &&
-+        m.dxgi_format == desc->Format && m.width == desc->Width &&
-+        m.height == desc->Height && m.bind_flags == desc->BindFlags)
-+        desc->MiscFlags = m.misc_flags;
++    if (it != g_tex_reg.end() && it->second.restore_legacy_flags)
++        desc->MiscFlags = D3D11_RESOURCE_MISC_SHARED;
 +}
 +
 +void STDMETHODCALLTYPE hook_legacy_GetDesc(ID3D11Texture2D*, D3D11_TEXTURE2D_DESC*);
@@ -86,48 +152,71 @@ keyed mutexes and other formats on the original path.
  HRESULT import_texture_d3d11(ID3D11Device* dev, const dxn_shared_texture* pod,
                               REFIID iid, void** out) {
      if (!pod_version_ok(pod, "texture") || !texture_planes_ok(pod) ||
-@@ -1241,6 +1311,11 @@
+@@ -1241,6 +1316,13 @@
                         : (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET);
      td.CPUAccessFlags = pod->meta.cpu_access_flags;
      td.MiscFlags = pod->meta.misc_flags;
-+    const bool legacy = legacy_bgra(td);
++    const bool legacy = pod->meta.bind_flags == td.BindFlags &&
++                        pod->meta.usage == D3D11_USAGE_DEFAULT &&
++                        pod->meta.sample_quality == 0 && legacy_bgra(td);
 +    if (legacy) {
 +        td.MiscFlags = 0;
 +        DMN_INFO("test11: import via adapter-owned backing");
 +    }
-
+ 
      /* Initial data, pointing at the sentinel. Creating the texture with none
       * leaves D3DMetal treating it as undefined, and the first render pass that
-@@ -1283,6 +1358,8 @@
+@@ -1282,7 +1364,11 @@
+                              reinterpret_cast<void**>(&tex));
      /* Register the imported view so re-export (GetSharedHandle on an opened
       * resource — valid on Windows) and keyed-mutex QI work here too. */
-     record_texture_pod(tex, *pod, /*init_kmtx=*/false);
+-    record_texture_pod(tex, *pod, /*init_kmtx=*/false);
++    if (!record_texture_pod(tex, *pod, /*init_kmtx=*/false, legacy))
++        return fail_unshared("D3D11 texture import (could not track descriptors)",
++                             reinterpret_cast<void**>(&tex));
 +    if (legacy)
 +        patch_legacy_desc(tex);
      hr = tex->QueryInterface(iid, out);
      tex->Release();
      return hr;
-@@ -1515,8 +1592,13 @@
-
+@@ -1368,7 +1454,7 @@
+         rec.fd = register_owned_fd(id, pod->fd);
+         {
+             std::lock_guard<std::mutex> lk(g_reg_mtx);
+-            g_tex_reg[id] = rec;
++            g_tex_reg[id] = {rec, false};
+         }
+         attach_evict_sentinel(res, id, EV_TEX);
+     }
+@@ -1515,8 +1601,15 @@
+ 
      DMN_INFO("hooks: CreateTexture2D MISC_SHARED %ux%u fmt=%u", desc->Width,
               desc->Height, desc->Format);
-+    D3D11_TEXTURE2D_DESC inner = *desc;
-+    if (out && !init && legacy_bgra(inner)) {
++    const bool legacy = out && !init && legacy_bgra(*desc);
++    D3D11_TEXTURE2D_DESC inner;
++    if (legacy) {
++        inner = *desc;
 +        inner.MiscFlags = 0;
 +        DMN_INFO("test11: producer via adapter-owned backing");
 +    }
      dmn_share_arm_producer(kmtx_extra(desc->MiscFlags));
 -    HRESULT hr = orig(This, desc, init, out);
-+    HRESULT hr = orig(This, inner.MiscFlags == desc->MiscFlags ? desc : &inner, init, out);
++    HRESULT hr = orig(This, legacy ? &inner : desc, init, out);
      DmnShareArm arm{};
      bool captured = dmn_share_disarm(&arm);
      /* A null `out` is a parameter-validation call: nothing was allocated, so
-@@ -1529,6 +1611,8 @@
+@@ -1528,8 +1621,13 @@
+     if (!captured)
          return fail_unshared("CreateTexture2D MISC_SHARED",
                               reinterpret_cast<void**>(out));
-     record_texture(*out, *desc, arm);
-+    if (inner.MiscFlags != desc->MiscFlags)
-+        patch_legacy_desc(*out);
+-    record_texture(*out, *desc, arm);
++    const bool recorded = record_texture(*out, *desc, arm, /*offset=*/0, legacy);
      arm_fd_close(arm);
++    if (!recorded)
++        return fail_unshared("CreateTexture2D MISC_SHARED (could not track descriptors)",
++                             reinterpret_cast<void**>(out));
++    if (legacy)
++        patch_legacy_desc(*out);
      return hr;
  }
+ 

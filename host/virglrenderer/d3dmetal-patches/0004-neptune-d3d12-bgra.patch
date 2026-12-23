@@ -18,7 +18,7 @@ resize and retirement. The change does not enable D3D11.
 +    // Diagnostic opt-in. Neptune owns the external handle for this pool.
 +    // The lambda captures the local flags by reference. Keep the outer
 +    // arm, validation, fd recording and fail_unshared path intact.
-+    constexpr unsigned npt_linear = 0x40000000u;
++    constexpr unsigned npt_linear = DXN_MISC_LINEAR_EXPORT;
 +    const char* opt = std::getenv("DMN_TEST_NPT_POOL");
 +    if (opt && opt[0] == '1' && opt[1] == 0 && hp && out && !clear &&
 +        unsigned(flags) == (npt_linear | unsigned(D3D12_HEAP_FLAG_SHARED)) &&
