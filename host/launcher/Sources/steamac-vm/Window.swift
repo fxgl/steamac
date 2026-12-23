@@ -79,10 +79,6 @@ final class WindowController: NSObject, NSWindowDelegate {
     private var hostCursorHidden = false
     /// Last reported presentation state; log changes, not every mouse motion / wmtr present.
     private var lastCursorPresentation: (captured: Bool, covered: Bool, hidden: Bool, overlay: Bool)?
-    /// Cached WindowServer occlusion check (50 ms / >8 pt, bypassed on forceWindowCheck).
-    private var lastWindowCheckAt: CFTimeInterval = 0
-    private var lastWindowCheckPoint: NSPoint = .zero
-    private var lastWindowCheckHit = false
     private var relRemainder = (0.0, 0.0)
     // Captured relative motion is summed and sent at most every relInterval: high-rate mice (3-6k
     // events/s measured on a swipe) flood Wine's raw input under FEX and stall the game's frames.
@@ -991,7 +987,7 @@ extension WindowController {
 
     /// `location` in window coordinates. Also hidden only while this is the key window: a
     /// non-key window gets no mouseMoved, and releaseAll showed the cursor when key was lost.
-    private func updateHostCursor(at location: NSPoint, forceWindowCheck: Bool = false) {
+    private func updateHostCursor(at location: NSPoint) {
         let covered = guestCursorCovered(at: location)
         guard !captured else {
             reportCursorPresentation(covered: covered, hidden: true)
@@ -1005,15 +1001,7 @@ extension WindowController {
         }
         // Last (a WindowServer query): the topmost window under the pointer is this one.
         if hide {
-            let now = CACurrentMediaTime()
-            if forceWindowCheck || now - lastWindowCheckAt >= 0.05
-                || abs(location.x - lastWindowCheckPoint.x) > 8
-                || abs(location.y - lastWindowCheckPoint.y) > 8 {
-                lastWindowCheckAt = now
-                lastWindowCheckPoint = location
-                lastWindowCheckHit = NSWindow.windowNumber(at: window.convertPoint(toScreen: location), belowWindowWithWindowNumber: 0) == window.windowNumber
-            }
-            hide = lastWindowCheckHit
+            hide = NSWindow.windowNumber(at: window.convertPoint(toScreen: location), belowWindowWithWindowNumber: 0) == window.windowNumber
         }
         setHostCursorHidden(hide)
         reportCursorPresentation(covered: covered, hidden: hide)
@@ -1033,7 +1021,7 @@ extension WindowController {
     /// changing (the picture's rectangle), a wmtr layer attaching/hiding/detaching, a capture ending.
     /// Decided from where the pointer is now.
     func refreshHostCursor() {
-        updateHostCursor(at: window.mouseLocationOutsideOfEventStream, forceWindowCheck: true)
+        updateHostCursor(at: window.mouseLocationOutsideOfEventStream)
     }
 
     private func setHostCursorHidden(_ hide: Bool) {

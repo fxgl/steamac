@@ -55,17 +55,34 @@ final class InputDevice {
 
     // MARK: producer side
 
-    /// Queue a batch of events followed by SYN_REPORT. Dropped (whole batch) if the guest
-    /// driver is not active yet or the queue is full, so SYN groups never get split.
-    func send(_ events: [(UInt16, UInt16, Int32)]) {
+    typealias Event = (UInt16, UInt16, Int32)
+
+    /// Pointer motion and individual buttons need no temporary array.
+    func send(_ first: Event, _ second: Event? = nil) {
+        enqueue(second == nil ? 1 : 2) {
+            push(KrunInputEvent(type_: first.0, code: first.1, value: first.2))
+            if let second {
+                push(KrunInputEvent(type_: second.0, code: second.1, value: second.2))
+            }
+        }
+    }
+
+    func send(_ events: [Event]) {
         guard !events.isEmpty else { return }
+        enqueue(events.count) {
+            for (type, code, value) in events {
+                push(KrunInputEvent(type_: type, code: code, value: value))
+            }
+        }
+    }
+
+    /// Reserve the whole batch including SYN_REPORT under the lock, or drop it intact.
+    private func enqueue(_ size: Int, _ appendEvents: () -> Void) {
         os_unfair_lock_lock(&lock)
         defer { os_unfair_lock_unlock(&lock) }
-        guard active, count + events.count + 1 <= InputDevice.capacity else { return }
+        guard active, count + size + 1 <= InputDevice.capacity else { return }
         let wasEmpty = count == 0
-        for (type, code, value) in events {
-            push(KrunInputEvent(type_: type, code: code, value: value))
-        }
+        appendEvents()
         push(KrunInputEvent(type_: EV.SYN, code: SYN.REPORT, value: 0))
         if wasEmpty {
             var b: UInt8 = 1
