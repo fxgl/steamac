@@ -124,6 +124,8 @@ build_windows x86_64 x86_64 x86_64 "$DXIL_DLL"
 cp guest/neptune/dozen/register.bat "$out/"
 "$mingw/bin/x86_64-w64-mingw32-clang" scripts/test/neptune-d3d10.c -ld3d10 "$w/x86_64/dxvk/src/d3d10/d3d10_1.dll.a" -o "$out/d3d10.exe"
 "$mingw/bin/x86_64-w64-mingw32-clang" scripts/test/neptune-d3d12.c -ld3d12 -o "$out/d3d12.exe"
+"$mingw/bin/x86_64-w64-mingw32-clang++" -std=c++17 -Wall -Wextra -Werror -static -s \
+    tests/graphics/neptune/bgra_present.cpp -ld3d12 -ldxgi -o "$out/bgra-present.exe"
 mkdir -p work/out
 if [[ -L work/out/gptk ]]; then
     echo "Refusing to replace symlink work/out/gptk" >&2

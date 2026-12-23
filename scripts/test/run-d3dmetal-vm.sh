@@ -6,6 +6,7 @@
 # Prefer the local GPTK tool when built. Otherwise stage the packaged D3D11/12 tool.
 # Pass a compiled neptune-d3d12.c as PROBE_EXE to check D3D12 replies and fences at boot.
 # GPTK_TEST=1 checks both Windows architectures and shuts down without registering a tool.
+# GPTK_BGRA=11, 12 or both adds sharing probes independently of the adapter switches.
 set -eu
 
 GPTK_TEST=${GPTK_TEST:-${DOZEN_TEST:-0}}
@@ -15,6 +16,10 @@ case $GPTK_TEST in
     *) echo 'GPTK_TEST must be 0 or 1' >&2; exit 1 ;;
 esac
 
+case $GPTK_TEST:${GPTK_BGRA:-} in
+    0:|1:|1:11|1:12|1:both) ;;
+    *) echo 'GPTK_BGRA requires GPTK_TEST=1 and a value of 11, 12 or both' >&2; exit 1 ;;
+esac
 disk=${1:?usage: sh scripts/test/run-d3dmetal-vm.sh DISK GUEST_ARTIFACTS [PROBE_EXE]}
 guest=${2:?pass the directory with Image, initramfs.cpio.gz and steamac-layer.img}
 probe=${3:-}
@@ -58,6 +63,11 @@ for path in payload_files(Path(sys.argv[2]), unified=sys.argv[3] == "1", probes=
         raise SystemExit(f"Missing or empty GPTK file {path}. Build with ./build.sh d3dmetal.")
 PY
 
+case ${GPTK_BGRA:-} in
+    12|both) test -s "$payload/bgra-present.exe" || {
+        echo 'Missing bgra-present.exe; rebuild with ./build.sh d3dmetal' >&2; exit 1
+    } ;;
+esac
 run=$(mktemp -d "$root/work/d3dmetal-vm.XXXXXXXX")
 share=$run/share
 mkdir "$share"
@@ -67,6 +77,8 @@ if [ "$unified" = 1 ]; then touch "$share/unified"; fi
 cp -cRH "$payload" "$share/payload"
 if [ "$GPTK_TEST" = 1 ]; then
     cp "$here/test-gptk.sh" "$share/"
+    case ${GPTK_BGRA:-} in 11|both) touch "$share/check-bgra11" ;; esac
+    case ${GPTK_BGRA:-} in 12|both) touch "$share/check-bgra12" ;; esac
 fi
 if [ -n "$probe" ]; then
     cp "$probe" "$share/probe.exe"
@@ -155,6 +167,11 @@ if [ "$GPTK_TEST" = 1 ]; then
         exit 1
     }
     sh "$root/tests/graphics/neptune/display_buffer_export.sh" "$share/guest.log" "$run/console.log"
+    # A successful Present can still leave the host waiting on a truncated
+    # event token. Check after shutdown so worker teardown is covered too.
+    awk '/no completion in .*retiring as device-lost|Neptune worker .* (did not exit|died on signal)/ {
+        print; failed = 1
+    } END { exit failed }' "$run/launcher.log" >&2
 else
     exec "$@" >"$run/launcher.log" 2>&1
 fi

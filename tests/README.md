@@ -20,6 +20,8 @@ tests/
 │   │   ├── scaled_vertex_fetch.vert  Index lookup and signed or unsigned conversion
 │   │   └── scaled_vertex_fetch.frag  Write the interpolated colour to the target
 │   ├── neptune/                      Direct3D requests and resources crossing the VM
+│   │   ├── bgra_present.cpp          D3D12 back buffers, presentation and resize
+│   │   ├── shared_bgra.cpp           Native D3D11/12 texture and fence exchange
 │   │   └── display_buffer_export.sh  Window creation and failed CPU mappings
 │   ├── dxvk/                       * Direct3D 9–11 calls translated to Vulkan
 │   ├── vkd3d-proton/               * Direct3D 12 calls translated to Vulkan
@@ -80,6 +82,34 @@ Check the runner's **exit status**. The host checks the console after the guest
 exits. In the printed run directory, read `share/guest.log` for the failing
 architecture, test and assertion, `console.log` for kernel errors and `launcher.log`
 for host failures.
+
+### Experimental BGRA sharing (#199, #200)
+
+With the local framework path set as above, run the two-process Mac checks
+after `host/virglrenderer/build-neptune-d3dmetal.sh`. They use Rosetta, not a VM.
+The producer reuses a fence for six alternating clears per surface. The peer
+checks the exported bytes at each fence value and watches the imported texture
+retire. D3D11 checks legacy and linear exports plus private controls; D3D12
+checks BGRA8 and BGRA8 sRGB at two sizes.
+
+```sh
+DMN_TEST_NPT_POOL=1 scripts/test/shared-bgra.sh 12
+DMN_TEST_B4_LEGACY_BGRA=1 scripts/test/shared-bgra.sh 11
+GPTK_TEST=1 GPTK_BGRA=both DMN_TEST_NPT_POOL=1 DMN_TEST_B4_LEGACY_BGRA=1 \
+    sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
+```
+
+Both adapter changes are off by default. To compare with the original allocator,
+repeat with the `DMN_TEST_*` variables unset. Use `GPTK_BGRA=11` or `12` to
+isolate a guest check. The D3D11 guest checks producer descriptors and pixels,
+verifies that Neptune refuses to export native handles to Windows, then presents
+six frames through the virtio display pool. Its local descriptor cache can retain
+the linear marker; the Mac test checks that the adapter hides it from both peers.
+The D3D12 guest reads a back-buffer pixel before each
+Present and waits for the queue after it, including after ResizeBuffers.
+This does not measure when a frame appeared on the Mac display. The runner
+also fails on host fence timeouts or forced Neptune worker termination,
+even when the guest reports success.
 
 ## Contribute a regression
 
