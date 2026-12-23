@@ -127,6 +127,29 @@ The dev binary `work/out/steamac-vm` sends crash reports tagged `environment=dev
 statistics unless `STEAMAC_GAME_STATS_URL` is set and does not check for updates at startup. All options:
 `work/out/steamac-vm --help`.
 
+### Several worktrees
+
+`work/` of one checkout holds hours of builds and tens of GB, and it holds absolute paths (meson and cargo
+build directories, venvs, `prefix=` in `work/out/host/lib/pkgconfig`): a copied or moved tree builds from,
+and installs into, the old one. Worktrees for parallel tasks therefore come from a pool and go back to it,
+always from the main checkout:
+
+```sh
+python3 -B scripts/worktree/clone_worktree.py <branch> [--base <revision>]   # prints the worktree path
+python3 -B scripts/worktree/release_worktree.py <path or branch> [--discard]  # when the task is done
+python3 -B scripts/worktree/release_worktree.py --list                         # free slots
+```
+
+`clone_worktree.py` takes the free worktree whose commit is closest to the branch and switches it in
+place, rewriting only the files that differ, so its `work/` builds stay incremental. With an empty pool it
+checks out `<main checkout>-wt/slot-N` and clones `work/cache` and the upstream sources `work/build/*/src`
+from the main checkout copy-on-write. `release_worktree.py` refuses a worktree with uncommitted changes or
+one a process still uses (a VM booted from its disk, a build, a shell inside it), detaches HEAD, deletes the
+branch if `main` contains it and marks the worktree free; nothing is moved or deleted. Do not
+`git worktree remove`, `rm -rf` or move a worktree; `--drop <slot|all>` deletes free slots when disk space
+is needed. A new worktree has no `work/out/steamos.img`; a test that boots the VM clones one with
+`cp -c <main checkout>/work/out/steamos.img work/out/`, and the clone stays with the worktree.
+
 ## Test
 
 There is no CI: the pull request says what you ran. Pick what covers your change.
