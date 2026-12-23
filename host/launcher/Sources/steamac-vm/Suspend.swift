@@ -614,7 +614,8 @@ final class ResumeChipView: OverlayCardView {
         let w = padX + dotD + gap + ceil(size.width) + padX
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        card.frame = CGRect(x: (bounds.width - w) / 2, y: bounds.height - h - 18 * s, width: w, height: h)
+        let top = bounds.height - ((window as? VMWindow)?.notchInset ?? 0)   // below the camera housing
+        card.frame = CGRect(x: (bounds.width - w) / 2, y: top - h - 18 * s, width: w, height: h)
         card.cornerRadius = h / 2
         dot.frame = CGRect(x: padX, y: (h - dotD) / 2, width: dotD, height: dotD)
         dot.cornerRadius = dotD / 2

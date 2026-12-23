@@ -113,6 +113,42 @@ enum SettingsSelfTest {
         return failures
     }
 
+    /// Full screen behind the camera housing: the frame rule (VMWindow) and the preference.
+    private static func notchSelfCheck() -> [String] {
+        let domain = "es.fxgam.steamac.selftest-notch-\(UUID().uuidString)"
+        let previous = getenv("STEAMAC_DEFAULTS_DOMAIN").map { String(cString: $0) }
+        setenv("STEAMAC_DEFAULTS_DOMAIN", domain, 1)
+        let settings = LauncherSettings()
+        defer {
+            settings.defaults.removePersistentDomain(forName: domain)
+            if let previous { setenv("STEAMAC_DEFAULTS_DOMAIN", previous, 1) }
+            else { unsetenv("STEAMAC_DEFAULTS_DOMAIN") }
+        }
+        var failures: [String] = []
+        func check(_ ok: Bool, _ name: String) { if !ok { failures.append("notch: \(name)") } }
+        let builtin = NSRect(x: 0, y: 0, width: 1736, height: 1133), external = NSRect(x: 1736, y: 0, width: 2560, height: 1440)
+        let screens: [(frame: NSRect, topInset: CGFloat)] = [(builtin, 40), (external, 0)]
+        func frame(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect {
+            VMWindow.frameCoveringNotch(NSRect(x: x, y: y, width: w, height: h), screens: screens)
+        }
+        check(frame(0, 0, 1736, 1088) == builtin, "full screen covers the whole display")
+        check(frame(0, 0, 868, 1088).height == 1088, "a Split View tile is left alone")
+        check(frame(200, 200, 800, 532).height == 532, "a window is left alone")
+        check(frame(1736, 0, 2560, 1410).height == 1410, "a display without a notch is left alone")
+        func inset(_ w: CGFloat, _ h: CGFloat) -> CGFloat {
+            VMWindow.notchInset(NSRect(x: 0, y: 0, width: w, height: h), screens: screens)
+        }
+        check(inset(1736, 1133) == 40, "a window over the whole display is behind the notch")
+        check(inset(1736, 1088) == 0 && inset(868, 1133) == 0, "a shorter window or a Split View tile is not")
+        check(VMWindow.notchInset(external, screens: screens) == 0, "nor is one on a display without a notch")
+        check(!settings.fullscreenBehindNotch, "default is off")
+        check(settings.set("fullscreenBehindNotch", "on") && LauncherSettings().fullscreenBehindNotch, "on is saved and loaded")
+        settings.resetAll()
+        check(!settings.fullscreenBehindNotch, "reset restores default")
+        log("selftest-settings: notch: \(failures.isEmpty ? "ok" : "FAIL: \(failures.joined(separator: "; "))")")
+        return failures
+    }
+
     private static func gptkSelfCheck() -> [String] {
         let domain = "es.fxgam.steamac.selftest-gptk-\(UUID().uuidString)"
         let previous = getenv("STEAMAC_DEFAULTS_DOMAIN").map { String(cString: $0) }
@@ -205,7 +241,7 @@ enum SettingsSelfTest {
             + UpdateChecker.selfCheck() + MacTime.selfCheck() + Options.shareMountSelfCheck() + KeyboardLayoutSync.selfCheck() + ClipboardSync.selfCheck() + GameProfile.selfCheck()
             + SteamControllerRouting.selfCheck() + GenericHIDRouting.selfCheck() + PadPort.coalesceSelfCheck()
             + Ext4Probe.selfCheck() + DiskShrinker.selfCheck() + CreateDiskWindowController.firstRunSelfCheck() + CreateDiskModel.phaseSelfCheck()
-            + sharedLibrarySelfCheck() + gptkSelfCheck()
+            + sharedLibrarySelfCheck() + notchSelfCheck() + gptkSelfCheck()
             + GameSessionTracker.selfCheck() + ratingSelfCheck()
             + MemoryReclaim.selfCheck()
         failures += CrashReporting.graphicsSelfCheck()

@@ -519,6 +519,7 @@ final class UpdatePanel {
         } else {
             window.setFrame(UpdatePanel.placement(frame.size, beside: vm), display: false)
         }
+        window.level = vm?.level ?? .normal   // the VM window may be above the menu bar (VMWindow)
         if activate {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
