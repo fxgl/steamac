@@ -1,6 +1,6 @@
 /* fxtest: observable behaviour and cost of TlsGetValue and GetCurrentThreadId, for comparing a stock
  * and a patched Proton. Lines starting with TIMING may differ; every other line must be identical.
- * Build and run as semtest.c beside it. */
+ * Build: x86_64-w64-mingw32-gcc -O2 -o fxtest.exe fxtest.c */
 #include <windows.h>
 #include <stdio.h>
 
@@ -37,6 +37,10 @@ int main(void)
         if (index == TLS_OUT_OF_INDEXES) break;
         indexes[count++] = index;
         TlsSetValue(index, (void *)(ULONG_PTR)(0x1000 + index));
+    }
+    if (count < 80) {
+        fprintf(stderr, "fxtest: TlsAlloc returned only %d indices; at least 80 are required\n", count);
+        return 1;
     }
     printf("allocated %d indexes, highest %lu\n", count, (unsigned long)indexes[count - 1]);
     for (i = 0; i < count; i++) {

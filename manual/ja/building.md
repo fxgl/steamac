@@ -260,6 +260,28 @@ SSH は 1 つのスイッチで切り替えます: **Settings → Advanced → E
 パスワードはありません。ターミナルからは、`steamac-vm --ssh-password <disk>` でユーザー、パスワード、
 状態を表示できます。
 
+## Proton FX（実験的機能）
+
+[`proton-fx`](../../guest/proton-fx/proton-fx) は Steam 標準の **Proton Experimental (ARM64)** を
+変更せず、別のコピーを作成します。Wine の `GetCurrentThreadId` と `TlsGetValue` の x64 エントリー
+スタブを x64 コードに置き換え、呼び出しが変換済みコードの外に出ないようにします。
+インデックスが 64 以上の場合、`TlsGetValue` は引き続き ARM64EC 版を呼び出します。
+両方のエントリーのシグネチャーが一致した場合にだけビルドします。
+
+1. Steam で Proton Experimental (ARM64) をインストールします。上記の SSH または共有フォルダーで
+   `guest/proton-fx/proton-fx` をゲストにコピーし、Steam ユーザーとして `python3 proton-fx build` を
+   実行します。コピーには約 2 GB、更新時は一時的にさらに約 2 GB が必要です。
+2. Steam を再起動し、ゲームの **プロパティ → 互換性** で **Proton Experimental ARM64 + FX patches**
+   を選びます。標準ツールに戻すには、同じメニューで標準ツールを選び直します。
+3. `python3 proton-fx status` で、コピーが現在の標準ツールに対応しているか確認できます。
+   Steam が Proton を更新したら、FX を使うゲームを終了して、再び `build` を実行します。
+   コピーを削除するには、ゲームを標準ツールに戻して終了し、`python3 proton-fx remove` を実行して
+   Steam を再起動します。スクリプトが管理していないディレクトリは上書きも削除もしません。
+
+動作を比較するには、`x86_64-w64-mingw32-gcc -O2 -o fxtest.exe guest/proton-fx/test/fxtest.c` で
+[`fxtest.c`](../../guest/proton-fx/test/fxtest.c) をビルドし、両方のツールで実行します。
+プログラムの出力は `TIMING` で始まる行以外は一致するはずです。
+
 ## D3DMetal (GPTK)
 
 通常ビルドではゲストレイヤーに Neptune クライアント、アプリに Intel ワーカーとアダプターが含まれます。

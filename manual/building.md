@@ -1,6 +1,6 @@
 # Building from source
 
-**English** · [Русский](ru/building.md) · [简体中文](zh/building.md)
+**English** · [Русский](ru/building.md) · [简体中文](zh/building.md) · [日本語](ja/building.md)
 
 ← [Manual](README.md)
 
@@ -271,6 +271,29 @@ in the dev launcher, the password is generated only via the button (Docker-built
 `steamos`). Disks created in the app receive a password only this way — they have no default
 password. From the terminal, `steamac-vm --ssh-password <disk>` prints the user, password, and
 status.
+
+## Proton FX (experimental)
+
+[`proton-fx`](../guest/proton-fx/proton-fx) makes a separate copy of **Proton Experimental
+(ARM64)** without modifying Steam's stock tool. It replaces the x64 entry stubs of Wine's
+`GetCurrentThreadId` and `TlsGetValue` with native x64 code so those calls don't leave translated
+code. `TlsGetValue` still calls the ARM64EC implementation for indices of 64 or more. Both
+signatures must match for the build to proceed.
+
+1. Install Proton Experimental (ARM64) in Steam. Copy `guest/proton-fx/proton-fx` to the guest
+   (using SSH, above, or the shared folder) and run `python3 proton-fx build` as the Steam user.
+   Allow about 2 GB for the copy, plus another 2 GB temporarily when updating it.
+2. Restart Steam and choose **Proton Experimental ARM64 + FX patches** in the game's
+   **Properties → Compatibility**. To switch back, choose the stock tool in the same menu.
+3. Run `python3 proton-fx status` to see whether the copy still matches stock. After Steam
+   updates Proton, quit any games using the FX tool and rerun `build`. To uninstall the copy,
+   switch games back to stock, quit them, run `python3 proton-fx remove`, and restart Steam.
+   The script refuses to replace or remove an existing directory it doesn't manage.
+
+To compare behavior, build
+[`fxtest.c`](../guest/proton-fx/test/fxtest.c) with
+`x86_64-w64-mingw32-gcc -O2 -o fxtest.exe guest/proton-fx/test/fxtest.c`
+and run it under both tools. The program output should match except for `TIMING` lines.
 
 ## D3DMetal (GPTK)
 

@@ -14,39 +14,36 @@ them. In Schedule I they were about three quarters of 750,000 x86-to-native call
 Both patches go in together or the build is refused: a Proton build this tool does not
 recognise gets no patched copy rather than a half-patched one.
 
-Files built from source (prebuilt/<name> with prebuilt/<name>.json beside this script) replace
-their stock counterpart only when that is byte for byte the file they were built against:
-  ntdll.so   Wine's unix ntdll with a pool for semaphore handles that were closed unused
-             (patches/0001, built by build.sh); WINE_SEM_POOL=0 in a game's launch options
-             turns it off
-After a Proton update such a file no longer matches; the copy is then built without it and
-"status" says so, until the file is rebuilt from the new source. Without prebuilt/ the copy
-gets the two stubs only.
-
-Runs in the guest as the Steam user, with no game running on the patched tool: copy
-work/out/proton-fx (build.sh's output: this script and prebuilt/) there, "proton-fx build", restart
-Steam once, then pick "Proton Experimental ARM64 + FX patches" in a game's Properties >
-Compatibility. Not installed by the layer.
+Runs in the guest as the Steam user, with no game running on the patched tool: copy this script
+there, run "proton-fx build", restart Steam, then pick "Proton Experimental ARM64 + FX patches"
+in a game's Properties > Compatibility. Not installed by the layer.
 
 Usage: proton-fx status | build | remove
 Test overrides: PROTON_FX_STOCK, PROTON_FX_TOOL.
 """
+from contextlib import contextmanager
+import ctypes
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import struct
-import subprocess
 import sys
+import tempfile
 
 STEAM = Path.home() / ".local/share/Steam"
 STOCK = Path(os.environ.get("PROTON_FX_STOCK") or STEAM / "steamapps/common/Proton Experimental (ARM64)")
 TOOL = Path(os.environ.get("PROTON_FX_TOOL") or STEAM / "compatibilitytools.d/proton-exp-arm64-fx")
 TOOL_NAME = "proton_exp_arm64_fx"
 RECEIPT = "proton-fx.json"
-PREBUILT = Path(__file__).resolve().parent / "prebuilt"
 DLL_DIR = "files/lib/wine/aarch64-windows"
+AT_FDCWD = -100
+RENAME_NOREPLACE = 1
+RENAME_EXCHANGE = 2
 
 # mov rax, rsp; mov [rax+0x20], rbx; push rbp; pop rbp; jmp rel32; int3; int3
 FFS_HEAD = bytes.fromhex("488bc448895820555de9")
@@ -169,46 +166,41 @@ def patched_image(path, patch):
     return image, patch(image, path.name)
 
 
+def write_replacement(path, data, mode=0o644):
+    # A name copied from stock could already be a symlink. Never write through it.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.flush()
+            os.fchmod(stream.fileno(), mode)
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def patch_file(path, patch):
-    before = sha256(path)
-    image, what = patched_image(path, patch)
-    temporary = path.with_name(path.name + ".fx-new")
-    temporary.write_bytes(image)
-    shutil.copymode(path, temporary)
-    os.replace(temporary, path)
-    return {"file": str(Path(DLL_DIR) / path.name), "patch": what, "stock_sha256": before, "sha256": sha256(path)}
-
-
-def install_prebuilt(staging):
-    """(replaced records, reasons for the ones left stock)"""
-    replaced, left_stock = [], []
-    for manifest in sorted(PREBUILT.glob("*.json")):
-        record = json.loads(manifest.read_text())
-        source, target = manifest.with_suffix(""), staging / record["file"]
-        if sha256(source) != record["sha256"]:
-            raise PatchError(f"{source} is not the file its manifest describes")
-        if sha256(target) != record["for_stock_sha256"]:
-            left_stock.append(f"{record['what']}: built for another Proton build, {target.name} left stock")
-            continue
-        temporary = target.with_name(target.name + ".fx-new")
-        shutil.copyfile(source, temporary)
-        shutil.copymode(target, temporary)
-        os.replace(temporary, target)
-        replaced.append({"file": record["file"], "patch": record["what"],
-                         "stock_sha256": record["for_stock_sha256"], "sha256": record["sha256"]})
-    return replaced, left_stock
+    image = bytearray(path.read_bytes())
+    before = hashlib.sha256(image).hexdigest()
+    what = patch(image, path.name)
+    write_replacement(path, image, stat.S_IMODE(path.stat().st_mode))
+    return {"file": str(Path(DLL_DIR) / path.name), "patch": what,
+            "stock_sha256": before, "sha256": hashlib.sha256(image).hexdigest()}
 
 
 def stock_version():
     version = STOCK / "version"
     if not version.is_file():
         raise PatchError(f"no stock Proton at {STOCK}")
-    return version.read_text().strip()
+    value = version.read_text().strip()
+    if not value:
+        raise PatchError(f"empty Proton version at {version}")
+    return value
 
 
-def tool_in_use():
+def tool_in_use(tool):
     """A Wine process whose executable lives in the private tool is running."""
-    prefix = str(TOOL) + os.sep
+    prefix = str(tool) + os.sep
     for entry in Path("/proc").iterdir():
         if not entry.name.isdecimal():
             continue
@@ -231,103 +223,240 @@ def compatibilitytool_vdf(version):
             '\t\t}\n\t}\n}\n')
 
 
-def refuse_if_in_use():
-    if tool_in_use():
+def refuse_if_in_use(tool):
+    if tool_in_use(tool):
         raise PatchError("a game is running on the patched tool; quit it first")
 
 
+def identity(info):
+    return info.st_dev, info.st_ino
+
+
+def entry_stat(path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def entry_identity(path):
+    info = entry_stat(path)
+    return identity(info) if info is not None else None
+
+
+def contains(root, path):
+    if root == path or root in path.parents:
+        return True
+    # Paths can also alias on a case-insensitive filesystem or through a bind mount.
+    key = entry_identity(root)
+    return key is not None and any(entry_identity(part) == key for part in (path, *path.parents))
+
+
+def refuse_stock_overlap(tool):
+    stock = STOCK.resolve()
+    for target, source in ((tool, stock), (TOOL.absolute(), STOCK.absolute())):
+        if contains(target, source) or contains(source, target):
+            raise PatchError("the stock and patched tool paths must not overlap")
+
+
+@contextmanager
+def locked_tool(command):
+    if TOOL.name in ("", ".."):
+        raise PatchError(f"invalid patched tool path: {TOOL}")
+    tool = TOOL.parent.resolve() / TOOL.name
+    refuse_stock_overlap(tool)
+    if command == "build":
+        tool.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(tool.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        yield None
+        return
+    try:
+        # Lock the directory itself; no lock pathname to replace, unlink or follow.
+        fcntl.flock(fd, fcntl.LOCK_SH if command == "status" else fcntl.LOCK_EX)
+        refuse_stock_overlap(tool)
+        yield tool
+    finally:
+        os.close(fd)
+
+
+def valid_receipt(record, info):
+    if not isinstance(record, dict) or set(record) != {"schema", "tool", "inode", "stock_version", "applied"}:
+        return False
+    if (type(record["schema"]) is not int or record["schema"] != 1 or record["tool"] != TOOL_NAME
+            or type(record["inode"]) is not int or record["inode"] != info.st_ino
+            or not isinstance(record["stock_version"], str) or not record["stock_version"].strip()):
+        return False
+    applied = record["applied"]
+    if not isinstance(applied, list) or len(applied) != len(PATCHES):
+        return False
+    for item, (name, _) in zip(applied, PATCHES):
+        if not isinstance(item, dict) or set(item) != {"file", "patch", "stock_sha256", "sha256"}:
+            return False
+        if item["file"] != str(Path(DLL_DIR) / name) or not isinstance(item["patch"], str) or not item["patch"]:
+            return False
+        if any(not isinstance(item[key], str) or not re.fullmatch(r"[a-f0-9]{64}", item[key])
+               for key in ("stock_sha256", "sha256")):
+            return False
+    return True
+
+
+def refuse_mounts(tree):
+    # rmtree does not follow symlinks, but it does cross mountpoints, including bind mounts
+    # on the same filesystem. Mountinfo escapes spaces, tabs, newlines and backslashes.
+    root = re.sub(rb"[ \t\n\\]", lambda match: b"\\%03o" % match[0][0], os.fsencode(tree.resolve()))
+    with open("/proc/self/mountinfo", "rb") as mounts:
+        for line in mounts:
+            mountpoint = line.split()[4]
+            if mountpoint == root or mountpoint.startswith(root + b"/"):
+                raise PatchError(f"{tree} contains a mountpoint; leaving it untouched")
+
+
+def installed_tool(tool):
+    """Return (directory identity, receipt), or None for an unoccupied path."""
+    if tool is None:
+        return None
+    info = entry_stat(tool)
+    if info is None:
+        return None
+    if stat.S_ISDIR(info.st_mode):
+        try:
+            fd = os.open(tool / RECEIPT, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                receipt = os.fstat(stream.fileno())
+                if stat.S_ISREG(receipt.st_mode) and receipt.st_nlink == 1:
+                    data = stream.read(16385)
+                    if len(data) <= 16384 and valid_receipt(record := json.loads(data), info):
+                        refuse_mounts(tool)
+                        return identity(info), record
+        except (OSError, ValueError, RecursionError):
+            pass
+    raise PatchError(f"{tool} is unmanaged (no valid {RECEIPT}); leaving it untouched")
+
+
 def refuse_links_out_of(tree):
-    """Proton rebuilds a prefix's DLL links from links in its own tree; one that led back to
-    the stock install would make the game load unpatched files without any sign of it."""
-    root = os.path.realpath(tree)
-    for directory, names, files in os.walk(tree):
+    """Proton uses its own links to rebuild prefix DLL links; keep them inside the copy."""
+    def onerror(error):
+        raise error
+
+    for directory, names, files in os.walk(tree, onerror=onerror):
         for name in names + files:
-            path = os.path.join(directory, name)
-            if os.path.islink(path) and not os.path.realpath(path).startswith(root + os.sep):
-                raise PatchError(f"{path} links outside the copy ({os.readlink(path)})")
+            path = Path(directory) / name
+            if path.is_symlink():
+                target = path.readlink()
+                if target.is_absolute() or tree not in path.resolve().parents:
+                    raise PatchError(f"{path} links outside the copy ({target})")
 
 
 def stage_patched_copy(staging, version):
-    shutil.copytree(STOCK, staging, symlinks=True)
+    shutil.copytree(STOCK, staging, symlinks=True, dirs_exist_ok=True)
     refuse_links_out_of(staging)
     applied = [patch_file(staging / DLL_DIR / name, patch) for name, patch in PATCHES]
-    replaced, left_stock = install_prebuilt(staging)
-    applied += replaced
-    (staging / "compatibilitytool.vdf").write_text(compatibilitytool_vdf(version))
-    (staging / RECEIPT).write_text(json.dumps({"stock_version": version, "applied": applied, "left_stock": left_stock}, indent=2) + "\n")
-    return applied, left_stock
+    write_replacement(staging / "compatibilitytool.vdf", compatibilitytool_vdf(version).encode())
+    record = {"schema": 1, "tool": TOOL_NAME, "inode": staging.stat().st_ino,
+              "stock_version": version, "applied": applied}
+    write_replacement(staging / RECEIPT, (json.dumps(record, indent=2) + "\n").encode())
+    return applied
 
 
-def swap_in(staging):
-    """Replace the tool by the staged copy; a failed swap leaves the previous tool in place."""
-    old = TOOL.with_name(TOOL.name + ".old")
-    if old.exists():
-        shutil.rmtree(old)
-    if TOOL.exists():
-        os.rename(TOOL, old)
+def rename(source, destination, flags):
+    """Publish without clobbering a new arrival; exchange without a gap or rollback."""
+    renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    renameat2.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    if renameat2(AT_FDCWD, os.fsencode(source), AT_FDCWD, os.fsencode(destination), flags):
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(destination))
+
+
+@contextmanager
+def private_tree(tool, previous=None, *, create=False):
+    workspace = Path(tempfile.mkdtemp(prefix=".proton-fx-", dir=tool.parent))
+    tree = workspace / "tree"
+    owned = {None, previous}
     try:
-        os.rename(staging, TOOL)
-    except OSError:
-        if old.exists():
-            os.rename(old, TOOL)
-        raise
-    if old.exists():
-        shutil.rmtree(old)
+        if create:
+            tree.mkdir()
+            owned.add(entry_identity(tree))
+        yield tree
+    finally:
+        if entry_identity(tree) not in owned:
+            log(f"warning: preserving unrecognized directory entry at {tree}")
+        else:
+            try:
+                refuse_mounts(workspace)
+                shutil.rmtree(workspace)
+            except (OSError, PatchError) as error:
+                log(f"warning: could not clean up {workspace}: {error}")
 
 
-def build():
+def build(tool):
+    previous = installed_tool(tool)
     version = stock_version()
-    refuse_if_in_use()
+    refuse_if_in_use(tool)
     # Both patches are proven against the stock files before 2 GB are copied.
     for name, patch in PATCHES:
         patched_image(STOCK / DLL_DIR / name, patch)
-    staging = TOOL.with_name(TOOL.name + ".new")
-    if staging.exists():
-        shutil.rmtree(staging)
-    TOOL.parent.mkdir(parents=True, exist_ok=True)
     log(f"copying {STOCK.name} ({version}) ...")
-    try:
-        applied, left_stock = stage_patched_copy(staging, version)
-        # Checked again: the copy takes long enough for a game to have been started meanwhile.
-        refuse_if_in_use()
-        swap_in(staging)
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging)
+    old = previous[0] if previous else None
+    with private_tree(tool, old, create=True) as staging:
+        applied = stage_patched_copy(staging, version)
+        # The copy takes long enough for a game to start or another program to create an entry.
+        refuse_if_in_use(tool)
+        refuse_stock_overlap(tool)
+        if installed_tool(tool) != previous:
+            raise PatchError(f"{tool} changed during the build; leaving it untouched")
+        new = entry_identity(staging)
+        rename(staging, tool, RENAME_EXCHANGE if previous else RENAME_NOREPLACE)
+        if previous and entry_identity(staging) != old:
+            if entry_identity(tool) != new:
+                raise PatchError(f"{tool} changed during installation; check {staging}")
+            rename(staging, tool, RENAME_EXCHANGE)
+            raise PatchError(f"{tool} changed during installation; previous entry restored")
     for item in applied:
         log("patched " + item["patch"])
-    for reason in left_stock:
-        log("NOT applied: " + reason)
-    log(f"built {TOOL}; restart Steam once so that it lists the tool")
+    log(f"built {tool}; restart Steam once so that it lists the tool")
 
 
-def status():
+def file_matches(root, item, digest):
+    try:
+        path = (root / item["file"]).resolve(strict=True)
+        return root.resolve() in path.parents and path.is_file() and sha256(path) == item[digest]
+    except FileNotFoundError:
+        return False
+
+
+def status(tool):
     version = stock_version()
     print(f"stock:   {version}")
-    receipt = TOOL / RECEIPT
-    if not receipt.is_file():
+    installed = installed_tool(tool)
+    if installed is None:
         print("patched: not built (run: proton-fx build)")
         return
-    record = json.loads(receipt.read_text())
+    _, record = installed
     same_stock = record["stock_version"] == version and all(
-        sha256(STOCK / item["file"]) == item["stock_sha256"] for item in record["applied"])
+        file_matches(STOCK, item, "stock_sha256") for item in record["applied"])
     state = "current" if same_stock else "STOCK HAS CHANGED (run: proton-fx build)"
     print(f"patched: {record['stock_version']}  [{state}]")
     for item in record["applied"]:
-        intact = sha256(TOOL / item["file"]) == item["sha256"]
+        intact = file_matches(tool, item, "sha256")
         print(f"  {item['patch']}: {'in place' if intact else 'FILE CHANGED since the build'}")
-    for reason in record.get("left_stock", []):
-        print(f"  NOT applied: {reason}")
-    print(f"in use:  {'yes' if tool_in_use() else 'no'}")
+    print(f"in use:  {'yes' if tool_in_use(tool) else 'no'}")
 
 
-def remove():
-    refuse_if_in_use()
-    if not TOOL.exists():
+def remove(tool):
+    previous = installed_tool(tool)
+    if previous is None:
         log(f"nothing to remove at {TOOL}")
         return
-    shutil.rmtree(TOOL)
-    log(f"removed {TOOL}")
+    refuse_if_in_use(tool)
+    old, _ = previous
+    with private_tree(tool, old) as retired:
+        rename(tool, retired, RENAME_NOREPLACE)
+        if entry_identity(retired) != old:
+            rename(retired, tool, RENAME_NOREPLACE)
+            raise PatchError(f"{tool} changed during removal; previous entry restored")
+    log(f"removed {tool} from Steam's compatibility tools")
 
 
 def main(arguments):
@@ -335,9 +464,11 @@ def main(arguments):
     if len(arguments) != 2 or arguments[1] not in commands:
         print(__doc__.strip().splitlines()[-2], file=sys.stderr)
         return 2
+    command = arguments[1]
     try:
-        commands[arguments[1]]()
-    except PatchError as error:
+        with locked_tool(command) as tool:
+            commands[command](tool)
+    except (OSError, PatchError, RuntimeError, struct.error, ValueError) as error:
         log("error: " + str(error))
         return 1
     return 0

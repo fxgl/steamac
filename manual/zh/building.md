@@ -1,6 +1,6 @@
 # 从源码构建
 
-[English](../building.md) · [Русский](../ru/building.md) · **简体中文**
+[English](../building.md) · [Русский](../ru/building.md) · **简体中文** · [日本語](../ja/building.md)
 
 ← [手册](README.md)
 
@@ -221,6 +221,26 @@ SSH 一键开关：**设置 → 高级 → 启用 SSH**（或 `--ssh-port N` /
 `ssh -p … steamos@127.0.0.1`、状态“密码已在 SteamOS 中生效 / 密码将在下次启动时生效”与**重新生成密码**；
 开发版启动器仅经按钮生成密码（Docker 构建的磁盘保留 `steamos`）。应用内创建的磁盘只经此途径获得密码——没有默认密码。终端中：
 `steamac-vm --ssh-password <disk>` 打印用户、密码与状态。
+
+## Proton FX（实验性功能）
+
+[`proton-fx`](../../guest/proton-fx/proton-fx) 会单独复制一份 **Proton Experimental (ARM64)**，
+不会修改 Steam 的原版工具。它用 x64 代码替换 Wine 中 `GetCurrentThreadId` 和 `TlsGetValue` 的
+x64 入口桩，让这些调用不必离开经转译的代码。`TlsGetValue` 在索引大于或等于 64 时仍会调用
+ARM64EC 实现。只有两个入口的特征都匹配时才会构建。
+
+1. 在 Steam 中安装 Proton Experimental (ARM64)。通过 SSH（见上文）或共享文件夹将
+   `guest/proton-fx/proton-fx` 复制到客户机，然后以 Steam 用户身份运行 `python3 proton-fx build`。
+   副本约占 2 GB，更新时需暂时多留约 2 GB。
+2. 重启 Steam，在游戏的 **属性 → 兼容性** 中选择 **Proton Experimental ARM64 + FX patches**。
+   如需切回原版，请在同一菜单中选择原版工具。
+3. 运行 `python3 proton-fx status` 查看副本是否仍与当前原版对应。Steam 更新原版 Proton 后，
+   退出使用 FX 工具的游戏，再次运行 `build`。若要卸载副本，请先将游戏切回原版并退出，
+   再运行 `python3 proton-fx remove` 并重启 Steam。脚本不会替换或删除不归它管理的目录。
+
+若要对比行为，使用 `x86_64-w64-mingw32-gcc -O2 -o fxtest.exe guest/proton-fx/test/fxtest.c`
+构建 [`fxtest.c`](../../guest/proton-fx/test/fxtest.c)，然后分别用原版和 FX 版运行。
+除以 `TIMING` 开头的行外，程序输出应相同。
 
 ## D3DMetal (GPTK)
 
