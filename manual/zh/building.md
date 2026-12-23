@@ -237,6 +237,58 @@ D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
   sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
 ```
 
+## 单线程受限游戏的 CPU 调优
+
+Proton 下经 FEX 转译的游戏，常受限于一个每秒向其他线程派发数千次任务的线程。以下都是实验性选项；
+请在自己的 Mac 和游戏上逐项对比。
+
+**空闲轮询（客户机内核补丁 0009）。** 在 libkrun 中，vCPU 休眠时，其宿主机线程也进入等待；唤醒
+需要一次处理器间中断（IPI）以及一次宿主机线程唤醒。若空闲 vCPU 正在轮询，另一 CPU 无需付出这两项
+开销即可唤醒它。`idle_poll_us=N` 设置最长轮询时间，单位为微秒。只有最近八次空闲中超过半数比此
+窗口短的 vCPU 才会轮询；若没有工作到来，仍会休眠。`idle_poll_cpus=N` 限制同时轮询的 vCPU 数。
+两项默认均为 `0`，分别表示关闭轮询和不设上限。可在内核命令行设置，或在运行时以 root 身份修改
+`/sys/module/kernel/parameters/` 下的对应文件。
+
+一次适应性原型测试（Noita，M5 Max，8 个 vCPU，KosmicKrisp）中，关闭轮询时约为 56–58 FPS，
+占用宿主机 3.1–3.3 个核心；设为 200 µs 时为 60 FPS，占 4.6–4.7 个核心；再限制为 4 个 vCPU
+则仍为 60 FPS，占 4.1–4.2 个核心。每种设置仅测了两次，每次八秒，不同场景未作匹配；没有测试
+电池续航或长时间运行。`guest/kernel/smoke-test.sh` 在 QEMU TCG 下使用较宽的 1 ms 窗口验证功能，
+不能测出 libkrun 下的唤醒延迟或 CPU 开销。
+
+早期数据来自**每次**休眠前都轮询的原型，不是上述适应性策略。运行 Schedule I（Unity、x86-64、
+Proton Experimental ARM64、M5 Ultra、8 个 vCPU、KosmicKrisp）时，重新调度 IPI 从每秒约
+44,000 次降至 4,700 次，跨 CPU 的 `perf bench sched pipe` 往返从 16.0 µs 缩短到 6.7 µs，
+代价是更高的宿主机 CPU 占用：
+
+| 原型 `idle_poll_us` | 虚拟机在宿主机的 CPU 占用 | 主线程在内核中花费的时间比例 |
+|---|---|---|
+| 200 | 731–757 % | 5–6 % |
+| 100 | 649–672 % | 6 % |
+| 50 | 542–615 % | 7–8 % |
+| 0（关闭） | 458 % | 14 % |
+
+各行中，客户机始终占用 8 个 CPU 中的 2.9–3.5 个。数据来自同一次会话中分别 7、2、5 和 1 个
+12–20 秒的测量窗口；25 µs 时的一次测量为 527 % 和 9 %。设为 200 µs 时，客户机统计为空闲的
+各 vCPU 仍占宿主机约 40% 的一个核心，性能核心簇约以 4.24 GHz 运行，而不是最高的 4.61 GHz。
+未测量 100 µs 时是否改变。
+
+**使用内核自带调度器，而不是 `scx_lavd`。** SteamOS 启动 sched_ext 调度器（`scx.service`）。
+在内核命令行加入 `systemd.mask=scx.service` 后，内核自带的 EEVDF 继续负责调度。在同一次会话中
+使用早期 200 µs 轮询原型、交替使用两种调度器时，EEVDF 将游戏主线程在内核内的时间从
+17.7–19.7 % 降至 9.7–10.7 %，管道往返时间从 7.15 µs 降至 3.43 µs，重新调度 IPI 从每秒
+4,200–4,500 次降至 520–750 次。
+
+**透明大页。** 客户机内核默认使用 `madvise`。Schedule I 的 3.2 GB 匿名内存中，只有 174 MB
+使用了大页。`transparent_hugepage=always` 可改变该策略。玩家感觉有少许差异，但未测量它对
+归还空闲内存给 macOS 的影响。
+
+启动器不会自动添加这些调优参数。`--cmdline` 会替换默认的 `console=hvc0 loglevel=4 rootwait`；
+若所给字符串没有设置 `fsck.repair=yes` 或 `steamac.*` 等启动器参数，启动器仍会补上。例如：
+
+```sh
+./run.sh --cmdline "console=hvc0 loglevel=4 rootwait systemd.mask=scx.service transparent_hugepage=always idle_poll_us=100 idle_poll_cpus=4"
+```
+
 ## 无需 Docker 创建 SteamOS 磁盘
 
 应用用户不需要 Docker：启动器自己创建磁盘——经设置助理（首次启动时的**安装 SteamOS**）或**设置 → 高级 → 新建磁盘…**（配置：位置及所需空间、

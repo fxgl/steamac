@@ -15,9 +15,13 @@ docker build --platform linux/arm64 -q -t "$IMAGE" \
 log=$root/work/out/kernel-smoke.log
 docker run --rm --platform linux/arm64 \
 	-v "$root/work/out/Image":/Image:ro \
-	-v "$here/smoke/init":/smoke-init:ro \
+	-v "$here/smoke":/smoke:ro \
 	"$IMAGE" sh -euc '
-		mkdir -p /ir/bin && cp /bin/busybox /ir/bin/busybox && cp /smoke-init /ir/init
+		mkdir -p /ir/bin
+		cp /bin/busybox /ir/bin/busybox
+		cp /smoke/init /ir/init
+		cp /smoke/idle-poll-test.sh /ir/idle-poll-test.sh
+		cc -O2 -Wall -Wextra -Werror -static /smoke/idle-poll-probe.c -o /ir/bin/idle-poll-probe
 		(cd /ir && find . | cpio -o -H newc --quiet | gzip -9) > /initramfs.cpio.gz
 		timeout 600 qemu-system-aarch64 -M virt,gic-version=3 -cpu max,pauth-impdef=on \
 			-smp 4 -m 2048 -nographic -no-reboot -global virtio-mmio.force-legacy=false \

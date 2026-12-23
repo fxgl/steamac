@@ -287,6 +287,64 @@ D3DMETAL_FRAMEWORK_PATH="/path/to/D3DMetal.framework" \
   sh scripts/test/run-d3dmetal-vm.sh "/path/to/steamos.img" work/out
 ```
 
+## Experimental: CPU-side tuning for games bound by one thread
+
+A game translated by FEX under Proton is often limited by one thread handing work to others
+thousands of times a second. These tuning options are experimental; compare them one at a time
+on your own game and Mac.
+
+**Idle polling (guest kernel patch 0009).** Under libkrun, a sleeping vCPU's host thread is parked;
+waking it costs an interprocessor interrupt (IPI) and a host thread wakeup. An idle vCPU can poll
+instead, allowing another CPU to wake it without either cost. `idle_poll_us=N` sets the maximum
+polling window in microseconds. A vCPU polls only if more than half of its last eight idle periods
+were shorter than that window; it returns to sleep if no work arrives. `idle_poll_cpus=N` caps the
+number of vCPUs that may poll at once. Both default to `0`: polling off, no cap. Change either on
+the kernel command line or at run time as root in `/sys/module/kernel/parameters/`.
+
+In one adaptive prototype test (Noita, M5 Max, 8 vCPUs, KosmicKrisp), polling off gave an estimated
+56–58 FPS at 3.1–3.3 host cores; 200 µs gave 60 FPS at 4.6–4.7 cores, or 4.1–4.2 with a four-vCPU
+cap. Those were two eight-second runs per setting with unmatched scenes, not a battery or
+long-session measurement. `guest/kernel/smoke-test.sh` checks behavior under QEMU TCG with a
+wider 1 ms window; it cannot measure wakeup latency or CPU cost under libkrun.
+
+Earlier measurements used a prototype that polled before **every** sleep, not the adaptive policy
+above. In Schedule I (Unity, x86-64, Proton Experimental ARM64, M5 Ultra, 8 vCPUs, KosmicKrisp),
+the prototype reduced rescheduling IPIs from about 44,000 to 4,700 per second and a
+cross-CPU `perf bench sched pipe` round trip from 16.0 to 6.7 µs. Its host CPU cost was:
+
+| Prototype `idle_poll_us` | Host CPU of the VM | Main thread's time in the kernel |
+|---|---|---|
+| 200 | 731–757 % | 5–6 % |
+| 100 | 649–672 % | 6 % |
+| 50 | 542–615 % | 7–8 % |
+| 0 (off) | 458 % | 14 % |
+
+The guest was busy on 2.9–3.5 of its 8 CPUs in each row. The rows came from 7, 2, 5 and 1
+measurement windows of 12–20 s in one session; one 25 µs window gave 527 % and 9 %.
+At 200 µs, vCPUs the guest counted as idle still used about 40 % of a host core each; the
+performance cluster ran at about 4.24 GHz instead of its 4.61 GHz top state. Whether 100 µs
+changed that was not measured.
+
+**The kernel's own scheduler instead of `scx_lavd`.** SteamOS starts a sched_ext scheduler
+(`scx.service`). `systemd.mask=scx.service` on the kernel command line leaves the kernel's
+EEVDF scheduler in charge. Alternating between the schedulers in one session with the earlier
+200 µs polling prototype, EEVDF reduced the game's main thread's kernel time from 17.7–19.7 %
+to 9.7–10.7 %, the pipe round trip from 7.15 to 3.43 µs, and rescheduling IPIs from 4,200–4,500
+to 520–750 per second.
+
+**Transparent huge pages.** The guest kernel defaults to `madvise`. In Schedule I only 174 MB
+of the game's 3.2 GB of anonymous memory were in huge pages. `transparent_hugepage=always`
+changes that policy; a player noticed a small difference, but the effect on returning unused
+memory to macOS was not measured.
+
+The launcher adds none of these tuning arguments. `--cmdline` replaces its default
+`console=hvc0 loglevel=4 rootwait`; the launcher still fills in its own arguments, including
+`fsck.repair=yes` and the `steamac.*` settings, unless the supplied string sets them. For example:
+
+```sh
+./run.sh --cmdline "console=hvc0 loglevel=4 rootwait systemd.mask=scx.service transparent_hugepage=always idle_poll_us=100 idle_poll_cpus=4"
+```
+
 ## Creating the SteamOS disk without Docker
 
 The app user does not need Docker: the launcher creates the disk itself — through the setup
