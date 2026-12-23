@@ -1,0 +1,281 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: return command allocators once their commit retired
+
+With 0129 a recording kept its Metal command allocators until it was reset
+or freed. An allocator holds about 1 MiB after a single small pass and tens
+of MiB after a large recording. CS2 (730) keeps about 4000 command buffers:
+the VM grew to 76 GiB in 12 minutes and the game froze.
+
+A recording is committed at most once, a resubmission replays it into
+another one. So the pool takes a recording's Metal objects back at the next
+vkBeginCommandBuffer after its commit retired; the command buffers too,
+because they keep their allocator alive. Secondary recordings never commit,
+theirs return at vkEndCommandBuffer. A commit still never returns storage to
+an allocator that a sibling encodes with.
+
+A burst of recordings in flight left its allocators in the pool, each
+growing to the largest recording. Release those that stayed free during the
+last 128 recordings.
+
+CS2 bot match on de_dust2, 10 minutes, VM footprint: 1.11.1 19.8 GiB, 0129
+76 GiB, now 20.3 GiB. REPRO_CASE=command-allocator (REPRO_ALLOCATOR_KEPT): 64
+completed command buffers kept 64 allocators before, 1 now.
+
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+@@ -7,6 +7,7 @@
+ 
+ #include "kk_cmd_pool.h"
+ 
++#include "kk_cmd_buffer.h"
+ #include "kk_device.h"
+ #include "kk_entrypoints.h"
+ #include "kk_physical_device.h"
+@@ -117,7 +118,72 @@
+    return mtl_new_command_allocator(dev->mtl_handle);
+ }
+ 
++/* A recording is committed at most once: a resubmission replays it into
++ * another one (rerecord_and_commit_cmd_buffer). Its Metal objects are free
++ * once that commit retired. CS2 keeps thousands of completed command buffers,
++ * whose allocators hold 1 MiB and more each. The Metal command buffers have
++ * to return too, they keep their allocator alive. */
+ void
++kk_cmd_pool_retire_recordings(struct kk_cmd_pool *pool)
++{
++   struct kk_device *dev = kk_cmd_pool_device(pool);
++
++   list_for_each_entry_safe(struct kk_cmd_buffer, cmd, &pool->metal.ended,
++                            metal.ended) {
++      const uint64_t seq = p_atomic_read(&cmd->metal.commit_seq);
++      if (seq && kk_queue_commit_retired(&dev->queue, seq))
++         kk_cmd_buffer_release_metal(cmd);
++   }
++}
++
++/* A burst of recordings in flight leaves its allocators in the pool, and
++ * each grows to the largest recording as they take turns. Release those that
++ * stayed free during the last KK_CMD_POOL_TRIM_BEGINS recordings. */
++#define KK_CMD_POOL_TRIM_BEGINS 128u
++
++void
++kk_cmd_pool_trim_surplus(struct kk_cmd_pool *pool)
++{
++   struct util_dynarray *allocators = &pool->metal.free_allocators;
++   struct util_dynarray *cmd_bufs = &pool->metal.free_cmd_bufs;
++   uint32_t num_allocators =
++      util_dynarray_num_elements(allocators, struct kk_cmd_allocator);
++   uint32_t num_cmd_bufs =
++      util_dynarray_num_elements(cmd_bufs, mtl_command_buffer *);
++
++   pool->metal.min_allocators = MIN2(pool->metal.min_allocators, num_allocators);
++   pool->metal.min_cmd_bufs = MIN2(pool->metal.min_cmd_bufs, num_cmd_bufs);
++   if (++pool->metal.begins < KK_CMD_POOL_TRIM_BEGINS)
++      return;
++
++   /* Both are taken from the end: the first ones were idle the longest */
++   const uint32_t surplus_cmd_bufs = pool->metal.min_cmd_bufs;
++   if (surplus_cmd_bufs) {
++      mtl_command_buffer **entries = util_dynarray_begin(cmd_bufs);
++      for (uint32_t i = 0; i < surplus_cmd_bufs; i++)
++         mtl_release(entries[i]);
++      num_cmd_bufs -= surplus_cmd_bufs;
++      memmove(entries, entries + surplus_cmd_bufs,
++              num_cmd_bufs * sizeof(*entries));
++      cmd_bufs->size = num_cmd_bufs * sizeof(*entries);
++   }
++   const uint32_t surplus_allocators = pool->metal.min_allocators;
++   if (surplus_allocators) {
++      struct kk_cmd_allocator *entries = util_dynarray_begin(allocators);
++      for (uint32_t i = 0; i < surplus_allocators; i++)
++         mtl_release(entries[i].handle);
++      num_allocators -= surplus_allocators;
++      memmove(entries, entries + surplus_allocators,
++              num_allocators * sizeof(*entries));
++      allocators->size = num_allocators * sizeof(*entries);
++   }
++
++   pool->metal.begins = 0;
++   pool->metal.min_allocators = UINT32_MAX;
++   pool->metal.min_cmd_bufs = UINT32_MAX;
++}
++
++void
+ kk_cmd_pool_return_allocator(struct kk_cmd_pool *pool,
+                              mtl_command_allocator *allocator,
+                              uint64_t commit_seq)
+@@ -171,7 +237,11 @@
+ 
+    pool->metal.free_allocators = UTIL_DYNARRAY_INIT;
+    pool->metal.free_cmd_bufs = UTIL_DYNARRAY_INIT;
++   list_inithead(&pool->metal.ended);
+    pool->metal.recordings = 0;
++   pool->metal.begins = 0;
++   pool->metal.min_allocators = UINT32_MAX;
++   pool->metal.min_cmd_bufs = UINT32_MAX;
+    pool->metal.idle_bytes = 0;
+ 
+    list_inithead(&pool->free_bos);
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.h
+@@ -40,12 +40,18 @@
+    uint32_t num_free_bos;
+ 
+    struct {
+-      /* struct kk_cmd_allocator. A recording owns its allocators until it
+-       * is reset or freed, so siblings never encode into the same one. */
++      /* struct kk_cmd_allocator. A recording owns its allocators until its
++       * commit retired, it is reset or freed, so siblings never encode into
++       * one that a commit returns storage to. */
+       struct util_dynarray free_allocators;
+       struct util_dynarray free_cmd_bufs;
+-      /* From Begin through reset/free. */
++      /* Ended recordings that own Metal objects (kk_cmd_buffer::metal.ended) */
++      struct list_head ended;
++      /* From Begin until the Metal objects return. */
+       uint32_t recordings;
++      /* Fewest free allocators and command buffers during the last `begins`
++       * recordings: the pool did without them (kk_cmd_pool_trim_surplus) */
++      uint32_t begins, min_allocators, min_cmd_bufs;
+       uint64_t idle_bytes;
+    } metal;
+ };
+@@ -66,6 +72,8 @@
+ 
+ void kk_cmd_pool_begin_recording(struct kk_cmd_pool *pool);
+ void kk_cmd_pool_drop_recording(struct kk_cmd_pool *pool);
++void kk_cmd_pool_retire_recordings(struct kk_cmd_pool *pool);
++void kk_cmd_pool_trim_surplus(struct kk_cmd_pool *pool);
+ 
+ mtl_command_allocator *kk_cmd_pool_get_allocator(struct kk_cmd_pool *pool);
+ void kk_cmd_pool_return_allocator(struct kk_cmd_pool *pool,
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -45,23 +45,24 @@
+ /* Even the final Metal buffer can keep its allocator alive after reset.
+  * Return the complete recording, its allocators included, so pool trim can
+  * actually free the heaps. */
+-static void
+-kk_cmd_release_cmd_bufs(struct kk_cmd_buffer *cmd)
++void
++kk_cmd_buffer_release_metal(struct kk_cmd_buffer *cmd)
+ {
+    if (!cmd->metal.cmd_buf)
+       return;
+ 
+    struct kk_cmd_pool *pool = kk_cmd_buffer_pool(cmd);
++   const uint64_t seq = p_atomic_read(&cmd->metal.commit_seq);
+    if (cmd->metal.allocator) {
+-      kk_cmd_pool_return_allocator(pool, cmd->metal.allocator,
+-                                   cmd->metal.commit_seq);
++      kk_cmd_pool_return_allocator(pool, cmd->metal.allocator, seq);
+       cmd->metal.allocator = NULL;
+    }
+    if (cmd->metal.pre_gfx.allocator) {
+-      kk_cmd_pool_return_allocator(pool, cmd->metal.pre_gfx.allocator,
+-                                   cmd->metal.commit_seq);
++      kk_cmd_pool_return_allocator(pool, cmd->metal.pre_gfx.allocator, seq);
+       cmd->metal.pre_gfx.allocator = NULL;
+    }
++   if (list_is_linked(&cmd->metal.ended))
++      list_del(&cmd->metal.ended);
+    cmd->metal.commit_seq = 0u;
+    util_dynarray_foreach(&cmd->metal.cmd_bufs, mtl_command_buffer *, cmd_buf)
+       kk_cmd_pool_return_cmd_buf(pool, *cmd_buf);
+@@ -91,7 +92,7 @@
+    util_dynarray_clear(&cmd->ts_stage_map);
+    kk_cmd_release_timestamps(cmd);
+    util_dynarray_clear(&cmd->minmax_uab_sets);
+-   kk_cmd_release_cmd_bufs(cmd);
++   kk_cmd_buffer_release_metal(cmd);
+ }
+ 
+ /* MTLDevice.currentAllocatedSize does not include all command allocator
+@@ -203,8 +204,10 @@
+ }
+ 
+ /* Ends Metal command buffer recording. The allocators stay with the recording
+- * until reset or free (kk_cmd_release_cmd_bufs): an executable sibling must
+- * not grow storage in one while a commit returns storage to it. */
++ * until its commit retired (kk_cmd_pool_retire_recordings), reset or free: an
++ * executable sibling must not grow storage in one while a commit returns
++ * storage to it. Secondary command buffers are replayed into primary ones
++ * (vk_common_CmdExecuteCommands), their recordings never commit. */
+ static void
+ end_recording(struct kk_cmd_buffer *cmd)
+ {
+@@ -217,6 +220,10 @@
+       util_dynarray_num_elements(&cmd->metal.cmd_bufs, mtl_command_buffer *),
+       UINT16_MAX);
+    mtl_end_command_buffer(cmd->metal.cmd_buf);
++   if (cmd->vk.level == VK_COMMAND_BUFFER_LEVEL_SECONDARY)
++      kk_cmd_buffer_release_metal(cmd);
++   else
++      list_addtail(&cmd->metal.ended, &kk_cmd_buffer_pool(cmd)->metal.ended);
+ }
+ 
+ static void
+@@ -231,7 +238,7 @@
+ 
+    /* Ensure closed command buffer for safe returns to pool */
+    end_recording(cmd);
+-   kk_cmd_release_cmd_bufs(cmd);
++   kk_cmd_buffer_release_metal(cmd);
+ 
+    mtl_release(cmd->argument_table);
+ 
+@@ -354,6 +361,7 @@
+     * A hot buffer being re-recorded never makes its pool idle. */
+    kk_cmd_pool_begin_recording(pool);
+    vk_command_buffer_begin(&cmd->vk, pBeginInfo);
++   kk_cmd_pool_retire_recordings(pool);
+    cmd->metal.cmd_buf = kk_cmd_pool_get_cmd_buf(pool);
+    if (!cmd->metal.cmd_buf)
+       goto fail_cmd;
+@@ -378,6 +386,7 @@
+    cmd->metal.encoder_count = 0;
+    cmd->metal.pre_gfx.encoder_count = 0;
+    mtl_begin_command_buffer(cmd->metal.cmd_buf, cmd->metal.allocator);
++   kk_cmd_pool_trim_surplus(pool);
+ 
+    return VK_SUCCESS;
+ 
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -282,8 +282,11 @@
+        * so that their pre_gfx pass can be committed right before them. */
+       struct util_dynarray cmd_bufs;
+       /* Queue sequence number of the recording's commit, 0 if not
+-       * committed. Its allocators return to the pool with it at reset. */
++       * committed. Its allocators return to the pool with it. Written by
++       * the submitting thread, read atomically by the pool's. */
+       uint64_t commit_seq;
++      /* In kk_cmd_pool::metal.ended from End until the Metal objects return */
++      struct list_head ended;
+       /* cmd_buf has an encoder */
+       bool cmd_buf_used;
+       /* Timestamp writes outside render encoders in the current cmd_buf */
+@@ -371,6 +374,10 @@
+    struct kk_cb_record record;
+ };
+ 
++/* Returns an ended recording's Metal command buffers and allocators to its
++ * pool, which reuses the allocators once the commit, if any, retired. */
++void kk_cmd_buffer_release_metal(struct kk_cmd_buffer *cmd);
++
+ VK_DEFINE_HANDLE_CASTS(kk_cmd_buffer, vk.base, VkCommandBuffer,
+                        VK_OBJECT_TYPE_COMMAND_BUFFER)
+ 
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -559,7 +559,7 @@
+                              &cmd->record))
+       queue->unrecorded_commits++;
+    mtx_unlock(&queue->mutex);
+-   cmd->metal.commit_seq = seq;
++   p_atomic_set(&cmd->metal.commit_seq, seq);
+    if (KK_DEBUG(SYNCS)) {
+       char text[448];
+       kk_cb_record_format(&cmd->record, text, sizeof(text));

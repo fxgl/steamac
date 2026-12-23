@@ -6,6 +6,8 @@
  * feedback thread while a sibling grew storage in the same allocator broke
  * IOGPU's accounting; releasing the allocator aborted in
  * -[IOGPUMetalDeviceShmemPool dealloc].
+ * CS2 (REPRO_ALLOCATOR_KEPT): completed command buffers that are not reset,
+ * and secondary ones, must not keep an allocator each.
  */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -287,6 +289,72 @@ static void storage_return_race(void)
     printf("OK command_allocator: %u rounds, no storage returned to an allocator being encoded\n", rounds);
 }
 
+/* CS2 kept about 4100 command buffers: with an allocator each until reset
+ * the VM grew past 70 GiB. */
+static unsigned long live_allocators(void)
+{
+    @autoreleasepool {
+        @synchronized(allocators) { return allocators.allObjects.count; }
+    }
+}
+static void kept_recordings(void)
+{
+    enum { KEPT = 64, LIMIT = 8 };
+    VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT };
+    VkCommandPool pool; CK(vkCreateCommandPool(dev, &pci, NULL, &pool));
+    VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = KEPT };
+    VkCommandBuffer cmd[KEPT], secondary[KEPT];
+    CK(vkAllocateCommandBuffers(dev, &ai, cmd));
+    ai.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+    CK(vkAllocateCommandBuffers(dev, &ai, secondary));
+    const unsigned long base = live_allocators();
+    /* Reusable recordings: a later submission replays them */
+    for (unsigned i = 0; i < KEPT; i++) {
+        record(cmd[i], 0, i, 100 + i);
+        submit(cmd[i], i, 100 + i, i % 2);
+        usleep(2000); /* The feedback can follow the idle queue */
+    }
+    const unsigned long primaries = live_allocators() - base;
+    fprintf(stderr, "command_allocator: %u completed command buffers keep %lu allocators\n", KEPT, primaries);
+    REQUIRE(primaries <= LIMIT, "completed command buffers keep their allocators until reset");
+    for (unsigned i = 0; i < KEPT; i++) {
+        mapped[i] = 0;
+        submit(cmd[i], i, 100 + i, i % 2);
+    }
+    VkCommandBufferInheritanceInfo inherit = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO };
+    VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .pInheritanceInfo = &inherit };
+    for (unsigned i = 0; i < KEPT; i++) {
+        CK(vkBeginCommandBuffer(secondary[i], &bi));
+        vkCmdFillBuffer(secondary[i], buffer, i * sizeof(uint32_t), sizeof(uint32_t), 200 + i);
+        CK(vkEndCommandBuffer(secondary[i]));
+    }
+    const unsigned long total = live_allocators() - base;
+    fprintf(stderr, "command_allocator: with %u secondary command buffers %lu allocators\n", KEPT, total);
+    REQUIRE(total <= 2 * LIMIT, "secondary command buffers keep their allocators");
+    CK(vkBeginCommandBuffer(cmd[0], &bi));
+    vkCmdExecuteCommands(cmd[0], KEPT, secondary);
+    CK(vkEndCommandBuffer(cmd[0]));
+    submit(cmd[0], KEPT - 1, 200 + KEPT - 1, true);
+    for (unsigned i = 0; i < KEPT; i++) REQUIRE(mapped[i] == 200 + i, "secondary command buffer not executed");
+    /* A burst in flight needs an allocator each, but not afterwards */
+    for (unsigned i = 0; i < KEPT; i++) record(cmd[i], 0, i, 300 + i);
+    const unsigned long burst = live_allocators() - base;
+    REQUIRE(burst >= KEPT, "recordings in flight share an allocator");
+    for (unsigned i = 0; i < KEPT; i++) submit(cmd[i], i, 300 + i, i % 2);
+    for (unsigned i = 0; i < 8 * KEPT; i++) {
+        record(cmd[i % KEPT], 0, i % KEPT, 400 + i);
+        submit(cmd[i % KEPT], i % KEPT, 400 + i, i % 2);
+    }
+    const unsigned long after = live_allocators() - base;
+    fprintf(stderr, "command_allocator: burst of %lu allocators, %lu after\n", burst, after);
+    REQUIRE(after <= LIMIT, "the pool keeps the allocators of a burst");
+    vkDestroyCommandPool(dev, pool, NULL);
+    printf("OK command_allocator: %u kept command buffers, %lu allocators, %lu with secondaries, burst %lu -> %lu\n",
+        KEPT, primaries, total, burst, after);
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -330,6 +398,10 @@ int main(void)
         CK(vkCreateImageView(dev, &vi, NULL, &view));
         if (getenv("REPRO_ALLOCATOR_IDLE")) {
             idle_pools();
+            goto cleanup;
+        }
+        if (getenv("REPRO_ALLOCATOR_KEPT")) {
+            kept_recordings();
             goto cleanup;
         }
         if (getenv("REPRO_ALLOCATOR_RACE")) {
