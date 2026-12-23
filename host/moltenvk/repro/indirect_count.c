@@ -165,6 +165,7 @@ static VkImage img1, img2;
 static VkImageView view1, view2;
 static VkDescriptorSet set;
 static int secondary;
+static VkDeviceSize index_offset;
 
 static struct push push_for(uint32_t ring, uint32_t pass, uint32_t batch)
 {
@@ -198,7 +199,7 @@ static void pass_draws(VkCommandBuffer cmd, uint32_t ring, uint32_t pass)
 	int msaa = pass != 2;
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, msaa ? draw2 : draw1);
 	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, NULL);
-	vkCmdBindIndexBuffer(cmd, indices, 0, VK_INDEX_TYPE_UINT32);
+	vkCmdBindIndexBuffer(cmd, indices, index_offset, VK_INDEX_TYPE_UINT32);
 	if (pass == 0)
 		direct(cmd);
 	for (uint32_t b = 0; b < BATCHES; b++) {
@@ -293,12 +294,14 @@ static void record_frame(VkCommandBuffer cmds[2], VkCommandBuffer secs[PASSES], 
 
 int main(int argc, char **argv)
 {
-	if (argc < 2 || argc > 4) { fprintf(stderr, "usage: %s <spv dir> [frames] [reuse|secondary]\n", argv[0]); return 2; }
+	if (argc < 2 || argc > 4) { fprintf(stderr, "usage: %s <spv dir> [frames] [reuse|secondary|past-indices]\n", argv[0]); return 2; }
 	uint32_t frames = argc >= 3 ? (uint32_t)strtoul(argv[2], NULL, 0) : 3000;
 	const char *mode = argc == 4 ? argv[3] : "one-time";
 	int reuse = !strcmp(mode, "reuse");
 	secondary = !strcmp(mode, "secondary");
-	if (argc == 4 && !reuse && !secondary) { fprintf(stderr, "unknown mode %s\n", mode); return 2; }
+	/* Two of the three indices are left: KosmicKrisp's command queue error diagnostics count such draws */
+	index_offset = !strcmp(mode, "past-indices") ? 8 : 0;
+	if (argc == 4 && !reuse && !secondary && !index_offset) { fprintf(stderr, "unknown mode %s\n", mode); return 2; }
 	VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3 };
 	VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
 	VkInstance inst;

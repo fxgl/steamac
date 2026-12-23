@@ -1,0 +1,358 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: report the commands indirect count draws ran
+
+All Counter-Strike 2 PageFaults of STEAMAC-G come from command buffers with
+vkCmdDrawIndexedIndirectCount batches (max 21, stride 20). Their record only
+has the host's parameters: the counts and commands are GPU data, so a report
+cannot tell stale or garbage commands from a driver fault.
+
+The kernel that predicates these draws now also keeps the largest count,
+vertices or indices, instances, first vertex or index, vertex offset and
+first instance of the draws below the count, and the number that read past
+the index buffer, in one of 4096 slots of 32 bytes per device. A command
+queue error prints the command buffer's values and those of the completed
+ones before it, MESA_KK_DEBUG=cbs every command buffer's. What the draws do
+does not change.
+
+REPRO_CASE=indirect-count checks the values.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/libkk/kk_counted_draws.h b/src/kosmickrisp/libkk/kk_counted_draws.h
+new file mode 100644
+--- /dev/null
++++ b/src/kosmickrisp/libkk/kk_counted_draws.h
+@@ -0,0 +1,24 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++#ifndef KK_COUNTED_DRAWS_H
++#define KK_COUNTED_DRAWS_H
++
++#include "compiler/libcl/libcl.h"
++
++/* The largest values in the commands that a command buffer's count-buffer
++ * draws ran with, for command queue errors: the count and the commands are GPU
++ * data. Written by libkk_predicate_indirect_gt_draw_id. */
++struct kk_counted_draws {
++   uint32_t draws;          /* below their count */
++   uint32_t count;          /* in the count buffer, may exceed maxDrawCount */
++   uint32_t vertices;       /* or indices */
++   uint32_t instances;
++   uint32_t first;          /* vertex or index */
++   uint32_t vertex_offset;  /* magnitude, indexed only */
++   uint32_t first_instance;
++   uint32_t past_indices;   /* draws that read past the index buffer */
++};
++
++#endif /* KK_COUNTED_DRAWS_H */
+--- a/src/kosmickrisp/libkk/kk_draws.cl
++++ b/src/kosmickrisp/libkk/kk_draws.cl
+@@ -8,6 +8,8 @@
+ 
+ #include "poly/cl/restart.h"
+ 
++#include "kk_counted_draws.h"
++
+ /*
+  * To implement drawIndirectCount generically, we dispatch a kernel to
+  * clone-and-patch the indirect buffer, predicating out draws as appropriate.
+@@ -26,6 +28,12 @@
+    }
+ }
+ 
++static void
++libkk_stat_max(global uint32_t *stat, uint32_t value)
++{
++   atomic_fetch_max((volatile global atomic_uint *)stat, value);
++}
++
+ /*
+  * Indirect Draw predicate: value > draw_id
+  */
+@@ -33,12 +41,35 @@
+ libkk_predicate_indirect_gt_draw_id(global uint32_t *out,
+                                     constant uint32_t *in,
+                                     constant uint32_t *value,
++                                    global struct kk_counted_draws *stats,
++                                    uint32_t index_buffer_size_el,
+                                     uint32_t out_stride_el,
+                                     uint32_t in_stride_el)
+ {
+    uint draw_id = cl_global_id.x;
+-   bool enabled = *value > draw_id;
++   uint count = *value;
++   bool enabled = count > draw_id;
+ 
++   if (enabled) {
++      constant uint32_t *draw = in + draw_id * in_stride_el;
++      const bool indexed = out_stride_el == 5;
++
++      atomic_fetch_add((volatile global atomic_uint *)&stats->draws, 1);
++      libkk_stat_max(&stats->count, count);
++      libkk_stat_max(&stats->vertices, draw[0]);
++      libkk_stat_max(&stats->instances, draw[1]);
++      libkk_stat_max(&stats->first, draw[2]);
++      libkk_stat_max(&stats->first_instance, draw[indexed ? 4 : 3]);
++      if (indexed) {
++         libkk_stat_max(&stats->vertex_offset, abs((int)draw[3]));
++         if (draw[0] && draw[1] &&
++             (draw[2] > index_buffer_size_el ||
++              draw[0] > index_buffer_size_el - draw[2]))
++            atomic_fetch_add((volatile global atomic_uint *)&stats->past_indices,
++                             1);
++      }
++   }
++
+    libkk_predicate_draw(out, in, out_stride_el, in_stride_el, draw_id, enabled);
+ }
+ 
+--- a/src/kosmickrisp/vulkan/kk_cb_record.h
++++ b/src/kosmickrisp/vulkan/kk_cb_record.h
+@@ -102,6 +102,8 @@
+    uint32_t max_counted_draws;
+    uint32_t counted_draw_stride_B;
+    bool counted_draw_indexed;
++   /* kk_device::counted_draws element + 1 of its count-buffer draws, or 0 */
++   uint32_t counted_draws_slot;
+    struct kk_cb_program programs[KK_CB_RECORD_PROGRAMS];
+    /* Bounded workload evidence, independent of the first-eight program cap.
+     * Indirect group counts are GPU data: never read them back on the CPU. */
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1695,6 +1695,25 @@
+    return true;
+ }
+ 
++/* The command buffer's struct kk_counted_draws, cleared at its first use.
++ * Slots are reused after KK_COUNTED_DRAWS_SLOTS recordings with counted
++ * draws: a longer in-flight history only blurs a diagnostic. */
++static uint64_t
++kk_counted_draws_addr(struct kk_cmd_buffer *cmd)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++
++   if (!cmd->record.counted_draws_slot) {
++      const uint32_t slot = p_atomic_inc_return(&dev->next_counted_draws) %
++                            KK_COUNTED_DRAWS_SLOTS;
++      memset((struct kk_counted_draws *)dev->counted_draws->cpu + slot, 0,
++             sizeof(struct kk_counted_draws));
++      cmd->record.counted_draws_slot = slot + 1u;
++   }
++   return dev->counted_draws->gpu + (cmd->record.counted_draws_slot - 1u) *
++                                       sizeof(struct kk_counted_draws);
++}
++
+ /* Returns true if the call succeeds. */
+ static bool
+ kk_predicate_draws(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+@@ -1732,9 +1751,13 @@
+             cmd->record.counted_draw_stride_B = data->indirect_command.stride;
+             cmd->record.counted_draw_indexed = data->indexed;
+          }
+-         libkk_predicate_indirect_gt_draw_id(cmd, grid, true, patched.gpu,
+-                                             in_addr, addr, out_stride_el,
+-                                             in_stride_el);
++         libkk_predicate_indirect_gt_draw_id(
++            cmd, grid, true, patched.gpu, in_addr, addr,
++            kk_counted_draws_addr(cmd),
++            data->indexed
++               ? data->index_buffer.range / data->index_buffer_el_size_B
++               : 0u,
++            out_stride_el, in_stride_el);
+          break;
+       case KK_PREDICATE_EQ_ZERO:
+          libkk_predicate_indirect_eq_zero(cmd, grid, true, patched.gpu, in_addr,
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -449,10 +449,16 @@
+    if (result != VK_SUCCESS)
+       goto fail_meta;
+ 
+-   result = kk_init_sampler_heap(dev, &dev->samplers);
++   result = kk_alloc_bo(dev, &dev->vk.base,
++                        KK_COUNTED_DRAWS_SLOTS * sizeof(struct kk_counted_draws),
++                        sizeof(struct kk_counted_draws), &dev->counted_draws);
+    if (result != VK_SUCCESS)
+       goto fail_query_table;
+ 
++   result = kk_init_sampler_heap(dev, &dev->samplers);
++   if (result != VK_SUCCESS)
++      goto fail_counted_draws;
++
+    result = kk_device_init_lib(dev);
+    if (result != VK_SUCCESS)
+       goto fail_sampler_heap;
+@@ -472,6 +478,8 @@
+ 
+ fail_sampler_heap:
+    kk_destroy_sampler_heap(dev, &dev->samplers);
++fail_counted_draws:
++   kk_destroy_bo(dev, dev->counted_draws);
+ fail_query_table:
+    kk_oq_heap_finish(dev, &dev->occlusion_queries);
+ fail_meta:
+@@ -530,6 +538,7 @@
+    kk_device_finish_meta(dev);
+    kk_device_finish_lib(dev);
+    kk_oq_heap_finish(dev, &dev->occlusion_queries);
++   kk_destroy_bo(dev, dev->counted_draws);
+    kk_destroy_sampler_heap(dev, &dev->samplers);
+ 
+    /* Its shaders wait for their compiles, so before the compile pool goes */
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -96,6 +96,8 @@
+    cnd_t cnd;
+ };
+ 
++#define KK_COUNTED_DRAWS_SLOTS 4096u
++
+ struct kk_device {
+    struct vk_device vk;
+ 
+@@ -125,6 +127,11 @@
+    struct kk_sampler_heap samplers;
+    struct kk_oq_heap occlusion_queries;
+ 
++   /* KK_COUNTED_DRAWS_SLOTS struct kk_counted_draws: what the GPU ran of
++    * recordings with count-buffer draws, for command queue errors */
++   struct kk_bo *counted_draws;
++   uint32_t next_counted_draws;
++
+    /* Track all heaps the user allocated so we can set them all as resident when
+     * recording as required by Metal. */
+    struct kk_residency_set residency_set;
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -234,6 +234,70 @@
+  * outcome: GPU recovery fails all of them, the one that hung with "Hang", the
+  * others as innocent victims. */
+ static void
++kk_counted_draws_format(const struct kk_counted_draws *c, char *out,
++                        size_t size)
++{
++   snprintf(out, size,
++            "%u ran, max count=%u vertices=%u instances=%u first=%u "
++            "vertex-offset=%u first-instance=%u, %u past the index buffer",
++            c->draws, c->count, c->vertices, c->instances, c->first,
++            c->vertex_offset, c->first_instance, c->past_indices);
++}
++
++/* Commands from the GPU that the application's culling left stale or
++ * garbage show as values far above those of the command buffers before. */
++static void
++kk_queue_log_counted_draws(struct kk_queue *queue,
++                           const struct kk_cb_record *cb, uint64_t tag,
++                           bool failed)
++{
++   if (!cb->counted_draws_slot)
++      return;
++
++   struct kk_device *dev = kk_queue_device(queue);
++   const struct kk_counted_draws own =
++      ((const struct kk_counted_draws *)
++          dev->counted_draws->cpu)[cb->counted_draws_slot - 1u];
++   mtx_lock(&queue->mutex);
++   const struct kk_counted_draws before = queue->counted_draws;
++   mtx_unlock(&queue->mutex);
++
++   char text[2][224];
++   kk_counted_draws_format(&own, text[0], sizeof(text[0]));
++   kk_counted_draws_format(&before, text[1], sizeof(text[1]));
++   mesa_log(failed ? MESA_LOG_ERROR : MESA_LOG_INFO, MESA_LOG_TAG,
++            "kk: indirect count draws: %s; completed command buffers: %s "
++            "[#%" PRIu64 "]",
++            text[0], text[1], tag);
++}
++
++/* Under queue->mutex */
++static void
++kk_queue_note_counted_draws(struct kk_queue *queue,
++                            const struct kk_cb_record *cb)
++{
++   if (!cb->counted_draws_slot)
++      return;
++
++   const struct kk_counted_draws *own =
++      (const struct kk_counted_draws *)
++         kk_queue_device(queue)->counted_draws->cpu +
++      cb->counted_draws_slot - 1u;
++   struct kk_counted_draws *all = &queue->counted_draws;
++   const uint32_t draws = all->draws + own->draws;
++   const uint32_t past_indices = all->past_indices + own->past_indices;
++   all->draws = draws < all->draws ? UINT32_MAX : draws;
++   all->past_indices =
++      past_indices < all->past_indices ? UINT32_MAX : past_indices;
++   all->count = MAX2(all->count, own->count);
++   all->vertices = MAX2(all->vertices, own->vertices);
++   all->instances = MAX2(all->instances, own->instances);
++   all->first = MAX2(all->first, own->first);
++   all->vertex_offset = MAX2(all->vertex_offset, own->vertex_offset);
++   all->first_instance = MAX2(all->first_instance, own->first_instance);
++}
++
++static void
+ kk_queue_log_failure(struct kk_queue *queue,
+                      const struct mtl_feedback_data *data,
+                      const struct kk_cb_record *cb, const char *outcome)
+@@ -274,6 +338,7 @@
+       mesa_loge("kk: it failed with %s and had %s [#%" PRIu64 "]",
+                 outcome, text, data->tag);
+       kk_queue_log_draw(cb, data->tag, true);
++      kk_queue_log_counted_draws(queue, cb, data->tag, true);
+       kk_cb_record_log_dispatches(cb);
+    } else {
+       mesa_loge("kk: it failed with %s (command buffer record unavailable)",
+@@ -442,6 +507,8 @@
+       record->feedback_time = data->feedback_time;
+       if (failed || log_cbs)
+          cb = record->cb;
++      if (!failed)
++         kk_queue_note_counted_draws(queue, &record->cb);
+    }
+    mtx_unlock(&queue->mutex);
+ 
+@@ -455,8 +522,10 @@
+                 data->tag, app, outcome,
+                 (data->gpu_start - data->commit_time) * 1000.0,
+                 (data->gpu_end - data->gpu_start) * 1000.0, text);
+-      if (!failed)
++      if (!failed) {
+          kk_queue_log_draw(&cb, data->tag, false);
++         kk_queue_log_counted_draws(queue, &cb, data->tag, false);
++      }
+    }
+ 
+    if (failed) {
+@@ -807,6 +876,7 @@
+    queue->commit_seq = 0u;
+    queue->retired_below = 1u;
+    queue->unrecorded_commits = 0u;
++   memset(&queue->counted_draws, 0, sizeof(queue->counted_draws));
+    queue->last_gpu_end = 0.0;
+    mtx_init(&queue->mutex, mtx_plain);
+    cnd_init(&queue->cond);
+--- a/src/kosmickrisp/vulkan/kk_queue.h
++++ b/src/kosmickrisp/vulkan/kk_queue.h
+@@ -13,6 +13,8 @@
+ #include "kk_cmd_pool.h"
+ #include "kk_queue_history.h"
+ 
++#include "kosmickrisp/libkk/kk_counted_draws.h"
++
+ #include "kosmickrisp/bridge/mtl_types.h"
+ 
+ #include "vk_queue.h"
+@@ -53,6 +55,10 @@
+    uint64_t retired_below;
+    uint32_t unrecorded_commits;
+ 
++   /* Under `mutex`: the largest values of completed command buffers, what a
++    * failed one's are compared with (kk_queue_log_counted_draws) */
++   struct kk_counted_draws counted_draws;
++
+    /* Under `mutex`: in-flight commits and recently completed feedback. */
+    struct kk_queue_history history;
+ 

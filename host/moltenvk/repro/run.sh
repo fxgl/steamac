@@ -213,6 +213,7 @@
 # pass writes between render passes, also in the previous command buffer of the submit; three frames in flight.
 # Every draw below the count must run its own frame's command with the right gl_DrawID, none past it. Also with
 # command buffers recorded once and submitted every third frame, and with the draws in secondary command buffers.
+# On KosmicKrisp also the line command queue errors print of these commands (MESA_KK_DEBUG=cbs prints it too).
 # 25-27 print the capability they need and skip when the driver does not advertise it, so an honest
 # driver stays green; when it is advertised, the values must be right. REPRO_FORCE=1 skips the
 # capability check and makes the pipeline fail to compile, reproducing the game's failure on the host.
@@ -457,6 +458,27 @@ run_indirect_count() {
 	"$work/indirect_count" "$icspv" "${REPRO_FRAMES:-3000}"
 	"$work/indirect_count" "$icspv" "${REPRO_FRAMES:-3000}" reuse
 	"$work/indirect_count" "$icspv" "${REPRO_FRAMES:-3000}" secondary
+	[ "$driver" = kosmickrisp ] || return 0
+	# What command queue errors report of the GPU's commands (patch 0134)
+	MESA_KK_DEBUG=cbs "$work/indirect_count" "$icspv" 6 > "$work/counted.log" 2>&1 || { cat "$work/counted.log"; exit 1; }
+	MESA_KK_DEBUG=cbs "$work/indirect_count" "$icspv" 6 past-indices > "$work/past-indices.log" 2>&1 || { cat "$work/past-indices.log"; exit 1; }
+	python3 - "$work/counted.log" "$work/past-indices.log" <<'PY'
+import pathlib, re, sys
+for path, past in zip(sys.argv[1:], (False, True)):
+    text = pathlib.Path(path).read_text()
+    lines = re.findall(r'kk: indirect count draws: (\d+) ran, max count=(\d+) vertices=(\d+) instances=(\d+) first=(\d+) '
+                       r'vertex-offset=(\d+) first-instance=(\d+), (\d+) past the index buffer; completed command buffers: (\d+) ran', text)
+    assert lines, f'FAIL: no indirect count draw diagnostics in {path}'
+    rows = [tuple(map(int, line)) for line in lines]
+    for ran, count, vertices, instances, first, offset, instance, beyond, _ in rows:
+        assert ran and 0 < count <= 21 and (vertices, instances, first, offset) == (3, 1, 0, 0), rows
+        assert 32 <= instance < 7 * 32, rows
+        assert beyond == (ran if past else 0), rows
+    # The test checks a frame when its ring slot comes up again: frames 1 to 4 of 6
+    drawn = int(re.search(r'(\d+) counted draws', text).group(1))
+    assert sum(row[0] for row in rows if row[6] >> 5 <= 4) == drawn, (rows, drawn)
+print('OK   indirect count draw diagnostics: ran, maxima and draws past the index buffer')
+PY
 }
 
 if [ "${REPRO_CASE:-}" = indirect-count ]; then

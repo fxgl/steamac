@@ -564,3 +564,6 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              a secondary's at End, and releases allocators a burst left over (0129 kept
              them until reset: CS2's 4000 command buffers grew the VM to 76 GiB).
              REPRO_CASE=command-allocator.
+  0134       steamac: command queue errors print the largest count and command values that
+             indirect count draws ran with, beside those of the command buffers before
+             (STEAMAC-G: Counter-Strike 2 PageFaults). REPRO_CASE=indirect-count.
