@@ -1,0 +1,38 @@
+#version 450
+// GPU culling as Counter-Strike 2 does it: per batch a draw count and up to MAX_DRAWS indexed indirect
+// commands. Commands past the count are poison: a driver that runs them, or runs a stale command
+// from an earlier frame, is caught by ic.vert.
+#define MAX_DRAWS 21u
+layout(local_size_x = 32) in;
+
+struct Cmd { uint indexCount, instanceCount, firstIndex; int vertexOffset; uint firstInstance; };
+layout(std430, set = 0, binding = 2) writeonly buffer Args { Cmd cmds[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer Counts { uint counts[]; };
+// The frame tag of each ring slot, written by the host before it submits the slot's command buffers, which
+// may have been recorded once.
+layout(std430, set = 0, binding = 4) readonly buffer Tags { uint tags[]; };
+
+layout(push_constant) uniform PC { uint ring, pass, batches, cmd_base, count_base; } pc;
+
+uint batch_count(uint tag, uint pass, uint batch)
+{
+	uint h = tag * 0x9e3779b1u ^ pass * 0x85ebca77u ^ batch * 0xc2b2ae3du;
+	h ^= h >> 15;
+	h *= 0x2c1b3c6du;
+	h ^= h >> 12;
+	return h % (MAX_DRAWS + 1u);
+}
+
+void main()
+{
+	uint g = gl_GlobalInvocationID.x;
+	if (g >= pc.batches * MAX_DRAWS)
+		return;
+	uint batch = g / MAX_DRAWS, i = g % MAX_DRAWS;
+	uint tag = tags[pc.ring];
+	uint count = batch_count(tag, pc.pass, batch);
+	if (i == 0u)
+		counts[pc.count_base + batch] = count;
+	cmds[pc.cmd_base + g] = i < count ? Cmd(3u, 1u, 0u, 0, tag * 32u + i)
+	                                  : Cmd(3u, 1u, 0u, 0, 0x7ff00000u + i);
+}

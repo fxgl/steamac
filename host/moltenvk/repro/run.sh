@@ -15,6 +15,7 @@
 #   REPRO_CASE=sentry-g-brackets ...                    deep KK control flow + ALU control only
 #   REPRO_CASE=fp16-denorm ...                          KK FP16 denormal properties + arithmetic only
 #   REPRO_CASE=tess-components ...                      direct + KK indirect tessellation invocation counts
+#   REPRO_CASE=indirect-count ...                       GPU-culled indexed indirect count draws, CS2 frame shape
 # 1. gamescope_cs.c: fetches gamescope 3.16.28 (pinned), compiles src/shaders/cs_*.comp with
 #    glslang like gamescope's meson build (glslangValidator -V) and creates every pipeline
 #    variant; cs_composite_blit must write the expected pixels from s_samplers[0] and from
@@ -207,6 +208,11 @@
 #    sentry-87-components.sh (MoltenVK, STEAMAC-87/BB): split location components
 #    retain distinct vertex/fragment user names beside a width-linked varying,
 #    including interface blocks, float3+float, and serialized-cache reversal.
+# indirect_count.c (STEAMAC-G, Counter-Strike 2 PageFaults): frames of five render passes (four MSAA 2x) with six
+# vkCmdDrawIndexedIndirectCount batches each (maxDrawCount 21, stride 20) whose counts and commands a compute
+# pass writes between render passes, also in the previous command buffer of the submit; three frames in flight.
+# Every draw below the count must run its own frame's command with the right gl_DrawID, none past it. Also with
+# command buffers recorded once and submitted every third frame, and with the draws in secondary command buffers.
 # 25-27 print the capability they need and skip when the driver does not advertise it, so an honest
 # driver stays green; when it is advertised, the values must be right. REPRO_FORCE=1 skips the
 # capability check and makes the pipeline fail to compile, reproducing the game's failure on the host.
@@ -438,6 +444,23 @@ run_tess_components() {
 		"$work/tess_components" "$tspv" indirect
 	fi
 }
+
+run_indirect_count() {
+	icspv=$work/indirect-count-spv
+	mkdir -p "$icspv"
+	for s in "$here"/shaders/indirect_count/*; do
+		glslangValidator -V --quiet --target-env vulkan1.2 "$s" -o "$icspv/$(basename "$s").spv"
+	done
+	build indirect_count
+	"$work/indirect_count" "$icspv" "${REPRO_FRAMES:-3000}"
+	"$work/indirect_count" "$icspv" "${REPRO_FRAMES:-3000}" reuse
+	"$work/indirect_count" "$icspv" "${REPRO_FRAMES:-3000}" secondary
+}
+
+if [ "${REPRO_CASE:-}" = indirect-count ]; then
+	run_indirect_count
+	exit 0
+fi
 
 if [ "${REPRO_CASE:-}" = tess-components ]; then
 	run_tess_components
@@ -796,6 +819,7 @@ build device_address
 "$work/device_address" "$gspv"
 
 run_tess_components
+run_indirect_count
 
 # 25./26./27.: Dragon's Dogma 2's shader gaps and 64-bit image atomics. shaders/dd2_wave/ is
 # compiled here because subgroup ops need SPIR-V 1.3 (the generic .vert/.frag loop above targets
