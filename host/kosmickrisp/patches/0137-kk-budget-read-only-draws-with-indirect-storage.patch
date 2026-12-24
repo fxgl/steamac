@@ -1,0 +1,130 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: budget read-only draws with indirect storage
+
+0121 made a cold draw wait for compilation even when neither shader
+could write indirect arguments. Use the final NIR memory-write flag
+across both stages and sampler variants. Keep the wait for any possible
+writer, including atomics, and for emulated geometry stages. Invalidate
+older serialized shader info. Log the reason for blocking under
+MESA_KK_DEBUG=compiles.
+REPRO_CASE=compile-pool
+
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1030,7 +1030,7 @@
+ 
+    _mesa_blake3_update(&blake3_ctx, instance->driver_build_sha,
+                        sizeof(instance->driver_build_sha));
+-   const uint32_t cache_format_version = 3;
++   const uint32_t cache_format_version = 4;
+    _mesa_blake3_update(&blake3_ctx, &cache_format_version,
+                        sizeof(cache_format_version));
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -1096,8 +1096,8 @@
+    return progress;
+ }
+ 
+-/* Consumes nir */
+-static void
++/* Consumes nir. Return whether the lowered shader writes external memory. */
++static bool
+ kk_compile_msl(struct kk_physical_device *pdev, nir_shader *nir,
+                const struct vk_graphics_pipeline_state *state,
+                struct msl_compile_data *data)
+@@ -1148,7 +1148,9 @@
+       mesa_logi("kk: MSL %08x %s:\n%s\n", hash, entrypoint_name, data->code);
+    }
+ 
++   const bool writes_memory = nir->info.writes_memory;
+    ralloc_free(nir);
++   return writes_memory;
+ }
+ 
+ static VkResult
+@@ -1295,9 +1297,10 @@
+    }
+ 
+    /* The geometry stage's own slot holds its rasterization VS */
+-   kk_compile_msl(pdev, nir, state,
+-                  stage == MESA_SHADER_GEOMETRY ? &shader->gs_main
+-                                                : &shader->msl_data[stage]);
++   bool writes = kk_compile_msl(pdev, nir, state,
++                               stage == MESA_SHADER_GEOMETRY ? &shader->gs_main
++                                                             : &shader->msl_data[stage]);
++   shader->info.no_external_writes = !writes;
+ 
+    *shader_out = shader;
+ 
+@@ -2540,6 +2543,13 @@
+       }
+    }
+ 
++   /* Only a plain VS + FS can opt out of the indirect producer wait.
++    * Tessellation, GS (including XFB) and their generated kernels stay
++    * conservative. Both sampler variants use the same decision. */
++   if (state)
++      shaders[0]->info.no_external_writes &=
++         total_shaders == 2 && shaders[1]->info.stage == MESA_SHADER_FRAGMENT &&
++         shaders[1]->info.no_external_writes;
+    *total_out = total_shaders;
+    return VK_SUCCESS;
+ }
+@@ -3368,6 +3378,7 @@
+          for (uint32_t i = 1; i < minmax_total; i++)
+             kk_shader_destroy(&dev->vk, minmax_shaders[i], pAllocator);
+          s->minmax = minmax_shaders[0];
++         s->info.no_external_writes &= s->minmax->info.no_external_writes;
+       }
+    }
+ 
+@@ -3686,9 +3697,12 @@
+        * counter read by the very next dispatch. Only application shaders
+        * of one-time frames get the compile budget (kk_compile_pool_init).
+        * A storage descriptor of an indirect buffer may produce a later
+-       * GPU command. A barrier cannot make up for a skipped producer. */
++       * GPU command. A barrier cannot make up for a skipped producer.
++       * A read-only program cannot be that producer, even when a set is
++       * updated after binding. Check the whole program, not set aliases. */
++      const bool producer = desc->indirect_sets && !shader->info.no_external_writes;
+       if (dev->draw_compile_budget_ns != 0 && cmd->one_time_submit &&
+-          !cmd->replay && !cmd->meta_depth && !desc->indirect_sets &&
++          !cmd->replay && !cmd->meta_depth && !producer &&
+           (shader->info.stage != MESA_SHADER_COMPUTE ||
+            (dev->async_dispatches && cmd->rendered))) {
+          result = kk_compile_wait_budget(dev, program, &cmd->compile_budget_ns);
+@@ -3710,11 +3724,15 @@
+          result = kk_compile_wait(dev, program);
+          const double ms = (os_time_get_nano() - start) / 1e6;
+          if (KK_DEBUG(COMPILES) && ms >= 5.0)
+-            mesa_logi("kk: %s waited %.1f ms for its program (%s%s)",
+-                      shader->info.stage == MESA_SHADER_COMPUTE ? "dispatch"
+-                                                                 : "draw",
++            mesa_logi("kk: %s waited %.1f ms for its program (%s, %s, start=%" PRId64 " ns)",
++                      shader->info.stage == MESA_SHADER_COMPUTE ? "dispatch" : "draw",
+                       ms, worker ? "a worker compiled it" : "compiled here",
+-                      cmd->one_time_submit ? "" : ", reusable command buffer");
++                      !dev->draw_compile_budget_ns ? "async off" :
++                      !cmd->one_time_submit ? "reusable command buffer" :
++                      cmd->replay ? "replay" : cmd->meta_depth ? "meta" :
++                      producer ? "possible indirect producer" :
++                      !dev->async_dispatches ? "async dispatches off" : "before rendering",
++                      start);
+       }
+       if (result != VK_SUCCESS) {
+          /* The pipeline's other program may still be ready */
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -53,6 +53,8 @@
+ struct kk_shader_info {
+    mesa_shader_stage stage;
+    bool uses_per_draw_data;
++   /* For a VS, covers the whole graphics program, including the FS. */
++   bool no_external_writes;
+ 
+    /* Required for fragment shader cull distance discards. */
+    uint8_t num_cull_distances;

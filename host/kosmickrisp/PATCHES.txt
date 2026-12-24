@@ -570,3 +570,9 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0135       steamac: share the shader compile budget across all devices, counting queued
              and running programs. Reduce new worker starts under memory pressure and
              restore the configured limit when it clears. REPRO_CASE=compile-memory.
+  0136       steamac: reserve unrolled indices and alignment together, allow an exact
+             fit and skip an overflowing draw as a group (STEAMAC-G). Retry spurious
+             Metal compare-exchange failures. REPRO_CASE=provoking-last.
+  0137       steamac: a read-only shader bound to indirect storage can use the frame's
+             compile budget. Still wait for possible producers. MESA_KK_DEBUG=compiles
+             names the reason for a blocking wait. REPRO_CASE=compile-pool.

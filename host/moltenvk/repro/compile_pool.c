@@ -10,6 +10,8 @@
  *   clear        a transfer clear is not a frame: all subsequent compute work must land at once.
  *   indirect     a cold producer replaces an indirect count of one with two. A warm consumer
  *                must write both output slots in the same one-time-submit frame.
+ *   draws        an indirect buffer bound as storage must not serialize read-only draws.
+ *                A fragment shader that writes it must run even in the first frame.
  *   teardown     300 programs created and destroyed at once, then the device destroyed while they are
  *                queued or compiling: destruction must return and nothing may compile into it afterwards
  *   restart      a device created after the last one went (the pool stopped and starts again)
@@ -99,13 +101,15 @@ ctx_init(struct ctx *c, uint32_t slots, VkBufferUsageFlags usage)
 	memset(c, 0, sizeof(*c));
 	VkPhysicalDeviceVulkan13Features v13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .dynamicRendering = VK_TRUE };
 	VkPhysicalDeviceFeatures2 f2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v13 };
+	f2.features.fragmentStoresAndAtomics = VK_TRUE;
 	float prio = 1;
 	VkDeviceQueueCreateInfo qci = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &prio };
 	VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci };
 	CK(vkCreateDevice(pd, &dci, NULL, &c->dev));
 	vkGetDeviceQueue(c->dev, 0, 0, &c->queue);
 
-	VkDescriptorSetLayoutBinding b = { 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL };
+	VkDescriptorSetLayoutBinding b = { 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+		VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, NULL };
 	VkDescriptorSetLayoutCreateInfo dslci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b };
 	CK(vkCreateDescriptorSetLayout(c->dev, &dslci, NULL, &c->dsl));
 	VkPushConstantRange pcr = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 4 };
@@ -144,7 +148,8 @@ ctx_init(struct ctx *c, uint32_t slots, VkBufferUsageFlags usage)
 	/* The 4x4 target of the render pass that makes a command buffer a frame (0107) */
 	VkImageCreateInfo ici = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM,
 		.extent = { 4, 4, 1 }, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
-		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
 	CK(vkCreateImage(c->dev, &ici, NULL, &c->image));
 	vkGetImageMemoryRequirements(c->dev, c->image, &mr);
 	VkMemoryAllocateInfo imai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
@@ -387,6 +392,124 @@ case_indirect(void)
 		vkDestroyPipeline(c.dev, backlog[i], NULL);
 	vkDestroyPipeline(c.dev, producer, NULL);
 	vkDestroyPipeline(c.dev, consumer, NULL);
+	ctx_finish(&c);
+	return failed;
+}
+
+/* One pixel per cold pipeline, the last one a producer. Salt each source
+ * so that Metal's disk cache cannot turn the first frame into a warm one. */
+static int
+case_draws(void)
+{
+	static const uint32_t vert[] = {
+#include "sentry_ah.vert.inc"
+	};
+	static const uint32_t reader[] = {
+#include "compile_pool.frag.inc"
+	};
+	static const uint32_t writer[] = {
+#include "compile_pool.writer.inc"
+	};
+	struct ctx c;
+	ctx_init(&c, 18, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+	const uint32_t *code[] = { vert, reader, writer };
+	const size_t size[] = { sizeof(vert), sizeof(reader), sizeof(writer) };
+	VkShaderModule modules[3];
+	for (unsigned i = 0; i < 3; i++) {
+		VkShaderModuleCreateInfo sm = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size[i], .pCode = code[i] };
+		CK(vkCreateShaderModule(c.dev, &sm, NULL, &modules[i]));
+	}
+	VkPipelineVertexInputStateCreateInfo vi = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+	VkPipelineInputAssemblyStateCreateInfo ia = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+		.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
+	VkViewport viewport = { 0, 0, 4, 4, 0, 1 };
+	VkRect2D pixel = { .extent = { 1, 1 } };
+	VkPipelineViewportStateCreateInfo vp = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+		.viewportCount = 1, .pViewports = &viewport, .scissorCount = 1, .pScissors = &pixel };
+	VkPipelineRasterizationStateCreateInfo rs = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+		.polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1 };
+	VkPipelineMultisampleStateCreateInfo ms = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+		.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT };
+	VkPipelineColorBlendAttachmentState blend = { .colorWriteMask = 0xf };
+	VkPipelineColorBlendStateCreateInfo cb = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+		.attachmentCount = 1, .pAttachments = &blend };
+	VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+	VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+		.colorAttachmentCount = 1, .pColorAttachmentFormats = &format };
+	uint32_t seed;
+	VkSpecializationMapEntry entry = { 0, 0, sizeof(seed) };
+	VkSpecializationInfo spec = { 1, &entry, sizeof(seed), &seed };
+	VkPipelineShaderStageCreateInfo stages[] = {
+		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
+		  .module = modules[0], .pName = "main" },
+		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+		  .pName = "main", .pSpecializationInfo = &spec },
+	};
+	VkGraphicsPipelineCreateInfo ci = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rendering,
+		.stageCount = 2, .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
+		.pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms, .pColorBlendState = &cb,
+		.layout = c.layout };
+	VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+		.commandPool = c.cpool, .commandBufferCount = 1 };
+	VkCommandBuffer cmd;
+	CK(vkAllocateCommandBuffers(c.dev, &ai, &cmd));
+	VkPipeline pipes[16];
+	int failed = 0;
+	for (unsigned frame = 0; frame < 2; frame++) {
+		c.map[0] = 0x00123456;
+		c.map[1] = 1;
+		VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+			.flags = frame ? 0 : VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+		CK(vkBeginCommandBuffer(cmd, &bi));
+		VkImageMemoryBarrier bar = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+			.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+			.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .image = c.image,
+			.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+			0, 0, NULL, 0, NULL, 1, &bar);
+		VkRenderingAttachmentInfo att = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = c.view,
+			.imageLayout = bar.newLayout, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+		VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea.extent = { 4, 4 }, .layerCount = 1,
+			.colorAttachmentCount = 1, .pColorAttachments = &att };
+		vkCmdBeginRendering(cmd, &ri);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c.layout, 0, 1, &c.set, 0, NULL);
+		for (unsigned i = 0; i < 16; i++) {
+			if (!frame) {
+				pixel.offset = (VkOffset2D){ i % 4, i / 4 };
+				seed = prog_seed(11, i);
+				stages[1].module = modules[i == 15 ? 2 : 1];
+				CK(vkCreateGraphicsPipelines(c.dev, VK_NULL_HANDLE, 1, &ci, NULL, &pipes[i]));
+			}
+			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipes[i]);
+			vkCmdDraw(cmd, 3, 1, 0, 0);
+		}
+		vkCmdEndRendering(cmd);
+		bar.srcAccessMask = bar.dstAccessMask;
+		bar.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+		bar.oldLayout = bar.newLayout;
+		bar.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+			0, 0, NULL, 0, NULL, 1, &bar);
+		VkBufferImageCopy copy = { .bufferOffset = 16, .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+			.imageExtent = { 4, 4, 1 } };
+		vkCmdCopyImageToBuffer(cmd, c.image, bar.newLayout, c.buf, 1, &copy);
+		CK(vkEndCommandBuffer(cmd));
+		submit_wait(&c, cmd);
+		unsigned skipped = 0;
+		for (unsigned i = 0; i < 16; i++) {
+			uint32_t got = c.map[4 + i], want = (0x00123456 ^ prog_seed(11, i)) | 0xff000000;
+			if (i != 15 && !got)
+				skipped++;
+			else if (got != want)
+				failed = 1;
+		}
+		printf("     frame %u: skipped %u/15 readers, producer wrote %u\n", frame, skipped, c.map[1]);
+		failed |= (frame ? skipped != 0 : skipped == 0) || c.map[1] != 2;
+	}
+	for (unsigned i = 0; i < 16; i++)
+		vkDestroyPipeline(c.dev, pipes[i], NULL);
+	for (unsigned i = 0; i < 3; i++)
+		vkDestroyShaderModule(c.dev, modules[i], NULL);
 	ctx_finish(&c);
 	return failed;
 }
@@ -771,8 +894,8 @@ int
 main(int argc, char **argv)
 {
 	if (argc < 2 || argc > 4 ||
-	    (argc == 3 && strcmp(argv[2], "flood") && strcmp(argv[2], "memory") && strcmp(argv[2], "pressure"))) {
-		fprintf(stderr, "usage: %s <compile_pool.spv> [flood | memory | pressure | cache_file save|standalone|warm|cold]\n",
+	    (argc == 3 && strcmp(argv[2], "draws") && strcmp(argv[2], "flood") && strcmp(argv[2], "memory") && strcmp(argv[2], "pressure"))) {
+		fprintf(stderr, "usage: %s <compile_pool.spv> [draws | flood | memory | pressure | cache_file save|standalone|warm|cold]\n",
 		        argv[0]);
 		return 2;
 	}
@@ -798,7 +921,9 @@ main(int argc, char **argv)
 	const char *threads = getenv("MESA_KK_COMPILE_THREADS");
 	printf("     compile pool threads: %s\n", threads ? threads : "default");
 	if (argc == 3) {
-		if (!strcmp(argv[2], "flood")) {
+		if (!strcmp(argv[2], "draws")) {
+			report("indirect storage waits for writers but not readers", case_draws());
+		} else if (!strcmp(argv[2], "flood")) {
 			report("a flood of destroyed programs waits for the pool", case_flood(10, 2000));
 		} else {
 			find_counters();

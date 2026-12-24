@@ -411,12 +411,17 @@ run_pipeline_cache() (
 
 build_compile_pool() {
 	glslangValidator -V --quiet "$here/shaders/compile_pool.comp" -o "$work/compile_pool.spv"
-	build compile_pool -lpthread
+	glslangValidator -V --quiet -x "$here/shaders/sentry_ah.vert" -o "$work/sentry_ah.vert.inc"
+	glslangValidator -V --quiet -x "$here/shaders/compile_pool.frag" -o "$work/compile_pool.frag.inc"
+	glslangValidator -V --quiet -x -DWRITE_ARGS "$here/shaders/compile_pool.frag" -o "$work/compile_pool.writer.inc"
+	build compile_pool -lpthread -I"$work"
 }
 
 run_compile_pool() {
 	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= "$work/compile_pool" "$work/compile_pool.spv"
 	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= MESA_KK_COMPILE_THREADS=1 "$work/compile_pool" "$work/compile_pool.spv"
+	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS=1 MESA_KK_COMPILE_WAIT_MS=2 MESA_KK_COMPILE_THREADS=1 \
+		"$work/compile_pool" "$work/compile_pool.spv" draws
 	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_COMPILE_QUEUE_MIB=1 "$work/compile_pool" "$work/compile_pool.spv" flood
 	run_compile_memory
 }
