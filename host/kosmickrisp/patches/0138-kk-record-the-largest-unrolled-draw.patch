@@ -1,0 +1,142 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: record the largest unrolled draw (STEAMAC-G)
+
+Reports of the steamwebhelper timeouts name the unroll_geometry kernel but
+not the draws it rewrote: they become indirect draws, so "largest direct
+draw" leaves them out. Record the largest direct draw's input before the
+conversion, and count the draws whose sizes only the GPU knows. No GPU
+memory is read.
+REPRO_CASE=provoking-last
+
+diff --git a/src/kosmickrisp/vulkan/kk_cb_record.h b/src/kosmickrisp/vulkan/kk_cb_record.h
+--- a/src/kosmickrisp/vulkan/kk_cb_record.h
++++ b/src/kosmickrisp/vulkan/kk_cb_record.h
+@@ -77,6 +77,16 @@
+    bool indexed;
+ };
+ 
++/* Draws the unroll_geometry kernel rewrote. They reach Metal as indirect
++ * draws, so largest_draw never holds one. The counts are the largest direct
++ * one's input to the kernel; the GPU alone knows those of indirect draws. */
++struct kk_unroll_record {
++   uint32_t count, instances;
++   uint16_t draws, indirect;
++   uint8_t prim; /* enum mesa_prim */
++   bool indexed, restart;
++};
++
+ struct kk_cb_record {
+    uint16_t render_passes;
+    uint16_t msaa_render_passes;
+@@ -110,6 +120,7 @@
+    struct kk_dispatch_record largest_direct, last_indirect;
+    uint64_t largest_direct_groups;
+    struct kk_draw_record largest_draw;
++   struct kk_unroll_record unroll;
+ };
+ 
+ static inline void
+@@ -149,6 +160,31 @@
+ }
+ 
+ static inline void
++kk_cb_record_unroll(struct kk_cb_record *record, uint8_t prim, bool indexed,
++                    bool restart, uint32_t count, uint32_t instances)
++{
++   struct kk_unroll_record *u = &record->unroll;
++   kk_cb_record_count(&u->draws);
++   if (count <= u->count)
++      return;
++
++   u->count = count;
++   u->instances = instances;
++   u->prim = prim;
++   u->indexed = indexed;
++   u->restart = restart;
++}
++
++static inline void
++kk_cb_record_unroll_indirect(struct kk_cb_record *record, uint32_t draws)
++{
++   struct kk_unroll_record *u = &record->unroll;
++   u->draws = draws < UINT16_MAX - u->draws ? u->draws + draws : UINT16_MAX;
++   u->indirect =
++      draws < UINT16_MAX - u->indirect ? u->indirect + draws : UINT16_MAX;
++}
++
++static inline void
+ kk_cb_record_dispatch(struct kk_cb_record *record,
+                        const struct kk_dispatch_record *dispatch)
+ {
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1935,6 +1935,21 @@
+    if (kk_unroll_geometry_cpu(cmd, data))
+       return true;
+ 
++   /* Before the conversion below hides the counts of direct draws */
++   if (data->indirect) {
++      kk_cb_record_unroll_indirect(&cmd->record, data->draw_count);
++   } else {
++      for (uint32_t i = 0u; i < data->draw_count; i++) {
++         const bool indexed = data->indexed;
++         kk_cb_record_unroll(&cmd->record, data->prim, indexed,
++                             indexed && data->restart,
++                             indexed ? data->indexed_draws[i].indexCount
++                                     : data->draws[i].vertexCount,
++                             indexed ? data->indexed_draws[i].instanceCount
++                                     : data->draws[i].instanceCount);
++      }
++   }
++
+    if (unlikely(!kk_convert_to_indirect_draw(cmd, data)))
+       return false;
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -146,11 +146,21 @@
+ static void
+ kk_queue_log_draw(const struct kk_cb_record *cb, uint64_t tag, bool failed)
+ {
++   const enum mesa_log_level level = failed ? MESA_LOG_ERROR : MESA_LOG_INFO;
++   const struct kk_unroll_record *u = &cb->unroll;
++   if (u->draws) {
++      mesa_log(level, MESA_LOG_TAG,
++               "kk: unrolled draws=%u (%u indirect), largest direct %s=%u "
++               "instances=%u prim=%u restart=%u [#%" PRIu64 "]",
++               u->draws, u->indirect, u->indexed ? "indices" : "vertices",
++               u->count, u->instances, u->prim, u->restart, tag);
++   }
++
+    const struct kk_draw_record *d = &cb->largest_draw;
+    if (!d->count)
+       return;
+ 
+-   mesa_log(failed ? MESA_LOG_ERROR : MESA_LOG_INFO, MESA_LOG_TAG,
++   mesa_log(level, MESA_LOG_TAG,
+             "kk: largest direct draw r%s:%08x/%08x %s=%u instances=%u "
+             "pass=%u draw=%u area=%ux%u samples=%u [#%" PRIu64 "]",
+             d->program.pre_render ? "+" : "", d->program.hash[0],
+diff --git a/src/kosmickrisp/vulkan/tests/steamac_gpu_diagnostics.c b/src/kosmickrisp/vulkan/tests/steamac_gpu_diagnostics.c
+--- a/src/kosmickrisp/vulkan/tests/steamac_gpu_diagnostics.c
++++ b/src/kosmickrisp/vulkan/tests/steamac_gpu_diagnostics.c
+@@ -75,5 +75,17 @@
+    assert(d->program.hash[0] == 1 && d->program.hash[1] == 3);
+    assert(d->pass == 42 && d->draw == 384 && d->samples == 2);
+    assert(d->width == 1280 && d->height == 720);
++
++   /* Indirect draws count, but must not replace the largest known size */
++   kk_cb_record_unroll(&record, 4, true, false, 120, 2);
++   kk_cb_record_unroll(&record, 5, false, true, 60, 9);
++   kk_cb_record_unroll_indirect(&record, 3);
++   const struct kk_unroll_record *u = &record.unroll;
++   assert(u->draws == 5 && u->indirect == 3);
++   assert(u->count == 120 && u->instances == 2 && u->prim == 4);
++   assert(u->indexed && !u->restart);
++   kk_cb_record_unroll_indirect(&record, UINT32_MAX);
++   kk_cb_record_unroll(&record, 4, true, false, 1, 1);
++   assert(u->draws == UINT16_MAX && u->indirect == UINT16_MAX);
+    return 0;
+ }

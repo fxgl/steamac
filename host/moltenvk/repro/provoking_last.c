@@ -31,6 +31,7 @@
  *      All but 90 need exactly a multiple of 16 bytes.
  * The GPU times come from the records.
  */
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -531,7 +532,11 @@ int main(int argc, char **argv)
 	FILE *f = fopen(err_path, "r");
 	char line[4096], records[6][4096] = { "", "", "", "", "", "" };
 	unsigned count = 0;
+	bool unroll_logged = false;
 	while (f && fgets(line, sizeof(line), f)) {
+		/* KK 0138: command buffer B's largest unrolled draw, whose size no other line has */
+		if (strstr(line, "kk: unrolled draws=") && strstr(line, "largest direct indices=120 instances=1 prim=4 "))
+			unroll_logged = true;
 		if (strstr(line, "kk: command buffer") && strstr(line, "of provoking_last") && strstr(line, "draws") &&
 		    count < 6) {
 			line[strcspn(line, "\n")] = '\0';
@@ -569,6 +574,8 @@ int main(int argc, char **argv)
 		       shown ? shown + strlen("provoking_last: ") : "no record");
 		fails += !ok;
 	}
+	printf("%-4s the largest unrolled draw is logged with its 120 indices\n", unroll_logged ? "OK" : "FAIL");
+	fails += !unroll_logged;
 	if (fails) { printf("provoking_last: %d failure(s)\n", fails); return 1; }
 	return 0;
 }
