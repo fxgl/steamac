@@ -79,6 +79,28 @@ final class ShaderCompileMonitor {
         }
     }
 
+    static func setPressure(_ level: String) {
+        _ = withDriver { handle -> Void? in
+            guard let symbol = dlsym(handle, "steamac_kk_compile_pressure") else { return nil }
+            let set = unsafeBitCast(symbol, to: (@convention(c) (UInt32) -> Void).self)
+            set(level == "critical" ? 2 : level == "warning" ? 1 : 0)
+            return ()
+        }
+    }
+
+    /// The pool charges retained program inputs, not Metal's private working memory.
+    static func compileMemory() -> String? {
+        withDriver { handle in
+            guard let symbol = dlsym(handle, "steamac_kk_compile_memory") else { return nil }
+            let read = unsafeBitCast(symbol, to: (@convention(c) (UnsafeMutablePointer<UInt64>) -> Void).self)
+            var stats: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0, 0, 0)
+            withUnsafeMutableBytes(of: &stats) { read($0.bindMemory(to: UInt64.self).baseAddress!) }
+            return "kk-queued-kib=\(stats.0 >> 10) kk-running-kib=\(stats.1 >> 10)"
+                + " kk-running=\(stats.2) kk-worker-limit=\(stats.3)"
+                + " kk-budget-kib=\(stats.4 >> 10) kk-peak-kib=\(stats.5 >> 10)"
+        }
+    }
+
     /// Largest sampled command allocator pair, not current device memory.
     static func commandStoragePeak() -> UInt64? {
         withDriver { handle in

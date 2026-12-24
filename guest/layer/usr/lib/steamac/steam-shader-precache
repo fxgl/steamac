@@ -11,11 +11,12 @@ stopping for 50-750 ms per new one (report ebc67619: Boltgun's first minute went
 3,405 frames of ~3,600). Steam's own background replay cannot do this here (guest/fossilize).
 
 Every CHECK_SECONDS while the session runs: when no game (app-steam-app<appid>-*.scope, except
-Steam's own 0 and 769) runs, replay the archives of each title whose archives changed since the
-last complete replay, with /usr/lib/steamac/fossilize-replay at nice 10. A game starting stops
-the replay at once (its whole process group); the title is replayed again later. Completed titles
-are remembered by their archives' names, sizes and mtimes in $STATE/shader-precache.json. The
-launcher shows the Mac side as "Compiling shaders…" (its count of KosmicKrisp programs).
+Steam's own 0 and 769) runs and the host isn't under memory pressure, replay the archives of each
+title whose archives changed since the last complete replay, with /usr/lib/steamac/fossilize-replay
+at nice 10. A game starting or host memory pressure stops the whole replay process group; the
+title is replayed again later. Completed titles are remembered by their archives' names, sizes and
+mtimes in $STATE/shader-precache.json. The launcher shows the Mac side as "Compiling shaders…"
+(its count of KosmicKrisp programs).
 Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_GFX_STATE, STEAMAC_CGROUP_ROOT, STEAMAC_REPLAYER.
 """
 import json
@@ -47,6 +48,16 @@ def state_path():
 
 def replayer():
     return os.environ.get("STEAMAC_REPLAYER") or "/usr/lib/steamac/fossilize-replay"
+
+
+def pressure_remaining():
+    """Seconds left on the progress agent's per-boot lease, zero when released or expired."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    try:
+        deadline = int((Path(runtime) / "steamac-memory-pressure").read_text())
+    except (OSError, ValueError):
+        return 0
+    return max(0, deadline - time.monotonic_ns()) / 1_000_000_000
 
 
 def game_running(root=None):
@@ -131,8 +142,16 @@ def pending(state):
     return out
 
 
+def pause_reason():
+    if pressure_remaining():
+        return "host memory pressure"
+    if game_running():
+        return "a game is running"
+    return None
+
+
 def replay(appid, files):
-    """True when the replay finished; False when a game started (stopped) or it failed."""
+    """True if finished (even on failure), False if interrupted and due for retry."""
     threads = max(1, (os.cpu_count() or 2) - 1)
     cmd = [replayer(), "--num-threads", str(threads), "--master-process", "--quiet-slave",
            *map(str, files)]
@@ -147,36 +166,36 @@ def replay(appid, files):
             break
         except subprocess.TimeoutExpired:
             pass
-        if game_running():
-            log(f"{appid}: a game started, replay stopped after {time.monotonic() - started:.0f} s")
-            os.killpg(proc.pid, signal.SIGTERM)
+        if reason := pause_reason():
+            log(f"{appid}: replay stopped after {time.monotonic() - started:.0f} s ({reason})")
             try:
-                proc.wait(10)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
+                os.killpg(proc.pid, signal.SIGTERM)
+                try:
+                    proc.wait(10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass  # The group may have exited between the timeout and the signal.
+            proc.wait()
             return False
     if proc.returncode != 0:
         log(f"{appid}: replay failed (exit {proc.returncode}) after {time.monotonic() - started:.0f} s")
-        return False
+        # A child can fail under pressure before we get a chance to stop it.
+        return not pause_reason()
     log(f"{appid}: replayed in {time.monotonic() - started:.0f} s")
     return True
 
 
 def run_once(state):
-    """Replays what changed while no game runs; True if it ran to the end."""
+    """Replays what changed when it is safe to do so; True if it ran to the end."""
+    if pause_reason():
+        return False
     for appid, files, sig in pending(state):
-        if game_running():
+        if pause_reason() or not replay(appid, files):
             return False
-        if replay(appid, files):
-            state[appid] = sig
-            save_state(state)
-        elif game_running():
-            return False
-        else:
-            # Failed for this title's archives: do not retry them until they change.
-            state[appid] = sig
-            save_state(state)
+        # A finished replay need not be retried until the archives change, even on failure.
+        state[appid] = sig
+        save_state(state)
     return True
 
 
@@ -186,9 +205,9 @@ def main():
         return 0
     state = load_state()
     while True:
-        if not game_running():
-            run_once(state)
-        time.sleep(CHECK_SECONDS)
+        run_once(state)
+        # Recheck on the ordinary cadence, or sooner if the host's lease will expire.
+        time.sleep(min(CHECK_SECONDS, pressure_remaining() or CHECK_SECONDS))
 
 
 if __name__ == "__main__":

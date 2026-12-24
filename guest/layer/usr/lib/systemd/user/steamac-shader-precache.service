@@ -1,5 +1,5 @@
 # steamac: compiles installed games' Vulkan pipelines (Steam's Fossilize archives) into the Mac's
-# shader caches while no game runs; stops when a game starts (see
+# shader caches while idle; stops for a game or host memory pressure (see
 # /usr/lib/steamac/steam-shader-precache). Exits at once without the layer's fossilize-replay.
 # Pulled in by gamescope-session.target through a .wants symlink in the layer.
 [Unit]

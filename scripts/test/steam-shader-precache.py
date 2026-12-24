@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""Host-side checks of steam-shader-precache: which archives it replays, when it stops for a game,
-and what it remembers."""
+"""Host-side checks of steam-shader-precache: what it replays, when it stops and what it remembers."""
 import importlib.machinery
 import importlib.util
-import json
 import os
 from pathlib import Path
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -32,13 +29,21 @@ class PrecacheTests(unittest.TestCase):
         self.apps = root / "cgroup/user.slice/user-1000.slice/user@1000.service/app.slice"
         self.apps.mkdir(parents=True)
         self.calls = root / "calls"
+        self.runtime = root / "runtime"
+        self.runtime.mkdir()
+        self.pressure = self.runtime / "steamac-memory-pressure"
         self.replayer = root / "fossilize-replay"
-        # Records its arguments; sleeps for $FAKE_SECONDS.
-        self.replayer.write_text('#!/bin/sh\necho "$@" >> "%s"\nsleep "${FAKE_SECONDS:-0}"\n' % self.calls)
+        # A graceful stop may clear the condition before the caller reaps the child.
+        self.replayer.write_text(
+            '#!/bin/sh\ntrap \'if [ -n "$FAKE_TRIGGER" ]; then rm -f "$FAKE_TRIGGER"; fi; exit 0\' TERM\n'
+            'echo "$@" >> "%s"\n'
+            'if [ -n "$FAKE_TRIGGER" ]; then printf "%%s" "$FAKE_TRIGGER_VALUE" > "$FAKE_TRIGGER"; sleep 2; fi\n'
+            'exit "$FAKE_EXIT"\n' % self.calls)
         self.replayer.chmod(0o755)
         self.env = patch.dict(os.environ, {
             "STEAMAC_STEAM_ROOT": str(self.steam), "STEAMAC_GFX_STATE": str(root / "state"),
-            "STEAMAC_CGROUP_ROOT": str(self.cgroup), "STEAMAC_REPLAYER": str(self.replayer)})
+            "STEAMAC_CGROUP_ROOT": str(self.cgroup), "STEAMAC_REPLAYER": str(self.replayer),
+            "XDG_RUNTIME_DIR": str(self.runtime), "FAKE_TRIGGER": "", "FAKE_EXIT": "0"})
         self.env.start()
 
     def tearDown(self):
@@ -100,26 +105,57 @@ class PrecacheTests(unittest.TestCase):
         self.assertFalse(precache.run_once(precache.load_state()))
         self.assertEqual(self.replayed(), [])
 
-    def test_a_game_starting_stops_the_replay_and_it_runs_again_later(self):
+    def interrupt_replay(self, trigger, value):
         self.foz("2005010", "steam_pipeline_cache.foz")
-        os.environ["FAKE_SECONDS"] = "30"
-
-        def game_starts_once_replaying():
-            while not self.calls.exists():
-                time.sleep(0.05)
-            self.scope(1167630)
-
-        threading.Thread(target=game_starts_once_replaying, daemon=True).start()
-        started = time.monotonic()
-        with patch.object(precache, "POLL_SECONDS", 0.1):
+        with patch.dict(os.environ, FAKE_TRIGGER=str(trigger), FAKE_TRIGGER_VALUE=value), \
+             patch.object(precache, "POLL_SECONDS", 0.05):
             self.assertFalse(precache.run_once(precache.load_state()))
-        self.assertLess(time.monotonic() - started, 10, "the replay was not stopped")
-        self.assertNotIn("2005010", json.loads(precache.state_path().read_text()) if precache.state_path().exists() else {})
-        # The game exits: the title is replayed again.
-        (self.apps / "app-steam-app1167630-4242.scope/cgroup.procs").write_text("")
-        os.environ["FAKE_SECONDS"] = "0"
+        self.assertEqual(precache.load_state(), {})
         self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertIn("2005010", precache.load_state())
         self.assertEqual(len(self.replayed()), 2)
+
+    def test_a_game_starting_stops_the_replay_even_if_the_game_exits_during_stop(self):
+        self.interrupt_replay(self.scope(1167630, procs="") / "cgroup.procs", "123\n")
+
+    def test_pressure_stops_the_replay_even_if_the_host_releases_it_during_stop(self):
+        self.interrupt_replay(self.pressure, str(time.monotonic_ns() + 35_000_000_000))
+
+    def test_active_pressure_blocks_replay_until_normal(self):
+        self.foz("2005010", "steam_pipeline_cache.foz")
+        self.pressure.write_text(str(time.monotonic_ns() + 35_000_000_000))
+        self.assertFalse(precache.run_once(precache.load_state()))
+        self.assertEqual(self.replayed(), [])
+        self.assertEqual(precache.load_state(), {})
+        self.pressure.unlink()
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertIn("2005010", precache.load_state())
+
+    def test_pressure_expires_without_a_normal_message(self):
+        self.foz("2005010", "steam_pipeline_cache.foz")
+        deadline = time.monotonic_ns() + 35_000_000_000
+        self.pressure.write_text(str(deadline))
+        with patch.object(precache.time, "monotonic_ns", return_value=deadline - 1):
+            self.assertFalse(precache.run_once(precache.load_state()))
+        with patch.object(precache.time, "monotonic_ns", return_value=deadline):
+            self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertIn("2005010", precache.load_state())
+
+    def test_pressure_does_not_carry_to_a_fresh_runtime_directory(self):
+        self.foz("2005010", "steam_pipeline_cache.foz")
+        self.pressure.write_text(str(time.monotonic_ns() + 35_000_000_000))
+        self.assertFalse(precache.run_once(precache.load_state()))
+        self.runtime.rename(self.runtime.with_name("old-runtime"))
+        self.runtime.mkdir()
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertIn("2005010", precache.load_state())
+
+    def test_replay_failure_without_pressure_is_remembered(self):
+        self.foz("2005010", "steam_pipeline_cache.foz")
+        with patch.dict(os.environ, FAKE_EXIT="1"):
+            self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertEqual(len(self.replayed()), 1)
 
 
 if __name__ == "__main__":

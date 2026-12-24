@@ -79,6 +79,10 @@ every 2 minutes; it also asks 15 s after the last game quits if the Mac is still
 SteamOS checks again that no game is running before it drops anything. `--no-memory-reclaim` turns
 this off.
 
+While the Mac is short of memory, the launcher pauses background shader pre-compilation for
+installed games and limits how many shaders KosmicKrisp compiles at once. Both return to normal
+automatically. This also applies with `--no-memory-reclaim`.
+
 **More room for games:** free space on the Mac is not automatically free space inside SteamOS.
 The home capacity is fixed when a disk is created. **Settings → Advanced → Grow Disk…** increases
 it without recreating the disk or deleting games (grow only, up to 4096 GiB). For the running disk,

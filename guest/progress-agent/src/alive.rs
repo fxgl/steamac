@@ -1,6 +1,7 @@
 //! Heartbeat: `alive <uptime_ms> <loadavg1>` once a second, so the launcher can
 //! tell "the guest is busy" (heartbeats keep coming while the GPU is idle) from
 //! "the guest is not responding" (they stop).
+//! The first transmitted beat and every ten seconds thereafter also report memory.
 //!
 //! A 1 s periodic timerfd: the idle loop adds it to its ppoll set, the boot
 //! loop drains it on its 200 ms tick. No polling of its own, no CPU between
@@ -9,10 +10,11 @@
 
 use std::os::fd::RawFd;
 
-use crate::port::Port;
+use crate::{memory, port::Port};
 
 pub struct Heartbeat {
     fd: RawFd,
+    ticks_until_memory_report: u64,
 }
 
 impl Heartbeat {
@@ -30,7 +32,7 @@ impl Heartbeat {
             unsafe { libc::close(fd) };
             return None;
         }
-        Some(Heartbeat { fd })
+        Some(Heartbeat { fd, ticks_until_memory_report: 0 })
     }
 
     pub fn fd(&self) -> RawFd {
@@ -39,14 +41,23 @@ impl Heartbeat {
 
     /// Drain the timer; send one beat if it expired since the last call.
     /// Return whether a tick elapsed, even when backpressure skips the beat.
-    pub fn pump(&self, port: &mut Port) -> bool {
+    pub fn pump(&mut self, port: &mut Port) -> bool {
         let mut expirations = 0u64;
         let n = unsafe { libc::read(self.fd, &mut expirations as *mut u64 as *mut libc::c_void, 8) };
-        let elapsed = n == 8 && expirations > 0;
-        if elapsed && !port.has_pending() {
-            port.send_quiet(&line());
+        if n != 8 || expirations == 0 {
+            return false;
         }
-        elapsed
+        self.ticks_until_memory_report = self.ticks_until_memory_report.saturating_sub(expirations);
+        if !port.has_pending() {
+            port.send_quiet(&line());
+            if !port.has_pending() && self.ticks_until_memory_report == 0 {
+                self.ticks_until_memory_report = 10;
+                if let Some(stats) = memory::stats() {
+                    port.send_quiet(&stats);
+                }
+            }
+        }
+        true
     }
 }
 

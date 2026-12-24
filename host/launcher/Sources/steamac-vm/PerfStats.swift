@@ -270,6 +270,7 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
     private let lock = NSLock()
     private var timer: DispatchSourceTimer?
     private var samples: [String] = []
+    private var guest: (at: TimeInterval, counters: String)?
     private let device = MTLCreateSystemDefaultDevice()
     private let regionDiagnostics = MemoryRegionDiagnostics()
     private var instrumentation = MetalInstrumentation()
@@ -280,6 +281,19 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
     }()
 
     private init() { samples.reserveCapacity(12) }
+
+    /// Only known numeric fields from fx.progress may enter crash diagnostics.
+    func guestMemory(_ line: String) {
+        let fields = line.split(separator: " ")
+        guard fields.count == 5 else { return }
+        var counters = ""
+        for (field, key) in zip(fields.dropFirst(), ["free", "available", "cached", "anon"]) {
+            let pair = field.split(separator: "=", maxSplits: 1)
+            guard pair.count == 2, pair[0] == key, let value = UInt64(pair[1]) else { return }
+            counters += " guest-\(key)=\(value)"
+        }
+        lock.withLock { guest = (CACurrentMediaTime(), counters) }
+    }
 
     static func readVMInfo(_ info: inout task_vm_info_data_t) -> kern_return_t {
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -325,6 +339,7 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
                 + " device=\(info.device >> 20) graphics=\(info.ledger_tag_graphics_footprint >> 20)"
                 + " graphics-compressed=\(info.ledger_tag_graphics_footprint_compressed >> 20)"
                 + " vm-regions=\(info.region_count)"
+            line += " footprint-peak=\(info.ledger_phys_footprint_peak >> 20)"
         } else {
             line += " task-info-error=\(result)"
         }
@@ -333,6 +348,10 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
         line += " malloc-in-use=\(malloc.size_in_use >> 20) malloc-allocated=\(malloc.size_allocated >> 20)"
         if let counts = ShaderCompileMonitor.driverActivity(includeBackground: true) {
             line += " kk-pending=\(counts.pending) kk-compiled=\(counts.done)"
+        }
+        if let pool = ShaderCompileMonitor.compileMemory() { line += " " + pool }
+        if let guest = lock.withLock({ guest }), CACurrentMediaTime() - guest.at < 20 {
+            line += guest.counters
         }
         if let peak = ShaderCompileMonitor.commandStoragePeak() {
             line += " kk-command-peak=\(peak >> 20)"
