@@ -10,6 +10,8 @@ After=steam.service
 [Service]
 Type=simple
 Slice=session.slice
+# Reclaim cold archive pages rather than filling guest RAM on a large replay.
+MemoryHigh=1G
 ExecStart=/usr/lib/steamac/steam-shader-precache
 Restart=on-failure
 RestartSec=30

@@ -90,6 +90,10 @@ fossilize_replay Steam, компилирует Metal на Mac (~70–100 мс), 
 его можно пропустить кнопкой **Skip**. Выключить: Steam → Settings → Downloads → Enable Shader
 Pre-caching (и/или Allow background processing of Vulkan shaders).
 
+В игровом режиме SteamOS начинает освобождать память при превышении 1 ГиБ отдельно для
+обработчика шейдеров Vulkan в Steam и отдельно для обработчика лаунчера. Это мягкие пороги,
+они не ограничивают интерфейс Steam и игры. Обработка крупных архивов может занять больше времени.
+
 Штатный Steam держит фоновую обработку выключенной (отсутствующий в
 `~/.local/share/Steam/config/config.vdf` `EnableShaderBackgroundProcessing` читается как 0). Перед
 стартом Steam `/usr/lib/steamac/steam-shader-defaults` (ExecStartPre `steam.service`) пишет в блок

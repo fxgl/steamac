@@ -1,0 +1,10 @@
+# Sibling of steam.service in the user manager. Stops before its delegated
+# cgroups go away, and follows a Steam restart or client branch switch.
+[Unit]
+Description=FX Steam Launcher Steam shader replay memory budget
+PartOf=steam.service
+After=steam.service
+
+[Service]
+Slice=session.slice
+ExecStart=/usr/lib/steamac/fx-progress-agent replay-memory

@@ -89,6 +89,10 @@ idle; what is left shows as “Processing Vulkan shaders” when a game starts a
 **Skip**. To turn it off: Steam → Settings → Downloads → Enable Shader Pre-caching (and/or Allow
 background processing of Vulkan shaders).
 
+In Gaming Mode, SteamOS starts reclaiming memory above 1 GiB for Steam's Vulkan shader
+replayer and separately above 1 GiB for the launcher's replayer. These are soft thresholds,
+not limits on Steam or games. Large archives can take longer to process.
+
 Stock Steam keeps background processing off (`EnableShaderBackgroundProcessing` absent from
 `~/.local/share/Steam/config/config.vdf` reads as 0). Before Steam starts,
 `/usr/lib/steamac/steam-shader-defaults` (ExecStartPre of `steam.service`) writes

@@ -88,6 +88,10 @@ MoltenVK の `pipelineCacheUUID` のハッシュです)。バックグラウン�
 でスキップできます。オフにするには: Steam → Settings → Downloads → Enable Shader Pre-caching (および/または Allow
 background processing of Vulkan shaders)。
 
+ゲームモードでは、Steam とランチャーの Vulkan シェーダー処理にそれぞれ 1 GiB のソフトしきい値があり、
+超えると SteamOS がメモリの回収を始めます。Steam の画面やゲームには適用されません。
+大きなアーカイブの処理には時間がかかることがあります。
+
 標準の Steam ではバックグラウンド処理はオフです (`~/.local/share/Steam/config/config.vdf` に
 `EnableShaderBackgroundProcessing` がない場合は 0 として扱われます)。Steam の起動前に、
 `/usr/lib/steamac/steam-shader-defaults` (`steam.service` の ExecStartPre) が、まだ値がなければ

@@ -128,6 +128,7 @@ mod games;
 mod profiles;
 mod keyboard;
 mod memory;
+mod replay;
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
@@ -467,6 +468,13 @@ fn main() {
         Some("pad") => std::process::exit(pad::run()),
         Some("clipboard") => std::process::exit(clipboard::run()),
         Some("collect") => std::process::exit(collect::run_cli()),
+        Some("replay-memory") => {
+            if let Err(e) = replay::run() {
+                eprintln!("fx-progress: cannot isolate Steam shader replay: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
         _ => {}
     }
     let port_path = std::env::var("FX_PROGRESS_PORT").unwrap_or_else(|_| DEFAULT_PORT.into());

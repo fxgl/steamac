@@ -81,6 +81,9 @@ MoltenVK `pipelineCacheUUID` 的哈希）。
 **Skip** 跳过。关闭：Steam → 设置 → 下载 → Enable Shader Pre-caching（和/或 Allow
 background processing of Vulkan shaders）。
 
+在游戏模式下，SteamOS 为 Steam 和启动器的 Vulkan 着色器回放进程分别设置 1 GiB 的内存软阈值。
+超过阈值后系统开始回收内存，不限制 Steam 界面和游戏。处理大型存档可能需要更长时间。
+
 原生 Steam 保持后台处理关闭（`~/.local/share/Steam/config/config.vdf` 中没有
 `EnableShaderBackgroundProcessing` 即视为 0）。Steam 启动前，
 `/usr/lib/steamac/steam-shader-defaults`（`steam.service` 的 ExecStartPre）在
