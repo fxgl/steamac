@@ -241,7 +241,8 @@
 # a device destroyed with 300 destroyed programs queued; the pool restarting for a new device; two devices on
 # two threads, one destroyed while the other compiles. Default thread count and MESA_KK_COMPILE_THREADS=1.
 # Then (KK 0130, STEAMAC-P4/MQ) a device that never submits creates and destroys 2000 programs with a 1 MiB
-# queue budget: creation waits for the pool, at most a quarter of them is queued at once, all compile.
+# budget: creation waits for the pool and all compile. KK 0135 checks the cap across two simultaneous devices,
+# including running jobs, and exercises pressure limits, recovery and queued-job cancellation.
 # sentry-bj-destroyed-view.c (KosmicKrisp only, REPRO_CASE=sentry-bj; STEAMAC-BJ/BK): a render pass with a live
 # view clears to green without a log line; one whose framebuffer view was destroyed must be named ("not alive")
 # before Mesa's common vkCmdBeginRenderPass dereferences it (the fault itself remains: invalid application use).
@@ -417,14 +418,30 @@ run_compile_pool() {
 	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= "$work/compile_pool" "$work/compile_pool.spv"
 	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_ASYNC_DRAWS= MESA_KK_COMPILE_THREADS=1 "$work/compile_pool" "$work/compile_pool.spv"
 	MESA_SHADER_CACHE_DISABLE=1 MESA_KK_COMPILE_QUEUE_MIB=1 "$work/compile_pool" "$work/compile_pool.spv" flood
+	run_compile_memory
 }
 
-if [ "${REPRO_CASE:-}" = compile-pool ]; then
-	[ "$driver" = kosmickrisp ] || { echo "compile-pool requires KosmicKrisp" >&2; exit 2; }
+run_compile_memory() (
+	export MESA_SHADER_CACHE_DISABLE=1
+	MESA_KK_COMPILE_QUEUE_MIB=1 "$work/compile_pool" "$work/compile_pool.spv" memory
+	for threads in 1 3; do
+		MESA_KK_COMPILE_QUEUE_MIB=0 MESA_KK_COMPILE_THREADS=$threads \
+			"$work/compile_pool" "$work/compile_pool.spv" pressure
+	done
+)
+
+case ${REPRO_CASE:-} in
+compile-pool|compile-memory)
+	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
 	build_compile_pool
-	run_compile_pool
+	if [ "$REPRO_CASE" = compile-memory ]; then
+		run_compile_memory
+	else
+		run_compile_pool
+	fi
 	exit 0
-fi
+	;;
+esac
 
 if [ "${REPRO_CASE:-}" = pipeline-cache ]; then
 	build_compile_pool

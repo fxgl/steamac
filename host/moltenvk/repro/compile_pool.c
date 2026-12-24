@@ -21,6 +21,10 @@
  *   flood        (argument "flood", run with MESA_KK_COMPILE_QUEUE_MIB=1; STEAMAC-P4/MQ) such a device
  *                creates and destroys 2000 programs as fast as it can: creation waits for the pool, so at
  *                most about 1 MiB of programs is queued at once, and every program still compiles
+ *   memory       two devices flood the same 1 MiB budget concurrently; queued and running bytes
+ *                must fit together, and every program must compile
+ *   pressure     limit worker starts during a backlog, reopen slots at warning and normal,
+ *                then cancel another backlog on device destruction and check the counters drain
  * Order is tested by host/kosmickrisp/test/compile_queue.c; run.sh runs this with the default thread count
  * and with MESA_KK_COMPILE_THREADS=1, and with the Mesa disk cache off so every program compiles.
  * Usage: compile_pool <compile_pool.spv> */
@@ -28,6 +32,7 @@
 #include <mach-o/dyld.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -400,6 +405,12 @@ churn_and_destroy(uint32_t base, uint32_t count)
 /* The launcher's counters, from the loaded driver (the loader opens it RTLD_LOCAL) */
 typedef void (*activity_fn)(uint32_t *pending, uint64_t *done);
 static activity_fn activity, activity_on_screen;
+static void (*compile_pressure)(uint32_t level);
+static void (*compile_memory)(uint64_t *out);
+
+enum {
+	QUEUED_BYTES, RUNNING_BYTES, RUNNING_COUNT, WORKER_LIMIT, BUDGET_BYTES, PEAK_BYTES, MEMORY_FIELDS,
+};
 
 static void
 find_counters(void)
@@ -413,6 +424,8 @@ find_counters(void)
 			continue;
 		activity = (activity_fn)dlsym(h, "steamac_kk_compile_activity");
 		activity_on_screen = (activity_fn)dlsym(h, "steamac_kk_compile_activity_on_screen");
+		compile_pressure = dlsym(h, "steamac_kk_compile_pressure");
+		compile_memory = dlsym(h, "steamac_kk_compile_memory");
 		return;
 	}
 }
@@ -492,6 +505,165 @@ case_flood(uint32_t base, uint32_t count)
 	       count, peak, (unsigned long long)(done - done0));
 	/* About 3 KiB each (MSL and the program) in a 1 MiB budget, plus one compiling per worker */
 	return peak > count / 4 || done - done0 < count;
+}
+
+static int
+expect_drained(uint64_t expected_done, uint32_t limit)
+{
+	uint64_t mem[MEMORY_FIELDS], done;
+	uint32_t pending;
+	const double deadline = now_s() + 30;
+	do {
+		compile_memory(mem);
+		activity(&pending, &done);
+		if (!mem[QUEUED_BYTES] && !mem[RUNNING_BYTES] && !mem[RUNNING_COUNT] && !pending)
+			break;
+		usleep(1000);
+	} while (now_s() < deadline);
+
+	if (mem[WORKER_LIMIT] != limit || mem[QUEUED_BYTES] || mem[RUNNING_BYTES] ||
+	    mem[RUNNING_COUNT] || pending || done < expected_done) {
+		printf("     drain: queued=%llu bytes, running=%llu bytes (%llu jobs), "
+		       "limit=%llu (want %u), pending=%u, compiled=%llu (want at least %llu)\n",
+		       mem[QUEUED_BYTES], mem[RUNNING_BYTES], mem[RUNNING_COUNT], mem[WORKER_LIMIT],
+		       limit, pending, done, expected_done);
+		return 1;
+	}
+	return 0;
+}
+
+struct memory_producer {
+	struct ctx ctx;
+	uint32_t base;
+	bool saw_queued_and_running;
+	bool bad_running;
+};
+
+enum { memory_jobs = 340, memory_budget = 1 << 20 };
+static pthread_mutex_t producer_start = PTHREAD_MUTEX_INITIALIZER;
+
+static void *
+thread_memory_producer(void *data)
+{
+	struct memory_producer *p = data;
+	pthread_mutex_lock(&producer_start);
+	pthread_mutex_unlock(&producer_start);
+	for (uint32_t i = 0; i < memory_jobs; i++) {
+		vkDestroyPipeline(p->ctx.dev,
+		                  create_pipeline(&p->ctx, prog_n(p->base, i) + 40, prog_seed(p->base, i)), NULL);
+		uint64_t mem[MEMORY_FIELDS];
+		compile_memory(mem);
+		p->saw_queued_and_running |= mem[QUEUED_BYTES] && mem[RUNNING_BYTES] && mem[RUNNING_COUNT] == 1;
+		p->bad_running |= mem[RUNNING_COUNT] > 1 || (mem[RUNNING_BYTES] != 0) != (mem[RUNNING_COUNT] != 0);
+	}
+	return NULL;
+}
+
+static int
+case_memory(void)
+{
+	struct memory_producer p[2] = {{ .base = 11 }, { .base = 12 }};
+	pthread_t threads[2];
+	uint32_t pending;
+	uint64_t done0, mem[MEMORY_FIELDS];
+	activity(&pending, &done0);
+	compile_pressure(2);
+	pthread_mutex_lock(&producer_start);
+	for (unsigned i = 0; i < 2; i++) {
+		ctx_init(&p[i].ctx, 4, 0);
+		if (pthread_create(&threads[i], NULL, thread_memory_producer, &p[i])) {
+			printf("FAIL creating compile producer thread\n");
+			exit(1);
+		}
+	}
+	pthread_mutex_unlock(&producer_start);
+	for (unsigned i = 0; i < 2; i++)
+		pthread_join(threads[i], NULL);
+
+	int failed = expect_drained(done0 + 2 * memory_jobs, 1);
+	compile_memory(mem);
+	printf("     two devices: %u jobs, peak tracked %llu/%u bytes\n",
+	       2 * memory_jobs, mem[PEAK_BYTES], memory_budget);
+	failed |= p[0].bad_running || p[1].bad_running ||
+	          !(p[0].saw_queued_and_running || p[1].saw_queued_and_running) ||
+	          mem[BUDGET_BYTES] != memory_budget || mem[PEAK_BYTES] > memory_budget ||
+	          mem[PEAK_BYTES] < memory_budget / 2;
+	for (unsigned i = 0; i < 2; i++)
+		ctx_finish(&p[i].ctx);
+	return failed | expect_drained(done0 + 2 * memory_jobs, 0);
+}
+
+static int
+wait_for_workers(uint32_t limit, bool reducing)
+{
+	const double deadline = now_s() + 5;
+	uint64_t mem[MEMORY_FIELDS], done, until = 0;
+	uint32_t pending;
+	do {
+		compile_memory(mem);
+		if (mem[WORKER_LIMIT] != limit || !mem[QUEUED_BYTES] ||
+		    (mem[RUNNING_COUNT] > limit && (!reducing || until)))
+			break;
+		activity(&pending, &done);
+		if (!until && mem[RUNNING_COUNT] == limit && mem[RUNNING_BYTES])
+			until = done + 4;
+		if (until && done >= until)
+			return 0;
+		usleep(200);
+	} while (now_s() < deadline);
+	printf("     worker limit=%llu, running=%llu, backlog=%llu (wanted progress with %u workers)\n",
+	       mem[WORKER_LIMIT], mem[RUNNING_COUNT], mem[QUEUED_BYTES], limit);
+	return 1;
+}
+
+static void
+create_backlog(struct ctx *c, uint32_t base, uint32_t count)
+{
+	for (uint32_t i = 0; i < count; i++)
+		vkDestroyPipeline(c->dev, create_pipeline(c, prog_n(base, i) + 40, prog_seed(base, i)), NULL);
+}
+
+static int
+case_pressure(uint32_t threads)
+{
+	enum { jobs = 120 };
+	struct ctx c, keep_alive;
+	uint32_t pending;
+	uint64_t done0, done;
+	uint64_t mem[MEMORY_FIELDS + 2] = { [0] = 123, [MEMORY_FIELDS + 1] = 456 };
+	compile_pressure(2);
+	ctx_init(&c, 4, 0);
+	compile_memory(mem + 1);
+	int failed = mem[0] != 123 || mem[MEMORY_FIELDS + 1] != 456 ||
+	             mem[1 + WORKER_LIMIT] != 1 || mem[1 + BUDGET_BYTES] != 0;
+
+	activity(&pending, &done0);
+	create_backlog(&c, 13, jobs);
+	failed |= wait_for_workers(1, false);
+	compile_pressure(1);
+	failed |= wait_for_workers(threads > 2 ? 2 : threads, false);
+	compile_pressure(0);
+	failed |= wait_for_workers(threads, false);
+	compile_pressure(2);
+	failed |= wait_for_workers(1, true);
+	failed |= case_reusable(&c, 15, 4);
+	failed |= expect_drained(done0 + jobs + 4, 1);
+
+	ctx_init(&keep_alive, 4, 0);
+	activity(&pending, &done0);
+	create_backlog(&c, 14, jobs);
+	ctx_finish(&c);
+	activity(&pending, &done);
+	if (done - done0 >= jobs) {
+		printf("     cancellation: all %d programs compiled before device destruction\n", jobs);
+		failed = 1;
+	}
+	failed |= expect_drained(done, 1);
+	compile_pressure(0);
+	failed |= case_reusable(&keep_alive, 16, 4);
+	failed |= expect_drained(done + 4, threads);
+	ctx_finish(&keep_alive);
+	return failed | expect_drained(done + 4, 0);
 }
 
 static void *
@@ -598,8 +770,10 @@ on_alarm(int sig)
 int
 main(int argc, char **argv)
 {
-	if (argc < 2 || argc > 4 || (argc == 3 && strcmp(argv[2], "flood"))) {
-		fprintf(stderr, "usage: %s <compile_pool.spv> [flood | cache_file save|standalone|warm|cold]\n", argv[0]);
+	if (argc < 2 || argc > 4 ||
+	    (argc == 3 && strcmp(argv[2], "flood") && strcmp(argv[2], "memory") && strcmp(argv[2], "pressure"))) {
+		fprintf(stderr, "usage: %s <compile_pool.spv> [flood | memory | pressure | cache_file save|standalone|warm|cold]\n",
+		        argv[0]);
 		return 2;
 	}
 	signal(SIGALRM, on_alarm);
@@ -624,7 +798,19 @@ main(int argc, char **argv)
 	const char *threads = getenv("MESA_KK_COMPILE_THREADS");
 	printf("     compile pool threads: %s\n", threads ? threads : "default");
 	if (argc == 3) {
-		report("a flood of destroyed programs waits for the pool", case_flood(10, 2000));
+		if (!strcmp(argv[2], "flood")) {
+			report("a flood of destroyed programs waits for the pool", case_flood(10, 2000));
+		} else {
+			find_counters();
+			if (!activity || !compile_pressure || !compile_memory)
+				report("the driver's pressure and memory hooks were found", 1);
+			else if (!strcmp(argv[2], "memory"))
+				report("two concurrent devices share queued and running memory", case_memory());
+			else if (threads && atoi(threads) > 0)
+				report("pressure limits, recovery and cancellation", case_pressure(atoi(threads)));
+			else
+				report("pressure case requires MESA_KK_COMPILE_THREADS", 1);
+		}
 		vkDestroyInstance(inst, NULL);
 		return failures != 0;
 	}
