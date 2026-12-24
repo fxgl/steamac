@@ -27,6 +27,8 @@
  *      pass.
  *   6. UINT32_MAX is an index when restart is off. With restart enabled, preserve both triangles
  *      across runs of markers spanning several workgroups' worth of indices and ignore a culled draw.
+ *   7. Direct indexed lists of 12, 60, 90 and 120 indices end in the only two visible triangles.
+ *      All but 90 need exactly a multiple of 16 bytes.
  * The GPU times come from the records.
  */
 #include <stdio.h>
@@ -89,6 +91,9 @@ static const uint16_t index_sets[2][10] = {
 
 enum { RESTART_PAD = 4097, STRIP_INDICES = 2 * RESTART_PAD + 6 };
 #define EXTRA_OFFSET (4 * sizeof(index_sets[0]))
+/* Use the same suffix for every list. A short or skipped unroll leaves the cell blank. */
+enum { LIST_INDICES = 120 };
+#define LIST_OFFSET (EXTRA_OFFSET + (4 + STRIP_INDICES) * sizeof(uint32_t))
 
 /* the window buffer: LINEAR B8G8R8A8 in imported host memory, as virglrenderer gives zink */
 struct target {
@@ -175,6 +180,10 @@ static void draw_cells(VkCommandBuffer cmd, const struct target *t, int index_se
 						 sizeof(VkDrawIndexedIndirectCommand));
 			vkCmdDrawIndexed(cmd, STRIP_INDICES, 1, 4, 8, 0);
 			vkCmdBindIndexBuffer(cmd, index_buf, index_offset, VK_INDEX_TYPE_UINT16);
+		} else if (index_set >= 0 && !indirect_buf && t == 2) {
+			uint32_t n = index_set == 1 ? (cell == 10 ? 90 : LIST_INDICES) : (cell == 10 ? 12 : 60);
+			vkCmdBindIndexBuffer(cmd, index_buf, LIST_OFFSET, VK_INDEX_TYPE_UINT16);
+			vkCmdDrawIndexed(cmd, n, 1, LIST_INDICES - n, (int32_t)cell * 8, 0);
 		} else if (gs)
 			vkCmdDraw(cmd, count, instances, cell * 8, 0);
 		else if (indirect_buf)
@@ -322,7 +331,7 @@ static int child(const char *spv_dir)
 	make_target(&targets[1], pd);
 
 	/* host-visible index memory, zeros until a command buffer writes its index set */
-	VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = EXTRA_OFFSET + (4 + STRIP_INDICES) * 4,
+	VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = LIST_OFFSET + LIST_INDICES * sizeof(uint16_t),
 		.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT };
 	VkBuffer index_buf;
 	CK(vkCreateBuffer(dev, &bci, NULL, &index_buf));
@@ -347,6 +356,9 @@ static int child(const char *spv_dir)
 	extra[1] = 0; extra[2] = 1; extra[3] = 2;
 	extra[4] = 0; extra[5] = 1; extra[6] = 2;
 	extra[7 + RESTART_PAD] = 2; extra[8 + RESTART_PAD] = 1; extra[9 + RESTART_PAD] = 3;
+	uint16_t *list = (uint16_t *)((char *)bmap + LIST_OFFSET);
+	for (uint16_t i = 0; i < 6; i++)
+		list[LIST_INDICES - 6 + i] = i;
 
 	/* 4.: one indexed indirect draw per cell */
 	VkBufferCreateInfo ibci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 12 * sizeof(VkDrawIndexedIndirectCommand),

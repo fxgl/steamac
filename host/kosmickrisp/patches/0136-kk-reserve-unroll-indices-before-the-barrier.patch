@@ -1,0 +1,158 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: reserve unroll indices before the barrier (STEAMAC-G)
+
+Mesa 26.3.2 reserves size + alignment, not align(size). For 12, 60
+and 120 indices the allocator's >= check made lane zero return before
+its workgroup barrier. On Metal the triangles disappeared. Size each
+reservation on both sides with the same wide calculation. Allow exact
+fits, never advance a full heap, and broadcast failure before returning
+an empty draw. Use a strong compare-exchange: a spurious failure of
+Metal's weak operation must not give two groups the same offset.
+REPRO_CASE=provoking-last
+
+diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
+--- a/src/kosmickrisp/compiler/nir_to_msl.c
++++ b/src/kosmickrisp/compiler/nir_to_msl.c
+@@ -1152,7 +1152,11 @@
+ 
+    P_IND(ctx, "%s ta%d = ", type, instr->def.index);
+    src_to_msl(ctx, &instr->src[1]);
+-   P(ctx, "; %s_explicit((%s atomic_%s*)", atomic_op, scope, type);
++   /* NIR cmpxchg returns the previous value. A spurious Metal failure
++    * leaves it equal to expected and would report a successful allocation
++    * without advancing the heap. Retry only that case. */
++   P(ctx, "; const %s expected%d = ta%d; while (!%s_explicit((%s atomic_%s*)",
++     type, instr->def.index, instr->def.index, atomic_op, scope, type);
+    if (shared)
+       P(ctx, "&shared_data[%u + ", nir_intrinsic_base(instr));
+    src_to_msl(ctx, &instr->src[0]);
+@@ -1161,7 +1165,8 @@
+    P(ctx, ", ");
+    P(ctx, "&ta%d, ", instr->def.index);
+    src_to_msl(ctx, &instr->src[2]);
+-   P(ctx, ", %s, %s);", mem_order, mem_order);
++   P(ctx, ", %s, %s) && ta%d == expected%d) {} ", mem_order, mem_order,
++     instr->def.index, instr->def.index);
+    P(ctx, "%s t%d = ta%d;\n", type, instr->def.index, instr->def.index);
+ }
+ 
+diff --git a/src/kosmickrisp/libkk/kk_draws.cl b/src/kosmickrisp/libkk/kk_draws.cl
+--- a/src/kosmickrisp/libkk/kk_draws.cl
++++ b/src/kosmickrisp/libkk/kk_draws.cl
+@@ -179,6 +179,8 @@
+          heap, in_draw, out_draw, mode, in_el_size_B, sizeof(uint32_t));
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
++   if (!out_ptr)
++      return;
+ 
+    uintptr_t in_ptr = (uintptr_t)(poly_index_buffer(
+       index_buffer, index_buffer_size_el, in_draw[2], in_el_size_B));
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1883,15 +1883,13 @@
+    if (data->indirect)
+       return UINT64_MAX;
+ 
+-   const uint32_t per_prim = mesa_vertices_per_prim(data->prim);
+    uint64_t size_B = 0u;
+    for (uint32_t i = 0u; i < data->draw_count; i++) {
+       const uint32_t count = data->indexed ? data->indexed_draws[i].indexCount
+                                            : data->draws[i].vertexCount;
+-      size_B += align64((uint64_t)u_decomposed_prims_for_vertices(
+-                           data->prim, count) *
+-                           per_prim * sizeof(uint32_t),
+-                        16u);
++      size_B += poly_unroll_reservation_B(data->prim, count, sizeof(uint32_t));
++      if (size_B >= KK_HEAP_SIZE_B)
++         return UINT64_MAX;
+    }
+    return size_B;
+ }
+@@ -1909,8 +1907,7 @@
+                struct kk_addr_range *indices)
+ {
+    if (direct_size_B < KK_HEAP_SIZE_B) {
+-      /* poly_heap_alloc_offs fails an allocation that reaches the size */
+-      const uint32_t size_B = direct_size_B + 16u;
++      const uint32_t size_B = direct_size_B;
+       struct kk_ptr mem = kk_pool_alloc(cmd, size_B, 16u);
+       struct kk_ptr heap = kk_pool_alloc(cmd, sizeof(struct poly_heap), 16u);
+       if (likely(mem.gpu && heap.gpu)) {
+diff --git a/src/poly/cl/restart.h b/src/poly/cl/restart.h
+--- a/src/poly/cl/restart.h
++++ b/src/poly/cl/restart.h
+@@ -137,21 +137,25 @@
+                            enum mesa_prim mode, uint in_index_size_B,
+                            uint out_index_size_B)
+ {
+-   /* Determine an upper bound on the memory required for the index buffer.
+-    * Restarts only decrease the unrolled index buffer size, so the maximum size
+-    * is the unrolled size when the input has no restarts.
+-    */
+-   uint max_prims = u_decomposed_prims_for_vertices(mode, in_draw[0]);
+-   uint max_verts = max_prims * mesa_vertices_per_prim(mode);
+-   uint alloc_size = max_verts * out_index_size_B;
++   /* Only lane zero allocates. poly_heap_alloc_offs can abort that lane
++    * before the broadcast barrier. Reserve against our own offset, not
++    * another group's later bottom, and never advance past the heap. */
++   uint64_t size_B = poly_unroll_reservation_B(mode, in_draw[0], out_index_size_B);
++   uint bottom = 0;
++   for (;;) {
++      if (size_B + bottom > heap->size) {
++         for (uint i = 0; i < 5; i++)
++            out_draw[i] = 0;
++         return NULL;
++      }
++      uint old = atomic_cmpxchg((volatile global uint *)&heap->bottom,
++                                bottom, bottom + (uint)size_B);
++      if (old == bottom)
++         break;
++      bottom = old;
++   }
++   uint old_heap_bottom_B = align(bottom, 16);
+ 
+-   /* Allocate unrolled index buffer.
+-    *
+-    * TODO: For multidraw, should be atomic. But multidraw+unroll isn't
+-    * currently wired up in any driver.
+-    */
+-   uint old_heap_bottom_B = poly_heap_alloc_offs(heap, alloc_size, 16);
+-
+    /* Setup most of the descriptor. Count will be determined after unroll. */
+    uint vertex_offset_idx = in_index_size_B > 0 ? 3 : 2;
+    out_draw[1] = in_draw[1];                           /* instance count */
+@@ -196,6 +200,8 @@
+    } else {
+       out_ptr = sub_group_broadcast(out_ptr, 0);
+    }
++   if (!out_ptr)
++      return;
+ 
+    uintptr_t in_ptr = (uintptr_t)(poly_index_buffer(
+       index_buffer, index_buffer_range_el, in_draw[2], in_index_size_B));
+diff --git a/src/poly/geometry.h b/src/poly/geometry.h
+--- a/src/poly/geometry.h
++++ b/src/poly/geometry.h
+@@ -115,6 +115,20 @@
+ static_assert(sizeof(struct poly_heap) == 4 * 4,
+               "struct poly_heap must be 4 words");
+ 
++/* The CPU sizes a private heap for direct draws. Each workgroup reserves
++ * its own alignment slack, even when its payload is a multiple of 16.
++ * Keep GPU-supplied counts wide until the reservation fits the heap. */
++static inline uint64_t
++poly_unroll_reservation_B(enum mesa_prim mode, uint32_t count, uint32_t index_B)
++{
++   /* The primitive helper takes a signed count. Even the most compact
++    * such draw cannot fit KosmicKrisp's 128 MiB heap. */
++   if (count > INT32_MAX)
++      return UINT32_MAX;
++   uint64_t prims = u_decomposed_prims_for_vertices(mode, count);
++   return prims * mesa_vertices_per_prim(mode) * index_B + 16;
++}
++
+ #ifdef __OPENCL_VERSION__
+ static inline uint
+ poly_heap_alloc_offs(global struct poly_heap *heap, uint size_B, uint align_B)
