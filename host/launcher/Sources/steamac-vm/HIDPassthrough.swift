@@ -223,6 +223,7 @@ final class HIDPassthrough {
     func start() -> Bool {
         failedOpenCount = 0
         loggedOpenFailures = false
+        HIDPlugIn.hold()
         let m = IOHIDManagerCreate(kCFAllocatorDefault, IOHIDManagerOptions.independentDevices.rawValue)
         IOHIDManagerSetDeviceMatchingMultiple(m, matching as CFArray)
         let ctx = Unmanaged.passUnretained(self).toOpaque()
@@ -479,6 +480,7 @@ final class HIDPassthrough {
         retire(d)
         if !devices.contains(where: { $0.puckSlot != nil }) { stopPuckTimer() }
         log("hid passthrough: \(d.identity.name) disconnected")
+        HIDPlugIn.check()
         onChange?()
     }
 
