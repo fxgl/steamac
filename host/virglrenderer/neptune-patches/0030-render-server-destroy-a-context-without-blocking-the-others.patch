@@ -1,0 +1,253 @@
+From: steamac <steamac@local>
+Subject: [PATCH] render-server: destroy a context without blocking the others (STEAMAC-8)
+
+A context was destroyed under renderer_mutex, which every context's commands,
+fences and blobs take, and the server joined its worker before serving the
+next request. vkDestroyDevice waits for running shader compiles. When a
+process with 180 MiB of MSL in Metal's compiler exited, all of SteamOS stopped
+until the compile was done: empty compile queue, one to nine programs running,
+no GPU work and no heartbeat (two reports on 1.12.1).
+
+Unlink the Venus context under the lock and destroy it after releasing it.
+Let the server continue at once and join the worker thread when it has
+finished: before the next worker is created, or at shutdown. The guest reuses
+context ids immediately, so a context whose id is still finishing gets a
+unique one; fence callbacks look contexts up by id.
+
+--- a/server/render_state.c
++++ b/server/render_state.c
+@@ -147,7 +147,19 @@
+ };
+ #endif
+ 
++#ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
++/* The guest reuses a context id at once, while the previous context with it may
++ * still be finishing (render_state_destroy_context). Everything here and in the
++ * renderer finds contexts by id, so give the new one an id of its own. */
+ static void
++render_state_make_id_unique(struct render_context *ctx)
++{
++   while (render_state_lookup_context(ctx->ctx_id))
++      ctx->ctx_id += 0x10000;
++}
++#endif
++
++static void
+ render_state_add_context(struct render_context *ctx)
+ {
+    SCOPE_LOCK_STATE();
+@@ -251,6 +263,9 @@
+ 
+    {
+       SCOPE_LOCK_RENDERER();
++#ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
++      render_state_make_id_unique(ctx);
++#endif
+       switch (capset_id) {
+ #ifdef ENABLE_VENUS
+       case VIRTGPU_DRM_CAPSET_VENUS:
+@@ -286,12 +301,15 @@
+    if (!ctx)
+       return;
+ 
++#ifdef ENABLE_VENUS
++   struct vkr_context *venus = NULL;
++#endif
+    {
+       SCOPE_LOCK_RENDERER();
+       switch (ctx->backend) {
+ #ifdef ENABLE_VENUS
+       case RENDER_BACKEND_VENUS:
+-         vkr_renderer_destroy_context(ctx_id);
++         venus = vkr_renderer_unlink_context(ctx_id);
+          break;
+ #endif
+ #ifdef ENABLE_NEPTUNE
+@@ -304,6 +322,14 @@
+       }
+    }
+ 
++#ifdef ENABLE_VENUS
++   /* Destroying a VkDevice waits for its GPU work and for running shader
++    * compiles, tens of seconds for a huge one. Every other context's commands
++    * need the renderer lock, so do not hold it meanwhile. */
++   if (venus)
++      vkr_renderer_finish_context(venus);
++#endif
++
+    render_state_remove_context(ctx);
+ }
+ 
+--- a/server/render_worker.c
++++ b/server/render_worker.c
+@@ -43,6 +43,8 @@
+ #endif
+ #ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
+ #include "c11/threads.h"
++#include <stdatomic.h>
++#include <stddef.h>
+ #endif
+ #include <unistd.h>
+ 
+@@ -64,6 +66,9 @@
+ struct render_worker {
+ #ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
+    thrd_t thread;
++   int (*thread_func)(void *thread_data);
++   /* thread_func returned: joining does not wait */
++   atomic_bool finished;
+ #endif
+ #if !defined(ENABLE_RENDER_SERVER_WORKER_THREAD) || defined(ENABLE_DARWIN_NEPTUNE_WORKER)
+    pid_t pid;
+@@ -364,10 +369,19 @@
+       if (worker->pid > 0 && !worker->reaped && render_worker_reap_neptune(worker, block))
+          return worker;
+    }
+-#else
+-   (void)jail;
+-   (void)block;
+ #endif
++   list_for_each_entry (struct render_worker, worker, &jail->workers, head) {
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++      if (worker->pid > 0)
++         continue;
++#endif
++      if (worker->destroyed && !worker->reaped &&
++          (block || atomic_load(&worker->finished))) {
++         thrd_join(worker->thread, NULL);
++         worker->reaped = true;
++         return worker;
++      }
++   }
+    return NULL;
+ #else
+    const int options = WEXITED | (block ? 0 : WNOHANG);
+@@ -689,12 +703,43 @@
+ 
+ #endif /* Darwin subprocess workers */
+ 
++#ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
++static int
++render_worker_thread_main(void *data)
++{
++   struct render_worker *worker = data;
++   const int ret = worker->thread_func(worker->thread_data);
++   atomic_store(&worker->finished, true);
++   return ret;
++}
++
++/* Free the records of destroyed workers whose threads have finished. */
++static void
++render_worker_jail_reap_threads(struct render_worker_jail *jail)
++{
++   list_for_each_entry_safe (struct render_worker, worker, &jail->workers, head) {
++#ifdef ENABLE_DARWIN_NEPTUNE_WORKER
++      if (worker->pid > 0)
++         continue;
++#endif
++      if (worker->destroyed && atomic_load(&worker->finished)) {
++         thrd_join(worker->thread, NULL);
++         worker->reaped = true;
++         render_worker_jail_remove_worker(jail, worker);
++      }
++   }
++}
++#endif
++
+ struct render_worker *
+ render_worker_create(struct render_worker_jail *jail,
+                      int (*thread_func)(void *thread_data),
+                      void *thread_data,
+                      size_t thread_data_size)
+ {
++#ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
++   render_worker_jail_reap_threads(jail);
++#endif
+    if (jail->worker_count >= jail->max_worker_count) {
+       render_log("too many workers");
+       return NULL;
+@@ -739,7 +784,8 @@
+    } else
+ #endif
+    {
+-      ok = thrd_create(&worker->thread, thread_func, worker->thread_data) == thrd_success;
++      worker->thread_func = thread_func;
++      ok = thrd_create(&worker->thread, render_worker_thread_main, worker) == thrd_success;
+    }
+ #elif defined(ENABLE_RENDER_SERVER_WORKER_MINIJAIL)
+    worker->pid = fork_minijail(jail->minijail);
+@@ -774,9 +820,12 @@
+    } else
+ #endif
+    {
+-      /* we trust the thread to clean up and exit in finite time */
+-      thrd_join(worker->thread, NULL);
+-      worker->reaped = true;
++      /* The thread cleans up and exits in finite time, but that includes the
++       * driver's running shader compiles. The guest's next context waits for
++       * this server, so leave the thread to a later reap. */
++      worker->destroyed = true;
++      render_worker_jail_reap_threads(jail);
++      return;
+    }
+ #else
+    /* kill to make sure the worker exits in finite time */
+--- a/src/venus/vkr_renderer.c
++++ b/src/venus/vkr_renderer.c
+@@ -145,19 +145,30 @@
+    return true;
+ }
+ 
+-void
+-vkr_renderer_destroy_context(uint32_t ctx_id)
++struct vkr_context *
++vkr_renderer_unlink_context(uint32_t ctx_id)
+ {
+-   TRACE_FUNC();
+-
+    struct vkr_context *ctx = vkr_renderer_lookup_context(ctx_id);
+-   if (!ctx)
+-      return;
++   if (ctx)
++      list_del(&ctx->head);
++   return ctx;
++}
+ 
+-   list_del(&ctx->head);
++void
++vkr_renderer_finish_context(struct vkr_context *ctx)
++{
++   TRACE_FUNC();
+    vkr_context_destroy(ctx);
+ }
+ 
++void
++vkr_renderer_destroy_context(uint32_t ctx_id)
++{
++   struct vkr_context *ctx = vkr_renderer_unlink_context(ctx_id);
++   if (ctx)
++      vkr_renderer_finish_context(ctx);
++}
++
+ bool
+ vkr_renderer_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size)
+ {
+--- a/src/venus/vkr_renderer.h
++++ b/src/venus/vkr_renderer.h
+@@ -44,6 +44,16 @@
+ void
+ vkr_renderer_destroy_context(uint32_t ctx_id);
+ 
++/* The first half of vkr_renderer_destroy_context, which needs the caller's
++ * renderer lock: no call finds the context any more. Finish it with
++ * vkr_context_destroy, which may wait for the driver, without that lock. */
++struct vkr_context;
++struct vkr_context *
++vkr_renderer_unlink_context(uint32_t ctx_id);
++
++void
++vkr_renderer_finish_context(struct vkr_context *ctx);
++
+ bool
+ vkr_renderer_submit_cmd(uint32_t ctx_id, void *cmd, uint32_t size);
+ 

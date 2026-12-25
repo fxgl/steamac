@@ -1,0 +1,81 @@
+From: steamac <steamac@local>
+Subject: [PATCH] render-server: keep a context's socket until the client has it
+
+The server sent the client's end of a new context's socket and closed its own
+copy at once, so for a moment only the message referred to it. macOS garbage
+collects such sockets when others close, and sometimes shut this one down: the
+client read EOF ("proxy: socket disconnected", "failed to get reply of blob
+0"), the worker's first reply failed with EINVAL, and the guest process got
+VK_ERROR_OUT_OF_HOST_MEMORY from vkCreateInstance.
+
+500 short Vulkan processes, four at a time: 1 failed before patch 0030, 17
+with its concurrent teardown. Close the copy at the client's next request,
+which it only sends after receiving this reply.
+
+--- a/server/render_client.c
++++ b/server/render_client.c
+@@ -226,7 +226,11 @@
+ 
+    ok = render_socket_send_reply_with_fds(&client->socket, &reply, sizeof(reply),
+                                           &remote_fd, 1);
+-   close(remote_fd);
++   /* Keep our copy until the client has received its own (render_client_dispatch).
++    * macOS collects sockets that only a message in flight refers to, and when
++    * another context's sockets close at that moment it can shut down this one:
++    * the client reads EOF and the worker's first reply fails with EINVAL. */
++   client->sent_fd = remote_fd;
+ 
+    return ok;
+ }
+@@ -278,6 +282,14 @@
+ #undef RENDER_CLIENT_DISPATCH
+    };
+ 
++static void
++render_client_close_sent_fd(struct render_client *client)
++{
++   if (client->sent_fd >= 0)
++      close(client->sent_fd);
++   client->sent_fd = -1;
++}
++
+ bool
+ render_client_dispatch(struct render_client *client)
+ {
+@@ -285,6 +297,8 @@
+    size_t req_size;
+    if (!render_socket_receive_request(&client->socket, &req, sizeof(req), &req_size))
+       return false;
++   /* the client waits for a create reply before its next request */
++   render_client_close_sent_fd(client);
+ 
+    if (req.header.op >= RENDER_CLIENT_OP_COUNT) {
+       render_log("invalid client op %d", req.header.op);
+@@ -315,6 +329,7 @@
+       render_client_clear_records(client);
+    }
+ 
++   render_client_close_sent_fd(client);
+    render_socket_fini(&client->socket);
+    free(client);
+ }
+@@ -328,6 +343,7 @@
+       return NULL;
+ 
+    client->server = srv;
++   client->sent_fd = -1;
+    render_socket_init(&client->socket, client_fd);
+ 
+    list_inithead(&client->context_records);
+--- a/server/render_client.h
++++ b/server/render_client.h
+@@ -15,6 +15,9 @@
+    uint32_t init_flags;
+ 
+    struct list_head context_records;
++
++   /* the context socket sent with the last create reply, or -1 */
++   int sent_fd;
+ };
+ 
+ struct render_client *
