@@ -1,0 +1,134 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: do not wait for large programs at creation (STEAMAC-8)
+
+0135 charged running programs to the budget too. On a 16 GB M4 (budget
+256 MiB) Metal compiled a program of 180 MiB of MSL for over 30 s, and the
+next one, 212 MiB, did not fit beside it: vkCreate*Pipelines waited on the
+ring thread. The guest's GPU queue waits for rings, so nothing in SteamOS
+drew until the launcher reported it as not responding.
+
+Programs of at least 1/8 of the budget now have a bound of their own, four
+budgets, and take no room from the others. The rest keep the shared budget
+that holds back floods. Log each large program with its application.
+
+REPRO_CASE=compile-memory giant: two programs of 1.2 MiB in a 1 MiB budget
+took 1.5 s to create, 20 small ones on another device up to 1.4 s. Now
+0.15 s and 3 ms, before either large one has compiled.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -2663,6 +2663,8 @@
+    uint32_t running_count;
+    uint64_t queued_bytes;
+    uint64_t running_bytes;
++   /* The part of both held by large programs (kk_compile_is_large) */
++   uint64_t large_bytes;
+    uint64_t budget_bytes;
+    uint64_t peak_bytes;
+    bool throttled;
+@@ -2713,18 +2715,56 @@
+    return (uint64_t)msl_bytes + sizeof(struct kk_shader);
+ }
+ 
++/* The budget is backpressure for floods of programs that compile in
++ * milliseconds. Metal takes tens of seconds for one of 100+ MiB of MSL, and a
++ * ring thread that waits for it in vkCreate*Pipelines can stop the guest's
++ * whole GPU queue. */
+ static bool
++kk_compile_is_large(uint64_t cost)
++{
++   return kk_pool.budget_bytes != 0 && cost >= kk_pool.budget_bytes / 8;
++}
++
++/* Large programs have a bound of their own, four budgets: their MSL exists
++ * already, so waiting would only save what Metal needs. Nothing else waits
++ * for them. */
++static bool
+ kk_compile_admit_locked(uint64_t cost, bool urgent)
+ {
+    const uint64_t budget = kk_pool.budget_bytes;
+    if (budget == 0)
+       return true;
+ 
+-   const uint64_t total = kk_compile_total_locked();
+-   return total <= budget && (cost <= budget - total || cost > budget || urgent);
++   if (kk_compile_is_large(cost)) {
++      return urgent || kk_pool.large_bytes == 0 ||
++             kk_pool.large_bytes + cost <= 4 * budget;
++   }
++
++   const uint64_t total = kk_compile_total_locked() - kk_pool.large_bytes;
++   return total <= budget && (cost <= budget - total || urgent);
+ }
+ 
+ static void
++kk_compile_large_added_locked(struct kk_device *dev, uint64_t cost)
++{
++   if (!kk_compile_is_large(cost))
++      return;
++   kk_pool.large_bytes += cost;
++   char app[64];
++   kk_device_app_name(dev, app, sizeof(app));
++   mesa_logi("kk: large program of %s: %" PRIu64 " KiB of MSL, %" PRIu64
++             " KiB in all large ones",
++             app, cost >> 10, kk_pool.large_bytes >> 10);
++}
++
++static void
++kk_compile_large_dropped_locked(uint64_t cost)
++{
++   if (kk_compile_is_large(cost))
++      kk_pool.large_bytes -= cost;
++}
++
++static void
+ kk_compile_peak_locked(void)
+ {
+    kk_pool.peak_bytes = MAX2(kk_pool.peak_bytes, kk_compile_total_locked());
+@@ -2737,6 +2777,7 @@
+    s->compile_queued = true;
+    kk_compile_counted_added(dev);
+    kk_pool.queued_bytes += cost;
++   kk_compile_large_added_locked(dev, cost);
+    kk_compile_peak_locked();
+    cnd_signal(&kk_pool.work);
+ }
+@@ -2813,6 +2854,7 @@
+       kk_pool.queued_bytes -= cost;
+    } else {
+       kk_compile_counted_added(dev);
++      kk_compile_large_added_locked(dev, cost);
+       kk_compile_peak_locked();
+    }
+    kk_pool.running_count++;
+@@ -2833,6 +2875,7 @@
+       mtx_lock(&kk_pool.mtx);
+    }
+    kk_pool.running_bytes -= cost;
++   kk_compile_large_dropped_locked(cost);
+    kk_pool.running_count--;
+    kk_compile_counted_dropped(dev);
+    /* Last: the device may go away once none of its programs compiles */
+@@ -2873,8 +2916,9 @@
+  * destroyed program stays queued until it is compiled: queues of 30,000 to
+  * 290,000 programs held 2.5 MiB each and the VM grew to 90-110 GiB until
+  * macOS killed it. The pool budgets 1/64 of the Mac's memory (64-512 MiB)
+- * for queued and running programs together; MESA_KK_COMPILE_QUEUE_MIB
+- * overrides it (0: no bound). */
++ * for queued and running programs together, apart from large ones
++ * (kk_compile_is_large); MESA_KK_COMPILE_QUEUE_MIB overrides it (0: no
++ * bound). */
+ static uint64_t
+ kk_compile_budget(void)
+ {
+@@ -3045,6 +3089,7 @@
+          mtx_lock(&kk_pool.mtx);
+       }
+       kk_pool.queued_bytes -= cost;
++      kk_compile_large_dropped_locked(cost);
+       kk_compile_counted_dropped(dev);
+       dropped = true;
+    }

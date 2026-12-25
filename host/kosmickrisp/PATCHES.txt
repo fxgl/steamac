@@ -579,3 +579,6 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0138       steamac: command queue errors print how many draws unroll_geometry rewrote and
              the largest one's input (STEAMAC-G: they reach Metal as indirect draws, which
              0127's largest direct draw leaves out). REPRO_CASE=provoking-last.
+  0139       steamac: programs of 1/8 of the compile budget or more get a bound of their own,
+             so creating a program no longer waits for one that Metal compiles for tens of
+             seconds (STEAMAC-8). Log them with their application. REPRO_CASE=compile-memory.

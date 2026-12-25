@@ -1,0 +1,19 @@
+#version 450
+// compile_pool.c, case giant: straight-line code, several hundred KiB of MSL per (N, SEED).
+layout(local_size_x = 1) in;
+layout(constant_id = 0) const uint N = 1;
+layout(constant_id = 1) const uint SEED = 0;
+layout(std430, set = 0, binding = 0) buffer Out { uint v[]; };
+layout(push_constant) uniform PC { uint slot; };
+
+#define S1 acc = acc * 1664525u + v[acc & 3u]; acc ^= (acc >> 13) + slot;
+#define S8 S1 S1 S1 S1 S1 S1 S1 S1
+#define S64 S8 S8 S8 S8 S8 S8 S8 S8
+#define S512 S64 S64 S64 S64 S64 S64 S64 S64
+
+void main()
+{
+	uint acc = SEED + N;
+	S512 S512 S512 S512
+	v[slot] = acc;
+}

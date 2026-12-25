@@ -25,6 +25,8 @@
  *                most about 1 MiB of programs is queued at once, and every program still compiles
  *   memory       two devices flood the same 1 MiB budget concurrently; queued and running bytes
  *                must fit together, and every program must compile
+ *   giant        two programs that do not fit the budget together, then small ones on another device:
+ *                creating them must not wait for the first giant's compile (one worker, 1 MiB budget)
  *   pressure     limit worker starts during a backlog, reopen slots at warning and normal,
  *                then cancel another backlog on device destruction and check the counters drain
  * Order is tested by host/kosmickrisp/test/compile_queue.c; run.sh runs this with the default thread count
@@ -716,6 +718,51 @@ case_memory(void)
 	return failed | expect_drained(done0 + 2 * memory_jobs, 0);
 }
 
+static void
+create_backlog(struct ctx *c, uint32_t base, uint32_t count)
+{
+	for (uint32_t i = 0; i < count; i++)
+		vkDestroyPipeline(c->dev, create_pipeline(c, prog_n(base, i) + 40, prog_seed(base, i)), NULL);
+}
+
+/* A ring thread that waits in vkCreate*Pipelines stops the guest's whole GPU queue. */
+static int
+case_giant(void)
+{
+	enum { small_jobs = 20 };
+	struct ctx a, b;
+	static const uint32_t code[] = {
+#include "compile_pool_giant.comp.inc"
+	};
+	ctx_init(&a, 4, 0);
+	ctx_init(&b, 4, 0);
+	VkShaderModuleCreateInfo sm = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(code), .pCode = code };
+	vkDestroyShaderModule(a.dev, a.module, NULL);
+	CK(vkCreateShaderModule(a.dev, &sm, NULL, &a.module));
+	uint32_t pending;
+	uint64_t done0, done[2], mem[MEMORY_FIELDS];
+	activity(&pending, &done0);
+	const double start = now_s();
+	for (uint32_t i = 0; i < 2; i++)
+		vkDestroyPipeline(a.dev, create_pipeline(&a, i, prog_seed(14, i)), NULL);
+	const double giants = now_s();
+	activity(&pending, &done[0]);
+	compile_memory(mem);
+	const uint64_t held = mem[QUEUED_BYTES] + mem[RUNNING_BYTES];
+	create_backlog(&b, 15, small_jobs);
+	const double small = now_s();
+	activity(&pending, &done[1]);
+	int failed = expect_drained(done0 + 2 + small_jobs, 1);
+	printf("     giants: %llu KiB held, created in %.0f ms with %llu compiled; "
+	       "%u small in %.0f ms with %llu compiled; all compiled after %.0f ms\n",
+	       held >> 10, (giants - start) * 1e3, done[0] - done0, small_jobs, (small - giants) * 1e3,
+	       done[1] - done0, (now_s() - start) * 1e3);
+	failed |= held <= mem[BUDGET_BYTES] || done[0] != done0 || done[1] != done0;
+	ctx_finish(&a);
+	ctx_finish(&b);
+	return failed;
+}
+
 static int
 wait_for_workers(uint32_t limit, bool reducing)
 {
@@ -737,13 +784,6 @@ wait_for_workers(uint32_t limit, bool reducing)
 	printf("     worker limit=%llu, running=%llu, backlog=%llu (wanted progress with %u workers)\n",
 	       mem[WORKER_LIMIT], mem[RUNNING_COUNT], mem[QUEUED_BYTES], limit);
 	return 1;
-}
-
-static void
-create_backlog(struct ctx *c, uint32_t base, uint32_t count)
-{
-	for (uint32_t i = 0; i < count; i++)
-		vkDestroyPipeline(c->dev, create_pipeline(c, prog_n(base, i) + 40, prog_seed(base, i)), NULL);
 }
 
 static int
@@ -894,8 +934,8 @@ int
 main(int argc, char **argv)
 {
 	if (argc < 2 || argc > 4 ||
-	    (argc == 3 && strcmp(argv[2], "draws") && strcmp(argv[2], "flood") && strcmp(argv[2], "memory") && strcmp(argv[2], "pressure"))) {
-		fprintf(stderr, "usage: %s <compile_pool.spv> [draws | flood | memory | pressure | cache_file save|standalone|warm|cold]\n",
+	    (argc == 3 && strcmp(argv[2], "draws") && strcmp(argv[2], "flood") && strcmp(argv[2], "memory") && strcmp(argv[2], "giant") && strcmp(argv[2], "pressure"))) {
+		fprintf(stderr, "usage: %s <compile_pool.spv> [draws | flood | memory | giant | pressure | cache_file save|standalone|warm|cold]\n",
 		        argv[0]);
 		return 2;
 	}
@@ -931,6 +971,8 @@ main(int argc, char **argv)
 				report("the driver's pressure and memory hooks were found", 1);
 			else if (!strcmp(argv[2], "memory"))
 				report("two concurrent devices share queued and running memory", case_memory());
+			else if (!strcmp(argv[2], "giant"))
+				report("creating programs does not wait for a giant one", case_giant());
 			else if (threads && atoi(threads) > 0)
 				report("pressure limits, recovery and cancellation", case_pressure(atoi(threads)));
 			else
