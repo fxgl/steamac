@@ -128,6 +128,11 @@ grep -q 'fx-progress-agent sleep suspend$' "$ST/usr/lib/systemd/system/systemd-s
     && grep -q '^PathExists=/home/steamos/.local/share/steamac/reclaim-request$' \
         "$ST/usr/lib/systemd/system/fx-reclaim-memory.path" \
     || { echo "[layer] fx-reclaim-memory (reclaim-memory script / path+service / multi-user wants) missing" >&2; exit 1; }
+# Out of memory: systemd-oomd ends the game instead of letting the VM stand still.
+[[ -L $ST/usr/lib/systemd/system/multi-user.target.wants/systemd-oomd.service ]] \
+    && grep -q '^SwapUsedLimit=95%$' "$ST/usr/lib/systemd/oomd.conf.d/50-steamac.conf" \
+    && grep -q '^ManagedOOMSwap=kill$' "$ST/usr/lib/systemd/user/app.slice.d/50-steamac-oom.conf" \
+    || { echo "[layer] systemd-oomd (multi-user wants / limit / app.slice drop-in) missing" >&2; exit 1; }
 
 # Sanity: the pieces the initramfs and the A/B flow depend on.
 for f in usr/bin/splctl usr/lib/rauc/post-install.sh usr/lib/steamac/kernelsetup.sh \

@@ -57,13 +57,20 @@ and warns when custom VM memory leaves less than 2 GiB for graphics or exceeds t
 Both KosmicKrisp and MoltenVK advertise this budget through Venus's device-local heap and,
 when enabled, `VK_EXT_memory_budget`; zink's GL memory queries and DXVK/vkd3d therefore see
 the same smaller heap instead of the entire Mac's unified RAM (STEAMAC-S).
-`steamac.gpu_mib=` also updates Steam's VRAM-report layer. This guides games' texture budgets;
-it is not a hard allocation cap and cannot prevent every OOM if a game ignores it or other
-Mac apps consume the reserve. Lower VM RAM or texture settings in that case.
+`steamac.gpu_mib=` also updates Steam's VRAM-report layer. This guides games' texture budgets,
+and a game may go past it. When all programs in SteamOS together hold three quarters of the memory
+macOS recommends for graphics (or the budget, if that is larger), further allocations fail with
+`VK_ERROR_OUT_OF_DEVICE_MEMORY`: the game that asks gets the error, instead of macOS dropping the
+graphics of every program, Steam included. `launcher.log` names the program and its total from
+4 GiB on. Lower the texture settings or VM RAM in that case.
 For a throwaway-VM check, `--cmdline '… steamac.gpu_mib=3072'` overrides both host and guest
 reporting; `host/virglrenderer/test/memory_budget.c` queries heaps/budgets and fills real GPU
 buffers up to the advertised heap (run with `VN_DEBUG=mem_budget` to expose the budget extension;
 Venus leaves it disabled by default). Never run the allocation test on the developer's disk.
+
+**When SteamOS itself runs out of memory, it closes the game.** With less than 5% of both the VM
+RAM and its compressed swap left, SteamOS ends the game that swapped the most instead of standing
+still for minutes; Steam keeps running. Give the VM more RAM if a game closes this way.
 
 **RAM that SteamOS frees goes back to macOS.** SteamOS reports the memory it frees (after a game
 closes, for example) through free page reporting, and the launcher swaps those 2 MiB blocks for

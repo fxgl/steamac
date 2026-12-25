@@ -49,11 +49,17 @@ Gamescope 在任何刷新率下都[屏蔽 4096 × 2160 这一特定分辨率](ht
 KosmicKrisp 和 MoltenVK 都通过 Venus 的 device-local 堆以及启用后的 `VK_EXT_memory_budget`
 通告此预算，因此 zink 的 GL 内存查询与 DXVK/vkd3d 看到的是同一个较小堆，
 而非 Mac 全部统一内存（STEAMAC-S）。`steamac.gpu_mib=` 也会更新 Steam 的显存报告层。
-这用于引导游戏的纹理预算，并非硬性分配上限：游戏忽略预算或其他 Mac 应用占用预留内存时，
-仍可能内存不足。此时请降低虚拟机内存或纹理设置。
+这用于引导游戏的纹理预算，游戏仍可能超出。当 SteamOS 中所有程序合计占用 macOS 建议图形内存的四分之三
+（若预算更大，则以预算为准）时，后续分配会返回 `VK_ERROR_OUT_OF_DEVICE_MEMORY`：
+只有发出请求的游戏收到错误，而不会让包括 Steam 在内的所有程序失去图形。
+从 4 GiB 起，`launcher.log` 会记录程序名称及其占用总量。此时请降低纹理设置或虚拟机内存。
 在临时虚拟机中测试时，`--cmdline '… steamac.gpu_mib=3072'` 可覆盖宿主和客户机的报告值；
 `host/virglrenderer/test/memory_budget.c` 查询堆和预算，并分配真实 GPU 缓冲直至通告的堆容量
 （用 `VN_DEBUG=mem_budget` 暴露预算扩展；Venus 默认不启用）。切勿在开发者的磁盘上运行该分配测试。
+
+**SteamOS 自身内存耗尽时会关闭游戏。** 当虚拟机内存和压缩交换空间都只剩不到 5% 时，
+SteamOS 会结束换出最多的游戏，而不是卡住数分钟；Steam 会继续运行。
+如果游戏因此关闭，请为虚拟机分配更多内存。
 
 **SteamOS 释放的内存会还给 macOS。** SteamOS 通过 free page reporting 报告它释放的内存
 （例如游戏关闭之后），启动器把这些 2 MiB 的块换成全新的内存，因此活动监视器中启动器的占用会下降，
