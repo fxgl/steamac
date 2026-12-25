@@ -58,6 +58,12 @@
 # host-only ring harness); reply-resource.py and context-diagnostics.py still pass.
 # Patch 0025 distinguishes returned failures from asynchronous pipeline placeholders
 # using the wire reply flag, and identifies failed pipelines and image views (STEAMAC-G).
+# Patch 0027 refuses device memory once all contexts together hold 3/4 of Metal's working set
+# (only for an allocation whose guest waits for the result, guest/mesa 0007) and logs which
+# program holds how much from 4 GiB on. VKR_GPU_LIMIT_MIB overrides the limit, 0 disables it.
+# With --neptune, 0030 destroys a context without blocking the other contexts' commands and
+# 0031 keeps a new context's socket open until the client has it;
+# test/exit_while_compiling.c checks 0030 in a guest.
 #
 # Installation never rewrites a file in place (a running VM may have the dylib mapped): meson
 # installs into a staging DESTDIR and every file is moved into work/out/host (new inode).

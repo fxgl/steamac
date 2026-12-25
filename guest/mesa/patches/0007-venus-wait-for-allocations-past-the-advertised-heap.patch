@@ -1,0 +1,82 @@
+From: steamac <steamac@local>
+Subject: [PATCH] venus: wait for allocations past the advertised heap (STEAMAC-G)
+
+vkAllocateMemory is submitted without waiting, so it always succeeds in the
+guest. A game that fills memory until the driver refuses (BeamNG: 17-24 GiB
+on 16 GB Macs) never saw a refusal, and Metal ran out for every guest process.
+
+Count the device's own live memory. Up to the heap size nothing changes; past
+it wait for the host's result, which virglrenderer patch 0027 can turn into
+VK_ERROR_OUT_OF_DEVICE_MEMORY. Imports add no memory and are not counted.
+
+--- a/src/virtio/vulkan/vn_device.h
++++ b/src/virtio/vulkan/vn_device.h
+@@ -47,6 +47,9 @@
+ 
+    simple_mtx_t mutex;
+    struct list_head chains;
++
++   /* Bytes of live, not imported VkDeviceMemory (vn_device_memory_must_wait) */
++   uint64_t memory_allocated;
+ };
+ VK_DEFINE_HANDLE_CASTS(vn_device,
+                        base.vk.base,
+--- a/src/virtio/vulkan/vn_device_memory.c
++++ b/src/virtio/vulkan/vn_device_memory.c
+@@ -24,6 +24,25 @@
+ 
+ /* device memory commands */
+ 
++/* An async allocation cannot fail: the application already has the memory.
++ * Once the device holds more than the heap the host advertises, wait for the
++ * result so that the host can refuse and the application can cope.
++ */
++static bool
++vn_device_memory_must_wait(struct vn_device *dev,
++                           const VkMemoryAllocateInfo *alloc_info)
++{
++   if (VN_PERF(NO_ASYNC_MEM_ALLOC))
++      return true;
++
++   const VkPhysicalDeviceMemoryProperties *props =
++      &dev->physical_device->memory_properties;
++   const uint32_t heap =
++      props->memoryTypes[alloc_info->memoryTypeIndex].heapIndex;
++   return p_atomic_read(&dev->memory_allocated) + alloc_info->allocationSize >
++          props->memoryHeaps[heap].size;
++}
++
+ static inline VkResult
+ vn_device_memory_alloc_simple(struct vn_device *dev,
+                               struct vn_device_memory *mem,
+@@ -31,7 +50,7 @@
+ {
+    VkDevice dev_handle = vn_device_to_handle(dev);
+    VkDeviceMemory mem_handle = vn_device_memory_to_handle(mem);
+-   if (VN_PERF(NO_ASYNC_MEM_ALLOC)) {
++   if (vn_device_memory_must_wait(dev, alloc_info)) {
+       return vn_call_vkAllocateMemory(dev->primary_ring, dev_handle,
+                                       alloc_info, NULL, &mem_handle);
+    }
+@@ -382,8 +401,10 @@
+                                                import_fd_info->fd);
+    } else {
+       result = vn_device_memory_alloc(dev, mem, pAllocateInfo);
+-      if (result == VK_SUCCESS)
++      if (result == VK_SUCCESS) {
++         p_atomic_add(&dev->memory_allocated, mem->base.vk.size);
+          vn_wsi_memory_info_init(mem, pAllocateInfo);
++      }
+    }
+ 
+    vn_device_memory_emit_report(dev, mem, /* is_alloc */ true, result);
+@@ -410,6 +431,9 @@
+ 
+    vn_device_memory_emit_report(dev, mem, /* is_alloc */ false, VK_SUCCESS);
+ 
++   if (!mem->base.vk.import_handle_type && !mem->base.vk.ahardware_buffer)
++      p_atomic_add(&dev->memory_allocated, -(int64_t)mem->base.vk.size);
++
+    /* ensure renderer side import still sees the resource */
+    vn_device_memory_bo_fini(dev, mem);
+ 

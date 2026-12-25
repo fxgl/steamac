@@ -41,8 +41,8 @@ enum VMSizing {
     }
 
     /// Shared by both host Vulkan drivers and the guest's VRAM reporting layer. This is
-    /// an advertised working-set budget, not an allocation cap: Venus allocations are
-    /// asynchronous, so rejecting them here would kill the guest context, not return OOM.
+    /// an advertised working-set budget; the host refuses memory only later, at 3/4 of
+    /// Metal's working set for all programs together (host/virglrenderer 0027).
     static func gpuBudgetMiB(memMiB: Int, host: Host = .current) -> Int {
         let remaining = Int(host.memBytes >> 20) - memMiB - hostReserveMiB(host)
         return min(16384, max(256, remaining / 256 * 256))

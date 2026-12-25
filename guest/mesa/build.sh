@@ -10,6 +10,8 @@
 #   0006 zink: a swap interval change selects the present mode per present
 #        (VK_EXT_swapchain_maintenance1) instead of recreating the swapchain (Noita
 #        switches vsync off and on at runtime; its cursor jumped under gamescope).
+#   0007 Venus: an allocation past the advertised heap waits for the host's result, so
+#        virglrenderer 0027 can refuse it (asynchronous allocations cannot report failure).
 #   aarch64 (native: Steam, Proton ARM64EC/WoW64 unix side, gamescope, zink)
 #   x86_64 + i386 (FEX-emulated x86 apps; installed into the fex-mesa pressure-vessel provider),
 #   plus the x86_64 fault reporter for emulated games (/usr/lib/steamac/x86_64/fault-report.so)

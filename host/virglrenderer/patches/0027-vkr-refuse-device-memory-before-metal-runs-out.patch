@@ -1,0 +1,201 @@
+From: steamac <steamac@local>
+Subject: [PATCH] vkr: refuse device memory before Metal runs out (STEAMAC-G)
+
+18 of 29 GPU OutOfMemory reports in a month had 1000 to 5500 live allocations,
+up to 26 GiB on a 16 GB Mac; every one that named its applications listed
+BeamNG. The advertised heap (0016, 4 GiB there) was only advice: nothing
+failed until Metal did, and then in every guest context, Steam's interface
+included.
+
+Fail an allocation with VK_ERROR_OUT_OF_DEVICE_MEMORY once all contexts
+together would hold more than 3/4 of Metal's recommended working set, but
+never less than the advertised budget. Only if the guest waits for the reply,
+which guest Mesa patch 0007 makes it do past the advertised heap: an async
+allocation cannot fail without losing the context, so those go on as before.
+VKR_GPU_LIMIT_MIB overrides the limit for tests.
+
+Log a context that holds 4 GiB or more, and each further 2 GiB, with its
+name and allocation count, and the refusals.
+
+--- a/src/venus/vkr_context.h
++++ b/src/venus/vkr_context.h
+@@ -115,6 +115,12 @@
+    struct vkr_instance *instance;
+    char *instance_name;
+ 
++   /* live VkDeviceMemory of this context (vkr_device_memory_count) */
++   atomic_uint_fast64_t memory_bytes;
++   atomic_uint_fast64_t memory_count;
++   atomic_uint_fast64_t memory_logged;
++   atomic_uint_fast64_t memory_refused;
++
+    struct list_head head;
+    struct vulkan_library vulkan_library;
+ };
+--- a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
+@@ -38,7 +38,60 @@
+    values[3] = atomic_load_explicit(&deferred_shm_bytes, memory_order_relaxed);
+ }
+ 
++#define VKR_MEMORY_LOG_STEP ((uint64_t)2 << 30)
++
++/* Name the application in logs from 4 GiB on, once per further 2 GiB: at a GPU
++ * OutOfMemory the failing command buffer belongs to whoever drew next. */
++static void
++vkr_device_memory_count(struct vkr_context *ctx, uint64_t size)
++{
++   atomic_fetch_add_explicit(&live_memory_bytes, size, memory_order_relaxed);
++   atomic_fetch_add_explicit(&live_memory_count, 1, memory_order_relaxed);
++   const uint64_t count =
++      atomic_fetch_add_explicit(&ctx->memory_count, 1, memory_order_relaxed) + 1;
++   const uint64_t bytes =
++      atomic_fetch_add_explicit(&ctx->memory_bytes, size, memory_order_relaxed) + size;
++
++   const uint64_t step = bytes / VKR_MEMORY_LOG_STEP;
++   uint64_t logged = atomic_load_explicit(&ctx->memory_logged, memory_order_relaxed);
++   if (step >= 2 && step > logged &&
++       atomic_compare_exchange_strong(&ctx->memory_logged, &logged, step)) {
++      vkr_log("context %u (%s) holds %" PRIu64 " MiB of device memory in %" PRIu64
++              " allocations; %" PRIu64 " MiB in all contexts",
++              ctx->ctx_id, ctx->debug_name, bytes >> 20, count,
++              (uint64_t)atomic_load_explicit(&live_memory_bytes, memory_order_relaxed) >> 20);
++   }
++}
++
++/* VK_ERROR_OUT_OF_DEVICE_MEMORY instead of letting Metal run out. Only when the
++ * guest waits for the result: it does past the advertised heap size (guest Mesa
++ * patch 0007). An async allocation has no way to report the failure. */
+ static bool
++vkr_device_memory_refuse(struct vkr_context *ctx,
++                         const struct vn_dispatch_context *dispatch,
++                         const struct vkr_physical_device *physical_dev,
++                         uint64_t size)
++{
++   const uint64_t limit = physical_dev->memory_limit;
++   const uint64_t live = atomic_load_explicit(&live_memory_bytes, memory_order_relaxed);
++   const struct vkr_cs_decoder *dec = (const struct vkr_cs_decoder *)dispatch->decoder;
++   if (!limit || !dec->command_has_reply || (live < limit && size <= limit - live))
++      return false;
++
++   const uint64_t refused =
++      atomic_fetch_add_explicit(&ctx->memory_refused, 1, memory_order_relaxed) + 1;
++   if (!(refused & (refused - 1))) {
++      vkr_log("context %u (%s): out of device memory: %" PRIu64 " KiB refused (%" PRIu64
++              " so far); it holds %" PRIu64 " MiB, all contexts %" PRIu64 " of %" PRIu64
++              " MiB",
++              ctx->ctx_id, ctx->debug_name, size >> 10, refused,
++              (uint64_t)atomic_load_explicit(&ctx->memory_bytes, memory_order_relaxed) >> 20,
++              live >> 20, limit >> 20);
++   }
++   return true;
++}
++
++static bool
+ vkr_get_fd_info_from_resource_info(const struct vkr_resource *res,
+                                    const VkImportMemoryResourceInfoMESA *res_info,
+                                    VkImportMemoryFdInfoKHR *out)
+@@ -412,6 +465,14 @@
+       return;
+    }
+ 
++   /* an import adds no memory */
++   if (!vkr_find_struct(alloc_info->pNext,
++                        VK_STRUCTURE_TYPE_IMPORT_MEMORY_RESOURCE_INFO_MESA) &&
++       vkr_device_memory_refuse(ctx, dispatch, physical_dev, alloc_info->allocationSize)) {
++      args->ret = VK_ERROR_OUT_OF_DEVICE_MEMORY;
++      return;
++   }
++
+    VkExportMemoryAllocateInfo *export_info =
+       vkr_find_struct(alloc_info->pNext, VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO);
+    uint32_t valid_fd_types = 0;
+@@ -684,6 +745,7 @@
+    }
+ 
+    mem->device = dev;
++   mem->context = ctx;
+    mem->might_export = might_export;
+    mem->property_flags = property_flags;
+    mem->valid_fd_types = valid_fd_types;
+@@ -692,8 +754,7 @@
+    mem->shm = shm;
+    mem->allocation_size = alloc_info->allocationSize;
+    mem->memory_type_index = mem_type_index;
+-   atomic_fetch_add_explicit(&live_memory_bytes, mem->allocation_size, memory_order_relaxed);
+-   atomic_fetch_add_explicit(&live_memory_count, 1, memory_order_relaxed);
++   vkr_device_memory_count(ctx, mem->allocation_size);
+ }
+ 
+ static void
+@@ -719,7 +780,14 @@
+    args->ret = VK_SUCCESS;
+    vkr_device_memory_allocate(dispatch, args);
+ 
+-   if (args->ret != VK_SUCCESS) {
++   const struct vkr_cs_decoder *dec = (const struct vkr_cs_decoder *)dispatch->decoder;
++   if (args->ret != VK_SUCCESS && dec->command_has_reply) {
++      /* the guest waits and hands the error to the application */
++      if (args->ret != VK_ERROR_OUT_OF_DEVICE_MEMORY)
++         vkr_log("vkAllocateMemory failed: VkResult %d, size %" PRIu64
++                 ", memory type %u, import %s; the guest was told",
++                 args->ret, (uint64_t)size, mem_type_index, import_kind);
++   } else if (args->ret != VK_SUCCESS) {
+       const struct vkr_resource *res = res_id ? vkr_context_get_resource(ctx, res_id) : NULL;
+       /* Venus submits vkAllocateMemory without waiting for the reply (Mesa's
+        * vn_device_memory_alloc_simple; only VN_PERF=no_async_mem_alloc waits): the guest
+@@ -966,6 +1034,9 @@
+ {
+    atomic_fetch_sub_explicit(&live_memory_bytes, mem->allocation_size, memory_order_relaxed);
+    atomic_fetch_sub_explicit(&live_memory_count, 1, memory_order_relaxed);
++   atomic_fetch_sub_explicit(&mem->context->memory_bytes, mem->allocation_size,
++                             memory_order_relaxed);
++   atomic_fetch_sub_explicit(&mem->context->memory_count, 1, memory_order_relaxed);
+    if (mem->shm) {
+       struct vkr_device *dev = mem->device;
+ 
+--- a/src/venus/vkr_device_memory.h
++++ b/src/venus/vkr_device_memory.h
+@@ -36,6 +36,7 @@
+    struct vkr_object base;
+ 
+    struct vkr_device *device;
++   struct vkr_context *context;
+ 
+    bool might_export;
+ 
+--- a/src/venus/vkr_physical_device.c
++++ b/src/venus/vkr_physical_device.c
+@@ -246,6 +246,20 @@
+       local_heaps += !!(props->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT);
+    if (!local_heaps)
+       return;
++
++   /* The heap is Metal's recommended working set, 3/4 of the Mac's RAM. Past it
++    * command buffers fail with OutOfMemory in every guest context, Steam's
++    * interface included. Stop earlier: the VM's RAM is not in that number. */
++   VkDeviceSize working_set = 0;
++   for (uint32_t i = 0; i < props->memoryHeapCount; i++) {
++      if (props->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
++         working_set += props->memoryHeaps[i].size;
++   }
++   physical_dev->memory_limit = MAX2(working_set / 4 * 3, (VkDeviceSize)mib << 20);
++   const char *override = getenv("VKR_GPU_LIMIT_MIB"); /* tests; 0: no limit */
++   if (override && *override)
++      physical_dev->memory_limit = (VkDeviceSize)strtoull(override, NULL, 10) << 20;
++
+    const VkDeviceSize limit = ((VkDeviceSize)mib << 20) / local_heaps;
+    for (uint32_t i = 0; i < props->memoryHeapCount; i++) {
+       VkMemoryHeap *heap = &props->memoryHeaps[i];
+--- a/src/venus/vkr_physical_device.h
++++ b/src/venus/vkr_physical_device.h
+@@ -34,6 +34,9 @@
+    VkDeviceSize min_imported_host_pointer_alignment;
+ 
+    VkPhysicalDeviceMemoryProperties memory_properties;
++   /* Live VkDeviceMemory of the whole process past which an allocation the guest
++    * waits for fails (vkr_device_memory_refuse); 0: never */
++   VkDeviceSize memory_limit;
+    VkPhysicalDeviceIDProperties id_properties;
+    VkDriverId driver_id;
+    bool is_dma_buf_fd_export_supported;
