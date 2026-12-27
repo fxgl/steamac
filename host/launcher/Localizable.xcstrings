@@ -1048,19 +1048,19 @@
         }
       }
     },
-    "Not enough ratings from Macs like yours or smaller yet: %lld of %lld needed." : {
+    "No ratings from Macs like yours or smaller yet." : {
       "comment" : "Mac compatibility badge tooltip",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пока мало оценок с таких же или менее мощных Mac: %lld из %lld необходимых."
+            "value" : "С таких же или менее мощных Mac оценок пока нет."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "来自与你相同或更低配置 Mac 的评分还不够：%lld / %lld。"
+            "value" : "与你相同或更低配置的 Mac 上暂无评分。"
           }
         }
       }
@@ -1098,19 +1098,19 @@
         }
       }
     },
-    "Ratings from %lld players on Macs like yours or smaller: runs well %lld, with issues %lld, unplayable or won't start %lld." : {
-      "comment" : "Mac compatibility badge tooltip; total ratings, then the count of each verdict",
+    "Ratings from Macs like yours or smaller, %lld in all: runs well %lld, playable with issues %lld, unplayable %lld, does not start %lld." : {
+      "comment" : "Mac compatibility badge tooltip; total ratings, then the count of each rating",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Оценки %lld игроков на таких же или менее мощных Mac: работает хорошо — %lld, с проблемами — %lld, неиграбельна или не запускается — %lld."
+            "value" : "Оценки с таких же или менее мощных Mac, всего %lld: работает хорошо — %lld, есть проблемы — %lld, неиграбельна — %lld, не запускается — %lld."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "来自 %lld 位玩家在与你相同或更低配置 Mac 上的评分：运行良好 %lld，有问题 %lld，无法游玩或无法启动 %lld。"
+            "value" : "与你相同或更低配置 Mac 上的评分，共 %lld 条：运行良好 %lld，可玩但有问题 %lld，无法游玩 %lld，无法启动 %lld。"
           }
         }
       }

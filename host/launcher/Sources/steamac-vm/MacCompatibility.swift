@@ -9,8 +9,10 @@ import SwiftUI
 /// (`ratings` of GET /v1/games/<appid> with the My Mac filters). Nothing is fetched for the badge on
 /// its own. The rule (manual/settings.md, "Mac compatibility badge"):
 ///  1. This Mac's rating is "Starts, but unplayable" or "Does not start": red, whatever others say.
-///  2. At least `minimumRatings` community ratings (the service keeps one per install and game): the
-///     largest of well / issues / unplayable + no_start; a tie goes to the worse tier.
+///  2. Any community rating (the service keeps one per install and game): the statistics page's
+///     verdict (docs/assets/games.js `verdict()`), so the launcher and the page never disagree: the
+///     rating most players gave, ties going to the earlier of well, issues, unplayable, no_start;
+///     unplayable and no_start are both red.
 ///  3. This Mac's rating is "Runs well" or "Playable with issues": green or yellow.
 ///  4. Otherwise: not rated yet. Sessions alone never colour the badge: a window appearing is not
 ///     evidence that a game plays (an error dialog opens one too), nor its absence that it cannot start.
@@ -37,9 +39,6 @@ struct MacCompatibility: Equatable {
         }
     }
 
-    /// Community ratings needed before they colour the badge.
-    static let minimumRatings = 2
-
     let tier: Tier
     /// The tooltip: which ratings the badge comes from.
     let reason: String
@@ -47,10 +46,16 @@ struct MacCompatibility: Equatable {
     /// The rule above. `community` is nil until the player asked the service (and after the Games tab reopens).
     static func tier(local: GameRating?, community: Ratings?) -> Tier {
         if local == .unplayable || local == .noStart { return .unplayable }
-        if let c = community, c.total >= minimumRatings {
-            let bad = c.unplayable + c.noStart
-            if bad >= c.issues && bad >= c.well { return .unplayable }
-            return c.issues >= c.well ? .knownIssues : .runsWell
+        if let c = community, c.total > 0 {
+            // games.js verdict(): a later rating wins only with strictly more players.
+            var verdict = (GameRating.well, c.well)
+            for (rating, count) in [(GameRating.issues, c.issues), (.unplayable, c.unplayable), (.noStart, c.noStart)]
+            where count > verdict.1 { verdict = (rating, count) }
+            switch verdict.0 {
+            case .well: return .runsWell
+            case .issues: return .knownIssues
+            case .unplayable, .noStart: return .unplayable
+            }
         }
         switch local {
         case .well: return .runsWell
@@ -70,12 +75,11 @@ struct MacCompatibility: Equatable {
             lines.append(String(localized: "This game has no rating on this Mac yet.", comment: "Mac compatibility badge tooltip"))
         }
         if let c = community {
-            if c.total >= MacCompatibility.minimumRatings {
-                lines.append(String(localized: "Ratings from \(c.total) players on Macs like yours or smaller: runs well \(c.well), with issues \(c.issues), unplayable or won't start \(c.unplayable + c.noStart).",
-                                    comment: "Mac compatibility badge tooltip; total ratings, then the count of each verdict"))
+            if c.total > 0 {
+                lines.append(String(localized: "Ratings from Macs like yours or smaller, \(c.total) in all: runs well \(c.well), playable with issues \(c.issues), unplayable \(c.unplayable), does not start \(c.noStart).",
+                                    comment: "Mac compatibility badge tooltip; total ratings, then the count of each rating"))
             } else {
-                lines.append(String(localized: "Not enough ratings from Macs like yours or smaller yet: \(c.total) of \(MacCompatibility.minimumRatings) needed.",
-                                    comment: "Mac compatibility badge tooltip"))
+                lines.append(String(localized: "No ratings from Macs like yours or smaller yet.", comment: "Mac compatibility badge tooltip"))
             }
         } else {
             lines.append(String(localized: "Get Recommendation also fetches ratings from Macs like yours or smaller.", comment: "Mac compatibility badge tooltip"))
@@ -103,12 +107,13 @@ struct MacCompatibility: Equatable {
             (.noStart, R(well: 9), .unplayable, "own no_start overrides the community"),
             (.unplayable, R(well: 9), .unplayable, "own unplayable overrides the community"),
             (.well, R(well: 1, issues: 3), .knownIssues, "community wins over an own good rating"),
-            (nil, R(well: 1), .notRated, "one community rating is not enough"),
-            (.issues, R(well: 1), .knownIssues, "too few community ratings: own rating"),
+            (nil, R(well: 1), .runsWell, "one community rating counts, as on the statistics page"),
+            (.issues, R(), .knownIssues, "no community ratings: own rating"),
             (nil, R(well: 9, issues: 3), .runsWell, "community majority"),
-            (nil, R(well: 2, issues: 2), .knownIssues, "tie goes to the worse tier"),
-            (nil, R(well: 3, unplayable: 1, noStart: 2), .unplayable, "unplayable and no_start count together, tie"),
-            (nil, R(issues: 1, noStart: 1), .unplayable, "tie goes to the worse tier"),
+            (nil, R(well: 2, issues: 2), .runsWell, "tie goes to the earlier rating, as games.js verdict()"),
+            (nil, R(well: 8, issues: 8, unplayable: 4, noStart: 4), .runsWell, "unplayable and no_start are not added up"),
+            (nil, R(well: 1, unplayable: 3, noStart: 2), .unplayable, "unplayable majority"),
+            (nil, R(issues: 1, noStart: 2), .unplayable, "no_start majority is red too"),
             (nil, R(), .notRated, "no reports"),
         ]
         var failures: [String] = []
