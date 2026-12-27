@@ -47,7 +47,8 @@ struct GamesTab: View {
                 } else {
                     ForEach(games) { game in
                         VStack(alignment: .leading, spacing: 10) {
-                            GameStatsRow(game: game, store: store, sharingOn: settings.shareGameStats)
+                            GameStatsRow(game: game, store: store, sharingOn: settings.shareGameStats,
+                                         community: recommendations.community[game.appid])
                             GameProfileRow(appid: game.appid, recommendations: recommendations)
                         }
                         .padding(.vertical, 6)
@@ -59,6 +60,7 @@ struct GamesTab: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Ratings are optional. Sessions and ratings are uploaded only for games with sharing enabled.")
                     if !games.isEmpty {
+                        Text("The badge next to each game comes from your own rating on this Mac; after Get Recommendation it also counts ratings from Macs like yours or smaller.")
                         Text("Recommendations aren't fetched automatically. Get Recommendation and Retry send the game's Steam App ID and this Mac's RAM, GPU core count, and performance core count to the statistics service, even with sharing off.")
                     }
                 }
@@ -168,11 +170,17 @@ private struct GameStatsRow: View {
     let game: GameStatsStore.Game
     let store: GameStatsStore
     let sharingOn: Bool
+    /// Community ratings, once Get Recommendation fetched them in this opening of the tab.
+    let community: MacCompatibility.Ratings?
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: game.title)
+                HStack(spacing: 8) {
+                    Text(verbatim: game.title)
+                    MacCompatibilityBadge(compatibility: MacCompatibility(local: game.rating, sessions: game.totalSessions,
+                                                                          community: community))
+                }
                 Text(verbatim: totals).font(.caption).foregroundStyle(.secondary)
                 if let last = lastSession { Text(verbatim: last).font(.caption).foregroundStyle(.secondary) }
                 if game.ratingRejected == true {

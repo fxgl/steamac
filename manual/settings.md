@@ -21,7 +21,7 @@ over saved values, but only for that launch: the field displays “overridden by
 | Mouse | auto-capture in games; game list (name from `appmanifest_<appid>.acf`, Default/Auto/Off, remove) | **SteamOS cursor size**: Small (24 × 24 px), Medium (48 × 48 px), Default, Large, Extra large. The last three scale with the guest resolution. If Small or Medium is unavailable, SteamOS uses Default. |
 | Controller | which physical controller (GameController) drives the virtual pad (first connected or selected), whether SteamOS gets a pad and what it appears as (`--no-gamepad`, `--pad`, see [Controllers](controllers.md#controllers)), whether a DualSense is passed through as itself, whether further controllers are players 2–4, swap A/B and X/Y, stick dead zone, live input test | — |
 | Sound | output device (System default follows macOS, or a specific CoreAudio device), volume/mute, Low/Normal/Safe buffer — via `krun_snd_control_set_*` (looked up with `dlsym`; builds without these controls disable the fields and explain why) | sound (`--no-sound`) |
-| Games | **Share game statistics** (off until you agree, see [Game statistics](privacy-and-updates.md#game-statistics)); known games and games with recorded sessions: per-game profiles (graphics, Vulkan driver, launch options; see below), sessions, play time, last session's FPS / 1% low / game memory / Vulkan driver, your optional rating (Runs well / Playable with issues / Starts, but unplayable / Does not start) and a per-game **Share** switch | profiles may require restarting Steam or the VM (see below) |
+| Games | **Share game statistics** (off until you agree, see [Game statistics](privacy-and-updates.md#game-statistics)); known games and games with recorded sessions: per-game profiles (graphics, Vulkan driver, launch options; see below), sessions, play time, last session's FPS / 1% low / game memory / Vulkan driver, your optional rating (Runs well / Playable with issues / Starts, but unplayable / Does not start), a [Mac compatibility badge](#mac-compatibility-badge) and a per-game **Share** switch | profiles may require restarting Steam or the VM (see below) |
 | Shaders | KosmicKrisp compilation indicator and progress, cache size and usage. **Clear** removes shaders last used by one game. **Clear Shader Cache…** removes all entries. If the launcher reports a failure, retry after other launchers finish writing. | **Compile shaders without stopping the game** |
 | Advanced | — | vCPU (`--cpus`), RAM (`--mem`), SSH enable/disable + port (`--ssh-port`, `--no-ssh`) and generated password, network (`--no-net`), disk image (`--disk`), Create New Disk…, Steam client (`--steam-client`, see [Steam client](using.md#steam-client)), Vulkan driver (`--vulkan-driver`, see [Vulkan drivers](vulkan-drivers.md#vulkan-drivers)), Allow DXMT (D3D11 on the Mac's Metal), experimental (`--wmtr-lib`, `--no-wmtr`, see [Vulkan drivers](vulkan-drivers.md#vulkan-drivers)), shared folder + mount point in SteamOS + use as a Steam library (`--share`, `--share-mount`, `--no-share`, `--share-library`, `--no-share-library`, see [Shared folder](clipboard-and-shared-folder.md#shared-folder)) |
 
@@ -187,3 +187,29 @@ On Steam start, profile launch words override `steam-title-defaults`' built-in e
 profile `env`, Dragon's Dogma 2 retains its Venus-feature-gated default. Ownership is unchanged:
 a later user edit in Steam wins; replacing or removing steamac-owned words does not accumulate
 old assignments, and removal restores the previous launch options.
+
+### Mac compatibility badge
+
+Next to each game's name, **Settings → Games** shows a badge: **Runs well** (green), **Known issues**
+(yellow), **Unplayable / won't start** (red) or **Not rated yet** (outlined). Hovering it says which
+ratings it comes from. It uses only ratings, from two sources:
+
+- **Your rating on this Mac**, stored in `game-stats.json`: the badge works offline and with
+  **Share game statistics** off.
+- **Ratings from Macs like yours or smaller**, only after you click **Get Recommendation** or
+  **Retry** for that game: the same request (see above) returns the game's rating counts within the
+  **My Mac** limits. Nothing is fetched for the badge on its own, and the counts are forgotten when
+  the tab is opened again.
+
+The rule (`MacCompatibility.swift`, checked by `--selftest-settings`):
+
+1. Your rating is *Starts, but unplayable* or *Does not start*: red, whatever others report.
+2. At least two community ratings (the service keeps one per installation and game): the largest of
+   *runs well*, *playable with issues* and *unplayable or does not start* together; a tie goes to the
+   worse one.
+3. Your rating is *Runs well* or *Playable with issues*: green or yellow.
+4. Otherwise: **Not rated yet**. Sessions alone never colour the badge: a window appearing does not
+   show that a game plays, and a run without one can be a quit before it appeared.
+
+The badge never changes a profile or any setting and appears only in the launcher; SteamOS and
+Steam's own interface are unchanged.
