@@ -87,17 +87,23 @@ struct GameRecommendation: Decodable {
         guard let choice = LauncherSettings.VulkanDriver(rawValue: driver) else { return false }
         return ["dxmt", "vulkan"].contains(gfx) && choice.unavailableReason == nil
     }
-    struct Response: Decodable { let recommended: GameRecommendation? }
+    struct Response: Decodable {
+        let recommended: GameRecommendation?
+        /// Every rating of the game from Macs within the same My Mac filters (Mac compatibility badge).
+        let ratings: MacCompatibility.Ratings?
+    }
 }
 
 /// Lifetime is one Games tab opening. A lookup sends the appid and this Mac's limits to the
 /// statistics service, so it runs only when the player asks for it (Get Recommendation), never
-/// on its own; a failed lookup can be asked for again.
+/// on its own; a failed lookup can be asked for again. The same answer's ratings feed the game's
+/// Mac compatibility badge (`community`; no ratings yet for a game the service has no reports of).
 final class GameRecommendations: ObservableObject {
     enum State { case loading, unavailable, found(GameRecommendation) }
     @Published private(set) var rows: [Int: State] = [:]
+    @Published private(set) var community: [Int: MacCompatibility.Ratings] = [:]
     private var generation = UUID()
-    func reset() { generation = UUID(); rows = [:] }
+    func reset() { generation = UUID(); rows = [:]; community = [:] }
     func fetch(_ appid: Int) {
         if case .loading = rows[appid] { return }
         guard let base = ProcessInfo.processInfo.environment[GameStatsStore.urlEnv].flatMap(URL.init(string:))
@@ -113,10 +119,14 @@ final class GameRecommendations: ObservableObject {
         rows[appid] = .loading
         let generation = generation
         URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
-            let result = data.flatMap { try? JSONDecoder().decode(GameRecommendation.Response.self, from: $0).recommended }
+            let decoded = data.flatMap { try? JSONDecoder().decode(GameRecommendation.Response.self, from: $0) }
+            let status = (response as? HTTPURLResponse)?.statusCode
             DispatchQueue.main.async {
                 guard self?.generation == generation else { return }
-                if let result, (response as? HTTPURLResponse)?.statusCode == 200 { self?.rows[appid] = .found(result) }
+                // 404: the service has no reports of this game from Macs like this one.
+                if status == 200, let ratings = decoded?.ratings { self?.community[appid] = ratings }
+                else if status == 404 { self?.community[appid] = MacCompatibility.Ratings() }
+                if let result = decoded?.recommended, status == 200 { self?.rows[appid] = .found(result) }
                 else { self?.rows[appid] = .unavailable }
             }
         }.resume()

@@ -229,7 +229,9 @@ or at the next boot.
 Recommendation lookups are separate from uploads. Opening **Settings → Games** never fetches
 recommendations. Clicking **Get Recommendation** or **Retry** sends the game's Steam App ID and
 this Mac's RAM, GPU core count and performance core count to the statistics service, even if sharing
-is off.
+is off. The answer's rating counts also feed that game's
+[Mac compatibility badge](settings.md#mac-compatibility-badge) until the tab is opened again; the
+badge sends nothing of its own and otherwise uses only your rating stored on this Mac.
 
 Privacy: no name, user or computer name, Steam account, files or arbitrary typed text (only the
 allowlisted graphics launch words above are shared); the install ID is a

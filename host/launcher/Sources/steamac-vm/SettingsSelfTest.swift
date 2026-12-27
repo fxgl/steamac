@@ -262,7 +262,7 @@ enum SettingsSelfTest {
             + SteamControllerRouting.selfCheck() + GenericHIDRouting.selfCheck() + PadPort.coalesceSelfCheck() + HIDPlugIn.selfCheck()
             + Ext4Probe.selfCheck() + DiskShrinker.selfCheck() + CreateDiskWindowController.firstRunSelfCheck() + CreateDiskModel.phaseSelfCheck()
             + sharedLibrarySelfCheck() + notchSelfCheck() + gptkSelfCheck()
-            + GameSessionTracker.selfCheck() + ratingSelfCheck()
+            + GameSessionTracker.selfCheck() + ratingSelfCheck() + MacCompatibility.selfCheck()
             + MemoryReclaim.selfCheck()
         failures += CrashReporting.graphicsSelfCheck()
         var lowDPI = Options()

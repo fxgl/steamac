@@ -966,6 +966,23 @@
         }
       }
     },
+    "Get Recommendation also fetches ratings from Macs like yours or smaller." : {
+      "comment" : "Mac compatibility badge tooltip",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Получить рекомендацию» также загружает оценки с таких же или менее мощных Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“获取推荐”也会获取与你相同或更低配置 Mac 的评分。"
+          }
+        }
+      }
+    },
     "Install Rosetta to use GPTK." : {
       "localizations" : {
         "ru" : {
@@ -978,6 +995,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请安装 Rosetta 以使用 GPTK。"
+          }
+        }
+      }
+    },
+    "Known issues" : {
+      "comment" : "Mac compatibility badge",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Известные проблемы"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已知问题"
           }
         }
       }
@@ -1014,6 +1048,40 @@
         }
       }
     },
+    "Not enough ratings from Macs like yours or smaller yet: %lld of %lld needed." : {
+      "comment" : "Mac compatibility badge tooltip",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока мало оценок с таких же или менее мощных Mac: %lld из %lld необходимых."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来自与你相同或更低配置 Mac 的评分还不够：%lld / %lld。"
+          }
+        }
+      }
+    },
+    "Not rated yet" : {
+      "comment" : "Mac compatibility badge",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ещё не оценена"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未评分"
+          }
+        }
+      }
+    },
     "On the built-in display of MacBooks with a notch, the notch hides part of the full-screen picture and the picture covers the menu bar while the VM window has focus. Press Ctrl+Cmd+F to leave full screen. Changes take effect the next time you enter full screen." : {
       "localizations" : {
         "ru" : {
@@ -1026,6 +1094,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在带刘海的 MacBook 内建显示屏上，刘海会遮住全屏画面的一部分；虚拟机窗口处于焦点时，画面会盖住菜单栏。按 Ctrl+Cmd+F 退出全屏。更改将在下次进入全屏时生效。"
+          }
+        }
+      }
+    },
+    "Ratings from %lld players on Macs like yours or smaller: runs well %lld, with issues %lld, unplayable or won't start %lld." : {
+      "comment" : "Mac compatibility badge tooltip; total ratings, then the count of each verdict",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оценки %lld игроков на таких же или менее мощных Mac: работает хорошо — %lld, с проблемами — %lld, неиграбельна или не запускается — %lld."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来自 %lld 位玩家在与你相同或更低配置 Mac 上的评分：运行良好 %lld，有问题 %lld，无法游玩或无法启动 %lld。"
           }
         }
       }
@@ -1090,6 +1175,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SteamOS 光标大小"
+          }
+        }
+      }
+    },
+    "The badge next to each game comes from your own rating on this Mac; after Get Recommendation it also counts ratings from Macs like yours or smaller." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Значок рядом с игрой основан на вашей оценке на этом Mac; после «Получить рекомендацию» он учитывает и оценки с таких же или менее мощных Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每款游戏旁的标记来自你在这台 Mac 上的评分；点按“获取推荐”后，还会计入与你相同或更低配置 Mac 的评分。"
           }
         }
       }
@@ -9604,6 +9705,23 @@
         }
       }
     },
+    "This game has no rating on this Mac yet." : {
+      "comment" : "Mac compatibility badge tooltip",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У этой игры пока нет оценки на этом Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这款游戏在这台 Mac 上还没有评分。"
+          }
+        }
+      }
+    },
     "This libkrun has no sound support (SND=1)." : {
       "localizations" : {
         "ru" : {
@@ -9750,6 +9868,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未知游戏"
+          }
+        }
+      }
+    },
+    "Unplayable / won't start" : {
+      "comment" : "Mac compatibility badge",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неиграбельна / не запускается"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法游玩 / 无法启动"
           }
         }
       }
@@ -10560,6 +10695,23 @@
         }
       }
     },
+    "You have played this game on this Mac but not rated it yet." : {
+      "comment" : "Mac compatibility badge tooltip",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вы играли в эту игру на этом Mac, но ещё не оценили её."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在这台 Mac 上玩过这款游戏，但尚未评分。"
+          }
+        }
+      }
+    },
     "You're up to date" : {
       "localizations" : {
         "ru" : {
@@ -10604,6 +10756,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你对游戏的评分（如果你在“设置 > 游戏”中设置了）。"
+          }
+        }
+      }
+    },
+    "Your rating on this Mac: %@." : {
+      "comment" : "Mac compatibility badge tooltip",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваша оценка на этом Mac: %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在这台 Mac 上的评分：%@。"
           }
         }
       }
