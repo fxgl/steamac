@@ -950,6 +950,22 @@
         }
       }
     },
+    "Frame generation" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成"
+          }
+        }
+      }
+    },
     "GPTK will stay off. %@" : {
       "localizations" : {
         "ru" : {
@@ -1058,6 +1074,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需要 Rosetta 和你从 Apple 获取的 D3DMetal.framework。重启虚拟机后，在 Steam 的游戏兼容性设置中选择 SteamMac D3DMetal。游戏会向 Mac 上的进程发送图形指令，请仅为可信的虚拟机启用此功能。"
+          }
+        }
+      }
+    },
+    "SDR DXMT games on macOS 26 or later. 2× uses MetalFX. 4× and 8× use VideoToolbox and may fall back to a lower multiplier based on the screen’s refresh rate." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для SDR-игр с DXMT на macOS 26 или новее. В режиме 2× используется MetalFX. В режимах 4× и 8× используется VideoToolbox, а множитель может снижаться с учётом частоты обновления экрана."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "适用于 macOS 26 或更高版本上的 SDR DXMT 游戏。2× 使用 MetalFX，4× 和 8× 使用 VideoToolbox。实际倍率可能随屏幕刷新率降低。"
           }
         }
       }

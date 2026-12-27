@@ -24,7 +24,7 @@ final class LauncherSettings: ObservableObject {
              closeAction, checkForUpdates, followMacTime, followMacKeyboard, shareClipboard, shareConcealedClipboard, shareGameStats
         // Display
         case dpiSource, fixedDPI, fixedWidthMM, fixedHeightMM, refreshRate, followWindowSize, windowWidth, windowHeight,
-             windowSizePreset, retinaResolution, metalHUD, superResolution, fullscreenBehindNotch
+             windowSizePreset, retinaResolution, metalHUD, superResolution, frameGeneration, fullscreenBehindNotch
         // Mouse
         case autoCaptureGames, cursorSize, gameNames
         // Controller
@@ -42,7 +42,8 @@ final class LauncherSettings: ObservableObject {
         var nextStart: Bool {
             switch self {
             case .openFullscreen, .dpiSource, .fixedDPI, .fixedWidthMM, .fixedHeightMM, .refreshRate,
-                 .windowWidth, .windowHeight, .windowSizePreset, .retinaResolution, .metalHUD, .soundEnabled, .cpus, .memMiB, .sshEnabled,
+                 .windowWidth, .windowHeight, .windowSizePreset, .retinaResolution, .metalHUD, .frameGeneration,
+                 .soundEnabled, .cpus, .memMiB, .sshEnabled,
                  .sshPort, .network, .lanRemotePlay,
                  .diskImage, .sharedFolder, .sharedMount, .sharedLibrary, .steamClient, .followMacTime, .vulkanDriver, .wmtr, .wmtrLibrary,
                  .gptk, .gptkFramework, .asyncShaderCompile, .cursorSize:
@@ -79,6 +80,19 @@ final class LauncherSettings: ObservableObject {
     enum DPISource: String, CaseIterable, Identifiable {
         case auto, dpi, mm
         var id: String { rawValue }
+    }
+
+    enum FrameGeneration: Int, CaseIterable {
+        case off = 1, x2 = 2, x4 = 4, x8 = 8
+
+        var title: String {
+            switch self {
+            case .off: return String(localized: "Off")
+            case .x2: return "2×"
+            case .x4: return "4×"
+            case .x8: return "8×"
+            }
+        }
     }
 
     enum Latency: String, CaseIterable, Identifiable {
@@ -376,6 +390,7 @@ final class LauncherSettings: ObservableObject {
     @Published var metalHUD = false { didSet { save(.metalHUD, metalHUD) } }
     /// MetalFX spatial upscaling of the guest picture to the window's pixel size (Renderer); applies now.
     @Published var superResolution = false { didSet { save(.superResolution, superResolution) } }
+    @Published var frameGeneration = FrameGeneration.off { didSet { save(.frameGeneration, frameGeneration.rawValue) } }
     /// Full screen covers the strip beside and behind the camera housing (VMWindow); read each
     /// time the window enters full screen.
     @Published var fullscreenBehindNotch = false { didSet { save(.fullscreenBehindNotch, fullscreenBehindNotch) } }
@@ -504,6 +519,7 @@ final class LauncherSettings: ObservableObject {
         bool(.retinaResolution, &retinaResolution)
         bool(.metalHUD, &metalHUD)
         bool(.superResolution, &superResolution)
+        frameGeneration = FrameGeneration(rawValue: d.integer(forKey: Key.frameGeneration.rawValue)) ?? .off
         bool(.fullscreenBehindNotch, &fullscreenBehindNotch)
         if let height = d.object(forKey: Key.cursorSize.rawValue) as? Int,
            let size = CursorSize(rawValue: height) { cursorSize = size }
@@ -598,6 +614,7 @@ final class LauncherSettings: ObservableObject {
         case .retinaResolution: guard let b else { return false }; retinaResolution = b
         case .metalHUD: guard let b else { return false }; metalHUD = b
         case .superResolution: guard let b else { return false }; superResolution = b
+        case .frameGeneration: guard let i, let mode = FrameGeneration(rawValue: i) else { return false }; frameGeneration = mode
         case .fullscreenBehindNotch: guard let b else { return false }; fullscreenBehindNotch = b
         case .autoCaptureGames: guard let b else { return false }; autoCaptureGames = b
         case .cursorSize:
@@ -659,7 +676,7 @@ final class LauncherSettings: ObservableObject {
         fixedHeightMM = fresh.fixedHeightMM; refreshRate = fresh.refreshRate; followWindowSize = fresh.followWindowSize
         windowWidth = fresh.windowWidth; windowHeight = fresh.windowHeight; windowSizePreset = fresh.windowSizePreset
         retinaResolution = fresh.retinaResolution
-        metalHUD = fresh.metalHUD; superResolution = fresh.superResolution
+        metalHUD = fresh.metalHUD; superResolution = fresh.superResolution; frameGeneration = fresh.frameGeneration
         fullscreenBehindNotch = fresh.fullscreenBehindNotch
         autoCaptureGames = fresh.autoCaptureGames
         cursorSize = fresh.cursorSize
@@ -705,6 +722,7 @@ final class LauncherSettings: ObservableObject {
             .fixedWidthMM: dpiSource == .mm ? fixedWidthMM : 0, .fixedHeightMM: dpiSource == .mm ? fixedHeightMM : 0,
             .refreshRate: refreshRate, .windowWidth: windowWidth, .windowHeight: windowHeight,
             .windowSizePreset: windowSizePreset, .retinaResolution: retinaResolution, .metalHUD: metalHUD,
+            .frameGeneration: frameGeneration.rawValue,
             .cursorSize: cursorSize.rawValue,
             .soundEnabled: soundEnabled, .cpus: cpus, .memMiB: memMiB, .sshEnabled: sshEnabled, .sshPort: sshPort,
             .network: network, .lanRemotePlay: lanRemotePlay,

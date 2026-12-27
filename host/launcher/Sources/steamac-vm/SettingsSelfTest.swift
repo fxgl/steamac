@@ -14,6 +14,31 @@ import SwiftUI
 /// the Mac time zone and clock format kernel parameters (MacTime), and the clipboard port's frame codec and
 /// concealed-item filter (ClipboardSync), plus shared-library preferences and boot arguments.
 enum SettingsSelfTest {
+    private static func frameGenerationSelfCheck() -> [String] {
+        let domain = "es.fxgam.steamac.selftest-frame-generation-\(UUID().uuidString)"
+        let previousDomain = getenv("STEAMAC_DEFAULTS_DOMAIN").map { String(cString: $0) }
+        setenv("STEAMAC_DEFAULTS_DOMAIN", domain, 1)
+        let settings = LauncherSettings()
+        defer {
+            settings.defaults.removePersistentDomain(forName: domain)
+            if let previousDomain { setenv("STEAMAC_DEFAULTS_DOMAIN", previousDomain, 1) }
+            else { unsetenv("STEAMAC_DEFAULTS_DOMAIN") }
+        }
+        var failures: [String] = []
+        if settings.frameGeneration != .off { failures.append("frame generation: default must be off") }
+        settings.noteBoot(overrides: [:], autoCapture: nil)
+        for mode in LauncherSettings.FrameGeneration.allCases.dropFirst() {
+            if !settings.set("frameGeneration", String(mode.rawValue)) || LauncherSettings().frameGeneration != mode {
+                failures.append("frame generation: failed to persist \(mode)")
+            }
+        }
+        if !settings.restartPending { failures.append("frame generation: restart not offered for a new mode") }
+        if settings.set("frameGeneration", "3") { failures.append("frame generation: accepted unsupported multiplier") }
+        settings.defaults.set(3, forKey: LauncherSettings.Key.frameGeneration.rawValue)
+        if LauncherSettings().frameGeneration != .off { failures.append("frame generation: invalid stored mode did not turn off") }
+        return failures
+    }
+
     /// Use a private preferences domain, like ProvisionSelfTest's disk-selection checks.
     private static func sharedLibrarySelfCheck() -> [String] {
         let domain = "es.fxgam.steamac.selftest-share-library-\(UUID().uuidString)"
@@ -257,7 +282,7 @@ enum SettingsSelfTest {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         // Crash-report scrubbing: the user, host, computer and Bonjour names never leave the Mac.
         var failures = CrashReporting.scrubSelfCheck() + CrashReporting.scannerSelfCheck() + CrashReporting.exitSelfCheck()
-            + VMSizing.selfCheck()
+            + VMSizing.selfCheck() + frameGenerationSelfCheck()
             + UpdateChecker.selfCheck() + MacTime.selfCheck() + Options.shareMountSelfCheck() + KeyboardLayoutSync.selfCheck() + ClipboardSync.selfCheck() + GameProfile.selfCheck()
             + SteamControllerRouting.selfCheck() + GenericHIDRouting.selfCheck() + PadPort.coalesceSelfCheck()
             + Ext4Probe.selfCheck() + DiskShrinker.selfCheck() + CreateDiskWindowController.firstRunSelfCheck() + CreateDiskModel.phaseSelfCheck()

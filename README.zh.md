@@ -51,6 +51,7 @@ FX Steam Launcher 是一款 macOS 应用：它下载 Valve 签名的 SteamOS 映
 - 两个 Vulkan 驱动：**KosmicKrisp**（Metal 4，macOS 26+ 上的默认驱动）和 **MoltenVK**（Metal 3）。
 - **DXMT**（Direct3D 11 直接到 Metal，实验性）：默认关闭；在 **设置 → 高级 → 允许 DXMT** 之后，
   可在按游戏配置中选择。
+- [帧生成](manual/zh/settings.md)适用于 macOS 26 或更高版本上的 SDR DXMT 游戏，可选择关闭、2×、4× 和 8×。
 - [GPTK (D3D11/12)](manual/zh/settings.md#gptk) 默认关闭。在**设置 → 高级 → 允许 GPTK** 中选择自己从 Apple 获取的
   `D3DMetal.framework`，再在 Steam 中为指定游戏选择 **SteamMac D3DMetal**。
 
