@@ -4,10 +4,12 @@
  * blocks, so the framebuffer named an image view destroyed before the render pass.
  *
  *   live       render pass with a live view: clears the 4x4 target to green, no log
- *   destroyed  the view is destroyed, then the render pass begins: KosmicKrisp 0100
- *              logs "not alive" naming the attachment before Mesa's common code
- *              dereferences the view (the same fault as the report follows; run.sh
- *              runs this case last and checks the log line, not the exit status) */
+ *   destroyed  the view is destroyed, then a render pass of two subpasses begins:
+ *              KosmicKrisp 0100 logs "not alive" naming the attachment, 0141 leaves
+ *              the render pass and its vkCmdClearAttachments out (STEAMAC-ZF/ZG: it
+ *              faulted). The image keeps the blue cleared before it; a render pass
+ *              with a live view after it in the same command buffer clears another
+ *              image to green. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,7 +41,7 @@ int main(int argc, char **argv)
 	VkImageCreateInfo ii = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
 		.format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { W, H, 1 }, .mipLevels = 1, .arrayLayers = 1,
 		.samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
-		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT };
+		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT };
 	VkImage image;
 	CK(vkCreateImage(dev, &ii, NULL, &image));
 	VkPhysicalDeviceMemoryProperties mp;
@@ -53,7 +55,7 @@ int main(int argc, char **argv)
 	CK(vkAllocateMemory(dev, &mai, NULL, &image_mem));
 	CK(vkBindImageMemory(dev, image, image_mem, 0));
 
-	VkBufferCreateInfo bi = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = W * H * 4,
+	VkBufferCreateInfo bi = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 2 * W * H * 4,
 		.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT };
 	VkBuffer buf;
 	CK(vkCreateBuffer(dev, &bi, NULL, &buf));
@@ -79,10 +81,11 @@ int main(int argc, char **argv)
 		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
 		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL };
 	VkAttachmentReference ref = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
-	VkSubpassDescription sub = { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
-		.colorAttachmentCount = 1, .pColorAttachments = &ref };
+	VkSubpassDescription sub[2] = { { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+		.colorAttachmentCount = 1, .pColorAttachments = &ref } };
+	sub[1] = sub[0];
 	VkRenderPassCreateInfo rpci = { VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1,
-		.pAttachments = &att, .subpassCount = 1, .pSubpasses = &sub };
+		.pAttachments = &att, .subpassCount = 2, .pSubpasses = sub };
 	VkRenderPass pass;
 	CK(vkCreateRenderPass(dev, &rpci, NULL, &pass));
 	VkFramebufferCreateInfo fci = { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = pass,
@@ -90,11 +93,23 @@ int main(int argc, char **argv)
 	VkFramebuffer fb;
 	CK(vkCreateFramebuffer(dev, &fci, NULL, &fb));
 
-	if (destroyed) {
-		/* Invalid use, as in the report: the framebuffer outlives its view */
-		vkDestroyImageView(dev, view, NULL);
-		fprintf(stderr, "destroyed: beginning the render pass\n");
-	}
+	/* The one after the render pass left out */
+	VkImage after_image;
+	CK(vkCreateImage(dev, &ii, NULL, &after_image));
+	vkGetImageMemoryRequirements(dev, after_image, &mr);
+	t = 0;
+	while (!(mr.memoryTypeBits & (1u << t))) t++;
+	mai.allocationSize = mr.size;
+	mai.memoryTypeIndex = t;
+	VkDeviceMemory after_mem;
+	CK(vkAllocateMemory(dev, &mai, NULL, &after_mem));
+	CK(vkBindImageMemory(dev, after_image, after_mem, 0));
+	vci.image = after_image;
+	VkImageView after_view;
+	CK(vkCreateImageView(dev, &vci, NULL, &after_view));
+	fci.pAttachments = &after_view;
+	VkFramebuffer after_fb;
+	CK(vkCreateFramebuffer(dev, &fci, NULL, &after_fb));
 
 	VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
 	VkCommandPool cpool;
@@ -106,26 +121,54 @@ int main(int argc, char **argv)
 	VkCommandBufferBeginInfo cbi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
 		.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
 	CK(vkBeginCommandBuffer(cmd, &cbi));
-	VkClearValue clear = { .color = { .float32 = { 0, 1, 0, 1 } } };
-	VkRenderPassBeginInfo rbi = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass, .framebuffer = fb,
-		.renderArea = { { 0, 0 }, { W, H } }, .clearValueCount = 1, .pClearValues = &clear };
-	vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
-	if (destroyed) {
-		printf("destroyed: the render pass began without faulting\n");
-		return 0;
+	VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+	VkClearColorValue blue = { .float32 = { 0, 0, 1, 1 } };
+	VkImageMemoryBarrier ib = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+		.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.image = image, .subresourceRange = range };
+	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &ib);
+	vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &blue, 1, &range);
+	ib.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	ib.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+	ib.oldLayout = ib.newLayout;
+	ib.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+		VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &ib);
+
+	/* Invalid use, as in the report: the framebuffer outlives its view. Last
+	 * before the render pass, so that no other view takes its address. */
+	if (destroyed)
+		vkDestroyImageView(dev, view, NULL);
+
+	const VkImage images[2] = { image, after_image };
+	const VkFramebuffer fbs[2] = { fb, after_fb };
+	for (unsigned i = 0; i < 2; i++) {
+		/* red, then green in the second subpass */
+		VkClearValue red = { .color = { .float32 = { 1, 0, 0, 1 } } };
+		VkRenderPassBeginInfo rbi = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass,
+			.framebuffer = fbs[i], .renderArea = { { 0, 0 }, { W, H } }, .clearValueCount = 1, .pClearValues = &red };
+		vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+		vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
+		VkClearAttachment green = { VK_IMAGE_ASPECT_COLOR_BIT, 0, { .color = { .float32 = { 0, 1, 0, 1 } } } };
+		VkClearRect rect = { { { 0, 0 }, { W, H } }, 0, 1 };
+		vkCmdClearAttachments(cmd, 1, &green, 1, &rect);
+		vkCmdEndRenderPass(cmd);
+		VkBufferImageCopy copy = { .bufferOffset = i * W * H * 4,
+			.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { W, H, 1 } };
+		vkCmdCopyImageToBuffer(cmd, images[i], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &copy);
 	}
-	vkCmdEndRenderPass(cmd);
-	VkBufferImageCopy copy = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { W, H, 1 } };
-	vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &copy);
 	CK(vkEndCommandBuffer(cmd));
 	VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };
 	CK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
 	CK(vkQueueWaitIdle(queue));
 	uint32_t *px;
-	CK(vkMapMemory(dev, buf_mem, 0, W * H * 4, 0, (void **)&px));
-	for (unsigned i = 0; i < W * H; i++) {
-		if (px[i] != 0xff00ff00) { printf("FAIL live: pixel %u = %08x, expected ff00ff00\n", i, px[i]); return 1; }
+	CK(vkMapMemory(dev, buf_mem, 0, 2 * W * H * 4, 0, (void **)&px));
+	for (unsigned i = 0; i < 2 * W * H; i++) {
+		const uint32_t want = destroyed && i < W * H ? 0xffff0000 : 0xff00ff00;
+		if (px[i] != want) { printf("FAIL %s: pixel %u = %08x, expected %08x\n", argv[1], i, px[i], want); return 1; }
 	}
-	printf("OK live: %u green pixels through a render pass with a live view\n", W * H);
+	printf("OK %s: %u pixels of the first render pass %s, %u green of the one after it\n", argv[1], W * H,
+	       destroyed ? "kept blue" : "green", W * H);
 	return 0;
 }

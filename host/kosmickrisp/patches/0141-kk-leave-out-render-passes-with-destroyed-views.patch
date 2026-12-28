@@ -1,0 +1,133 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: leave out render passes with destroyed views (STEAMAC-ZF/ZG)
+
+DOOM (2016) begins render passes on framebuffers whose image view it has
+destroyed. 0100 named the attachment, and Mesa's common code then read the
+freed view and took the VM process down with the game (1.12.1, M5 Max,
+twice within an hour).
+
+Do not begin such a render pass: drop its draws and vkCmdClearAttachments,
+its subpasses and its end. What it would have drawn is missing; commands
+after it run as before.
+
+REPRO_CASE=sentry-bj: the destroyed case faulted, now its image keeps the
+earlier clear and the next render pass of the command buffer draws.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -374,6 +374,7 @@ kk_BeginCommandBuffer(VkCommandBuffer commandBuffer,
+       pBeginInfo->flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    cmd->compile_budget_ns = kk_cmd_buffer_device(cmd)->draw_compile_budget_ns;
+    cmd->rendered = false;
++   cmd->skip_render_pass = false;
+    cmd->replay = false;
+    memset(&cmd->record, 0, sizeof(cmd->record));
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -361,6 +361,9 @@ struct kk_cmd_buffer {
+    uint8_t meta_depth;
+    /* Only application render passes make this a frame. */
+    bool rendered;
++   /* In a render pass with an attachment that no longer exists: it did not
++    * begin, its draws and clears are dropped (kk_CmdBeginRenderPass2) */
++   bool skip_render_pass;
+    /* Metal command buffers are single-shot: a resubmission must re-record
+     * by replaying the enqueued commands (see rerecord_cmd_buffer). */
+    bool submitted;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -2678,6 +2678,9 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_comm
+ static void
+ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+ {
++   if (unlikely(cmd->skip_render_pass))
++      return;
++
+    struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
+ 
+    data->restart = dyn->ia.primitive_restart_enable;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_meta.c b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_meta.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+@@ -308,6 +308,8 @@ kk_CmdClearAttachments(VkCommandBuffer commandBuffer, 
+ {
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   if (unlikely(cmd->skip_render_pass))
++      return;
+    kk_cb_record_op(&cmd->record, KK_CB_OP_CLEAR_ATTACHMENTS);
+ 
+    struct vk_meta_rendering_info render_info;
+diff --git a/src/kosmickrisp/vulkan/kk_image_view.c b/src/kosmickrisp/vulkan/kk_image_view.c
+--- a/src/kosmickrisp/vulkan/kk_image_view.c
++++ b/src/kosmickrisp/vulkan/kk_image_view.c
+@@ -502,7 +502,9 @@ kk_DestroyImageView(VkDevice _device, VkImageView imag
+  * libmalloc clears freed blocks: the image view had been destroyed before the
+  * render pass began. Name such attachments before Mesa's common code
+  * dereferences them, so the next report shows which framebuffer, attachment
+- * and format it was. Recording continues unchanged. */
++ * and format it was. STEAMAC-ZF/ZG: and leave the render pass out, its draws
++ * and clears included (kk_cmd_buffer::skip_render_pass): the fault took the
++ * whole VM down with the game. */
+ VKAPI_ATTR void VKAPI_CALL
+ kk_CmdBeginRenderPass2(VkCommandBuffer commandBuffer,
+                        const VkRenderPassBeginInfo *pRenderPassBeginInfo,
+@@ -522,11 +524,13 @@ kk_CmdBeginRenderPass2(VkCommandBuffer commandBuffer,
+    const VkImageView *views =
+       imageless ? attach_begin->pAttachments : framebuffer->attachments;
+ 
++   bool skip = false;
+    simple_mtx_lock(&dev->live_image_views_lock);
+    for (uint32_t a = 0; a < pass->attachment_count; a++) {
+       const void *view = kk_image_view_from_handle(views[a]);
+       if (view != NULL && _mesa_set_search(dev->live_image_views, view))
+          continue;
++      skip = true;
+       const struct vk_render_pass_attachment *att = &pass->attachments[a];
+       mesa_loge("kk: vkCmdBeginRenderPass: attachment %u/%u (%s, format %u, "
+                 "samples %u) image view %p is %s; framebuffer %p %ux%ux%u",
+@@ -539,11 +543,38 @@ kk_CmdBeginRenderPass2(VkCommandBuffer commandBuffer,
+                 framebuffer->layers);
+    }
+    simple_mtx_unlock(&dev->live_image_views_lock);
++
++   cmd->skip_render_pass = skip;
++   if (skip)
++      return;
+ 
+    vk_common_CmdBeginRenderPass2(commandBuffer, pRenderPassBeginInfo,
+                                  pSubpassBeginInfo);
+ }
+ 
++VKAPI_ATTR void VKAPI_CALL
++kk_CmdNextSubpass2(VkCommandBuffer commandBuffer,
++                   const VkSubpassBeginInfo *pSubpassBeginInfo,
++                   const VkSubpassEndInfo *pSubpassEndInfo)
++{
++   VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++
++   if (!cmd->skip_render_pass)
++      vk_common_CmdNextSubpass2(commandBuffer, pSubpassBeginInfo,
++                                pSubpassEndInfo);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++kk_CmdEndRenderPass2(VkCommandBuffer commandBuffer,
++                     const VkSubpassEndInfo *pSubpassEndInfo)
++{
++   VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++
++   if (!cmd->skip_render_pass)
++      vk_common_CmdEndRenderPass2(commandBuffer, pSubpassEndInfo);
++   cmd->skip_render_pass = false;
++}
++
+ void
+ kk_image_view_set_label(struct kk_image_view *iview, const char *label)
+ {

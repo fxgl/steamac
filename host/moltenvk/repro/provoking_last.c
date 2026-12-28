@@ -29,6 +29,11 @@
  *      across runs of markers spanning several workgroups' worth of indices and ignore a culled draw.
  *   7. Direct indexed lists of 12, 60, 90 and 120 indices end in the only two visible triangles.
  *      All but 90 need exactly a multiple of 16 bytes.
+ *   8. STEAMAC-P4/CX: 600 render passes of one indexed draw each in one command buffer, the shape of the OpenGL games
+ *      whose recording took 77 GB. A Metal command buffer costs 2.8 MB of allocator storage, so only the first ones
+ *      of a recording may have one per render pass: at most 40 and 600 MB (1.7 GB with one each). Then 60 render
+ *      passes of all cells: past those the unroll kernels end the render pass, up to 8 times in each. Every draw loads
+ *      what the ones before it left, all colors must be right.
  * The GPU times come from the records.
  */
 #include <stdbool.h>
@@ -146,19 +151,22 @@ static void make_target(struct target *t, VkPhysicalDevice pd)
 
 /* Draws the 12 cells into t in one render pass: direct draws (index_set < 0), or indexed draws of index_set from
  * index_buf. With indirect_buf, the indexed draws are indirect (one command per cell there), and cell 2 is drawn
- * through the geometry shader. */
-static void draw_cells(VkCommandBuffer cmd, const struct target *t, int index_set, VkBuffer index_buf,
-		       VkBuffer indirect_buf)
+ * through the geometry shader. only_cell below 12 draws that one; load keeps what the target holds. */
+static void draw_some_cells(VkCommandBuffer cmd, const struct target *t, int index_set, VkBuffer index_buf,
+			    VkBuffer indirect_buf, uint32_t only_cell, bool load)
 {
 	VkDeviceSize index_offset = index_set > 0 ? sizeof(index_sets[0]) * 2 : 0;
-	VkImageMemoryBarrier b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-		.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+	VkImageMemoryBarrier b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+		.srcAccessMask = load ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT : 0,
+		.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | (load ? VK_ACCESS_COLOR_ATTACHMENT_READ_BIT : 0),
+		.oldLayout = load ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
 		.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = t->image,
 		.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, NULL,
-			     0, NULL, 1, &b);
+	vkCmdPipelineBarrier(cmd, load ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+			     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, NULL, 0, NULL, 1, &b);
 	VkRenderingAttachmentInfo att = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = t->view,
-		.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+		.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+		.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
 		.storeOp = VK_ATTACHMENT_STORE_OP_STORE };
 	VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = { { 0, 0 }, { W, H } }, .layerCount = 1,
 		.colorAttachmentCount = 1, .pColorAttachments = &att };
@@ -169,6 +177,10 @@ static void draw_cells(VkCommandBuffer cmd, const struct target *t, int index_se
 		uint32_t t = cell_topology(cell);
 		uint32_t count = t == 2 ? 6 : 4, instances = cell == 6 ? 2 : 1; /* cells 6 and 7: one instanced draw */
 		int gs = indirect_buf && cell == 2;
+		if (only_cell < 12 && cell != only_cell) {
+			cell += instances - 1;
+			continue;
+		}
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipes[gs ? 3 : t]);
 		vkCmdPushConstants(cmd, pl, VK_SHADER_STAGE_VERTEX_BIT, 0, 4, &t);
 		if (index_set == 2 && cell == 0) {
@@ -197,6 +209,25 @@ static void draw_cells(VkCommandBuffer cmd, const struct target *t, int index_se
 		cell += instances - 1;
 	}
 	vkCmdEndRendering(cmd);
+}
+
+static void draw_cells(VkCommandBuffer cmd, const struct target *t, int index_set, VkBuffer index_buf,
+		       VkBuffer indirect_buf)
+{
+	draw_some_cells(cmd, t, index_set, index_buf, indirect_buf, 12, false);
+}
+
+/* 8. `passes` render passes in one command buffer, each of one indexed draw (the cells in turn) or of all of them. The
+ * indices are those record_cells wrote before. */
+#define GAME_PASSES 600
+static void record_passes(VkCommandBuffer cmd, const struct target *t, VkBuffer index_buf, uint32_t passes, bool all)
+{
+	VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+		.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+	CK(vkBeginCommandBuffer(cmd, &bi));
+	for (uint32_t i = 0; i < passes; i++)
+		draw_some_cells(cmd, t, 0, index_buf, VK_NULL_HANDLE, all ? 12 : i % 12, i > 0);
+	CK(vkEndCommandBuffer(cmd));
 }
 
 /* Records the 12 cells into t (draw_cells), the indices of index_set written into index_buf by vkCmdUpdateBuffer first
@@ -424,8 +455,8 @@ static int child(const char *spv_dir)
 	VkCommandPool pool;
 	CK(vkCreateCommandPool(dev, &cpci, NULL, &pool));
 	VkCommandBufferAllocateInfo cbai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
-		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 7 };
-	VkCommandBuffer cmds[7];
+		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 9 };
+	VkCommandBuffer cmds[9];
 	CK(vkAllocateCommandBuffers(dev, &cbai, cmds));
 	int fails = 0;
 
@@ -508,6 +539,15 @@ static int child(const char *spv_dir)
 	CK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
 	CK(vkQueueWaitIdle(queue));
 	fails += check_cells(&targets[0], 0, "restart disabled, long restart runs and culled indirect draw");
+
+	for (int all = 0; all < 2; all++) {
+		memset(targets[0].host, 0, targets[0].layout.offset + targets[0].layout.size);
+		record_passes(cmds[7 + all], &targets[0], index_buf, all ? GAME_PASSES / 10 : GAME_PASSES, all);
+		si.pCommandBuffers = &cmds[7 + all];
+		CK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
+		CK(vkQueueWaitIdle(queue));
+		fails += check_cells(&targets[0], 0, all ? "60 render passes of all cells" : "600 render passes of one draw");
+	}
 	fflush(stdout);
 	/* KosmicKrisp logs the records when the command buffers' feedback comes, the device's destruction waits for it */
 	vkDestroyDevice(dev, NULL);
@@ -533,10 +573,18 @@ int main(int argc, char **argv)
 	char line[4096], records[6][4096] = { "", "", "", "", "", "" };
 	unsigned count = 0;
 	bool unroll_logged = false;
+	unsigned long long storage = 0;
+	unsigned metal_buffers = 0;
 	while (f && fgets(line, sizeof(line), f)) {
 		/* KK 0138: command buffer B's largest unrolled draw, whose size no other line has */
 		if (strstr(line, "kk: unrolled draws=") && strstr(line, "largest direct indices=120 instances=1 prim=4 "))
 			unroll_logged = true;
+		const char *passes = strstr(line, "kk: command storage before=end-recording"), *bytes, *pre, *metal;
+		if (passes && strstr(line, " render=600 ") && (bytes = strstr(line, " bytes=")) &&
+		    (pre = strstr(line, " pre-bytes=")) && (metal = strstr(line, " metal-buffers="))) {
+			storage = strtoull(bytes + 7, NULL, 10) + strtoull(pre + 11, NULL, 10);
+			metal_buffers = strtoul(metal + 15, NULL, 10);
+		}
 		if (strstr(line, "kk: command buffer") && strstr(line, "of provoking_last") && strstr(line, "draws") &&
 		    count < 6) {
 			line[strcspn(line, "\n")] = '\0';
@@ -576,6 +624,10 @@ int main(int argc, char **argv)
 	}
 	printf("%-4s the largest unrolled draw is logged with its 120 indices\n", unroll_logged ? "OK" : "FAIL");
 	fails += !unroll_logged;
+	bool bounded = metal_buffers > 0 && metal_buffers <= 40 && storage <= 600ull * 1000 * 1000;
+	printf("%-4s 600 render passes with an unroll each: %u Metal command buffers, %llu MB of command storage\n",
+	       bounded ? "OK" : "FAIL", metal_buffers, storage / 1000000);
+	fails += !bounded;
 	if (fails) { printf("provoking_last: %d failure(s)\n", fails); return 1; }
 	return 0;
 }

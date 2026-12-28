@@ -582,3 +582,8 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0139       steamac: programs of 1/8 of the compile budget or more get a bound of their own,
              so creating a program no longer waits for one that Metal compiles for tens of
              seconds (STEAMAC-8). Log them with their application. REPRO_CASE=compile-memory.
+  0140       steamac: past 32 Metal command buffers a recording shares them between render passes
+             with unroll kernels (STEAMAC-P4/CX: 26,000 render passes of an OpenGL game held 77 GB
+             of command storage, 2.8 MB each instead of 350 KB). REPRO_CASE=provoking-last.
+  0141       steamac: a render pass with a destroyed image view is left out instead of
+             faulting (STEAMAC-ZF/ZG: DOOM (2016)). REPRO_CASE=sentry-bj.

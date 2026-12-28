@@ -1,0 +1,105 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: bound the Metal command buffers of a recording (STEAMAC-P4)
+
+MONOMOON (app 3285880) grew the VM process to 89 GiB on a 36 GB Mac and
+53 GiB on a 48 GB one, Homeworld (244160) to 43 GiB on 32 GB, until macOS
+killed it. 0096's lines name the holder: one recording with 26191 render
+passes in 26192 Metal command buffers and 71 GB of command storage.
+
+0044/0046 give a render encoder with pre_gfx work (unroll kernels: zink
+keeps GL's last provoking vertex) a Metal command buffer of its own, so
+that the kernels can run before it without ending it. Measured with Metal
+alone (M1 Max, macOS 27.2.1), a compute and a render encoder cost 2835 KB
+of allocator storage in a command buffer of their own and 349 KB in a
+shared one, for the same work. These games begin a render pass for nearly
+every draw.
+
+Keep it for the first 32 Metal command buffers of a recording, more than
+an ordinary frame has. Past them a rendering gets one only after its
+pre_gfx work ended 8 of its render encoders, when the splits cost as much
+storage as the Metal command buffer: at most twice the cheaper choice,
+without knowing how many draws follow.
+
+REPRO_CASE=provoking-last: 600 render passes of one indexed draw took 551
+Metal command buffers and 1581 MB, now 32 and 282 MB, colors unchanged; 60
+render passes of 11 draws each cover the splits.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -532,7 +532,28 @@ kk_cmd_split_if_full(struct kk_cmd_buffer *cmd)
+    if (next != NULL)
+       kk_cmd_switch_cmd_buf(cmd, next);
+ }
++
++/* A render encoder in a Metal command buffer of its own costs 2.8 MB of
++ * allocator storage (M1 Max, macOS 27.2.1, with a compute encoder before it),
++ * in a shared one 350 KB, and the allocators keep it until the recording
++ * retired. STEAMAC-P4/CX: OpenGL games with a render pass per draw and an
++ * unroll kernel before each (zink's last provoking vertex) recorded 26,000 of
++ * them into one command buffer, 77 GB. Past the first
++ * KK_PRE_GFX_CMD_BUFS Metal command buffers of a recording, a rendering only
++ * starts one once pre_gfx work ended KK_PRE_GFX_SPLITS of its render encoders:
++ * by then the splits cost what the Metal command buffer would have. */
++#define KK_PRE_GFX_CMD_BUFS 32u
++#define KK_PRE_GFX_SPLITS   8u
+ 
++static bool
++kk_cmd_pre_gfx_wants_cmd_buf(const struct kk_cmd_buffer *cmd)
++{
++   return util_dynarray_num_elements(&cmd->metal.cmd_bufs,
++                                     mtl_command_buffer *) <
++             KK_PRE_GFX_CMD_BUFS ||
++          cmd->state.gfx.render.pre_gfx_splits >= KK_PRE_GFX_SPLITS;
++}
++
+ /* A Metal command buffer of its own for the pre_gfx pass of the open render
+  * encoder, the first encoder of cmd_buf: committed right before cmd_buf */
+ static bool
+@@ -578,7 +599,8 @@ cs_start_render(struct kk_cmd_buffer *cmd)
+     * those: a Metal command buffer costs GPU time of its own (~55 us on an M1
+     * Max; with one per render pass, Steam's web helper's blits took twice as
+     * long). */
+-   if (cmd->metal.cmd_buf_used && state->render.pre_gfx)
++   if (cmd->metal.cmd_buf_used && state->render.pre_gfx &&
++       kk_cmd_pre_gfx_wants_cmd_buf(cmd))
+       kk_cmd_next_cmd_buf_after_pre_gfx(cmd);
+    cmd->metal.render_first = !cmd->metal.cmd_buf_used;
+    cmd->metal.cmd_buf_used = true;
+@@ -687,7 +709,8 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
+  * once instead, its rendering's next render encoder starts a Metal command
+  * buffer. Before the rendering's render encoder (re)starts, the work goes into
+  * cmd_buf ahead of it, and the rendering's next render encoder starts a Metal
+- * command buffer too. */
++ * command buffer too. Long recordings end the render encoder more often
++ * instead of starting Metal command buffers (kk_cmd_pre_gfx_wants_cmd_buf). */
+ mtl_compute_encoder *
+ cs_get_pre_gfx(struct kk_cmd_buffer *cmd)
+ {
+@@ -702,8 +725,10 @@ cs_get_pre_gfx(struct kk_cmd_buffer *cmd)
+       return cmd->metal.pre_gfx.compute;
+ 
+    if (cmd->metal.pre_gfx.cmd_buf == NULL &&
+-       (!cmd->metal.render_first || !kk_cmd_new_pre_gfx_cmd_buf(cmd)))
++       (!cmd->metal.render_first || !kk_cmd_new_pre_gfx_cmd_buf(cmd))) {
++      gfx->render.pre_gfx_splits++;
+       return cs_get_compute(cmd);
++   }
+ 
+    cmd->metal.pre_gfx.encoder_count++;
+    cmd->record.max_metal_encoders = MAX2(cmd->record.max_metal_encoders,
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -148,6 +148,9 @@ struct kk_rendering_state {
+     * render encoders that would follow other encoders start a Metal command
+     * buffer (cs_start_render). */
+    bool pre_gfx;
++   /* Render encoders of the rendering that pre_gfx work ended, 0 while each
++    * gets a Metal command buffer to run it in (cs_get_pre_gfx) */
++   uint32_t pre_gfx_splits;
+ };
+ 
+ /* Dirty tracking bits for state not tracked by vk_dynamic_graphics_state or
