@@ -203,14 +203,15 @@ ratings it comes from. It uses only ratings, from two sources:
 
 The rule (`MacCompatibility.swift`, checked by `--selftest-settings`):
 
-1. Your rating is *Starts, but unplayable* or *Does not start*: red, whatever others report.
-2. Any community rating (the service keeps one per installation and game): the verdict the
-   [statistics page](https://fxgl.github.io/steamac/games.html) shows, so the two never disagree.
-   That is the rating most players gave; a tie goes to the earlier of *runs well*, *playable with
-   issues*, *unplayable*, *does not start*. *Unplayable* and *does not start* are both red.
-3. Your rating is *Runs well* or *Playable with issues*: green or yellow.
-4. Otherwise: **Not rated yet**. Sessions alone never colour the badge: a window appearing does not
+1. Your own rating decides, whatever others report.
+2. Without one, any community rating (the service keeps one per installation and game): the verdict
+   the [statistics page](https://fxgl.github.io/steamac/games.html) shows with the same **My Mac**
+   limits. That is the rating most players gave; a tie goes to the earlier of *runs well*, *playable
+   with issues*, *unplayable*, *does not start*.
+3. Otherwise: **Not rated yet**. Sessions alone never colour the badge: a window appearing does not
    show that a game plays, and a run without one can be a quit before it appeared.
+
+*Unplayable* and *does not start* are both red.
 
 The badge never changes a profile or any setting and appears only in the launcher; SteamOS and
 Steam's own interface are unchanged.

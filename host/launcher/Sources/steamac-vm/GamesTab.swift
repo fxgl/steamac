@@ -60,7 +60,7 @@ struct GamesTab: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Ratings are optional. Sessions and ratings are uploaded only for games with sharing enabled.")
                     if !games.isEmpty {
-                        Text("The badge next to each game comes from your own rating on this Mac; after Get Recommendation it also counts ratings from Macs like yours or smaller.")
+                        Text("The badge next to each game shows your own rating on this Mac. Without one, Get Recommendation fills it from ratings on Macs like yours or smaller.")
                         Text("Recommendations aren't fetched automatically. Get Recommendation and Retry send the game's Steam App ID and this Mac's RAM, GPU core count, and performance core count to the statistics service, even with sharing off.")
                     }
                 }
