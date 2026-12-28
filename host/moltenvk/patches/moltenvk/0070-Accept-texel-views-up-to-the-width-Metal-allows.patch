@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000070 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] Accept texel views up to the width Metal allows (STEAMAC-G)
+
+0052 rejects texel-buffer views above the advertised 67108864 texels.
+Spider-Man: Miles Morales and The First Berserker: Khazan create larger
+ones all the same (838860800 bytes of a 4-byte format, 209715200 texels):
+the view failed, the next vkUpdateDescriptorSets named an object the host
+does not have, and the game lost its Venus context.
+
+Metal's own bound is 268435456 on current Macs, and the device tells it:
+ask before rejecting a view. A device that does not tell keeps the
+advertised limit. The emulated alignment prefix widens the Metal texture,
+so count it too. The advertised limit stays, applications size their
+buffers by it.
+
+Regression: host/moltenvk/repro/texel_limits.c (game, explicit, whole,
+prefix; the texture is built by the descriptor update).
+---
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKBuffer.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKBuffer.mm
+@@ -300,6 +300,13 @@
+ 
+ #pragma mark Construction
+ 
++// The width -[MTLTextureDescriptor validateWithDevice:] aborts above, or zero if Metal does not tell.
++static NSUInteger getMaxTextureBufferWidth(id<MTLDevice> mtlDevice) {
++	SEL sel = NSSelectorFromString(@"maxTextureBufferWidth");
++	if ( ![mtlDevice respondsToSelector: sel] ) { return 0; }
++	return ((NSUInteger (*)(id, SEL))[(id)mtlDevice methodForSelector: sel])(mtlDevice, sel);
++}
++
+ MVKBufferView::MVKBufferView(MVKDevice* device, const VkBufferViewCreateInfo* pCreateInfo) : MVKVulkanAPIDeviceObject(device) {
+ 	MVKPixelFormats* pixFmts = getPixelFormats();
+     _buffer = (MVKBuffer*)pCreateInfo->buffer;
+@@ -356,8 +363,10 @@
+ 	// Validate in 64 bits, before narrowing the width or lazily constructing a Metal
+ 	// texture. VK_WHOLE_SIZE is subject to maxTexelBufferElements too (VUID 04059).
+ 	// Metal aborts, rather than returning nil, for unrepresentable texture widths.
++	// Games create larger views than the advertised limit all the same (STEAMAC-G: 209715200
++	// texels in Spider-Man: Miles Morales), so accept what this Mac's Metal can represent.
+ 	uint32_t maxElements = getDeviceProperties().limits.maxTexelBufferElements;
+-	if (blockCount > maxElements) {
++	if (blockCount > maxElements && blockCount + _textureOffset > getMaxTextureBufferWidth(getMTLDevice())) {
+ 		setConfigurationResult(reportError(VK_ERROR_OUT_OF_DEVICE_MEMORY,
+ 										   "vkCreateBufferView(): Format %d, offset %llu, range %llu resolves to %zu texels, exceeding maxTexelBufferElements %u.",
+ 										   pCreateInfo->format, pCreateInfo->offset, pCreateInfo->range,

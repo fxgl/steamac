@@ -3,6 +3,9 @@
  * Reject oversized explicit/VK_WHOLE_SIZE views before lazy Metal construction.
  * On an unfixed driver, descriptor update reaches the original Metal assertion.
  * Controls exercise the advertised maximum, including an emulated alignment prefix.
+ * game (STEAMAC-G): the 209715200-texel view of Spider-Man: Miles Morales, above the
+ * advertised limit but within Metal's, must work. prefix: a view of Metal's maximum
+ * whose alignment prefix would widen the texture past it must fail, not abort.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,10 +18,12 @@ int main(int argc, char **argv)
 {
 	const char *name = argc == 2 ? argv[1] : "captured";
 	const int captured = !strcmp(name, "captured");
-	const int valid = !strcmp(name, "boundary") || !strcmp(name, "partial");
+	const int game = !strcmp(name, "game"), prefix = !strcmp(name, "prefix");
+	const int valid = game || !strcmp(name, "boundary") || !strcmp(name, "partial");
+	const VkDeviceSize metal_max = 268435456;
 	const int partial = !strcmp(name, "partial");
 	const int whole = captured || !strcmp(name, "whole") || valid;
-	if (!captured && !valid && strcmp(name, "whole") && strcmp(name, "explicit")) return 2;
+	if (!captured && !valid && !prefix && strcmp(name, "whole") && strcmp(name, "explicit")) return 2;
 	VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3 };
 	VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
 	VkInstance instance;
@@ -35,9 +40,9 @@ int main(int argc, char **argv)
 	VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci };
 	VkDevice dev;
 	CK(vkCreateDevice(pd, &dci, NULL, &dev));
-	const VkDeviceSize offset = captured ? 524288 : valid ? 12 : 0;
+	const VkDeviceSize offset = captured ? 524288 : game ? 0 : valid || prefix ? 12 : 0;
 	const VkDeviceSize range = captured ? 536346624 : partial ? 11 :
-		(VkDeviceSize)props.limits.maxTexelBufferElements + !valid;
+		game ? 838860800 : valid ? (VkDeviceSize)props.limits.maxTexelBufferElements : metal_max + !prefix;
 	VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = offset + range,
 		.usage = VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT };
 	VkBuffer buffer;
@@ -52,7 +57,7 @@ int main(int argc, char **argv)
 	CK(vkAllocateMemory(dev, &ai, NULL, &memory));
 	CK(vkBindBufferMemory(dev, buffer, memory, 0));
 	VkBufferViewCreateInfo ci = { VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, .buffer = buffer,
-		.format = partial ? VK_FORMAT_R32_UINT : VK_FORMAT_R8_UINT,
+		.format = partial || game ? VK_FORMAT_R32_UINT : VK_FORMAT_R8_UINT,
 		.offset = offset, .range = whole ? VK_WHOLE_SIZE : range };
 	VkBufferView view = VK_NULL_HANDLE;
 	printf("TEST texel_limits %s: offset %llu range %llu, maxTexelBufferElements %u\n",

@@ -89,8 +89,9 @@
 #    have no uniform texel buffer feature, MoltenVK) and on KosmicKrisp a view of a format without texel buffer features
 #    reading as a null descriptor.
 #    texel_limits.c (MoltenVK, STEAMAC-9E/79): the captured 536346624-wide view and
-#    explicit/WHOLE_SIZE advertised-limit+1 views fail creation before Metal; legal
-#    maximum-width and partial-final-texel views still update descriptors.
+#    explicit/WHOLE_SIZE views one texel past Metal's limit, also through an alignment
+#    prefix, fail creation before Metal; advertised-maximum, partial-final-texel and (0070,
+#    STEAMAC-G) 209715200-texel views, above the advertised limit, still update descriptors.
 # 14. multi_entry.c: modules with vertex, fragment and compute entry points (shaders/multi_entry/ linked with
 #    spirv-link, SPIR-V 1.0 and 1.6) whose compute entry point has workgroup variables (one zero-initialized):
 #    the vertex/fragment pipeline draws, the compute pipeline counts in workgroup memory.
@@ -171,7 +172,9 @@
 #    render passes: the GS's compute pass ends the first, the unrolls' heap allocations must survive it). The records'
 #    Metal command buffers: one for direct draws, 2 for the indexed ones (the render pass in one of its own after the
 #    update and unrolls), and one for a clear, 8 blits and 8 render passes without unrolls in one command buffer (a Metal
-#    command buffer per render pass doubled the GPU time of Steam's web helper's blits).
+#    command buffer per render pass doubled the GPU time of Steam's web helper's blits). 600 render passes of one indexed
+#    draw each (KK 0140, STEAMAC-P4/CX: OpenGL games' recordings of 77 GB) must stay within 40 Metal command buffers and
+#    600 MB of command storage, with every color right.
 # 24. compilers.c (KosmicKrisp only; STEAMAC-31/39): 8 threads create an instance and a device each at the same moment
 #    (virglrenderer: one per Venus context, a ring thread each, all created as a guest session starts) and then compile
 #    16 compute pipelines each at the same time: the devices must share one MTL4Compiler (KK_WORKAROUND_11; concurrent
@@ -245,7 +248,8 @@
 # including running jobs, and exercises pressure limits, recovery and queued-job cancellation.
 # sentry-bj-destroyed-view.c (KosmicKrisp only, REPRO_CASE=sentry-bj; STEAMAC-BJ/BK): a render pass with a live
 # view clears to green without a log line; one whose framebuffer view was destroyed must be named ("not alive")
-# before Mesa's common vkCmdBeginRenderPass dereferences it (the fault itself remains: invalid application use).
+# and the render pass, its clears and draws left out (KK 0141, STEAMAC-ZF/ZG): it faulted Mesa's common
+# vkCmdBeginRenderPass. Commands after it in the command buffer still run.
 # sentry-bn-entrypoint.m (KosmicKrisp only, REPRO_CASE=sentry-bn; STEAMAC-BN/BP): the driver's
 # mtl_new_render_pipeline with a missing, fragment-stage or absent vertex function must return NULL instead of
 # Metal's `vertexFunction must not be nil` abort; a valid pair draws 16 green pixels.
@@ -614,14 +618,13 @@ if [ "${REPRO_CASE:-}" = sentry-bj ]; then
 		echo "sentry-bj: a live view was reported" >&2
 		exit 1
 	fi
-	# Faults after the log line, like the report: the case checks the line, not the exit status.
-	"$work/sentry-bj-destroyed-view" destroyed > "$work/sentry-bj.log" 2>&1 || true
+	"$work/sentry-bj-destroyed-view" destroyed > "$work/sentry-bj.log" 2>&1 || { cat "$work/sentry-bj.log"; exit 1; }
 	cat "$work/sentry-bj.log"
 	grep -q 'attachment 0/1 (framebuffer, format 37, samples 1) image view 0x[0-9a-f]* is not alive' "$work/sentry-bj.log" || {
 		echo "sentry-bj: the destroyed attachment view was not named" >&2
 		exit 1
 	}
-	echo "OK destroyed: the attachment's destroyed view is named before the render pass begins"
+	echo "OK destroyed: the attachment's destroyed view is named and its render pass left out"
 	exit
 fi
 if [ "${REPRO_CASE:-}" = sentry-bn ]; then
@@ -901,7 +904,7 @@ build texel_buffer
 "$work/texel_buffer" "$gspv"
 if [ "$driver" = moltenvk ]; then
 	build texel_limits
-	for case_id in captured explicit whole boundary partial; do
+	for case_id in captured explicit whole prefix boundary partial game; do
 		"$work/texel_limits" "$case_id"
 	done
 fi

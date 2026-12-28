@@ -187,6 +187,8 @@
 #   keep allocation and query pools alive until Metal callbacks finish. REPRO_CASE=sentry-5-copy-range.
 #   MoltenVK + SPIRV-Cross 0069 (STEAMAC-G): supply DrawIndex for direct and indirect
 #   draws, including tessellation and geometry conversion. REPRO_CASE=sentry-g-draw-index.
+#   MoltenVK 0070 (STEAMAC-G): accept texel-buffer views up to the width Metal reports;
+#   0052 failed those of Miles Morales and Khazan, which cost the games their context.
 #   SPIRV-Cross 0064 (STEAMAC-B6/B7/B8/B9, dxil-spirv continue-construct image writes):
 #   robustImageAccess2 guards OpImageWrite with its own if-scope, which the for-loop
 #   emitter comma-joined into the increment (`expected ')'`). A continue block whose
@@ -506,6 +508,7 @@ mvk_version=$(sed -n 's/.*"api_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1
 	echo "  0063 = steamac: skip buffer copies with a missing operand (STEAMAC-KX/KW)"
 	echo "  0064 = steamac: retain temporary allocation and query pools through completion (STEAMAC-AZ/AY/FW/FV)"
 	echo "  0069 = steamac: bind the per-draw ordinal for DrawIndex (STEAMAC-G)"
+	echo "  0070 = steamac: texel-buffer views above the advertised limit work up to Metal's own (STEAMAC-G)"
 	echo "SPIRV-Cross patches (host/moltenvk/patches/spirv-cross):"
 	for p in "$here"/patches/spirv-cross/*.patch; do echo "  $(basename "$p")"; done
 	echo "  0001/0002 = KhronosGroup/SPIRV-Cross 35f52882+da223760 and 0706157e (PR #2666), library only"
