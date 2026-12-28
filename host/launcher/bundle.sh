@@ -7,7 +7,7 @@
 #                                       shader store, host/shader-store; dlopened by the launcher),
 #                                       the Intel libd3dmetal-native adapter for Neptune,
 #                                       + their non-system dependencies (libepoxy), install names
-#                                       @rpath/<name>
+#                                       @rpath/<name>; libsteamac_voucher_guard (build.sh)
 #   Contents/Frameworks/Sparkle.framework  in-app updates (SparkleUpdates), build.sh's copy of
 #                                       SwiftPM's; without the XPC services (sandboxed apps only)
 #                                       and headers
@@ -39,7 +39,8 @@ die() { echo "bundle.sh: $*" >&2; exit 1; }
 
 # Fail before notices/staging (and before touching an existing app).
 python3 "$ROOT/scripts/guest-artifacts.py" check-release
-for f in Image initramfs.cpio.gz steamac-layer.img host/bin/gvproxy host/bin/desync Frameworks/Sparkle.framework/Sparkle; do
+for f in Image initramfs.cpio.gz steamac-layer.img host/bin/gvproxy host/bin/desync Frameworks/Sparkle.framework/Sparkle \
+         Frameworks/libsteamac_voucher_guard.dylib; do
     [[ -f "$OUT/$f" ]] || die "missing $OUT/$f"
 done
 [[ -f "$WORKER" && -x "$WORKER" ]] || die "missing render worker: $WORKER (run host/virglrenderer/build.sh --neptune)"
@@ -131,6 +132,7 @@ for f in "$worker" "$adapter"; do
     done < <(awk -v first="$first_dep" 'NR >= first {print $1}' <<<"$linked")
 done
 ditto "$OUT/Frameworks/Sparkle.framework" "$FW/Sparkle.framework"
+install -m 755 "$OUT/Frameworks/libsteamac_voucher_guard.dylib" "$FW/"
 rm -rf "$FW/Sparkle.framework/Versions/B/"{XPCServices,Headers,PrivateHeaders,Modules} \
        "$FW/Sparkle.framework/"{XPCServices,Headers,PrivateHeaders,Modules}
 

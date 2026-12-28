@@ -14,6 +14,22 @@ import SwiftUI
 /// the Mac time zone and clock format kernel parameters (MacTime), and the clipboard port's frame codec and
 /// concealed-item filter (ClipboardSync), plus shared-library preferences and boot arguments.
 enum SettingsSelfTest {
+    /// dyld applied libsteamac_voucher_guard to this process (issue #212): without it nothing
+    /// fails until macOS returns a boost twice and the VM dies.
+    private static func voucherGuardSelfCheck() -> [String] {
+        typealias Calls = @convention(c) () -> UInt32
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "steamac_voucher_guard_calls") else {
+            return ["voucher guard: library not loaded"]
+        }
+        let calls = unsafeBitCast(symbol, to: Calls.self), before = calls()
+        var drop: UInt32 = 1, size: mach_msg_type_number_t = 0
+        _ = withUnsafeMutableBytes(of: &drop) { bytes in
+            mach_voucher_attr_command(mach_port_t(MACH_PORT_NULL), 2, 2,
+                                      bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), 4, nil, &size)
+        }
+        return calls() > before ? [] : ["voucher guard: dyld did not apply it"]
+    }
+
     /// Use a private preferences domain, like ProvisionSelfTest's disk-selection checks.
     private static func sharedLibrarySelfCheck() -> [String] {
         let domain = "es.fxgam.steamac.selftest-share-library-\(UUID().uuidString)"
@@ -263,7 +279,7 @@ enum SettingsSelfTest {
             + Ext4Probe.selfCheck() + DiskShrinker.selfCheck() + CreateDiskWindowController.firstRunSelfCheck() + CreateDiskModel.phaseSelfCheck()
             + sharedLibrarySelfCheck() + notchSelfCheck() + gptkSelfCheck()
             + GameSessionTracker.selfCheck() + ratingSelfCheck() + MacCompatibility.selfCheck()
-            + MemoryReclaim.selfCheck()
+            + MemoryReclaim.selfCheck() + voucherGuardSelfCheck()
         failures += CrashReporting.graphicsSelfCheck()
         var lowDPI = Options()
         lowDPI.dpi = 50
