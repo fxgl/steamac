@@ -598,3 +598,6 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0145       steamac (#226): equal MSL texts are one copy in the process. A graphics program
              keeps its stages' texts: Counter-Strike 2's held 1752 MiB, 314 MiB of it
              distinct. REPRO_CASE=pipeline-memory, Meson test msl_text.
+  0146       steamac: a command buffer's list of commands for replays starts with 2 KiB and
+             grows, instead of 64 KiB from the start (Counter-Strike 2: 4100 command
+             buffers, 320 MiB). REPRO_CASE=cmd-buffer-memory.

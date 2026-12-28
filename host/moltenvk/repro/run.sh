@@ -18,6 +18,7 @@
 #   REPRO_CASE=indirect-count ...                       GPU-culled indexed indirect count draws, CS2 frame shape
 #   REPRO_CASE=sparse-streaming ...                     KK sparse BC contents + mixed sparse bind order only
 #   REPRO_CASE=pipeline-memory ...                      KK heap of 64 pipelines sharing a fragment shader only
+#   REPRO_CASE=cmd-buffer-memory ...                    KK heap of 4096 command buffers + replay of a long one only
 # 1. gamescope_cs.c: fetches gamescope 3.16.28 (pinned), compiles src/shaders/cs_*.comp with
 #    glslang like gamescope's meson build (glslangValidator -V) and creates every pipeline
 #    variant; cs_composite_blit must write the expected pixels from s_samplers[0] and from
@@ -224,6 +225,8 @@
 # storage and BC images and residency buffers complete.
 # pipeline_memory.c (KosmicKrisp only, #226): 64 pipelines with one large fragment shader hold its MSL about once,
 # draw with their own vertex shaders and give the heap back when destroyed.
+# cmd_buffer_memory.c (KosmicKrisp only): 4096 reset command buffers hold little heap (Counter-Strike 2 keeps as many),
+# and a recording of 6000 updates submitted twice, the second time replayed from its command list, writes them all.
 # 25-27 print the capability they need and skip when the driver does not advertise it, so an honest
 # driver stays green; when it is advertised, the values must be right. REPRO_FORCE=1 skips the
 # capability check and makes the pipeline fail to compile, reproducing the game's failure on the host.
@@ -553,6 +556,17 @@ PY
 if [ "${REPRO_CASE:-}" = pipeline-memory ]; then
 	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
 	run_pipeline_memory
+	exit 0
+fi
+
+run_cmd_buffer_memory() {
+	build cmd_buffer_memory
+	MTL_DEBUG_LAYER=0 "$work/cmd_buffer_memory"
+}
+
+if [ "${REPRO_CASE:-}" = cmd-buffer-memory ]; then
+	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
+	run_cmd_buffer_memory
 	exit 0
 fi
 
@@ -1113,6 +1127,7 @@ if [ "$driver" = kosmickrisp ]; then
 	"$work/sparse" "$gspv" minmax-log
 	run_sparse_streaming
 	run_pipeline_memory
+	run_cmd_buffer_memory
 
 	# Metal reports a non-resident attachment as a validation warning (not printed by default): log warnings,
 	# so the error assert mode fails on it, and fail on any such line it only logged.

@@ -1,0 +1,81 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] vulkan: start a recording's command list small
+
+Command buffers whose driver submits them again by replaying their commands
+(KosmicKrisp) hold a linear allocator with buffers of at least 64 KiB from
+creation and after every reset. With its header that is an 80 KiB block of
+the macOS heap. Counter-Strike 2 keeps about 4100 command buffers, most of
+them reset: 320 MiB of a 1.3 GiB heap (M1 Max, malloc_history).
+
+Let linear buffers grow: the first has 2 KiB, each next one twice as much, up
+to 64 KiB with the header.
+
+4096 reset command buffers: 96.2 KiB of heap each before, 18.7 KiB now (the
+rest is the command buffer itself). REPRO_CASE=cmd-buffer-memory.
+
+Generated-by: LLM
+---
+diff --git a/src/util/ralloc.c b/src/util/ralloc.c
+--- a/src/util/ralloc.c
++++ b/src/util/ralloc.c
+@@ -1025,7 +1025,8 @@
+ #ifndef NDEBUG
+    unsigned magic;   /* for debugging */
+ #endif
+-   unsigned min_buffer_size;
++   unsigned min_buffer_size; /* of the next buffer */
++   unsigned max_buffer_size; /* min_buffer_size doubles up to it */
+ 
+    unsigned offset;  /* points to the first unused byte in the latest buffer */
+    unsigned size;    /* size of the latest buffer */
+@@ -1105,6 +1106,9 @@
+       ctx->offset = 0;
+       ctx->size = node_size;
+       ctx->latest = ptr + canary_size;
++      if (ctx->min_buffer_size < ctx->max_buffer_size)
++         ctx->min_buffer_size =
++            MIN2(ctx->min_buffer_size * 2, ctx->max_buffer_size);
+    }
+ 
+    void *ptr = (char *)ctx->latest + ctx->offset;
+@@ -1146,6 +1150,9 @@
+       return NULL;
+ 
+    ctx->min_buffer_size = min_buffer_size;
++   ctx->max_buffer_size = opts->max_buffer_size;
++   if (min_buffer_size < opts->max_buffer_size)
++      ctx->min_buffer_size = MIN2(min_buffer_size * 2, opts->max_buffer_size);
+ 
+    ctx->offset = 0;
+    ctx->size = size;
+diff --git a/src/util/ralloc.h b/src/util/ralloc.h
+--- a/src/util/ralloc.h
++++ b/src/util/ralloc.h
+@@ -612,6 +612,11 @@
+ 
+ typedef struct {
+    unsigned min_buffer_size;
++
++   /* If larger than min_buffer_size, each buffer is twice the size of the one
++    * before, up to this size.
++    */
++   unsigned max_buffer_size;
+ } linear_opts;
+ 
+ /**
+diff --git a/src/vulkan/util/vk_cmd_queue_gen.py b/src/vulkan/util/vk_cmd_queue_gen.py
+--- a/src/vulkan/util/vk_cmd_queue_gen.py
++++ b/src/vulkan/util/vk_cmd_queue_gen.py
+@@ -173,8 +173,11 @@
+ static inline void
+ vk_cmd_queue_init(struct vk_cmd_queue *queue)
+ {
++   /* Applications keep thousands of command buffers, most of them reset and
++    * empty or short. The largest size leaves room for the allocator's header
++    * within 64 KiB. */
+    linear_opts opts = {
+-      .min_buffer_size = 64 * 1024
++      .max_buffer_size = 64 * 1024 - 256
+    };
+    queue->ctx = linear_context_with_opts(NULL, &opts);
+    list_inithead(&queue->cmds);
