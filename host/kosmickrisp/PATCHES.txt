@@ -627,3 +627,8 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              (0121; Boltgun: 5 s in the first frame of a level). Waits as before for sets updated
              after binding and for applications that submit command buffers out of order.
              REPRO_CASE=pipeline-async.
+  0153       steamac: preserve the exact bit pattern of float NaN constants (mesa!47835).
+             A shader can bitcast an integer mask (asfloat(-1) = 0xffffffff) through a
+             float constant; MSL's NAN literal lost its payload and broke Division 2's
+             terrain vertex virtual-texture lookup (vertical curtain walls).
+             REPRO_CASE=nan-const (f32 payloads/sNaN/-0/bitmask, f16).

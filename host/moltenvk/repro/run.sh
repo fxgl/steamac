@@ -14,6 +14,7 @@
 #   REPRO_CASE=sentry-94-uploads ...                    compressed mip upload + sync stress only
 #   REPRO_CASE=sentry-g-brackets ...                    deep KK control flow + ALU control only
 #   REPRO_CASE=fp16-denorm ...                          KK FP16 denormal properties + arithmetic only
+#   REPRO_CASE=nan-const ...                            KK float NaN constant bit patterns only
 #   REPRO_CASE=tess-components ...                      direct + KK indirect tessellation invocation counts
 #   REPRO_CASE=indirect-count ...                       GPU-culled indexed indirect count draws, CS2 frame shape
 #   REPRO_CASE=sparse-streaming ...                     KK sparse BC contents + mixed sparse bind order only
@@ -290,6 +291,8 @@
 # fp16_denorm.c (KosmicKrisp only, #174): check advertised FP16 denorm preservation and 32-bit-only
 # independence, and dispatch an explicit DenormPreserve 16 compute shader. Subnormal inputs must
 # produce exact normal results, and normal inputs must produce exact subnormal results.
+# nan_const.c (KosmicKrisp only, 0153): float NaN constants keep raw bits: payloads,
+# signaling NaNs, -0, runtime bitmask, and f16 (when shaderFloat16 is supported).
 # doom_eternal.c (KosmicKrisp only, #172): only the game's Vulkan application name gets both
 # depthBounds and wideLines. Check the reported range and create the device with both enabled.
 # All run with Metal API validation in assert mode (MTL_DEBUG_LAYER), so a Metal validation error
@@ -779,6 +782,21 @@ if [ "${REPRO_CASE:-}" = fp16-denorm ]; then
 	run_fp16_denorm
 	exit
 fi
+
+run_nan_const() {
+	spv_path=$work/nan_const.comp.spv
+	f16_spv_path=$work/nan_const_f16.comp.spv
+	glslangValidator -V --quiet --target-env vulkan1.3 "$here/shaders/nan_const.comp" -o "$spv_path"
+	glslangValidator -V --quiet --target-env vulkan1.3 "$here/shaders/nan_const_f16.comp" -o "$f16_spv_path"
+	build nan_const
+	"$work/nan_const" "$spv_path" "$f16_spv_path"
+}
+
+if [ "${REPRO_CASE:-}" = nan-const ]; then
+	[ "$driver" = kosmickrisp ] || { echo "nan-const requires KosmicKrisp" >&2; exit 2; }
+	run_nan_const
+	exit
+fi
 if [ "${REPRO_CASE:-}" = sentry-dn-statistics ]; then
 	[ "$driver" = kosmickrisp ] || { echo "sentry-dn-statistics requires KosmicKrisp" >&2; exit 2; }
 	build sentry_ag
@@ -1074,6 +1092,7 @@ if [ "$driver" = kosmickrisp ]; then
 	build doom_eternal
 	"$work/doom_eternal"
 	run_fp16_denorm
+	run_nan_const
 fi
 
 build host_memory
