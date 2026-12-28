@@ -1,9 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "" : {
-
-    },
+    "" : {},
     "\"Compiling shaders…\" card in the upper left with its progress (compiled/total, %), while the KosmicKrisp driver compiles new shaders (first runs, new areas)." : {
       "localizations" : {
         "ru" : {
@@ -10370,9 +10368,7 @@
         }
       }
     },
-    "W" : {
-
-    },
+    "W" : {},
     "Wait until the disk shrink is finished." : {
       "localizations" : {
         "ru" : {

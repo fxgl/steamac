@@ -684,6 +684,20 @@ do {
                            detail: String(localized: "\(gameStats.title(of: id)) may stutter or close. Quit other apps to free memory."),
                            duration: 10)
     }
+    // The Mac's disk filling up: SteamOS then gets write errors (HostDiskSpace).
+    let hostDisk = options.disks.first { !$0.readOnly }.map { disk in
+        HostDiskSpace(diskPath: disk.path) { level, free in
+            guard !wc.overlay.shown else { return false }
+            let left = String(format: "%.1f", Double(free) / 1e9)
+            wc.noticeView.show(symbol: "externaldrive.fill.badge.exclamationmark", tint: 0xf0a030,
+                               title: level == .full ? String(localized: "Your Mac's disk is almost full")
+                                   : String(localized: "Your Mac is running out of disk space"),
+                               detail: String(localized: "\(left) GB left. When it is full, SteamOS cannot save games. Free up space on the Mac."),
+                               duration: level == .full ? 60 : 20)
+            return true
+        }
+    }
+    hostDisk?.start()
     MainActor.assumeIsolated { ReportControl.open = { openReport("control", on: wc.window) } }
     MainMenu.install(target: lifecycle, settings: #selector(Lifecycle.menuSettings), report: #selector(Lifecycle.menuReport),
                      checkForUpdates: #selector(Lifecycle.menuCheckForUpdates),
@@ -724,8 +738,10 @@ do {
     }
     console.start()
     vm.start()
+    let mainWatchdog = MainThreadWatchdog()
+    mainWatchdog.start()
     withExtendedLifetime((presenter, gamepad, progressPort, keyboardLayouts, supervisorWatch, perfSubscription, gamePause, suspender, clipboard,
-                          gameStats, streamCapture, streamInput, streamHost, streamPrompt, streamSubscription, streamStatusSubscription)) {
+                          gameStats, hostDisk, streamCapture, streamInput, streamHost, streamPrompt, streamSubscription, streamStatusSubscription)) {
         app.run()
     }
 } catch let error as DiskLock.InUse {

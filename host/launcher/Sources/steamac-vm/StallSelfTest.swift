@@ -26,6 +26,8 @@ enum StallSelfTest {
     static func run(_ o: Options) -> Never {
         if let error = StallThreadDiagnostics.selfCheck() { fatal(error) }
         log("stall selftest: PASS bounded host thread snapshot includes named waiting worker")
+        if let error = MainThreadWatchdog.selfCheck() { fatal(error) }
+        log("stall selftest: PASS blocked main thread is logged with its stack")
         // A poll observes hb=1 before host paging delays persistence/UI work by 5 s.
         // Re-reading the clock inside evaluate used to report hb=6 against that hb=1 row.
         guard !StallMonitor.heartbeatTimedOut(at: 101, lastAlive: 100, observationStarted: 1, lastPoll: 101),
@@ -259,10 +261,12 @@ enum StallSelfTest {
                 expectReportLink(wc.noticeView)
             },
             Step(name: "14b-notice-low-memory", action: {
-                wc.noticeView.show(symbol: "memorychip.fill", tint: 0xf0a030, title: "Your Mac is low on memory",
-                                   detail: "Half Sword may stutter or close. Quit other apps to free memory.", duration: 30)
+                wc.noticeView.show(symbol: "externaldrive.fill.badge.exclamationmark", tint: 0xf0a030,
+                                   title: String(localized: "Your Mac is running out of disk space"),
+                                   detail: String(localized: "\("4.8") GB left. When it is full, SteamOS cannot save games. Free up space on the Mac."),
+                                   duration: 30)
             }, wait: 0.6) {
-                wc.noticeView.shown && wc.noticeView.linkFrame.isEmpty ? nil : "low-memory notice (no link) should replace it"
+                wc.noticeView.shown && wc.noticeView.linkFrame.isEmpty ? nil : "disk-space notice (no link) should replace it"
             },
             Step(name: "14c-notice-during-fade", action: {
                 wc.noticeView.hide()

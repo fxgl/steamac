@@ -40,9 +40,11 @@ let package = Package(
             path: "Sources/CLaunchLogo",
             cxxSettings: [.unsafeFlags(["-fobjc-arc"])]
         ),
+        // Stack of a blocked main thread (MainThreadWatchdog).
+        .target(name: "CStackSample", path: "Sources/CStackSample"),
         .executableTarget(
             name: "steamac-vm",
-            dependencies: ["CKrun", "CZstd", "CEnet", "CNanors", "CLaunchLogo", .product(name: "Sentry", package: "sentry-cocoa"),
+            dependencies: ["CKrun", "CZstd", "CEnet", "CNanors", "CLaunchLogo", "CStackSample", .product(name: "Sentry", package: "sentry-cocoa"),
                            .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/steamac-vm",
             linkerSettings: [

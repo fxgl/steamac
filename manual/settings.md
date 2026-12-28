@@ -90,6 +90,10 @@ While the Mac is short of memory, the launcher pauses background shader pre-comp
 installed games and limits how many shaders KosmicKrisp compiles at once. Both return to normal
 automatically. This also applies with `--no-memory-reclaim`.
 
+**When the Mac's own disk runs full, SteamOS gets write errors**, and saves or downloads can be lost.
+The launcher shows a card when less than 5 GB are left on the disk that holds SteamOS, and again when
+less than 1 GB is left. It counts space macOS can free by itself as free.
+
 **More room for games:** free space on the Mac is not automatically free space inside SteamOS.
 The home capacity is fixed when a disk is created. **Settings → Advanced → Grow Disk…** increases
 it without recreating the disk or deleting games (grow only, up to 4096 GiB). For the running disk,

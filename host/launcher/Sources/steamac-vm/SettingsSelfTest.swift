@@ -279,7 +279,7 @@ enum SettingsSelfTest {
             + Ext4Probe.selfCheck() + DiskShrinker.selfCheck() + CreateDiskWindowController.firstRunSelfCheck() + CreateDiskModel.phaseSelfCheck()
             + sharedLibrarySelfCheck() + notchSelfCheck() + gptkSelfCheck()
             + GameSessionTracker.selfCheck() + ratingSelfCheck() + MacCompatibility.selfCheck()
-            + MemoryReclaim.selfCheck() + voucherGuardSelfCheck()
+            + MemoryReclaim.selfCheck() + HostDiskSpace.selfCheck() + voucherGuardSelfCheck()
         failures += CrashReporting.graphicsSelfCheck()
         var lowDPI = Options()
         lowDPI.dpi = 50
