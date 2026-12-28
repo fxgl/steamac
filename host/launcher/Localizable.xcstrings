@@ -1179,18 +1179,18 @@
         }
       }
     },
-    "The badge next to each game comes from your own rating on this Mac; after Get Recommendation it also counts ratings from Macs like yours or smaller." : {
+    "The badge next to each game shows your own rating on this Mac. Without one, Get Recommendation fills it from ratings on Macs like yours or smaller." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Значок рядом с игрой основан на вашей оценке на этом Mac; после «Получить рекомендацию» он учитывает и оценки с таких же или менее мощных Mac."
+            "value" : "Значок рядом с игрой показывает вашу оценку на этом Mac. Если её нет, «Получить рекомендацию» заполнит его по оценкам с таких же или менее мощных Mac."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每款游戏旁的标记来自你在这台 Mac 上的评分；点按“获取推荐”后，还会计入与你相同或更低配置 Mac 的评分。"
+            "value" : "每款游戏旁的标记显示你在这台 Mac 上的评分。如果你尚未评分，点按“获取推荐”后会采用与你相同或更低配置 Mac 的评分。"
           }
         }
       }

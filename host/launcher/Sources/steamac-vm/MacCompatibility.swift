@@ -8,14 +8,13 @@ import SwiftUI
 /// community ratings the statistics service returned for Macs that are not better than this one
 /// (`ratings` of GET /v1/games/<appid> with the My Mac filters). Nothing is fetched for the badge on
 /// its own. The rule (manual/settings.md, "Mac compatibility badge"):
-///  1. This Mac's rating is "Starts, but unplayable" or "Does not start": red, whatever others say.
-///  2. Any community rating (the service keeps one per install and game): the statistics page's
-///     verdict (docs/assets/games.js `verdict()`), so the launcher and the page never disagree: the
-///     rating most players gave, ties going to the earlier of well, issues, unplayable, no_start;
-///     unplayable and no_start are both red.
-///  3. This Mac's rating is "Runs well" or "Playable with issues": green or yellow.
-///  4. Otherwise: not rated yet. Sessions alone never colour the badge: a window appearing is not
+///  1. This Mac's rating, whatever others say: it comes from this very hardware and setup.
+///  2. Any community rating (the service keeps one per install and game): the verdict the statistics
+///     page shows for the same My Mac limits (docs/assets/games.js `verdict()`): the rating most
+///     players gave, ties going to the earlier of well, issues, unplayable, no_start.
+///  3. Otherwise: not rated yet. Sessions alone never colour the badge: a window appearing is not
 ///     evidence that a game plays (an error dialog opens one too), nor its absence that it cannot start.
+/// Unplayable and no_start are both red.
 struct MacCompatibility: Equatable {
     enum Tier: Equatable { case runsWell, knownIssues, unplayable, notRated }
 
@@ -45,22 +44,20 @@ struct MacCompatibility: Equatable {
 
     /// The rule above. `community` is nil until the player asked the service (and after the Games tab reopens).
     static func tier(local: GameRating?, community: Ratings?) -> Tier {
-        if local == .unplayable || local == .noStart { return .unplayable }
-        if let c = community, c.total > 0 {
-            // games.js verdict(): a later rating wins only with strictly more players.
-            var verdict = (GameRating.well, c.well)
-            for (rating, count) in [(GameRating.issues, c.issues), (.unplayable, c.unplayable), (.noStart, c.noStart)]
-            where count > verdict.1 { verdict = (rating, count) }
-            switch verdict.0 {
-            case .well: return .runsWell
-            case .issues: return .knownIssues
-            case .unplayable, .noStart: return .unplayable
-            }
-        }
-        switch local {
+        if let local { return tier(of: local) }
+        guard let c = community, c.total > 0 else { return .notRated }
+        // games.js verdict(): a later rating wins only with strictly more players.
+        var verdict = (GameRating.well, c.well)
+        for (rating, count) in [(GameRating.issues, c.issues), (.unplayable, c.unplayable), (.noStart, c.noStart)]
+        where count > verdict.1 { verdict = (rating, count) }
+        return tier(of: verdict.0)
+    }
+
+    private static func tier(of rating: GameRating) -> Tier {
+        switch rating {
         case .well: return .runsWell
         case .issues: return .knownIssues
-        default: return .notRated
+        case .unplayable, .noStart: return .unplayable
         }
     }
 
@@ -106,7 +103,8 @@ struct MacCompatibility: Equatable {
             (.unplayable, nil, .unplayable, "own rating only"),
             (.noStart, R(well: 9), .unplayable, "own no_start overrides the community"),
             (.unplayable, R(well: 9), .unplayable, "own unplayable overrides the community"),
-            (.well, R(well: 1, issues: 3), .knownIssues, "community wins over an own good rating"),
+            (.well, R(noStart: 9), .runsWell, "own good rating overrides the community"),
+            (.issues, R(well: 9), .knownIssues, "own issues override the community"),
             (nil, R(well: 1), .runsWell, "one community rating counts, as on the statistics page"),
             (.issues, R(), .knownIssues, "no community ratings: own rating"),
             (nil, R(well: 9, issues: 3), .runsWell, "community majority"),
