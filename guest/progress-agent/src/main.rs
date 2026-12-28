@@ -21,8 +21,10 @@
 //!                                 window of that size, bare `focus desktop` = the session
 //!                                 ended without a system shutdown
 //!   alive <uptime_ms> <loadavg1>  heartbeat, once a second from agent start
-//!   memory-stats free=N available=N cached=N anon=N  first heartbeat and every
-//!                                 10 s thereafter, from /proc/meminfo in MiB
+//!   memory-stats free=N available=N cached=N anon=N swap=N swap-total=N stall=N
+//!                                 first heartbeat and every 10 s thereafter: MiB from
+//!                                 /proc/meminfo; stall = percent of the last 10 s Steam and
+//!                                 gamescope waited for memory (session.slice PSI, full)
 //!   logs-begin / logs / logs-end / logs-failed   log bundle answering the
 //!                                 host's `collect-logs <id>` (collect.rs; the
 //!                                 launcher's Report a Problem)
@@ -125,6 +127,7 @@ mod ui;
 mod uhid;
 mod freeze;
 mod games;
+mod guard;
 mod profiles;
 mod keyboard;
 mod memory;
@@ -468,6 +471,13 @@ fn main() {
         Some("pad") => std::process::exit(pad::run()),
         Some("clipboard") => std::process::exit(clipboard::run()),
         Some("collect") => std::process::exit(collect::run_cli()),
+        Some("memory-guard") => {
+            if let Err(e) = guard::run() {
+                eprintln!("fx-progress: memory guard: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
         Some("replay-memory") => {
             if let Err(e) = replay::run() {
                 eprintln!("fx-progress: cannot isolate Steam shader replay: {e}");

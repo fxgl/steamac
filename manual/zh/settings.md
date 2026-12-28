@@ -57,9 +57,11 @@ KosmicKrisp 和 MoltenVK 都通过 Venus 的 device-local 堆以及启用后的 
 `host/virglrenderer/test/memory_budget.c` 查询堆和预算，并分配真实 GPU 缓冲直至通告的堆容量
 （用 `VN_DEBUG=mem_budget` 暴露预算扩展；Venus 默认不启用）。切勿在开发者的磁盘上运行该分配测试。
 
-**SteamOS 自身内存耗尽时会关闭游戏。** 当虚拟机内存和压缩交换空间都只剩不到 5% 时，
-SteamOS 会结束换出最多的游戏，而不是卡住数分钟；Steam 会继续运行。
-如果游戏因此关闭，请为虚拟机分配更多内存。
+**SteamOS 自身内存耗尽时会关闭游戏。** 当 Steam 和画面因等待内存停顿约 10 秒，且压缩交换空间已用至少 90% 时，
+SteamOS 会结束占用最大的游戏，而不是卡住数分钟；Steam 会继续运行。
+如果游戏内存紧张但 SteamOS 仍有响应，则不会关闭游戏。桌面模式下没有游戏时，会结束占用最大的程序，
+但不包括 Steam 和 Plasma。`launcher.log` 中会出现以 `steamac: SteamOS stands still for lack of memory`
+开头的一行。如果游戏因此关闭，请为虚拟机分配更多内存。
 
 **SteamOS 释放的内存会还给 macOS。** SteamOS 通过 free page reporting 报告它释放的内存
 （例如游戏关闭之后），启动器把这些 2 MiB 的块换成全新的内存，因此活动监视器中启动器的占用会下降，

@@ -25,6 +25,9 @@ set -euo pipefail
 unset LD_PRELOAD XDG_DESKTOP_PORTAL_DIR ENABLE_GAMESCOPE_WSI
 export DISABLE_GAMESCOPE_WSI=1
 export XDG_CONFIG_DIRS=/usr/lib/steamac/desktop-xdg:${XDG_CONFIG_DIRS:-/etc/xdg}
+# As in steam.service: each game gets its own app-steam-app<appid>-*.scope. Without it games
+# share this unit with Plasma and Steam, and the progress agent and fx-memory-guard miss them.
+export STEAM_LAUNCH_WRAPPER_SCOPE=true
 
 # The display's mode: the connected virtio-gpu connector's preferred mode, which
 # gamescope also uses for its output. Fallback: the launcher's default size.

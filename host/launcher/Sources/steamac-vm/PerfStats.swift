@@ -285,9 +285,10 @@ final class VMMemoryDiagnostics: @unchecked Sendable {
     /// Only known numeric fields from fx.progress may enter crash diagnostics.
     func guestMemory(_ line: String) {
         let fields = line.split(separator: " ")
-        guard fields.count == 5 else { return }
+        let keys = ["free", "available", "cached", "anon", "swap", "swap-total", "stall"]
+        guard fields.count == keys.count + 1 else { return }
         var counters = ""
-        for (field, key) in zip(fields.dropFirst(), ["free", "available", "cached", "anon"]) {
+        for (field, key) in zip(fields.dropFirst(), keys) {
             let pair = field.split(separator: "=", maxSplits: 1)
             guard pair.count == 2, pair[0] == key, let value = UInt64(pair[1]) else { return }
             counters += " guest-\(key)=\(value)"

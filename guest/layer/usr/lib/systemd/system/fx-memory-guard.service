@@ -1,0 +1,21 @@
+# steamac: when SteamOS stands still for lack of memory, end the game instead
+# (guest/progress-agent/src/guard.rs has the rule and why systemd-oomd cannot apply it).
+[Unit]
+Description=FX Steam Launcher memory guard
+ConditionPathExists=/proc/pressure/memory
+
+[Service]
+ExecStart=/usr/lib/steamac/fx-progress-agent memory-guard
+Restart=on-failure
+RestartSec=2
+# It has to run while everything else waits for memory. The program locks itself in RAM.
+OOMScoreAdjust=-900
+Nice=-10
+LimitMEMLOCK=infinity
+# The games' cgroup.kill and the desktop's programs belong to steamos.
+CapabilityBoundingSet=CAP_IPC_LOCK CAP_DAC_OVERRIDE CAP_KILL
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes

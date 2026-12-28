@@ -11,6 +11,8 @@ After=graphical-session.target
 [Service]
 Type=exec
 ExecStart=/usr/lib/steamac/nested-desktop
+# Games run in scopes of their own (nested-desktop): end them with the desktop they were on.
+ExecStopPost=-/usr/bin/systemctl --user --no-block stop app-steam-app*.scope
 Slice=session.slice
 TimeoutStopSec=5
 EnvironmentFile=/usr/share/deckard/mesavars.sh

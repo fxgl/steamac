@@ -68,9 +68,12 @@ reporting; `host/virglrenderer/test/memory_budget.c` queries heaps/budgets and f
 buffers up to the advertised heap (run with `VN_DEBUG=mem_budget` to expose the budget extension;
 Venus leaves it disabled by default). Never run the allocation test on the developer's disk.
 
-**When SteamOS itself runs out of memory, it closes the game.** With less than 5% of both the VM
-RAM and its compressed swap left, SteamOS ends the game that swapped the most instead of standing
-still for minutes; Steam keeps running. Give the VM more RAM if a game closes this way.
+**When SteamOS itself runs out of memory, it closes the game.** If Steam and the screen keep
+waiting for memory for about 10 seconds and the compressed swap is at least 90% full, SteamOS ends
+the largest game instead of standing still for minutes; Steam keeps running. A game that is short of
+memory while SteamOS still responds is left alone. In Desktop Mode without a game it ends the
+largest program, but not Steam or Plasma. `launcher.log` then has a line starting with `steamac:
+SteamOS stands still for lack of memory`. Give the VM more RAM if a game closes this way.
 
 **RAM that SteamOS frees goes back to macOS.** SteamOS reports the memory it frees (after a game
 closes, for example) through free page reporting, and the launcher swaps those 2 MiB blocks for

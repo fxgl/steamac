@@ -42,11 +42,12 @@ fn set_pressure(path: &Path, arg: &str) -> io::Result<()> {
 }
 
 pub fn stats() -> Option<String> {
-    stats_line(&fs::read_to_string("/proc/meminfo").ok()?)
+    let session = crate::freeze::user_manager_cgroup()?.join("session.slice/memory.pressure");
+    stats_line(&fs::read_to_string("/proc/meminfo").ok()?, &fs::read_to_string(session).ok()?)
 }
 
-fn stats_line(meminfo: &str) -> Option<String> {
-    let mut values = [None; 4];
+fn stats_line(meminfo: &str, pressure: &str) -> Option<String> {
+    let mut values = [None; 6];
     for line in meminfo.lines() {
         let Some((name, fields)) = line.split_once(':') else { continue };
         let i = match name {
@@ -54,12 +55,18 @@ fn stats_line(meminfo: &str) -> Option<String> {
             "MemAvailable" => 1,
             "Cached" => 2,
             "AnonPages" => 3,
+            "SwapTotal" => 4,
+            "SwapFree" => 5,
             _ => continue,
         };
         values[i] = fields.split_whitespace().next()?.parse::<u64>().ok().map(|kib| kib / 1024);
     }
-    let [Some(free), Some(available), Some(cached), Some(anon)] = values else { return None };
-    Some(format!("memory-stats free={free} available={available} cached={cached} anon={anon}"))
+    let [Some(free), Some(available), Some(cached), Some(anon), Some(swap_total), Some(swap_free)] = values else {
+        return None;
+    };
+    let stall = pressure.lines().find_map(|l| l.strip_prefix("full avg10=")?.split('.').next()?.parse::<u8>().ok())?;
+    Some(format!("memory-stats free={free} available={available} cached={cached} anon={anon} \
+                  swap={} swap-total={swap_total} stall={stall}", swap_total.saturating_sub(swap_free)))
 }
 
 #[cfg(test)]
@@ -67,12 +74,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stats_use_the_four_meminfo_fields_in_mib() {
+    fn stats_use_the_meminfo_fields_in_mib_and_the_full_stall() {
         let meminfo = "MemTotal: 15000000 kB\nMemFree: 2047 kB\nMemAvailable: 9216 kB\n\
-                       SwapCached: 4096 kB\nCached: 5130 kB\nAnonPages: 6144 kB\n";
-        assert_eq!(stats_line(meminfo).as_deref(), Some("memory-stats free=1 available=9 cached=5 anon=6"));
-        assert_eq!(stats_line(&meminfo.replace("AnonPages:", "AnonHugePages:")), None);
-        assert_eq!(stats_line(&meminfo.replace("6144", "unknown")), None);
+                       SwapCached: 4096 kB\nCached: 5130 kB\nAnonPages: 6144 kB\n\
+                       SwapTotal: 10240 kB\nSwapFree: 2048 kB\n";
+        let psi = "some avg10=40.12 avg60=1.00 avg300=0.10 total=9\nfull avg10=29.87 avg60=0.20 avg300=0.00 total=4\n";
+        assert_eq!(stats_line(meminfo, psi).as_deref(),
+            Some("memory-stats free=1 available=9 cached=5 anon=6 swap=8 swap-total=10 stall=29"));
+        assert_eq!(stats_line(meminfo, ""), None);
+        assert_eq!(stats_line(&meminfo.replace("AnonPages:", "AnonHugePages:"), psi), None);
+        assert_eq!(stats_line(&meminfo.replace("6144", "unknown"), psi), None);
     }
 
     #[test]
