@@ -15,8 +15,7 @@ final class SettingsContext: ObservableObject {
     let streamHost: GameStreamHost?
     /// Graceful guest power-off + relaunch with the new settings; nil without a VM.
     var restart: (() -> Void)?
-    /// Whether the running VM has the virtual gamepad / a sound device (next-start state).
-    var vmHasPad: Bool
+    weak var gamepad: GamepadBridge?
     var vmHasSound: Bool
     /// The running VM's main disk (nil without a VM).
     let diskPath: String?
@@ -25,6 +24,14 @@ final class SettingsContext: ObservableObject {
     /// Opens Report a Problem over the Settings window (nil without a VM; set after the window exists).
     @Published var reportProblem: (() -> Void)?
     @Published var restartRequested = false
+    @Published var enginePage: EngineChoice?
+    @Published var expandedGame: Int?
+    @Published var gameSearch = ""
+    @Published var showGameSharing = false
+    @Published var showGameAdvanced = false
+    @Published var tab: SettingsWindowController.Tab = .games
+    @Published var searchTarget: SettingsGroup?
+    var showGames: ((Int?) -> Void)?
     /// HID could not open a Steam Controller / composite device: Settings > Controller shows a warning.
     @Published var needsInputMonitoring = false
     var showsInputMonitoringWarning: Bool {
@@ -33,13 +40,13 @@ final class SettingsContext: ObservableObject {
     /// Asks macOS for Input Monitoring again (and the HID layer starts polling for a grant).
     var requestInputMonitoring: (() -> Void)?
 
-    init(settings: LauncherSettings, sound: SoundControl?, restart: (() -> Void)?, vmHasPad: Bool, vmHasSound: Bool,
+    init(settings: LauncherSettings, sound: SoundControl?, restart: (() -> Void)?, gamepad: GamepadBridge?, vmHasSound: Bool,
          diskPath: String? = nil, streamHost: GameStreamHost? = nil, compactDisk: DiskCompact? = nil) {
         self.settings = settings
         self.sound = sound
         self.streamHost = streamHost
         self.restart = restart
-        self.vmHasPad = vmHasPad
+        self.gamepad = gamepad
         self.vmHasSound = vmHasSound
         self.diskPath = diskPath
         self.compactDisk = compactDisk
@@ -108,15 +115,16 @@ final class DiskCompactAlert: NSObject {
     }
 }
 
-/// App menu "FX Steam Launcher → Settings…" (Cmd+,): toolbar-style tabs, one SwiftUI form each.
+/// App menu "FX Steam Launcher → Settings…" (Cmd+,). The tab names also drive the control FIFO.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     enum Tab: Int, CaseIterable {
-        case general, display, mouse, controller, sound, streaming, games, shaders, advanced
+        case games, display, graphics, shaders, mouse, controller, sound, advanced, streaming, general, help
 
         var name: String {
             switch self {
             case .general: return "general"
             case .display: return "display"
+            case .graphics: return "graphics"
             case .mouse: return "mouse"
             case .controller: return "controller"
             case .sound: return "sound"
@@ -124,20 +132,23 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .games: return "games"
             case .shaders: return "shaders"
             case .advanced: return "advanced"
+            case .help: return "help"
             }
         }
 
         var title: String {
             switch self {
-            case .general: return String(localized: "General")
+            case .general: return String(localized: "Launcher")
             case .display: return String(localized: "Display")
+            case .graphics: return "3D"
             case .mouse: return String(localized: "Mouse")
             case .controller: return String(localized: "Controller")
             case .sound: return String(localized: "Sound")
-            case .streaming: return String(localized: "Streaming")
-            case .games: return String(localized: "Games", comment: "Settings tab: game statistics")
+            case .streaming: return String(localized: "Network and Streaming")
+            case .games: return String(localized: "My Games")
             case .shaders: return String(localized: "Shaders", comment: "Settings tab: shader compilation and cache")
-            case .advanced: return String(localized: "Advanced")
+            case .advanced: return "SteamOS"
+            case .help: return String(localized: "Help and Diagnostics")
             }
         }
 
@@ -145,97 +156,59 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             switch self {
             case .general: return "gearshape"
             case .display: return "display"
+            case .graphics: return "cube.transparent"
             case .mouse: return "computermouse"
             case .controller: return "gamecontroller"
             case .sound: return "speaker.wave.2"
             case .streaming: return "antenna.radiowaves.left.and.right"
-            case .games: return "chart.bar.xaxis"
+            case .games: return "square.grid.2x2"
             case .shaders: return "square.stack.3d.up"
-            case .advanced: return "slider.horizontal.3"
-            }
-        }
-
-        /// Fixed content height per tab (grouped forms scroll beyond it).
-        var height: CGFloat {
-            switch self {
-            case .general: return 830
-            case .display: return 600
-            case .mouse: return 470
-            case .controller: return 620
-            case .sound: return 440
-            case .streaming: return 560
-            case .games: return 620
-            case .shaders: return 780
-            case .advanced: return 720
+            case .advanced: return "externaldrive"
+            case .help: return "questionmark.circle"
             }
         }
     }
 
-    /// Nine tabs with their Russian titles ("Дополнительно") fit the toolbar without its overflow menu
-    static let width: CGFloat = 690
     let window: NSWindow
-    private let tabs: SettingsTabController
     let context: SettingsContext
-    private var subscriptions: [AnyCancellable] = []
 
     init(context: SettingsContext) {
         self.context = context
-        tabs = SettingsTabController()
-        tabs.tabStyle = .toolbar
-        for tab in Tab.allCases {
-            let root = SettingsTabRoot(tab: tab).environmentObject(context).environmentObject(context.settings)
-            let host = NSHostingController(rootView: AnyView(root))
-            host.sizingOptions = []
-            host.view.frame = NSRect(x: 0, y: 0, width: SettingsWindowController.width, height: tab.height)
-            host.title = tab.title
-            let item = NSTabViewItem(viewController: host)
-            item.label = tab.title
-            item.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: tab.title)
-            tabs.addTabViewItem(item)
-        }
-        window = NSWindow(contentViewController: tabs)
-        window.styleMask = [.titled, .closable, .miniaturizable]
-        window.toolbarStyle = .preference
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 650),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: true)
+        window.title = String(localized: "Settings")
+        window.acceptsMouseMovedEvents = true
+        window.contentMinSize = NSSize(width: 940, height: 480)
         window.isReleasedWhenClosed = false
-        window.setFrameAutosaveName("FXSettings")
+        window.setFrameAutosaveName("FXSettingsSidebar")
         super.init()
         window.delegate = self
-        tabs.didSelect = { [weak self] tab in self?.fit(tab) }
-        for changes in [context.$needsInputMonitoring.map { _ in () }.eraseToAnyPublisher(),
-                        context.settings.$virtualPad.map { _ in () }.eraseToAnyPublisher(),
-                        context.settings.$padType.map { _ in () }.eraseToAnyPublisher()] {
-            subscriptions.append(changes.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] in
-                guard let self, self.tabs.selectedTabViewItemIndex == Tab.controller.rawValue else { return }
-                self.fit(.controller)
-            })
+        context.showGames = { [weak context] appid in
+            context?.expandedGame = appid
+            context?.tab = .games
         }
-        fit(.general)
-    }
-
-    private func fit(_ tab: Tab) {
-        let height = tab == .controller && context.showsInputMonitoringWarning ? 700 : tab.height
-        let size = NSSize(width: SettingsWindowController.width, height: height)
-        let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
-        var f = window.frame
-        f.origin.y += f.height - frame.height
-        f.size = frame.size
-        window.setFrame(f, display: true, animate: window.isVisible)
-        window.title = tab.title
     }
 
     func show(tab: Tab? = nil) {
-        if let tab { select(tab) }
-        if !window.isVisible { window.center() }
+        if let tab { context.tab = tab }
+        if !window.isVisible {
+            // Don't observe game sessions or poll shader storage while Settings is closed.
+            let host = NSHostingView(rootView: SettingsNavigation()
+                .environmentObject(context).environmentObject(context.settings))
+            host.sizingOptions = []
+            window.contentView = host
+            window.center()
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
-    func select(_ tab: Tab) {
-        tabs.selectedTabViewItemIndex = tab.rawValue
-        fit(tab)
+    func windowWillClose(_ notification: Notification) {
+        window.contentView = nil
     }
 
-    /// The window as drawn (title bar + toolbar + content) at the screen's backing scale, for
+    /// The window as drawn (title bar + content) at the screen's backing scale, for
     /// --selftest-settings and the control FIFO.
     func snapshot() -> NSBitmapImageRep? { SettingsWindowController.snapshot(window) }
 
@@ -254,20 +227,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-private final class SettingsTabController: NSTabViewController {
-    var didSelect: ((SettingsWindowController.Tab) -> Void)?
-
-    override func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
-        super.tabView(tabView, didSelect: item)
-        if let item, let tab = SettingsWindowController.Tab(rawValue: tabView.indexOfTabViewItem(item)) { didSelect?(tab) }
-    }
-}
-
 // MARK: - shared bits
 
-private struct SettingsTabRoot: View {
+struct SettingsTabRoot: View {
     let tab: SettingsWindowController.Tab
-    @EnvironmentObject var settings: LauncherSettings
 
     var body: some View {
         VStack(spacing: 0) {
@@ -275,59 +238,67 @@ private struct SettingsTabRoot: View {
                 switch tab {
                 case .general: GeneralTab()
                 case .display: DisplayTab()
+                case .graphics: GraphicsTab()
                 case .mouse: MouseTab()
                 case .controller: ControllerTab()
                 case .sound: SoundTab()
-                case .streaming: StreamingTab()
+                case .streaming: NetworkTab()
                 case .games: GamesTab()
                 case .shaders: ShadersTab()
-                case .advanced: AdvancedTab()
+                case .advanced: SteamOSSettings()
+                case .help: DiagnosticsTab()
                 }
             }
             .formStyle(.grouped)
             RestartBar()
         }
-        .frame(width: SettingsWindowController.width, height: tab.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-/// "applies now" / "applies on next start" + the command-line override note.
-private struct Applies: View {
-    let now: Bool
-    var key: LauncherSettings.Key? = nil
-    @EnvironmentObject var settings: LauncherSettings
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(verbatim: now ? String(localized: "applies now") : String(localized: "applies on next start"))
-                .font(.caption)
-                .foregroundStyle(now ? Color.secondary : Color.orange.opacity(0.9))
-            if let key, let flag = settings.overrides[key] {
-                Text("overridden by command line (\(flag))")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-        }
-    }
-}
-
-/// A labelled row: title, optional explanation, the "applies" tag.
+/// Show timing only for deferred changes; keep safety notes and overrides visible.
 private struct Label2: View {
     let title: LocalizedStringResource
+    let systemImage: String
     var detail: String? = nil
-    var now: Bool? = nil
     var key: LauncherSettings.Key? = nil
     /// Unfinished feature: an "Experimental" badge next to the title.
     var experimental = false
+    var important = false
+    @EnvironmentObject var settings: LauncherSettings
+    @State private var showInfo = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
+                SettingsGlyph(name: systemImage)
                 Text(title)
                 if experimental { ExperimentalBadge() }
+                if key?.nextStart == true {
+                    Image(systemName: "arrow.clockwise").font(.caption).foregroundStyle(.secondary)
+                        .help("applies on next start").accessibilityLabel("applies on next start")
+                }
+                if let detail, !important && !experimental {
+                    Button { showInfo.toggle() } label: {
+                        Label("Help", systemImage: "info.circle")
+                    }
+                    .buttonStyle(.borderless).labelStyle(.iconOnly)
+                    .help(detail)
+                    .popover(isPresented: $showInfo) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(title).font(.headline)
+                            Text(verbatim: detail).font(.callout).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding().frame(width: 340, alignment: .leading)
+                    }
+                }
             }
-            if let detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-            if let now { Applies(now: now, key: key) }
+            if let detail, important || experimental {
+                Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let key, let flag = settings.overrides[key] {
+                Text("overridden by command line (\(flag))").font(.caption).foregroundStyle(.red)
+            }
         }
     }
 }
@@ -344,19 +315,33 @@ private struct ExperimentalBadge: View {
     }
 }
 
-private struct StreamingTab: View {
+private struct NetworkTab: View {
     @EnvironmentObject var context: SettingsContext
+    @EnvironmentObject var settings: LauncherSettings
 
     var body: some View {
-        if let host = context.streamHost {
-            StreamingHostForm(host: host)
-        } else {
-            Form {
-                Section {
-                    Text("Moonlight streaming is available while SteamOS is running in a window. It is unavailable in headless mode or without a running VM.")
+        Form {
+            Section {
+                Toggle(isOn: $settings.network) {
+                    Label2(title: "Network", systemImage: "network", detail: String(localized: "Turning off the network also disables SSH and Steam Remote Play."),
+                           key: .network)
+                }
+                Toggle(isOn: $settings.lanRemotePlay) {
+                    Label2(title: "LAN Remote Play", systemImage: "play.tv",
+                           detail: String(localized: "Let Steam Link discover this VM on the same subnet. Opens UDP 27031–27036 and TCP 27036–27037 on the Mac. Allow Local Network access; quit Mac Steam if it uses these ports."),
+                           key: .lanRemotePlay, important: settings.lanRemotePlay)
+                }
+                .disabled(!settings.network)
+            }
+            if let host = context.streamHost {
+                StreamingHostForm(host: host)
+            } else {
+                Section("Moonlight") {
+                    Text("Start SteamOS in a window to stream games from this Mac.")
                         .foregroundStyle(.secondary)
                 }
             }
+            SSHSettings()
         }
     }
 }
@@ -378,38 +363,26 @@ private struct StreamingHostForm: View {
     }
 
     var body: some View {
-        Form {
-            Section {
+        Group {
+            Section("Moonlight") {
                 Toggle(isOn: $settings.streamingHost) {
-                    Label2(title: "Enable Moonlight streaming",
+                    Label2(title: "Enable Moonlight streaming", systemImage: "moon.stars",
                            detail: String(localized: "Stream SteamOS and its games directly from this Mac. Off by default; only enabled hosts listen on the network."),
-                           now: true)
+                           key: .streamingHost, important: settings.streamingHost)
                 }
                 LabeledContent("Status") { Text(verbatim: status).textSelection(.enabled) }
                 if case .streaming = host.status {
                     Button("End stream") { host.endSession() }
                 }
-            }
-            Section("Pair a device") {
-                Text("Open Moonlight on your device and select this Mac. Enter the four-digit PIN Moonlight shows in the pairing window on this Mac, then choose SteamOS.")
-                Text("Allow Local Network access when macOS asks. Streaming stops while SteamOS is suspended or asleep and can be started again after it resumes.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Paired clients") {
-                if host.clients.isEmpty {
-                    Text("No paired clients").foregroundStyle(.secondary)
-                }
-                ForEach(host.clients) { client in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(verbatim: client.name)
-                            Text("Paired \(client.pairedAt.formatted(date: .abbreviated, time: .shortened))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Revoke", role: .destructive) { revokeClient = client }
+                if settings.streamingHost {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Pair a device").font(.headline)
+                        Text("Open Moonlight on your device and select this Mac. Enter the four-digit PIN Moonlight shows in the pairing window on this Mac, then choose SteamOS.")
+                        Text("Allow Local Network access when macOS asks. Streaming stops while SteamOS is suspended or asleep and can be started again after it resumes.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                if settings.streamingHost || !host.clients.isEmpty { clients }
             }
         }
         .confirmationDialog("Revoke this client's access?", isPresented: Binding(
@@ -422,6 +395,27 @@ private struct StreamingHostForm: View {
             Button("Cancel", role: .cancel) { revokeClient = nil }
         } message: {
             Text("The device must pair again to connect. Its current stream will end.")
+        }
+    }
+
+    private var clients: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Paired Moonlight clients", systemImage: "desktopcomputer").font(.headline)
+            if host.clients.isEmpty {
+                Text("No paired clients").foregroundStyle(.secondary)
+            }
+            ForEach(host.clients) { client in
+                if client.id != host.clients.first?.id { Divider() }
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(verbatim: client.name)
+                        Text("Paired \(client.pairedAt.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Revoke", role: .destructive) { revokeClient = client }
+                }
+            }
         }
     }
 }
@@ -465,7 +459,7 @@ private struct RestartBar: View {
     var body: some View {
         if settings.restartPending || context.restartRequested {
             HStack(spacing: 10) {
-                Image(systemName: "arrow.clockwise.circle.fill").foregroundStyle(.orange).font(.title2)
+                Image(systemName: "arrow.clockwise.circle.fill").foregroundStyle(.secondary).font(.title2)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: context.restartRequested ? String(localized: "Restarting the VM…") : String(localized: "Some changes apply on the next start."))
                         .font(.callout.weight(.medium))
@@ -479,7 +473,7 @@ private struct RestartBar: View {
                     context.restart?()
                 }
                 .disabled(context.restart == nil || context.restartRequested)
-                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
@@ -496,106 +490,126 @@ private func intBinding(_ b: Binding<Int>, _ range: ClosedRange<Int>) -> Binding
 
 private struct GeneralTab: View {
     @EnvironmentObject var settings: LauncherSettings
-    @EnvironmentObject var context: SettingsContext
 
     var body: some View {
         Form {
-            Section {
-                Toggle(isOn: $settings.showOverlay) {
-                    Label2(title: "Show boot and shutdown overlay",
-                           detail: String(localized: "Full-window FX progress while SteamOS starts, restarts and shuts down. Off, or after a click: a small progress pill."), now: true)
-                }
-                Toggle(isOn: $settings.showStallIndicator) {
-                    Label2(title: "Show indicator when the GPU goes idle",
-                           detail: String(localized: "\"Still working\" card over the picture after 2 s without GPU work from SteamOS (loading, shader compiles)."),
-                           now: true)
-                }
-                Toggle(isOn: $settings.openFullscreen) {
-                    Label2(title: "Open in full screen", now: false, key: .openFullscreen)
-                }
-            }
             Section {
                 Picker(selection: $settings.closeAction) {
                     Text("Shut down SteamOS").tag(LauncherSettings.CloseAction.shutDown)
                     Text("Suspend (keep running in the background)").tag(LauncherSettings.CloseAction.suspend)
                 } label: {
-                    Label2(title: "When closing the window",
-                           detail: String(localized: "Suspend freezes SteamOS and the running game at once and keeps them in memory; click the Dock icon or Resume in the menu bar to continue where you left off. Suspended state is kept while FX Steam Launcher is running: quitting the app or restarting the Mac shuts SteamOS down."),
-                           now: true)
+                    Label2(title: "When closing the window", systemImage: "xmark.rectangle",
+                           detail: String(localized: "Suspend keeps SteamOS in memory. Quitting the launcher or restarting your Mac shuts SteamOS down."),
+                           key: .closeAction, important: settings.closeAction == .suspend)
                 }
-            }
-            Section {
-                Toggle(isOn: $settings.followMacTime) {
-                    Label2(title: "Use the Mac's time zone and clock format",
-                           detail: String(localized: "SteamOS gets the Mac's time zone and 12/24-hour format at every start, until you change each in SteamOS or Steam."),
-                           now: false, key: .followMacTime)
-                }
-                Toggle(isOn: $settings.followMacKeyboard) {
-                    Label2(title: "Use the Mac's keyboard layouts in Desktop Mode",
-                           detail: String(localized: "Desktop Mode follows the Mac's keyboard layouts (Fn/Globe, Control-Space) until you change the layouts in SteamOS. The first sync replaces existing layouts; later user edits win."),
-                           now: true, key: .followMacKeyboard)
-                }
-            }
-            Section {
-                Toggle(isOn: $settings.shareClipboard) {
-                    Label2(title: "Share clipboard with SteamOS",
-                           detail: String(localized: "Text and images copied on the Mac can be pasted in SteamOS (Ctrl+V) and the other way round; up to 1 MB of text and 16 MB images. Desktop Mode included."),
-                           now: true)
-                }
-                Toggle(isOn: $settings.shareConcealedClipboard) {
-                    Label2(title: "Include concealed (password manager) items",
-                           detail: String(localized: "Passwords that apps like 1Password, Bitwarden or KeePassXC mark as concealed or transient stay on the Mac unless this is on."),
-                           now: true)
-                }
-                .disabled(!settings.shareClipboard)
             }
             Section {
                 Toggle(isOn: $settings.muteInBackground) {
-                    Label2(title: "Mute sound", detail: String(localized: "Short fade; the volume comes back when you switch back."), now: true)
+                    Label2(title: "Mute sound", systemImage: "speaker.slash", detail: String(localized: "Short fade; the volume comes back when you switch back."))
                 }
                 Toggle(isOn: $settings.pauseInBackground) {
-                    Label2(title: "Pause the game",
+                    Label2(title: "Pause the game", systemImage: "pause.circle",
                            detail: String(localized: "Freezes the focused game (Steam, downloads and updates keep running). Online games may disconnect while paused."),
-                           now: true)
+                           key: .pauseInBackground, important: settings.pauseInBackground)
                 }
             } header: {
                 Text("When FX Steam Launcher is in the background")
             }
             Section {
-                CrashReportsToggle(settings: settings, showsApplies: true)
                 Toggle(isOn: $settings.checkForUpdates) {
-                    Label2(title: "Check for updates at startup",
+                    Label2(title: "Check for updates at startup", systemImage: "arrow.triangle.2.circlepath",
                            detail: (UpdateChecker.shared.inAppFeedHost.map {
                                        String(localized: "Asks \($0) for the newest version, at most every 6 hours; only the app version is sent. Updates download and install in the app.")
                                    } ?? String(localized: "Asks GitHub (api.github.com) for the newest release, at most every 6 hours; only the app version is sent."))
                                + " " + (CrashReporting.buildKind == .development
                                    ? String(localized: "This development build never checks at startup; FX Steam Launcher > Check for Updates… does.")
-                                   : String(localized: "FX Steam Launcher > Check for Updates… checks at any time.")),
-                           now: true)
+                                   : String(localized: "FX Steam Launcher > Check for Updates… checks at any time.")))
+                }
+            }
+            Section {
+                Toggle(isOn: $settings.followMacTime) {
+                    Label2(title: "Use the Mac's time zone and clock format", systemImage: "clock",
+                           detail: String(localized: "SteamOS gets the Mac's time zone and 12/24-hour format at every start, until you change each in SteamOS or Steam."),
+                           key: .followMacTime)
+                }
+                Toggle(isOn: $settings.followMacKeyboard) {
+                    Label2(title: "Use the Mac's keyboard layouts in Desktop Mode", systemImage: "keyboard",
+                           detail: String(localized: "Desktop Mode follows the Mac's keyboard layouts (Fn/Globe, Control-Space) until you change the layouts in SteamOS. The first sync replaces existing layouts; later user edits win."),
+                           key: .followMacKeyboard, important: settings.followMacKeyboard)
+                }
+                Toggle(isOn: $settings.shareClipboard) {
+                    Label2(title: "Share clipboard with SteamOS", systemImage: "clipboard",
+                           detail: String(localized: "Text and images copied on the Mac can be pasted in SteamOS (Ctrl+V) and the other way round; up to 1 MB of text and 16 MB images. Desktop Mode included."))
+                }
+                if settings.shareClipboard {
+                    Toggle(isOn: $settings.shareConcealedClipboard) {
+                        Label2(title: "Include concealed (password manager) items", systemImage: "key",
+                               detail: String(localized: "Passwords that apps like 1Password, Bitwarden or KeePassXC mark as concealed or transient stay on the Mac unless this is on."),
+                               important: true)
+                    }
+                }
+            } header: {
+                Text("Mac integration")
+            }.id(SettingsGroup.integration)
+            Section {
+                Toggle(isOn: $settings.showOverlay) {
+                    Label2(title: "Show boot and shutdown overlay", systemImage: "power",
+                           detail: String(localized: "Full-window FX progress while SteamOS starts, restarts and shuts down. Off, or after a click: a small progress pill."))
+                }
+                Toggle(isOn: $settings.showStallIndicator) {
+                    Label2(title: "Show indicator when the GPU goes idle", systemImage: "gauge.with.dots.needle.0percent",
+                           detail: String(localized: "\"Still working\" card over the picture after 2 s without GPU work from SteamOS (loading, shader compiles)."))
+                }
+            } header: {
+                Text("Indicators")
+            }.id(SettingsGroup.indicators)
+        }
+    }
+}
+
+private struct DiagnosticsTab: View {
+    @EnvironmentObject var settings: LauncherSettings
+    @EnvironmentObject var context: SettingsContext
+
+    var body: some View {
+        Form {
+            Section {
+                HStack {
+                    Text("FX Steam Launcher").font(.headline)
+                    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                        Text(verbatim: version).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    Spacer()
+                    Button("Report a Problem…", systemImage: "bubble.left.and.exclamationmark.bubble.right") {
+                        context.reportProblem?()
+                    }.disabled(context.reportProblem == nil)
+                }
+                Text("Describe what went wrong and send it with the logs you choose to the developers (works with crash reports off, too).")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section {
+                CrashReportsToggle(settings: settings)
+                Toggle(isOn: Binding(get: { settings.metalHUD }, set: { on in
+                    guard !on || settings.metalHUD || MetalHUD.confirmEnable() else { return }
+                    settings.metalHUD = on
+                })) {
+                    Label2(title: "Metal Performance HUD", systemImage: "speedometer",
+                           detail: String(localized: "Apple's frame-rate overlay in the top-right corner of the window: FPS, frame interval, GPU time, memory (Ctrl+Cmd+P, View menu).")
+                               + " " + MetalHUD.restartNote + " " + MetalHUD.crashWarning,
+                           key: .metalHUD, important: settings.metalHUD)
                 }
                 Toggle(isOn: $settings.perfStats) {
-                    Label2(title: "Log frame-pacing statistics",
+                    Label2(title: "Log frame-pacing statistics", systemImage: "chart.xyaxis.line",
                            detail: String(localized: "Every 5 s: guest flush and on-screen frame intervals, latency, dropped frames."),
-                           now: true, key: .perfStats)
+                           key: .perfStats)
                 }
-            } footer: {
                 if AppBundle.resources != nil {
                     Text("Log: \((AppBundle.logPath as NSString).abbreviatingWithTildeInPath)")
                         .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
-            }
-            Section {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Report a Problem")
-                        Text("Describe what went wrong and send it with the logs you choose to the developers (works with crash reports off, too).")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer()
-                    Button("Report a Problem…") { context.reportProblem?() }
-                        .disabled(context.reportProblem == nil)
-                }
-            }
+            } header: {
+                Text("Diagnostics")
+            }.id(SettingsGroup.diagnostics)
         }
     }
 }
@@ -630,15 +644,71 @@ private struct DisplayTab: View {
 
     var body: some View {
         Form {
+            Section("Window") {
+                Picker(selection: preset) {
+                    ForEach(LauncherSettings.sizePresets) { Text(verbatim: presetTitle($0)).tag($0.id) }
+                    Divider()
+                    Text("Fit to screen (\(String(fit.0)) × \(String(fit.1)))").tag(LauncherSettings.fitPreset)
+                    Text("Custom…").tag(LauncherSettings.customPreset)
+                } label: {
+                    Label2(title: "Default window size", systemImage: "macwindow",
+                           detail: String(localized: "Guest pixels = window points (twice per side with Retina resolution); at least 800 × 500."),
+                           key: .windowSizePreset)
+                }
+                if settings.windowSizePreset == LauncherSettings.customPreset {
+                    HStack {
+                        Text("Custom size")
+                        Spacer()
+                        TextField("W", value: intBinding($settings.windowWidth, 800...8192), format: .number.grouping(.never))
+                            .frame(width: 64).multilineTextAlignment(.trailing)
+                        Text(verbatim: "×")
+                        TextField("H", value: intBinding($settings.windowHeight, 500...8192), format: .number.grouping(.never))
+                            .frame(width: 64).multilineTextAlignment(.trailing)
+                        Text("pt")
+                    }
+                }
+                Toggle(isOn: $settings.openFullscreen) {
+                    Label2(title: "Open in full screen", systemImage: "arrow.up.left.and.arrow.down.right", key: .openFullscreen)
+                }
+                Toggle(isOn: $settings.followWindowSize) {
+                    Label2(title: "Guest display follows the window size", systemImage: "arrow.left.and.right.square",
+                           detail: String(localized: "Off: the guest keeps its resolution and the picture is scaled to the window."))
+                }
+                Picker(selection: $settings.refreshRate) {
+                    ForEach(DisplayTab.refreshRates, id: \.self) { Text("\($0) Hz").tag($0) }
+                    if !DisplayTab.refreshRates.contains(settings.refreshRate) {
+                        Text("\(settings.refreshRate) Hz").tag(settings.refreshRate)
+                    }
+                } label: {
+                    Label2(title: "Refresh rate", systemImage: "waveform.path", key: .refreshRate)
+                }
+            }
             Section {
+                Toggle(isOn: $settings.superResolution) {
+                    Label2(title: "MetalFX super resolution", systemImage: "sparkles",
+                           detail: !Renderer.superResolutionSupported ? String(localized: "Not supported on this Mac's GPU.")
+                               : String(localized: "Apple's MetalFX upscaler sharpens the guest picture when the window has more pixels than the guest (2× on Retina screens, scaled or fullscreen windows) instead of plain scaling.")
+                                   + (settings.retinaResolution ? " " + String(localized: "Little to upscale while Retina resolution is on.") : ""),
+                           key: .superResolution, important: !Renderer.superResolutionSupported)
+                }
+                .disabled(!Renderer.superResolutionSupported && !settings.superResolution)
+            }
+            Section {
+                Toggle(isOn: $settings.retinaResolution) {
+                    Label2(title: "Retina resolution", systemImage: "display",
+                           detail: settings.retinaResolution
+                               ? String(localized: "The guest gets the screen's full pixel density (2 × 2 pixels per point on Retina screens), with the UI scaled to the same size: sharp text, but games draw 4× the pixels. Recommended instead: leave this off and turn on MetalFX super resolution, which upscales the guest 2× to the Retina screen at a fraction of the cost.")
+                               : String(localized: "Off: one guest pixel per point, scaled up to Retina screens (MetalFX super resolution can sharpen it). On: the guest renders at the screen's full pixel density."),
+                           key: .retinaResolution)
+                }
                 Picker(selection: $settings.dpiSource) {
                     Text("Auto (from the screen)").tag(LauncherSettings.DPISource.auto)
                     Text("Fixed DPI").tag(LauncherSettings.DPISource.dpi)
                     Text("Fixed size (mm)").tag(LauncherSettings.DPISource.mm)
                 } label: {
-                    Label2(title: "Physical size source",
+                    Label2(title: "Interface scale", systemImage: "textformat.size",
                            detail: String(localized: "Sets the guest's UI scale. Auto = the window's real size on this Mac's screen."),
-                           now: false, key: .dpiSource)
+                           key: .dpiSource)
                 }
                 if settings.dpiSource == .dpi {
                     Stepper(value: intBinding($settings.fixedDPI, 50...600), in: 50...600, step: 5) {
@@ -657,74 +727,13 @@ private struct DisplayTab: View {
                         Text("mm")
                     }
                 }
-                Picker(selection: $settings.refreshRate) {
-                    ForEach(DisplayTab.refreshRates, id: \.self) { Text("\($0) Hz").tag($0) }
-                    if !DisplayTab.refreshRates.contains(settings.refreshRate) {
-                        Text("\(settings.refreshRate) Hz").tag(settings.refreshRate)
-                    }
-                } label: {
-                    Label2(title: "Refresh rate", now: false, key: .refreshRate)
-                }
-            }
-            Section {
-                Toggle(isOn: $settings.followWindowSize) {
-                    Label2(title: "Guest display follows the window size",
-                           detail: String(localized: "Off: the guest keeps its resolution and the picture is scaled to the window."),
-                           now: true)
-                }
                 Toggle(isOn: $settings.fullscreenBehindNotch) {
-                    Label2(title: "Use the area behind the notch in full screen",
+                    Label2(title: "Use the area behind the notch in full screen", systemImage: "laptopcomputer",
                            detail: String(localized: "On the built-in display of MacBooks with a notch, the notch hides part of the full-screen picture and the picture covers the menu bar while the VM window has focus. Press Ctrl+Cmd+F to leave full screen. Changes take effect the next time you enter full screen."))
                 }
-                Picker(selection: preset) {
-                    ForEach(LauncherSettings.sizePresets) { Text(verbatim: presetTitle($0)).tag($0.id) }
-                    Divider()
-                    Text("Fit to screen (\(String(fit.0)) × \(String(fit.1)))").tag(LauncherSettings.fitPreset)
-                    Text("Custom…").tag(LauncherSettings.customPreset)
-                } label: {
-                    Label2(title: "Default window size",
-                           detail: String(localized: "Guest pixels = window points (twice per side with Retina resolution); at least 800 × 500."),
-                           now: false, key: .windowSizePreset)
-                }
-                if settings.windowSizePreset == LauncherSettings.customPreset {
-                    HStack {
-                        Text("Custom size")
-                        Spacer()
-                        TextField("W", value: intBinding($settings.windowWidth, 800...8192), format: .number.grouping(.never))
-                            .frame(width: 64).multilineTextAlignment(.trailing)
-                        Text(verbatim: "×")
-                        TextField("H", value: intBinding($settings.windowHeight, 500...8192), format: .number.grouping(.never))
-                            .frame(width: 64).multilineTextAlignment(.trailing)
-                        Text("pt")
-                    }
-                }
-                Toggle(isOn: $settings.retinaResolution) {
-                    Label2(title: "Retina resolution",
-                           detail: settings.retinaResolution
-                               ? String(localized: "The guest gets the screen's full pixel density (2 × 2 pixels per point on Retina screens), with the UI scaled to the same size: sharp text, but games draw 4× the pixels. Recommended instead: leave this off and turn on MetalFX super resolution, which upscales the guest 2× to the Retina screen at a fraction of the cost.")
-                               : String(localized: "Off: one guest pixel per point, scaled up to Retina screens (MetalFX super resolution can sharpen it). On: the guest renders at the screen's full pixel density."),
-                           now: false, key: .retinaResolution)
-                }
-            }
-            Section {
-                Toggle(isOn: Binding(get: { settings.metalHUD }, set: { on in
-                    guard !on || settings.metalHUD || MetalHUD.confirmEnable() else { return }
-                    settings.metalHUD = on
-                })) {
-                    Label2(title: "Metal Performance HUD",
-                           detail: String(localized: "Apple's frame-rate overlay in the top-right corner of the window: FPS, frame interval, GPU time, memory (Ctrl+Cmd+P, View menu).")
-                               + " " + MetalHUD.restartNote + " " + MetalHUD.crashWarning,
-                           now: false, key: .metalHUD)
-                }
-                Toggle(isOn: $settings.superResolution) {
-                    Label2(title: "MetalFX super resolution",
-                           detail: !Renderer.superResolutionSupported ? String(localized: "Not supported on this Mac's GPU.")
-                               : String(localized: "Apple's MetalFX upscaler sharpens the guest picture when the window has more pixels than the guest (2× on Retina screens, scaled or fullscreen windows) instead of plain scaling.")
-                                   + (settings.retinaResolution ? " " + String(localized: "Little to upscale while Retina resolution is on.") : ""),
-                           now: true)
-                }
-                .disabled(!Renderer.superResolutionSupported && !settings.superResolution)
-            }
+            } header: {
+                Text("Scale and Retina")
+            }.id(SettingsGroup.screen)
         }
     }
 }
@@ -733,66 +742,31 @@ private struct DisplayTab: View {
 
 private struct MouseTab: View {
     @EnvironmentObject var settings: LauncherSettings
-
-    private func choice(_ g: LauncherSettings.Game) -> Binding<Int> {
-        Binding(get: { g.autoCapture.map { $0 ? 1 : 2 } ?? 0 },
-                set: { settings.setAutoCapture($0 == 0 ? nil : $0 == 1, for: g.appid) })
-    }
+    @EnvironmentObject var context: SettingsContext
 
     var body: some View {
         Form {
             Section {
                 Toggle(isOn: $settings.autoCaptureGames) {
-                    Label2(title: "Capture the mouse in games",
+                    Label2(title: "Capture the mouse in games", systemImage: "computermouse",
                            detail: String(localized: "While a game has focus, a click captures the pointer (relative motion for mouse-look)."),
-                           now: true, key: .autoCaptureGames)
+                           key: .autoCaptureGames)
                 }
-                LabeledContent("Release the mouse") { Text("Ctrl+Option  (Ctrl+Cmd+G toggles)").foregroundStyle(.secondary) }
+                LabeledContent {
+                    Text("Ctrl+Option  (Ctrl+Cmd+G toggles)").foregroundStyle(.secondary)
+                } label: {
+                    Label { Text("Release the mouse") } icon: { SettingsGlyph(name: "keyboard") }
+                }
                 Picker(selection: $settings.cursorSize) {
                     ForEach(LauncherSettings.CursorSize.allCases, id: \.self) { size in
                         Text(verbatim: size.title).tag(size)
                     }
                 } label: {
-                    Label2(title: "SteamOS cursor size", now: false, key: .cursorSize)
-                }
-                LabeledContent("Steam UI and desktop") {
-                    Text("pointer follows the Mac cursor 1:1 (fixed)").foregroundStyle(.secondary)
+                    Label2(title: "SteamOS cursor size", systemImage: "cursorarrow", key: .cursorSize)
                 }
             }
-            Section {
-                if settings.games.isEmpty {
-                    Text("Games appear here after you play them in SteamOS.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(settings.games) { g in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(verbatim: g.name ?? String(localized: "Unknown game"))
-                            Text("App ID \(String(g.appid))").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Picker("", selection: choice(g)) {
-                            Text(verbatim: settings.globalAutoCapture ? String(localized: "Default (Auto)") : String(localized: "Default (Off)")).tag(0)
-                            Text("Auto").tag(1)
-                            Text("Off").tag(2)
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                        Button {
-                            settings.removeGame(g.appid)
-                        } label: {
-                            Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Forget this game")
-                    }
-                }
-            } header: {
-                HStack {
-                    Text("Per game")
-                    Spacer()
-                    Applies(now: true)
-                }
+            Section("Per game") {
+                Button("Adjust mouse capture by game…") { context.showGames?(nil) }
             }
         }
     }
@@ -800,11 +774,9 @@ private struct MouseTab: View {
 
 // MARK: - Controller
 
-/// Connected GameController gamepads, updated on connect/disconnect, and the player each one is
-/// (GamepadBridge.players).
+/// Observe player changes as well as macOS connections: HID and Moonlight don't publish GCControllers.
 final class ControllerMonitor: ObservableObject {
     @Published private(set) var controllers: [GCController] = []
-    @Published private(set) var players: [ObjectIdentifier: Int] = [:]
     private var observers: [NSObjectProtocol] = []
 
     init() {
@@ -817,10 +789,9 @@ final class ControllerMonitor: ObservableObject {
         reload()
     }
 
-    private func reload() {
-        controllers = GamepadBridge.connected
-        players = GamepadBridge.players
-    }
+    deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
+
+    private func reload() { controllers = GamepadBridge.connected }
 }
 
 private struct ControllerTab: View {
@@ -828,10 +799,104 @@ private struct ControllerTab: View {
     @EnvironmentObject var context: SettingsContext
     @StateObject private var monitor = ControllerMonitor()
 
+    private func player(_ route: GamepadBridge.Route, bridge: GamepadBridge, pads: [GCController]) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label("Player \(route.id)", systemImage: route.guest == nil ? "gamecontroller" : "gamecontroller.fill")
+                    .font(.headline).foregroundStyle(route.guest == nil ? Color.secondary : Color.accentColor)
+                Spacer()
+                if let battery = route.controller?.battery, battery.batteryLevel >= 0 {
+                    Text(Double(battery.batteryLevel), format: .percent.precision(.fractionLength(0)))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if route.selectable && !pads.isEmpty {
+                Menu {
+                    ForEach(pads, id: \.self) { pad in
+                        Button { bridge.assign(pad, to: route.id) } label: {
+                            if route.controller === pad {
+                                Label(padName(pad, in: pads), systemImage: "checkmark")
+                            } else { Text(verbatim: padName(pad, in: pads)) }
+                        }
+                    }
+                } label: {
+                    Text(verbatim: route.controller.map { padName($0, in: pads) } ?? String(localized: "Choose controller…"))
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel(Text("Player \(route.id)"))
+            } else if let source = route.source {
+                Text(verbatim: source).lineLimit(1).truncationMode(.middle).help(source)
+            } else if let c = route.controller {
+                Text(verbatim: padName(c, in: pads)).lineLimit(1)
+            } else {
+                if route.selectable { Text("Free").foregroundStyle(.secondary) }
+                else { Text("Waiting for SteamOS").foregroundStyle(.secondary) }
+            }
+            if let controller = route.controller {
+                HStack(spacing: 8) {
+                    Label { Text(verbatim: "SteamOS") } icon: { Image(systemName: "arrow.turn.down.right") }
+                        .foregroundStyle(.secondary)
+                    if route.selectable && bridge.canChangeType {
+                        Menu {
+                            Picker("Appears in SteamOS as", selection: Binding(
+                                get: { route.localType }, set: { bridge.setType($0, for: controller) }
+                            )) {
+                                Text("Default").tag(LauncherSettings.PadType?.none)
+                                Text("Automatic").tag(LauncherSettings.PadType.auto)
+                                Text("Xbox 360 controller").tag(LauncherSettings.PadType.xbox360)
+                                Text("DualSense").tag(LauncherSettings.PadType.dualSense)
+                                Text("DualShock 4").tag(LauncherSettings.PadType.dualShock4)
+                            }.pickerStyle(.inline).labelsHidden()
+                        } label: {
+                            Text(verbatim: route.guest ?? "—").lineLimit(1).truncationMode(.middle)
+                        }
+                        .help("Choose how this controller appears in SteamOS until it disconnects.")
+                    } else {
+                        Text(verbatim: route.guest ?? "—").lineLimit(1)
+                    }
+                }
+                if route.passthrough != .hidden {
+                    Toggle("Pass a DualSense through", isOn: Binding(
+                        get: { route.passthrough == .available && settings.dualSensePassthrough },
+                        set: { settings.dualSensePassthrough = $0 }
+                    ))
+                    .toggleStyle(.checkbox).disabled(route.passthrough != .available)
+                    .help("When a DualSense appears as a DualSense, SteamOS gets the controller itself: touchpad, motion sensors, lightbar, mute button and its light, rumble and adaptive triggers, as on a Steam Deck. Swap and deadzone below do not apply to it.")
+                    if case .blocked(let issue) = route.passthrough {
+                        Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let pad = controller.extendedGamepad { PadTestView(pad: pad) }
+            } else if let guest = route.guest {
+                Label(guest, systemImage: "arrow.turn.down.right").lineLimit(2).help(guest)
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+        .padding(12)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func padName(_ pad: GCController, in pads: [GCController]) -> String {
+        let model = pad.vendorName ?? pad.productCategory
+        guard pads.contains(where: { $0 !== pad && ($0.vendorName ?? $0.productCategory) == model }),
+              let index = pads.firstIndex(where: { $0 === pad }) else { return model }
+        return "\(model) · \(index + 1)"
+    }
+
     var body: some View {
+        let bridge = context.gamepad
+        let pads = bridge?.localControllers ?? monitor.controllers
+        let routes = bridge?.routes ?? []
+        let unassigned = pads.filter { pad in
+            !settings.virtualPad || !routes.contains { $0.controller === pad }
+        }
+        var seen = Set<String>()
+        let primaryModels = pads.filter { seen.insert(GamepadBridge.identifier(of: $0)).inserted }
         Form {
-            Section {
-                if context.showsInputMonitoringWarning {
+            if context.showsInputMonitoringWarning {
+                Section {
                     VStack(alignment: .leading, spacing: 8) {
                         SizeWarning(text: String(localized: "This controller needs Input Monitoring to pass through as itself. Enable FX Steam Launcher in Mac System Settings › Privacy & Security › Input Monitoring. If access is already enabled but the controller is still unavailable, restart the launcher."))
                         Button(String(localized: "Mac Input Monitoring Settings…")) {
@@ -840,90 +905,107 @@ private struct ControllerTab: View {
                         }
                     }
                 }
-                Toggle(isOn: $settings.virtualPad) {
-                    Label2(title: "Virtual controller",
-                           detail: String(localized: "SteamOS gets a gamepad while a controller is connected."),
-                           now: true, key: .virtualPad)
-                }
-                Picker(selection: $settings.padType) {
-                    Text("Automatic").tag(LauncherSettings.PadType.auto)
-                    Text("Xbox 360 controller").tag(LauncherSettings.PadType.xbox360)
-                    Text("DualSense").tag(LauncherSettings.PadType.dualSense)
-                    Text("DualShock 4").tag(LauncherSettings.PadType.dualShock4)
-                    Text("Steam Controller").tag(LauncherSettings.PadType.steamController)
-                } label: {
-                    Label2(title: "Appears in SteamOS as",
-                           detail: String(localized: "Button glyphs and layout in Steam. Automatic: the same kind as the controller that drives it (DualSense, DualShock 4, else Xbox 360); a Steam Controller goes to SteamOS as itself. Steam Controller: only a Steam Controller (Bluetooth or its Puck) is passed through as itself, with trackpads, gyro and back buttons; other controllers appear as Xbox 360. Buttons, sticks, triggers and rumble (no touchpad, gyro or lightbar unless a DualSense is passed through). Automatic also passes generic HID joysticks and gamepads unsupported by macOS through as themselves, on a free HID-capable player. They yield to GameController controllers; multi-axis devices are not matched. Turn off Virtual controller to disable this; configure their layout and calibration in SteamOS."),
-                           now: true, key: .padType)
-                }
-                .disabled(!settings.virtualPad)
-                Toggle(isOn: $settings.dualSensePassthrough) {
-                    Label2(title: "Pass a DualSense through",
-                           detail: String(localized: "When a DualSense appears as a DualSense, SteamOS gets the controller itself: touchpad, motion sensors, lightbar, mute button and its light, rumble and adaptive triggers, as on a Steam Deck. Swap and deadzone below do not apply to it."),
-                           now: true)
-                }
-                .disabled(!settings.virtualPad)
-                Picker(selection: $settings.controllerID) {
-                    Text("First connected").tag("")
-                    ForEach(monitor.controllers, id: \.self) { c in
-                        Text(verbatim: GamepadBridge.displayName(of: c)).tag(GamepadBridge.identifier(of: c))
-                    }
-                    if !settings.controllerID.isEmpty,
-                       !monitor.controllers.contains(where: { GamepadBridge.identifier(of: $0) == settings.controllerID }) {
-                        Text("\(settings.controllerID.replacingOccurrences(of: "|", with: " · ")) (not connected)")
-                            .tag(settings.controllerID)
-                    }
-                } label: {
-                    Label2(title: "Controller that drives it", now: true)
-                }
-                Toggle(isOn: $settings.additionalPads) {
-                    Label2(title: "Additional controllers",
-                           detail: String(localized: "Further connected controllers are players 2 to 4 in SteamOS, each with a gamepad of its own, for local co-op. A player keeps their controller until it disconnects. Off: only one controller is used."),
-                           now: true)
-                }
-                .disabled(!settings.virtualPad)
-                Toggle(isOn: $settings.swapABXY) {
-                    Label2(title: "Swap A/B and X/Y", detail: String(localized: "For Nintendo-style button layouts."), now: true)
-                }
-                VStack(alignment: .leading) {
-                    HStack {
-                        Label2(title: "Stick deadzone", now: true)
-                        Spacer()
-                        Text(verbatim: "\(settings.stickDeadzone) %").monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    Slider(value: Binding(get: { Double(settings.stickDeadzone) },
-                                          set: { settings.stickDeadzone = Int($0.rounded()) }), in: 0...30, step: 1)
-                }
             }
             Section {
-                if monitor.controllers.isEmpty {
+                Toggle(isOn: $settings.virtualPad) {
+                    Label2(title: "Virtual controller", systemImage: "gamecontroller",
+                           detail: String(localized: "SteamOS gets a gamepad while a controller is connected."),
+                           key: .virtualPad)
+                }
+                if settings.virtualPad {
+                    Toggle(isOn: $settings.additionalPads) {
+                        Label2(title: "Additional controllers", systemImage: "person.2",
+                               detail: String(localized: "Further connected controllers are players 2 to 4 in SteamOS, each with a gamepad of its own, for local co-op. A player keeps their controller until it disconnects. Off: only one controller is used."))
+                    }
+                }
+                if settings.virtualPad && bridge == nil {
+                    Text("No controller connection to SteamOS on this boot.").font(.caption).foregroundStyle(.secondary)
+                }
+                if settings.virtualPad, let bridge {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Mac → SteamOS").font(.headline)
+                            Spacer()
+                            if bridge.hasAssignments {
+                                Button("Restore automatic assignment") { bridge.resetAssignments() }.controlSize(.small)
+                            }
+                        }
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2), spacing: 12) {
+                            ForEach(routes) { route in
+                                if settings.additionalPads || route.id == 1 { player(route, bridge: bridge, pads: pads) }
+                            }
+                        }
+                        if !pads.isEmpty && routes.contains(where: \.selectable) {
+                            Text("Choose a controller under a player to move it. Assignments last until disconnect.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.padding(.vertical, 4).id(SettingsGroup.players)
+                }
+                if pads.isEmpty && !routes.contains(where: { $0.source != nil }) {
                     Text("No controller connected. Pair one in System Settings › Bluetooth or plug it in via USB.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(monitor.controllers, id: \.self) { c in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(verbatim: GamepadBridge.displayName(of: c)).font(.headline)
-                            if context.vmHasPad, let player = monitor.players[ObjectIdentifier(c)] {
-                                Text("Player \(player)").font(.caption)
-                                    .padding(.horizontal, 6).padding(.vertical, 1)
-                                    .background(Capsule().fill(Color.accentColor.opacity(0.2)))
+            }
+            if !unassigned.isEmpty {
+                Section {
+                    ForEach(unassigned, id: \.self) { c in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(verbatim: padName(c, in: pads)).font(.headline)
+                                Spacer()
+                                if let b = c.battery, b.batteryLevel >= 0 {
+                                    Text(verbatim: "\(Int(b.batteryLevel * 100)) %").font(.caption).foregroundStyle(.secondary)
+                                }
                             }
-                            Spacer()
-                            if let b = c.battery {
-                                Text(verbatim: "\(Int(b.batteryLevel * 100)) %").font(.caption).foregroundStyle(.secondary)
-                            }
+                            if let pad = c.extendedGamepad { PadTestView(pad: pad) }
                         }
-                        if let pad = c.extendedGamepad { PadTestView(pad: pad) }
+                        .padding(.vertical, 4)
                     }
-                    .padding(.vertical, 4)
-                }
-            } header: {
-                HStack {
+                } header: {
                     Text("Connected controllers — live input test")
-                    Spacer()
-                    Applies(now: true)
                 }
+            }
+            if settings.virtualPad {
+                Section {
+                    Picker(selection: $settings.padType) {
+                        Text("Automatic").tag(LauncherSettings.PadType.auto)
+                        Text("Xbox 360 controller").tag(LauncherSettings.PadType.xbox360)
+                        Text("DualSense").tag(LauncherSettings.PadType.dualSense)
+                        Text("DualShock 4").tag(LauncherSettings.PadType.dualShock4)
+                        Text("Steam Controller").tag(LauncherSettings.PadType.steamController)
+                    } label: {
+                        Label2(title: "Appears in SteamOS as", systemImage: "rectangle.on.rectangle",
+                               detail: String(localized: "Button glyphs and layout in Steam. Automatic: the same kind as the controller that drives it (DualSense, DualShock 4, else Xbox 360); a Steam Controller goes to SteamOS as itself. Steam Controller: only a Steam Controller (Bluetooth or its Puck) is passed through as itself, with trackpads, gyro and back buttons; other controllers appear as Xbox 360. Buttons, sticks, triggers and rumble (no touchpad, gyro or lightbar unless a DualSense is passed through). Automatic also passes generic HID joysticks and gamepads unsupported by macOS through as themselves, on a free HID-capable player. They yield to GameController controllers; multi-axis devices are not matched. Turn off Virtual controller to disable this; configure their layout and calibration in SteamOS."),
+                               key: .padType)
+                    }
+                    Picker(selection: $settings.controllerID) {
+                        Text("First connected").tag("")
+                        ForEach(primaryModels, id: \.self) { c in
+                            Text(verbatim: GamepadBridge.displayName(of: c)).tag(GamepadBridge.identifier(of: c))
+                        }
+                        if !settings.controllerID.isEmpty,
+                           !primaryModels.contains(where: { GamepadBridge.identifier(of: $0) == settings.controllerID }) {
+                            Text("\(settings.controllerID.replacingOccurrences(of: "|", with: " · ")) (not connected)")
+                                .tag(settings.controllerID)
+                        }
+                    } label: {
+                        Label2(title: "Primary controller", systemImage: "person")
+                    }
+                    Toggle(isOn: $settings.swapABXY) {
+                        Label2(title: "Swap A/B and X/Y", systemImage: "arrow.left.arrow.right", detail: String(localized: "For Nintendo-style button layouts."))
+                    }
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Label2(title: "Stick deadzone", systemImage: "scope")
+                            Spacer()
+                            Text(verbatim: "\(settings.stickDeadzone) %").monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        Slider(value: Binding(get: { Double(settings.stickDeadzone) },
+                                              set: { settings.stickDeadzone = Int($0.rounded()) }), in: 0...30, step: 1)
+                    }
+                } header: {
+                    Text("Controller settings")
+                }.id(SettingsGroup.controller)
             }
         }
     }
@@ -936,34 +1018,46 @@ private struct PadTestView: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-            HStack(alignment: .center, spacing: 18) {
-                StickView(x: pad.leftThumbstick.xAxis.value, y: pad.leftThumbstick.yAxis.value,
-                          pressed: pad.leftThumbstickButton?.isPressed ?? false, label: "L")
-                VStack(spacing: 4) {
-                    TriggerView(label: "LT", value: pad.leftTrigger.value)
-                    TriggerView(label: "RT", value: pad.rightTrigger.value)
+            let sony = pad is GCDualSenseGamepad || pad is GCDualShockGamepad
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    TriggerView(label: sony ? "L2" : "LT", value: pad.leftTrigger.value)
+                    Dot(sony ? "L1" : "LB", pad.leftShoulder.isPressed)
+                    Spacer(minLength: 4)
+                    Dot(sony ? "R1" : "RB", pad.rightShoulder.isPressed)
+                    TriggerView(label: sony ? "R2" : "RT", value: pad.rightTrigger.value)
                 }
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) {
-                        Dot("LB", pad.leftShoulder.isPressed); Dot("RB", pad.rightShoulder.isPressed)
+                HStack(spacing: 10) {
+                    VStack(spacing: 1) {
+                        Dot("▲", pad.dpad.up.isPressed)
+                        HStack(spacing: 14) {
+                            Dot("◀︎", pad.dpad.left.isPressed)
+                            Dot("▶︎", pad.dpad.right.isPressed)
+                        }
+                        Dot("▼", pad.dpad.down.isPressed)
                     }
-                    HStack(spacing: 4) {
-                        Dot("◀︎", pad.dpad.left.isPressed); Dot("▲", pad.dpad.up.isPressed)
-                        Dot("▼", pad.dpad.down.isPressed); Dot("▶︎", pad.dpad.right.isPressed)
-                    }
-                    HStack(spacing: 4) {
-                        Dot("View", pad.buttonOptions?.isPressed ?? false); Dot("Home", pad.buttonHome?.isPressed ?? false)
-                        Dot("Menu", pad.buttonMenu.isPressed)
+                    Spacer(minLength: 0)
+                    StickView(x: pad.leftThumbstick.xAxis.value, y: pad.leftThumbstick.yAxis.value,
+                              pressed: pad.leftThumbstickButton?.isPressed ?? false, label: "L")
+                    StickView(x: pad.rightThumbstick.xAxis.value, y: pad.rightThumbstick.yAxis.value,
+                              pressed: pad.rightThumbstickButton?.isPressed ?? false, label: "R")
+                    Spacer(minLength: 0)
+                    VStack(spacing: 1) {
+                        Dot(sony ? "△" : "Y", pad.buttonY.isPressed)
+                        HStack(spacing: 14) {
+                            Dot(sony ? "□" : "X", pad.buttonX.isPressed)
+                            Dot(sony ? "○" : "B", pad.buttonB.isPressed)
+                        }
+                        Dot(sony ? "×" : "A", pad.buttonA.isPressed)
                     }
                 }
-                VStack(spacing: 2) {
-                    Dot("Y", pad.buttonY.isPressed)
-                    HStack(spacing: 2) { Dot("X", pad.buttonX.isPressed); Dot("B", pad.buttonB.isPressed) }
-                    Dot("A", pad.buttonA.isPressed)
+                HStack(spacing: 8) {
+                    Dot(sony ? "Share" : "View", pad.buttonOptions?.isPressed ?? false)
+                    Dot(sony ? "PS" : "Home", pad.buttonHome?.isPressed ?? false)
+                    Dot(sony ? "Options" : "Menu", pad.buttonMenu.isPressed)
                 }
-                StickView(x: pad.rightThumbstick.xAxis.value, y: pad.rightThumbstick.yAxis.value,
-                          pressed: pad.rightThumbstickButton?.isPressed ?? false, label: "R")
             }
+            .frame(maxWidth: 320)
             .frame(maxWidth: .infinity)
         }
     }
@@ -1003,9 +1097,9 @@ private struct Dot: View {
     init(_ label: String, _ on: Bool) { self.label = label; self.on = on }
     var body: some View {
         Text(verbatim: label)
-            .font(.system(size: 9, weight: .semibold))
-            .frame(minWidth: 18, minHeight: 16)
-            .padding(.horizontal, 2)
+            .font(.system(size: 11, weight: .semibold))
+            .frame(minWidth: 16, minHeight: 19)
+            .padding(.horizontal, 4)
             .background(RoundedRectangle(cornerRadius: 4).fill(on ? Color.accentColor : Color.secondary.opacity(0.18)))
             .foregroundStyle(on ? Color.white : Color.primary)
     }
@@ -1062,10 +1156,10 @@ private struct SoundTab: View {
 
     var body: some View {
         Form {
-            Section {
-                Toggle(isOn: $settings.soundEnabled) {
-                    Label2(title: "Sound", detail: String(localized: "Guest audio device (virtio-snd → CoreAudio)."),
-                           now: false, key: .soundEnabled)
+            if let p = liveProblem {
+                Section {
+                    Label { Text(verbatim: p) } icon: { Image(systemName: "info.circle") }
+                        .foregroundStyle(.secondary)
                 }
             }
             Section {
@@ -1080,12 +1174,12 @@ private struct SoundTab: View {
                         Text("\(settings.soundOutputUID) (not connected)").tag(settings.soundOutputUID)
                     }
                 } label: {
-                    Label2(title: "Output device", detail: String(localized: "System default follows changes in macOS."), now: true)
+                    Label2(title: "Output device", systemImage: "hifispeaker", detail: String(localized: "System default follows changes in macOS."))
                 }
                 .disabled(!probe.canSelectDevice)
                 VStack(alignment: .leading) {
                     HStack {
-                        Label2(title: "Volume", detail: String(localized: "On top of the guest's own volume."), now: true)
+                        Label2(title: "Volume", systemImage: "speaker.wave.2", detail: String(localized: "On top of the guest's own volume."))
                         Spacer()
                         Text(verbatim: settings.soundMute ? String(localized: "muted") : "\(Int((settings.soundVolume * 100).rounded())) %")
                             .monospacedDigit().foregroundStyle(.secondary)
@@ -1097,26 +1191,30 @@ private struct SoundTab: View {
                     }
                 }
                 .disabled(!probe.canSetVolume)
-                Toggle(isOn: $settings.soundMute) { Label2(title: "Mute", now: true) }
+                Toggle(isOn: $settings.soundMute) { Label2(title: "Mute", systemImage: "speaker.slash") }
                     .disabled(!probe.canSetVolume)
-                Picker(selection: $settings.soundLatency) {
-                    Text("Low (10 ms)").tag(LauncherSettings.Latency.low)
-                    Text("Normal (20 ms)").tag(LauncherSettings.Latency.normal)
-                    Text("Safe (60 ms)").tag(LauncherSettings.Latency.safe)
-                } label: {
-                    Label2(title: "Buffer", detail: String(localized: "Lower = less latency; Safe avoids crackling under load."), now: true)
-                }
-                .disabled(!probe.canSetBuffer)
-            } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let p = liveProblem {
-                        Label { Text(verbatim: p) } icon: { Image(systemName: "exclamationmark.triangle") }
-                            .font(.caption).foregroundStyle(.orange)
-                    }
-                    Text("Microphone: the guest records from the macOS default input; macOS asks for permission the first time.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
             }
+            Section {
+                Toggle(isOn: $settings.soundEnabled) {
+                    Label2(title: "SteamOS audio device", systemImage: "headphones",
+                           key: .soundEnabled)
+                }
+                if settings.soundEnabled {
+                    Picker(selection: $settings.soundLatency) {
+                        Text("Low (10 ms)").tag(LauncherSettings.Latency.low)
+                        Text("Normal (20 ms)").tag(LauncherSettings.Latency.normal)
+                        Text("Safe (60 ms)").tag(LauncherSettings.Latency.safe)
+                    } label: {
+                        Label2(title: "Buffer", systemImage: "waveform", detail: String(localized: "Lower = less latency; Safe avoids crackling under load."))
+                    }
+                    .disabled(!probe.canSetBuffer)
+                }
+            } header: {
+                Text("Audio settings")
+            } footer: {
+                Text("Microphone: the guest records from the macOS default input; macOS asks for permission the first time.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.id(SettingsGroup.audio)
         }
     }
 }
@@ -1127,19 +1225,19 @@ private struct SoundTab: View {
 /// holds by game and by graphics path, clearing all of it or one game's share.
 private struct ShadersTab: View {
     @EnvironmentObject var settings: LauncherSettings
+    @EnvironmentObject var context: SettingsContext
     @State private var stats = ShaderStore.Stats()
     @State private var apps: [(app: Int, usage: ShaderStore.Usage)] = []
     @State private var paths: [(namespace: String, usage: ShaderStore.Usage)] = []
     @State private var confirmClear = false
-    @State private var clearApp: Int?
     @State private var clearing = false
     @State private var clearFailed = false
 
-    private func clear(app: Int?) {
+    private func clearAll() {
         clearing = true
         Task {
             // The writer may need to wait for another launcher's SQLite transaction.
-            let ok = await Task.detached { ShaderStore.clear(app: app) }.value
+            let ok = await Task.detached { ShaderStore.clear(app: nil) }.value
             clearing = false
             if ok { refresh() } else { clearFailed = true }
         }
@@ -1179,36 +1277,23 @@ private struct ShadersTab: View {
         Form {
             Section {
                 Toggle(isOn: $settings.showShaderCompiles) {
-                    Label2(title: "Show indicator while shaders compile",
-                           detail: String(localized: "\"Compiling shaders…\" card in the upper left with its progress (compiled/total, %), while the KosmicKrisp driver compiles new shaders (first runs, new areas)."),
-                           now: true)
+                    Label2(title: "Show indicator while shaders compile", systemImage: "progress.indicator",
+                           detail: String(localized: "\"Compiling shaders…\" card in the upper left with its progress (compiled/total, %), while the KosmicKrisp driver compiles new shaders (first runs, new areas)."))
                 }
-                Toggle(isOn: $settings.shaderCompilesBackground) {
-                    Label2(title: "Include background pre-compilation",
-                           detail: String(localized: "The card also counts shaders compiled ahead of time: Steam's shader pre-caching for installed games, and windows not on screen. Off: only shaders the screen is waiting for."),
-                           now: true)
+                if settings.showShaderCompiles {
+                    Toggle(isOn: $settings.shaderCompilesBackground) {
+                        Label2(title: "Include background pre-compilation", systemImage: "square.stack.3d.up",
+                               detail: String(localized: "The card also counts shaders compiled ahead of time: Steam's shader pre-caching for installed games, and windows not on screen. Off: only shaders the screen is waiting for."))
+                    }
                 }
-                .disabled(!settings.showShaderCompiles)
-                Toggle(isOn: $settings.asyncShaderCompile) {
-                    Label2(title: "Compile shaders without stopping the game",
-                           detail: String(localized: "With KosmicKrisp, a draw whose shader is still compiling is left out of that frame instead of SteamOS waiting for it: no freezes, but an object or effect can be missing for a moment. Off: every draw waits, and a game's first run freezes while it compiles."),
-                           now: false, key: .asyncShaderCompile)
-                }
+                AsyncShaderSetting()
             }
             Section {
-                Picker(selection: $settings.shaderCacheGiB) {
-                    ForEach(ShaderStore.budgetChoices, id: \.self) { gb in Text("\(gb) GB").tag(gb) }
-                } label: {
-                    Label2(title: "Shader cache size",
-                           detail: String(localized: "Shaders every game and graphics path compiled, kept between starts so a game does not compile them again. When it is full, the ones used least recently go first."),
-                           now: true, key: .shaderCacheGiB)
-                }
+                ShaderCacheSizeSetting()
                 if ShaderStore.isOpen {
                     VStack(alignment: .leading, spacing: 4) {
                         ProgressView(value: Double(min(stats.bytes, stats.budget)), total: Double(max(stats.budget, 1)))
                         Text(verbatim: String(localized: "\(ShaderStore.displaySize(stats.bytes)) of \(ShaderStore.displaySize(stats.budget)) used by \(stats.entries) shaders"))
-                            .font(.callout).foregroundStyle(.secondary)
-                        Text(verbatim: String(localized: "This session: \(stats.hits) found in the cache, \(stats.misses) not, \(stats.evicted) removed to make room"))
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 } else {
@@ -1221,11 +1306,15 @@ private struct ShadersTab: View {
                 Section {
                     ForEach(apps, id: \.app) { row in
                         HStack {
-                            Text(verbatim: gameTitle(row.app)).lineLimit(1).truncationMode(.tail)
+                            if row.app > 0 {
+                                Button(gameTitle(row.app)) { context.showGames?(row.app) }
+                                    .buttonStyle(.link).lineLimit(1)
+                            } else {
+                                Text(verbatim: gameTitle(row.app))
+                            }
                             Spacer()
                             share(row.usage)
-                            Button("Clear") { clearApp = row.app }
-                                .disabled(clearing)
+                            ClearGameShaders(appid: row.app, title: gameTitle(row.app), clearing: $clearing, refresh: refresh)
                         }
                     }
                 } header: {
@@ -1234,8 +1323,10 @@ private struct ShadersTab: View {
                     Text("A shader belongs to the game that used it last.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            if !paths.isEmpty {
+            if ShaderStore.isOpen {
                 Section {
+                    Text(verbatim: String(localized: "This session: \(stats.hits) found in the cache, \(stats.misses) not, \(stats.evicted) removed to make room"))
+                        .font(.callout).foregroundStyle(.secondary)
                     ForEach(paths, id: \.namespace) { row in
                         HStack {
                             Text(verbatim: pathTitle(row.namespace))
@@ -1245,7 +1336,7 @@ private struct ShadersTab: View {
                     }
                 } header: {
                     Text("By graphics path")
-                }
+                }.id(SettingsGroup.shaderDetails)
             }
             Section {
                 HStack {
@@ -1268,144 +1359,68 @@ private struct ShadersTab: View {
             refresh()
         }
         .confirmationDialog("Clear the shader cache?", isPresented: $confirmClear) {
-            Button("Clear", role: .destructive) { clear(app: nil) }
+            Button("Clear", role: .destructive) { clearAll() }
         } message: {
             Text("Games compile their shaders again when they need them.")
-        }
-        .confirmationDialog(Text(verbatim: String(localized: "Clear the shaders of \(clearApp.map(gameTitle) ?? "")?")),
-                            isPresented: Binding(get: { clearApp != nil }, set: { if !$0 { clearApp = nil } })) {
-            Button("Clear", role: .destructive) {
-                if let app = clearApp { clear(app: app) }
-                clearApp = nil
-            }
-        } message: {
-            Text("It compiles them again when it needs them.")
         }
         .alert("Couldn't clear the shader cache. Try again.", isPresented: $clearFailed) {}
     }
 }
 
-// MARK: - Advanced
-
-private struct AdvancedTab: View {
-    @EnvironmentObject var settings: LauncherSettings
-    @EnvironmentObject var context: SettingsContext
-    @State private var confirmReset = false
-    @StateObject private var password = GuestPasswordModel()
-    /// The mount point as typed; saved on submit or focus loss, only when valid (never a prefix of it).
-    @State private var mountText = ""
-    @FocusState private var mountFocused: Bool
-    static let maxCPUs = ProcessInfo.processInfo.activeProcessorCount
-    static let maxGiB = max(4, Int(ProcessInfo.processInfo.physicalMemory >> 30) - 4)
-    static let host = VMSizing.Host.current
-    static let autoCPUs = VMSizing.autoCPUs(host)
-    static let autoGiB = VMSizing.autoMemMiB(host) / 1024
-
-    /// The disk the next start boots (its generated SSH password is shown): Settings value, else
-    /// the running VM's disk, else the default location.
-    private var nextDisk: String? {
-        settings.diskImage.isEmpty ? (context.diskPath ?? AppBundle.defaultDisk()) : settings.diskImage
-    }
-
-    private var diskStatus: (String, Bool) {
-        if !settings.diskImage.isEmpty {
-            let ok = AppBundle.isDiskImage(settings.diskImage)
-            let path = (settings.diskImage as NSString).abbreviatingWithTildeInPath
-            return (ok ? path : path + "\n" + AppBundle.invalidDiskMessage, ok)
-        }
-        if let d = AppBundle.defaultDisk() { return (String(localized: "Default: \((d as NSString).abbreviatingWithTildeInPath)"), true) }
-        return (String(localized: "Default: none found"), false)
-    }
-
-    /// The shared folder as shown (red when it is not a readable folder, like the disk image).
-    private var shareStatus: (String, Bool) {
-        if settings.sharedFolder.isEmpty { return (String(localized: "None"), true) }
-        let ok = Options.isReadableFolder(settings.sharedFolder)
-        let path = (settings.sharedFolder as NSString).abbreviatingWithTildeInPath
-        return (ok ? path : String(localized: "\(path) (not found)"), ok)
-    }
-
-    private var mountTextValid: Bool { Options.isValidShareMount(mountText) }
-
-    private func commitMount() {
-        if mountTextValid { settings.sharedMount = mountText }
-    }
-
-    /// The executor library the next start offers (bundled unless chosen) and whether it loads.
-    private var wmtrStatus: (String, Bool) {
-        let path = LauncherSettings.Wmtr.path(for: settings.wmtrLibrary)
-        let shown = settings.wmtrLibrary.isEmpty
-            ? String(localized: "Bundled: \(LauncherSettings.Wmtr.bundledLibrary)")
-            : (settings.wmtrLibrary as NSString).abbreviatingWithTildeInPath
-        guard let reason = LauncherSettings.Wmtr.localizedUnavailableReason(path) else { return (shown, true) }
-        return (String(localized: "\(shown): \(reason); SteamOS gets no wmtr channel."), false)
-    }
+struct ClearGameShaders: View {
+    let appid: Int
+    let title: String
+    @Binding var clearing: Bool
+    let refresh: () -> Void
+    @State private var confirming = false
+    @State private var failed = false
 
     var body: some View {
-        Form {
-            Section {
-                Picker(selection: Binding(get: { settings.cpus == 0 },
-                                          set: { settings.cpus = $0 ? 0 : min(AdvancedTab.maxCPUs, AdvancedTab.autoCPUs) })) {
-                    Text("Automatic (\(AdvancedTab.autoCPUs) for this Mac)").tag(true)
-                    Text("Custom").tag(false)
-                } label: {
-                    Label2(title: "Virtual CPUs", detail: String(localized: "Automatic: one per performance core of this Mac (2 to 8)."),
-                           now: false, key: .cpus)
-                }
-                if settings.cpus > 0 {
-                    Stepper(value: intBinding($settings.cpus, 1...AdvancedTab.maxCPUs), in: 1...AdvancedTab.maxCPUs) {
-                        HStack {
-                            Text("Custom vCPUs")
-                            Spacer()
-                            Text(verbatim: "\(settings.cpus)").monospacedDigit()
-                        }
-                    }
-                    if let warning = VMSizing.cpuWarning(cpus: settings.cpus, host: AdvancedTab.host) {
-                        SizeWarning(text: warning)
+        Button("Clear") { confirming = true }
+            .disabled(clearing)
+            .confirmationDialog(Text(verbatim: String(localized: "Clear the shaders of \(title)?")),
+                                isPresented: $confirming) {
+                Button("Clear", role: .destructive) {
+                    clearing = true
+                    Task {
+                        let ok = await Task.detached { [appid] in ShaderStore.clear(app: appid) }.value
+                        clearing = false
+                        if ok { refresh() } else { failed = true }
                     }
                 }
-                Picker(selection: Binding(get: { settings.memMiB == 0 },
-                                          set: { settings.memMiB = $0 ? 0 : min(AdvancedTab.maxGiB, AdvancedTab.autoGiB) * 1024 })) {
-                    Text("Automatic (\(AdvancedTab.autoGiB) GB for this Mac)").tag(true)
-                    Text("Custom").tag(false)
-                } label: {
-                    Label2(title: "Memory", detail: String(localized: "Automatic: half of this Mac's RAM (4 to 16 GB). The Mac's GPU memory comes from the same RAM, so the rest stays with macOS and the games' graphics."),
-                           now: false, key: .memMiB)
-                }
-                Text("GPU budget: \(VMSizing.gpuBudgetMiB(memMiB: settings.memMiB > 0 ? settings.memMiB : AdvancedTab.autoGiB * 1024, host: AdvancedTab.host)) MiB. macOS and driver reserve: \(VMSizing.hostReserveMiB(AdvancedTab.host)) MiB.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if settings.memMiB > 0 {
-                    Stepper(value: Binding(get: { settings.memMiB / 1024 },
-                                           set: { settings.memMiB = min(AdvancedTab.maxGiB, max(2, $0)) * 1024 }),
-                            in: 2...AdvancedTab.maxGiB) {
-                        HStack {
-                            Text("Custom memory")
-                            Spacer()
-                            Text("\(settings.memMiB / 1024) GB").monospacedDigit()
-                        }
-                    }
-                    if let warning = VMSizing.memWarning(memMiB: settings.memMiB, host: AdvancedTab.host) {
-                        SizeWarning(text: warning)
-                    }
-                }
+            } message: {
+                Text("It compiles them again when it needs them.")
             }
-            Section {
-                Toggle(isOn: Binding(get: { settings.sshEnabled }, set: { on in
-                    settings.sshEnabled = on
-                    if on { password.ensure() }
-                })) {
-                    Label2(title: "Enable SSH", detail: String(localized: "Off: no port on the Mac and sshd masked in SteamOS. Turning it on generates a password for the user steamos (kept on, but unused, when SSH is off)."),
-                           now: false, key: .sshEnabled)
-                }
+            .alert("Couldn't clear the shader cache. Try again.", isPresented: $failed) {}
+    }
+}
+
+// MARK: - SteamOS and remote access
+
+private struct SSHSettings: View {
+    @EnvironmentObject var settings: LauncherSettings
+    @EnvironmentObject var context: SettingsContext
+    @StateObject private var password = GuestPasswordModel()
+
+    var body: some View {
+        Section {
+            Toggle(isOn: Binding(get: { settings.sshEnabled }, set: { on in
+                settings.sshEnabled = on
+                if on { password.ensure() }
+            })) {
+                Label2(title: "Enable SSH", systemImage: "lock.shield", detail: String(localized: "SSH opens a local port on your Mac and generates a password for steamos. Turning SSH off keeps the password."),
+                       key: .sshEnabled, important: settings.sshEnabled)
+            }
+            .disabled(!settings.network && !settings.sshEnabled)
+            if settings.sshEnabled {
                 HStack {
-                    Label2(title: "SSH port", now: false, key: .sshPort)
+                    Label2(title: "SSH port", systemImage: "number", key: .sshPort)
                     Spacer()
                     TextField("", value: Binding(get: { settings.sshPort },
                                                  set: { if (1024...65535).contains($0) { settings.sshPort = $0 } }),
                               format: .number.grouping(.never))
                         .frame(width: 70).multilineTextAlignment(.trailing)
                 }
-                .disabled(!settings.sshEnabled)
                 if password.disk == nil {
                     LabeledContent("Login") { Text("no disk image").foregroundStyle(.secondary) }
                 } else if let state = password.state {
@@ -1441,45 +1456,103 @@ private struct AdvancedTab: View {
                     }
                 }
                 if let error = password.error { Text(verbatim: error).font(.caption).foregroundStyle(.red) }
-                Toggle(isOn: $settings.network) {
-                    Label2(title: "Network", detail: String(localized: "Off: no virtio-net / gvproxy (offline guest, also no SSH)."),
-                           now: false, key: .network)
-                }
-                Toggle(isOn: $settings.lanRemotePlay) {
-                    Label2(title: "LAN Remote Play",
-                           detail: String(localized: "Let Steam Link discover this VM on the same subnet. Opens UDP 27031–27036 and TCP 27036–27037 on the Mac. Allow Local Network access; quit Mac Steam if it uses these ports."),
-                           now: false, key: .lanRemotePlay)
-                }
-                .disabled(!settings.network)
+                Text("SSH: 127.0.0.1:\(String(settings.sshPort))").font(.callout).foregroundStyle(.secondary)
             }
-            Section {
+        } header: {
+            Text(verbatim: "SSH")
+        }.id(SettingsGroup.ssh)
+        .task(id: context.nextDisk) { password.load(disk: context.nextDisk) }
+    }
+}
+
+private extension SettingsContext {
+    /// The disk the next start boots (its generated SSH password is shown): Settings value, else
+    /// the running VM's disk, else the default location.
+    var nextDisk: String? {
+        settings.diskImage.isEmpty ? (diskPath ?? AppBundle.defaultDisk()) : settings.diskImage
+    }
+}
+
+private struct SteamOSSettings: View {
+    @EnvironmentObject var settings: LauncherSettings
+    @EnvironmentObject var context: SettingsContext
+    @State private var confirmReset = false
+    @State private var macFreeBytes: Int64?
+    /// The mount point as typed; saved on submit or focus loss, only when valid (never a prefix of it).
+    @State private var mountText = ""
+    @FocusState private var mountFocused: Bool
+    static let maxCPUs = ProcessInfo.processInfo.activeProcessorCount
+    static let maxGiB = max(4, Int(ProcessInfo.processInfo.physicalMemory >> 30) - 4)
+    static let host = VMSizing.Host.current
+    static let autoCPUs = VMSizing.autoCPUs(host)
+    static let autoGiB = VMSizing.autoMemMiB(host) / 1024
+
+    private var nextDisk: String? { context.nextDisk }
+
+    private var diskStatus: (String, Bool) {
+        if !settings.diskImage.isEmpty {
+            let ok = AppBundle.isDiskImage(settings.diskImage)
+            let path = (settings.diskImage as NSString).abbreviatingWithTildeInPath
+            return (ok ? path : path + "\n" + AppBundle.invalidDiskMessage, ok)
+        }
+        if let d = AppBundle.defaultDisk() { return (String(localized: "Default: \((d as NSString).abbreviatingWithTildeInPath)"), true) }
+        return (String(localized: "Default: none found"), false)
+    }
+
+    /// The shared folder as shown (red when it is not a readable folder, like the disk image).
+    private var shareStatus: (String, Bool) {
+        if settings.sharedFolder.isEmpty { return (String(localized: "None"), true) }
+        let ok = Options.isReadableFolder(settings.sharedFolder)
+        let path = (settings.sharedFolder as NSString).abbreviatingWithTildeInPath
+        return (ok ? path : String(localized: "\(path) (not found)"), ok)
+    }
+
+    private var mountTextValid: Bool { Options.isValidShareMount(mountText) }
+
+    private func commitMount() {
+        if mountTextValid { settings.sharedMount = mountText }
+    }
+
+    var body: some View {
+        Form {
+            Section("Storage") {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label2(title: "Disk image", detail: String(localized: "SteamOS raw GPT disk, used in place (never copied). If Steam reports not enough space, Grow Disk… adds room for games without recreating it. Shrink Disk… lowers home capacity when used space fits (one-shot boot to shrink ext4, then GPT/truncate). After uninstalling games, Reclaim Disk Space… can reduce the image's allocated size only on APFS (capacity stays the same). Clones and snapshots may retain space on the Mac. Free space on the Mac does not automatically increase SteamOS's capacity."),
-                           now: false, key: .diskImage)
+                    Label2(title: "Disk image", systemImage: "externaldrive", detail: String(localized: "SteamOS raw GPT disk, used in place (never copied). If Steam reports not enough space, Grow Disk… adds room for games without recreating it. Shrink Disk… lowers home capacity when used space fits (one-shot boot to shrink ext4, then GPT/truncate). After uninstalling games, Reclaim Disk Space… can reduce the image's allocated size only on APFS (capacity stays the same). Clones and snapshots may retain space on the Mac. Free space on the Mac does not automatically increase SteamOS's capacity."),
+                           key: .diskImage)
                     HStack {
                         Text(verbatim: diskStatus.0)
                             .font(.callout).foregroundStyle(diskStatus.1 ? Color.secondary : Color.red)
                             .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Spacer()
                     }
-                    HStack {
-                        Spacer()
-                        Button("Create New Disk…") { CreateDiskWindowController.show(settings: settings) }
-                        Button("Grow Disk…") { growDisk() }.disabled(nextDisk == nil)
-                        Button("Shrink Disk…") { shrinkDisk() }.disabled(nextDisk == nil)
-                        Button("Use Existing Disk…") { chooseDisk() }
-                        Button("Use Default") { settings.diskImage = "" }.disabled(settings.diskImage.isEmpty)
+                    if let macFreeBytes {
+                        Text("Available on Mac: \(ByteCountFormatter.string(fromByteCount: macFreeBytes, countStyle: .file))")
+                            .font(.callout).foregroundStyle(.secondary)
                     }
                     HStack {
                         Spacer()
-                        Button("Reclaim Disk Space…") { reclaimDiskSpace() }
-                            .disabled(context.compactDisk == nil || context.diskPath == nil || context.diskPath != nextDisk)
+                        if diskStatus.1 {
+                            Button("Reclaim Disk Space…") { reclaimDiskSpace() }
+                                .disabled(context.compactDisk == nil || context.diskPath == nil || context.diskPath != nextDisk)
+                        } else {
+                            Button("Create New Disk…") { CreateDiskWindowController.show(settings: settings) }
+                        }
+                        Menu("Disk actions") {
+                            if diskStatus.1 {
+                                Button("Create New Disk…") { CreateDiskWindowController.show(settings: settings) }
+                            }
+                            Button("Use Existing Disk…") { chooseDisk() }
+                            Button("Use Default") { settings.diskImage = "" }.disabled(settings.diskImage.isEmpty)
+                            Divider()
+                            Button("Grow Disk…") { growDisk() }.disabled(nextDisk == nil)
+                            Button("Shrink Disk…") { shrinkDisk() }.disabled(nextDisk == nil)
+                        }.fixedSize()
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Label2(title: "Shared folder",
-                           detail: String(localized: "A Mac folder SteamOS reads and writes in place (virtio-fs, no copy), mounted at the path below on every boot. Games stored there load at the Mac disk's speed. Security: virtio-fs does not confine SteamOS to this folder; with a share set, root in SteamOS can potentially read anything your Mac user can. Share only with a SteamOS you trust."),
-                           now: false, key: .sharedFolder)
+                    Label2(title: "Shared folder", systemImage: "folder",
+                           detail: String(localized: "SteamOS can write here. Its root user may also access other files your Mac account can read. Only share with a trusted SteamOS installation."),
+                           key: .sharedFolder, important: true)
                     HStack {
                         Text(verbatim: shareStatus.0)
                             .font(.callout).foregroundStyle(shareStatus.1 ? Color.secondary : Color.red)
@@ -1488,120 +1561,109 @@ private struct AdvancedTab: View {
                         Button("Choose Folder…") { chooseSharedFolder() }
                         Button("None") { settings.sharedFolder = "" }.disabled(settings.sharedFolder.isEmpty)
                     }
-                    Toggle(isOn: $settings.sharedLibrary) {
-                        Label2(title: "Use as a Steam library",
-                               detail: String(localized: "Creates SteamLibrary in the shared folder on the next start and adds it to Steam once per path, so you can remove it later in Steam. Proton requires symbolic link support: APFS is recommended; exFAT is unsupported. Shares without symbolic link support are not registered automatically."),
-                               now: false, key: .sharedLibrary)
-                    }
-                    .disabled(settings.sharedFolder.isEmpty)
-                    HStack {
-                        Label2(title: "Mount point in SteamOS",
-                               detail: String(localized: "A new subdirectory of /home/steamos/ (letters, digits, / _ . -). Saved when you press Return or leave the field."),
-                               now: false, key: .sharedMount)
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            TextField("", text: $mountText)
-                                .font(.body.monospaced()).frame(width: 260).multilineTextAlignment(.trailing)
-                                .focused($mountFocused)
-                                .onSubmit(commitMount)
-                                .onChange(of: mountFocused) { if !mountFocused { commitMount(); mountText = settings.sharedMount } }
-                                .onChange(of: settings.sharedMount) { if !mountFocused { mountText = settings.sharedMount } }
-                                .onAppear { mountText = settings.sharedMount }
-                            if !mountTextValid {
-                                Text("Not a valid mount point; not saved").font(.caption).foregroundStyle(.red)
+                    if !settings.sharedFolder.isEmpty {
+                        Toggle(isOn: $settings.sharedLibrary) {
+                            Label2(title: "Use as a Steam library", systemImage: "books.vertical",
+                                   detail: String(localized: "Adds SteamLibrary on next start. Use APFS: Proton needs symbolic links and exFAT is unsupported."),
+                                   key: .sharedLibrary, important: settings.sharedLibrary)
+                        }
+                        HStack {
+                            Label2(title: "Mount point in SteamOS", systemImage: "folder.badge.gearshape",
+                                   detail: String(localized: "A new subdirectory of /home/steamos/ (letters, digits, / _ . -). Saved when you press Return or leave the field."),
+                                   key: .sharedMount)
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                TextField("", text: $mountText)
+                                    .font(.body.monospaced()).frame(width: 260).multilineTextAlignment(.trailing)
+                                    .focused($mountFocused)
+                                    .onSubmit(commitMount)
+                                    .onChange(of: mountFocused) { if !mountFocused { commitMount(); mountText = settings.sharedMount } }
+                                    .onChange(of: settings.sharedMount) { if !mountFocused { mountText = settings.sharedMount } }
+                                    .onAppear { mountText = settings.sharedMount }
+                                if !mountTextValid {
+                                    Text("Not a valid mount point; not saved").font(.caption).foregroundStyle(.red)
+                                }
                             }
                         }
                     }
-                    .disabled(settings.sharedFolder.isEmpty)
                 }
+            }
+            Section {
+                Picker(selection: Binding(get: { settings.cpus == 0 },
+                                          set: { settings.cpus = $0 ? 0 : min(SteamOSSettings.maxCPUs, SteamOSSettings.autoCPUs) })) {
+                    Text("Automatic (\(SteamOSSettings.autoCPUs) for this Mac)").tag(true)
+                    Text("Custom").tag(false)
+                } label: {
+                    Label2(title: "Virtual CPUs", systemImage: "cpu", detail: String(localized: "Automatic: one per performance core of this Mac (2 to 8)."),
+                           key: .cpus)
+                }
+                if settings.cpus > 0 {
+                    Stepper(value: intBinding($settings.cpus, 1...SteamOSSettings.maxCPUs), in: 1...SteamOSSettings.maxCPUs) {
+                        HStack {
+                            Text("Custom vCPUs")
+                            Spacer()
+                            Text(verbatim: "\(settings.cpus)").monospacedDigit()
+                        }
+                    }
+                }
+                Picker(selection: Binding(get: { settings.memMiB == 0 },
+                                          set: { settings.memMiB = $0 ? 0 : min(SteamOSSettings.maxGiB, SteamOSSettings.autoGiB) * 1024 })) {
+                    Text("Automatic (\(SteamOSSettings.autoGiB) GB for this Mac)").tag(true)
+                    Text("Custom").tag(false)
+                } label: {
+                    Label2(title: "Memory", systemImage: "memorychip", detail: String(localized: "Automatic: half of this Mac's RAM (4 to 16 GB). The Mac's GPU memory comes from the same RAM, so the rest stays with macOS and the games' graphics."),
+                           key: .memMiB)
+                }
+                Text("GPU budget: \(VMSizing.gpuBudgetMiB(memMiB: settings.memMiB > 0 ? settings.memMiB : SteamOSSettings.autoGiB * 1024, host: SteamOSSettings.host)) MiB. macOS and driver reserve: \(VMSizing.hostReserveMiB(SteamOSSettings.host)) MiB.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if settings.memMiB > 0 {
+                    Stepper(value: Binding(get: { settings.memMiB / 1024 },
+                                           set: { settings.memMiB = min(SteamOSSettings.maxGiB, max(2, $0)) * 1024 }),
+                            in: 2...SteamOSSettings.maxGiB) {
+                        HStack {
+                            Text("Custom memory")
+                            Spacer()
+                            Text("\(settings.memMiB / 1024) GB").monospacedDigit()
+                        }
+                    }
+                }
+                if settings.cpus > 0, let warning = VMSizing.cpuWarning(cpus: settings.cpus, host: SteamOSSettings.host) {
+                    SizeWarning(text: warning)
+                }
+                if settings.memMiB > 0, let warning = VMSizing.memWarning(memMiB: settings.memMiB, host: SteamOSSettings.host) {
+                    SizeWarning(text: warning)
+                }
+            } header: {
+                Text("CPU and memory")
+            }.id(SettingsGroup.resources)
+            Section {
                 Picker(selection: $settings.steamClient) {
                     ForEach(LauncherSettings.SteamClient.allCases) { Text(verbatim: SteamClientPicker.itemTitle($0)).tag($0) }
                 } label: {
-                    Label2(title: "Steam client",
+                    Label2(title: "Steam client", systemImage: "shippingbox",
                            detail: settings.steamClient.detail + " " + LauncherSettings.SteamClient.switchNote,
-                           now: false, key: .steamClient)
+                           key: .steamClient, important: true)
                 }
-                Picker(selection: $settings.vulkanDriver) {
-                    ForEach(LauncherSettings.VulkanDriver.allCases) { d in
-                        Text(verbatim: d.title).tag(d)
-                            .disabled(d.unavailableReason != nil && d != settings.vulkanDriver)
-                    }
-                } label: {
-                    Label2(title: "Vulkan driver",
-                           detail: settings.vulkanDriver.detail + " " + LauncherSettings.VulkanDriver.switchNote
-                               + (settings.vulkanDriver.localizedUnavailableReason.map {
-                                   " " + String(localized: "Not available here: \($0); MoltenVK is used.") } ?? ""),
-                           now: false, key: .vulkanDriver)
-                }
-            }
-            Section {
-                Toggle(isOn: $settings.wmtr) {
-                    Label2(title: "Allow DXMT (D3D11 on the Mac's Metal)",
-                           detail: GameProfile.securityText,
-                           now: false, key: .wmtr, experimental: true)
-                }
-                if settings.wmtr {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label2(title: "Executor library",
-                               detail: String(localized: "The bundled libwmtr_host.dylib runs DXMT's Metal calls on the Mac. Choose another executor library only if you trust it."),
-                               now: false, key: .wmtrLibrary)
-                        HStack {
-                            Text(verbatim: wmtrStatus.0)
-                                .font(.callout).foregroundStyle(wmtrStatus.1 ? Color.secondary : Color.red)
-                                .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
-                            Spacer()
-                        }
-                        HStack {
-                            Spacer()
-                            Button("Choose Library…") { chooseWmtrLibrary() }
-                            Button("Use Bundled") { settings.wmtrLibrary = "" }.disabled(settings.wmtrLibrary.isEmpty)
-                        }
-                    }
-                }
-            }
-            Section {
-                Toggle(isOn: Binding(get: { settings.gptk }, set: { enabled in
-                    if enabled && !GPTK.validFramework(settings.gptkFramework) {
-                        chooseGPTK()
-                    } else {
-                        settings.gptk = enabled
-                    }
-                })) {
-                    Label2(title: "Allow GPTK (D3D11 and D3D12)",
-                           detail: String(localized: "Requires Rosetta and your own D3DMetal.framework from Apple. After restarting the VM, select SteamMac D3DMetal in the game’s Steam compatibility settings. Only enable this for a trusted VM: games send graphics commands to a process on your Mac."),
-                           now: false, key: .gptk, experimental: true)
-                }
-                if settings.gptk {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(verbatim: (settings.gptkFramework as NSString).abbreviatingWithTildeInPath)
-                                .font(.callout).foregroundStyle(.secondary)
-                                .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
-                            Spacer()
-                            Button("Choose Framework…") { chooseGPTK() }
-                        }
-                        if let reason = GPTK(framework: settings.gptkFramework).unavailableReason {
-                            Text("GPTK will stay off. \(reason)").font(.caption).foregroundStyle(.red)
-                        } else {
-                            Text("Requires Proton 11.0 (ARM64). GPTK uses a separate prefix. Back up local saves before switching.")
-                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
-            Section {
                 HStack {
                     Spacer()
                     Button("Reset All Settings…", role: .destructive) { confirmReset = true }
                 }
-            }
+            } header: {
+                Text("Steam client and reset")
+            }.id(SettingsGroup.client)
         }
-        .onAppear { password.load(disk: nextDisk) }
-        .onChange(of: settings.diskImage) { password.load(disk: nextDisk) }
+        .task(id: nextDisk) {
+            macFreeBytes = nil
+            guard let disk = nextDisk else { return }
+            let free = await Task.detached(priority: .utility) {
+                HostDiskSpace.freeBytes(at: (disk as NSString).deletingLastPathComponent)
+            }.value
+            if !Task.isCancelled { macFreeBytes = free }
+        }
         .confirmationDialog("Reset all FX Steam Launcher settings to their defaults?", isPresented: $confirmReset) {
             Button("Reset", role: .destructive) { settings.resetAll() }
         } message: {
-            Text("Per-game mouse settings and the chosen disk image are forgotten too.")
+            Text("This also resets game profiles, mouse capture and the selected disk. The disk itself is not deleted.")
         }
     }
 
@@ -1753,6 +1815,268 @@ private struct AdvancedTab: View {
         panel.allowsMultipleSelection = false
         if !settings.sharedFolder.isEmpty { panel.directoryURL = URL(fileURLWithPath: settings.sharedFolder) }
         if panel.runModal() == .OK, let url = panel.url { settings.sharedFolder = url.path }
+    }
+
+}
+
+// MARK: - 3D
+
+private struct AsyncShaderSetting: View {
+    @EnvironmentObject var settings: LauncherSettings
+    var body: some View {
+        Toggle(isOn: $settings.asyncShaderCompile) {
+            Label2(title: "Compile shaders without stopping the game", systemImage: "bolt",
+                   detail: String(localized: "With KosmicKrisp, objects or effects may briefly disappear while shaders compile.", comment: "Asynchronous shader compilation risk"),
+                   key: .asyncShaderCompile, important: settings.asyncShaderCompile)
+        }
+    }
+}
+
+private struct ShaderCacheSizeSetting: View {
+    @EnvironmentObject var settings: LauncherSettings
+    var body: some View {
+        Picker(selection: $settings.shaderCacheGiB) {
+            ForEach(ShaderStore.budgetChoices, id: \.self) { gb in Text("\(gb) GB").tag(gb) }
+        } label: {
+            Label2(title: "Shader cache size", systemImage: "square.stack.3d.up",
+                   detail: String(localized: "Shaders every game and graphics path compiled, kept between starts so a game does not compile them again. When it is full, the ones used least recently go first."),
+                   key: .shaderCacheGiB)
+        }
+    }
+}
+
+/// A native radio control with a separate action for the gear, outside the selection target.
+struct EngineRadio: NSViewRepresentable {
+    let title: String
+    let selected: Bool
+    let enabled: Bool
+    let select: () -> Void
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(_ action: @escaping () -> Void) { self.action = action }
+        @objc func choose() { action() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(select) }
+
+    func makeNSView(context: Context) -> NSButton {
+        NSButton(radioButtonWithTitle: "", target: context.coordinator, action: #selector(Coordinator.choose))
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = select
+        button.setAccessibilityLabel(title)
+        button.state = selected ? .on : .off
+        button.isEnabled = enabled
+    }
+}
+
+private struct EnginePicker: View {
+    @EnvironmentObject var settings: LauncherSettings
+    @Binding var page: EngineChoice?
+
+    private static let kosmicUnavailable = LauncherSettings.VulkanDriver.kosmickrisp.localizedUnavailableReason
+
+    var body: some View {
+        let selection = settings.engineChoice(for: nil)
+        let graphics = settings.graphics(for: GameProfile())
+        VStack(alignment: .leading, spacing: 0) {
+            row(nil, title: String(localized: "Auto"),
+                detail: String(localized: "Recommended: use the game’s saved recommendation, otherwise Vulkan with \(LauncherSettings.VulkanDriver.preferred.name)."),
+                selected: selection == nil)
+            ForEach(EngineChoice.allCases) { choice in
+                Divider()
+                let issue = choice == .gptk ? settings.gptkSelectionIssue : nil
+                row(choice, title: choice.name, detail: issue ?? detail(choice), selected: selection == choice, issue: issue)
+            }
+            if settings.bootEngine(graphics.engine) != graphics.engine {
+                Text("\(graphics.engine.name) is unavailable on this boot. Using Vulkan. Check engine settings and restart the VM.")
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            } else if graphics.engine == .vulkan, let booted = settings.bootedDriver, graphics.driver != booted {
+                Text("Vulkan driver applies on the next start of this game (VM restart required).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("3D engine")
+    }
+
+    private func detail(_ choice: EngineChoice) -> String {
+        switch choice {
+        case .moltenvk: return "Vulkan · " + LauncherSettings.VulkanDriver.moltenvk.summary
+        case .kosmickrisp: return Self.kosmicUnavailable ?? "Vulkan · " + LauncherSettings.VulkanDriver.kosmickrisp.summary
+        case .dxmt: return "DirectX 10–11 · Metal · " + (settings.wmtr ? String(localized: "On") : String(localized: "Off"))
+        case .gptk: return "DirectX 11–12 · D3DMetal · " + (settings.gptk ? String(localized: "On") : String(localized: "Off"))
+        }
+    }
+
+    private func row(_ choice: EngineChoice?, title: String, detail: String, selected: Bool, issue: String? = nil) -> some View {
+        let enabled = issue == nil && (choice != .kosmickrisp || Self.kosmicUnavailable == nil)
+        let select = { settings.selectEngine(choice, for: nil) }
+        return HStack(spacing: 10) {
+            EngineRadio(title: title + ", " + detail, selected: selected, enabled: enabled, select: select)
+                .frame(width: 18, height: 18)
+            HStack(spacing: 10) {
+                Image(systemName: choice?.symbol ?? "wand.and.stars")
+                    .font(.title3).foregroundStyle(selected ? Color.accentColor : Color.secondary).frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(verbatim: title).fontWeight(selected ? .semibold : .regular)
+                        if choice == .dxmt || choice == .gptk { ExperimentalBadge() }
+                    }
+                    .opacity(enabled ? 1 : 0.5)
+                    Text(verbatim: detail).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if enabled { select() }
+                else if issue != nil { page = choice }
+            }
+            .accessibilityHidden(true)
+            if let choice {
+                Button { page = choice } label: {
+                    Label("Engine settings", systemImage: "gearshape")
+                }
+                .labelStyle(.iconOnly)
+                .help("Engine settings")
+                .accessibilityLabel(Text(verbatim: title + " · " + String(localized: "Engine settings")))
+            }
+        }
+    }
+}
+
+private struct GraphicsTab: View {
+    @EnvironmentObject var context: SettingsContext
+
+    var body: some View {
+        if let page = context.enginePage {
+            EngineSettingsPage(engine: page) { context.enginePage = nil }
+        } else {
+            Form {
+                Section {
+                    EnginePicker(page: $context.enginePage)
+                } header: {
+                    Text("Default 3D engine")
+                } footer: {
+                    Text("Explicit compatibility choices in Steam take priority.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button("Choose an engine by game…") { context.showGames?(nil) }
+            }
+        }
+    }
+}
+
+struct EngineSettingsPage: View {
+    @EnvironmentObject var settings: LauncherSettings
+    let engine: EngineChoice
+    var appid: Int? = nil
+    let close: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label(engine.name, systemImage: engine.symbol).font(.headline)
+                Spacer()
+                Button("Done", action: close).keyboardShortcut(.defaultAction)
+            }
+            .padding()
+            Form {
+                Section {
+                    switch engine {
+                    case .moltenvk: vulkan(.moltenvk)
+                    case .kosmickrisp: vulkan(.kosmickrisp)
+                    case .dxmt: dxmt
+                    case .gptk: gptk
+                    }
+                } footer: {
+                    if appid != nil && engine.driver == nil {
+                        Text("Permission and library settings apply to the entire VM.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+        }
+    }
+
+    @ViewBuilder private func vulkan(_ driver: LauncherSettings.VulkanDriver) -> some View {
+        Label2(title: "Vulkan driver", systemImage: "cube",
+               detail: driver.detail + " " + LauncherSettings.VulkanDriver.switchNote
+                   + (driver.localizedUnavailableReason.map {
+                       " " + String(localized: "Not available here: \($0); MoltenVK is used.") } ?? ""),
+               key: .vulkanDriver, important: true)
+    }
+
+    /// The executor library the next start offers (bundled unless chosen) and whether it loads.
+    private var wmtrStatus: (String, Bool) {
+        let path = LauncherSettings.Wmtr.path(for: settings.wmtrLibrary)
+        let shown = settings.wmtrLibrary.isEmpty
+            ? String(localized: "Bundled: \(LauncherSettings.Wmtr.bundledLibrary)")
+            : (settings.wmtrLibrary as NSString).abbreviatingWithTildeInPath
+        guard let reason = LauncherSettings.Wmtr.localizedUnavailableReason(path) else { return (shown, true) }
+        return (String(localized: "\(shown): \(reason); SteamOS gets no wmtr channel."), false)
+    }
+
+    @ViewBuilder private var dxmt: some View {
+        Toggle(isOn: $settings.wmtr) {
+            Label2(title: "Allow DXMT (D3D11 on the Mac's Metal)", systemImage: "bolt",
+                   detail: GameProfile.securityText, key: .wmtr, experimental: true)
+        }
+        if settings.wmtr {
+            let status = wmtrStatus
+            VStack(alignment: .leading, spacing: 6) {
+                Label2(title: "Executor library", systemImage: "shippingbox",
+                       detail: String(localized: "The bundled libwmtr_host.dylib runs DXMT's Metal calls on the Mac. Choose another executor library only if you trust it."),
+                       key: .wmtrLibrary, important: true)
+                Text(verbatim: status.0)
+                    .font(.callout).foregroundStyle(status.1 ? Color.secondary : Color.red)
+                    .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                HStack {
+                    Spacer()
+                    Button("Choose Library…") { chooseWmtrLibrary() }
+                    Button("Use Bundled") { settings.wmtrLibrary = "" }.disabled(settings.wmtrLibrary.isEmpty)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var gptk: some View {
+        Toggle(isOn: Binding(get: { settings.gptk }, set: { enabled in
+            if enabled && !GPTK.validFramework(settings.gptkFramework) {
+                chooseGPTK()
+            } else {
+                settings.gptk = enabled
+            }
+        })) {
+            Label2(title: "Allow GPTK (D3D11 and D3D12)", systemImage: "gamecontroller",
+                   detail: String(localized: "Requires Rosetta and your own D3DMetal.framework from Apple. Only enable this for a trusted VM: games send graphics commands to a process on your Mac."),
+                   key: .gptk, experimental: true)
+        }
+        Text("Requires Proton 11.0 (ARM64). GPTK uses a separate prefix. Back up local saves before switching.")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if settings.gptk {
+            HStack {
+                Text(verbatim: (settings.gptkFramework as NSString).abbreviatingWithTildeInPath)
+                    .font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                Spacer()
+                Button("Choose Framework…") { chooseGPTK() }
+            }
+            if let reason = GPTK(framework: settings.gptkFramework).unavailableReason {
+                Text("GPTK will stay off. \(reason)").font(.caption).foregroundStyle(.red)
+            } else if let reason = settings.gptkSelectionIssue {
+                Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
+            }
+        } else if settings.overrides[.gptk] != nil, let reason = settings.gptkSelectionIssue {
+            Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private func chooseGPTK() {

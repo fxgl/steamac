@@ -4,7 +4,7 @@
 
 ← [Manual](README.md)
 
-The host Vulkan driver behind Venus is chosen in **Settings → Advanced → Vulkan driver** (applies on
+The host Vulkan driver behind Venus is chosen in **Settings → Display and Graphics → 3D → MoltenVK / KosmicKrisp** (applies on
 next start) or for one launch with `--vulkan-driver moltenvk|kosmickrisp`. The default is KosmicKrisp
 where the Mac and the build have it (macOS 26+, a build made on macOS 26+), MoltenVK otherwise; a
 driver chosen in Settings stays. virglrenderer opens the
@@ -162,7 +162,7 @@ contract only for the KosmicKrisp renderer; MoltenVK's legacy-tiling refusal is 
 real exported/imported Vulkan fds in Linux). This verifies the sharing primitive, not MSFS 2024:
 MoltenVK's host `OPTIMAL` case skips its known row-pitch limitation rather than aborting.
 
-**Allow DXMT (D3D11 on the Mac's Metal), experimental.** Settings → Advanced → **Allow DXMT (D3D11 on
+**Allow DXMT (D3D11 on the Mac's Metal), experimental.** Settings → Display and Graphics → 3D → DXMT → **Allow DXMT (D3D11 on
 the Mac's Metal)** is off by default and applies on next start (`--wmtr-lib PATH` or `--no-wmtr` for one launch).
 The app bundles `libwmtr_host.dylib`; the guest layer carries DXMT's
 `{d3d11,dxgi,d3d10core,winemetal}.dll` and `winemetal.so`. If macOS cannot supply a Metal drawable (for
@@ -194,7 +194,7 @@ even before stock Proton's first launch. Turning the toggle off boots with `stea
 Earlier layers swapped DXMT into x86-64 Protons in place; `steam-gfx-path` puts those Protons'
 original files back on every boot.
 
-Before Steam starts, `steam-compat-default` gives **only games whose profile selects DXMT** a
+Before Steam starts, `steam-compat-default` gives **games using DXMT by default or by profile** a
 per-game mapping, at priority 250 and only on a DXMT-enabled boot: to the ARM64EC tool when
 available, else to the x86-64 tool. The old x86-64-only payload cannot initialize winemetal under
 ARM64EC Wine; both the native PE DLLs and the native Unix library are required.

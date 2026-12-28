@@ -18,8 +18,8 @@ import Foundation
 ///   menu game|global      toggle Mouse > Capture Mouse in This Game / Auto-Capture Mouse in Games
 ///   guest LINE            handle LINE as if the guest had sent it on fx.progress
 ///   dump PATH             frame + window dump (as SIGUSR1, to PATH)
-///   settings TAB|close    open the Settings window at TAB (general, display, mouse, controller,
-///                         sound, streaming, games, shaders, advanced) or close it
+///   settings TAB|close    open the Settings window at TAB (games, display, graphics, shaders,
+///                         mouse, controller, sound, advanced, streaming, general, help) or close it
 ///   settings-dump PATH    PNG of the Settings window
 ///   restart               Restart VM (as the menu / Settings button)
 ///   activate              bring the app to the front (tests of the background mute / pause)

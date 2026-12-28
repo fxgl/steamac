@@ -6,7 +6,7 @@
 
 ## クリップボード
 
-Settings → General → **Share clipboard with SteamOS** (デフォルトでオン、即時適用): Mac でコピーしたテキスト (UTF-8)
+Settings → Launcher → **Share clipboard with SteamOS** (デフォルトでオン、即時適用): Mac でコピーしたテキスト (UTF-8)
 と PNG 画像を SteamOS で貼り付けられ (Ctrl+V — Steam のテキストフィールド、ゲーム、
 デスクトップモードのアプリで)、その逆も可能です。上限はテキストが 1 MiB、画像 1 枚あたり 16 MiB です (それより大きい
 項目はログに 1 行記録してスキップされます)。パスワードマネージャーが秘匿または一時的とマークした項目
@@ -33,7 +33,7 @@ Klipper が復元した履歴) は Mac に送られず、代わりに共有さ�
 
 ## 共有フォルダー
 
-**Settings → Advanced → Shared folder** (次回起動時) は、1 つの Mac フォルダーを、タグ `macshare` の
+**Settings → SteamOS → Shared folder** (次回起動時) は、1 つの Mac フォルダーを、タグ `macshare` の
 virtio-fs デバイスとして SteamOS に公開し、起動のたびに **Mount point in SteamOS** (デフォルトは
 `/home/steamos/MacShare`) にマウントします。ファイルはその場で読み書きされ、何もコピーされません:
 Mac に保存したゲームは Mac のディスクの速度で読み込まれ、SteamOS がそこに書き込んだものはすぐに Mac に

@@ -173,6 +173,23 @@ it("computes exact medians, launch and early-exit rates and config ratings witho
   expect(game.play_hours).toBeCloseTo(300 / 3600);
   expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
 });
+it("reports session means separately from medians, excluding missing FPS but counting measured zero", async () => {
+  for (const fps of [0, 30, 90, null]) {
+    const body = sample();
+    if (fps === null) delete body.fps;
+    else body.fps = { ...body.fps, avg: fps, low1: fps / 2 };
+    expect((await request("/v1/sessions", body)).status).toBe(201);
+  }
+  const other = { ...sample().mac, chip: "Apple M2" };
+  expect((await request("/v1/ratings", sample({ mac: other, rating: "issues" }))).status).toBe(200);
+  const { configs } = await (await request("/v1/games/1091500")).json();
+  expect(configs.find(c => c.chip === "Apple M3 Max")).toMatchObject({
+    sessions: 4, fps_samples: 3, fps_avg_mean: 40, fps_low1_mean: 20, fps_avg_median: 30,
+  });
+  expect(configs.find(c => c.chip === "Apple M2")).toMatchObject({
+    sessions: 0, fps_samples: 0, fps_avg_mean: null, fps_low1_mean: null, ratings: { issues: 1 },
+  });
+});
 it("supports rating-only games and JSON routing errors", async () => {
   expect((await request("/v1/ratings", { ...sample(), rating: "well" })).status).toBe(200);
   expect((await (await request("/v1/games")).json()).games[0]).toMatchObject({ sessions: 0, ratings: { well: 1 } });

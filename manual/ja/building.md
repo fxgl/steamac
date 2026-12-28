@@ -54,7 +54,7 @@ VM のオプション: `./run.sh --display 1920x1080 --cpus 10 --mem 24576` (全
 
 フレームペーシング: `./run.sh --perf-stats` (または `STEAMAC_PERF_STATS=1`) は、ゲストのフレームと画面上の
 フレームの間隔を 5 秒ごとにターミナルに出力します (p50/p95/p99/max、25 ms 超と 50 ms 超の間隔の数)。
-ゲストの仮想リフレッシュレート (Settings → Display → Refresh rate) は Mac のディスプレイと位相が同期して
+ゲストの仮想リフレッシュレート (Settings → Display and Graphics → Display → Refresh rate) は Mac のディスプレイと位相が同期して
 いないため、リフレッシュの境界付近でフラッシュされたゲストのフレームは、以前は 1 リフレッシュ早く、または遅く
 表示されていました: 120 Hz ディスプレイ上の 60 Hz ゲストでは、フレームが 1、2、3 リフレッシュのいずれかの間
 表示されていました (`vsyncs(120 Hz) 1:16 2:275 3:10`)。現在は各フレームに最短表示時間を付けて表示します。
@@ -155,7 +155,7 @@ min/max しか対応していないため、`steam.service` はデフォルト�
 `~/.config/steamac/title-defaults.json`。以前の値もここに保持されます)。
 プロファイルの `env` の語は組み込みのエントリーより優先されます。プロファイルでの上書きがなければ、DD2 は機能に応じたデフォルトを維持します。
 
-SteamOS は Mac のタイムゾーンと 12/24 時間の時刻形式を引き継ぎます (Settings > General
+SteamOS は Mac のタイムゾーンと 12/24 時間の時刻形式を引き継ぎます (Settings → Launcher
 **Use the Mac's time zone and clock format**。デフォルトでオンで、次回の起動時に適用されます)。
 起動のたびに、ランチャーは `steamac.tz=<IANA zone of the Mac>` (`TimeZone.current`) と
 `steamac.clock24=0|1` (ローカライズされた `j` の時刻テンプレートで、macOS の **24-hour time** スイッチに従います) を追加します。
@@ -177,8 +177,7 @@ Settings → Time and date → 24-hour clock のトグルであり、クライ�
 起動とシャットダウンの進行状況は `ready` になるまで消えません: ウィンドウ内での最初のクリックかキー入力で、
 全画面のオーバーレイが下部中央の進行状況ピルに折りたたまれます (段階、
 パーセント、バー、`378 / 564 MB · 1.9 MB/s` のような詳細行。入力はゲストに届きます)。ピルを
-クリックするか View → Show Boot Progress を選ぶと、再び展開されます。オーバーレイを無効にしている場合 (Settings >
-General)、ピルがすぐに表示されます。新しいディスクの準備中や Steam クライアントの
+クリックするか View → Show Boot Progress を選ぶと、再び展開されます。オーバーレイを無効にしている場合 (Settings → Launcher)、ピルがすぐに表示されます。新しいディスクの準備中や Steam クライアントの
 ダウンロード / インストール中は、クリックやキー入力ではオーバーレイは折りたたまれず、以前に
 クリックで折りたたまれたオーバーレイは自動的に展開されます (`overlay: expanded for
 steam-download`)。View → Show Boot Progress で折りたたんだものは、`ready` までピルのままです。
@@ -200,7 +199,7 @@ working — loading or compiling shaders…” というカードが VM の CPU 
 (これはフォーカスに関係なく適用されます)。アイドル状態の Steam のインターフェースは何分も GPU コマンドを送らず、
 インジケーターはトリガーされません。インジケーターは次の GPU コマンドで、またはフォーカスがゲームから
 離れたときに消えます。発生のたびにログに記録されます (`stall: gpu idle 3.1 s (guest alive, …)`)。`--perf-stats` を指定すると、
-`perf: gpu ctrl/s=… ring/s=… longest-idle=…` という行が 5 秒ごとに追加されます。Settings > General で無効にできます。エージェントは各
+`perf: gpu ctrl/s=… ring/s=… longest-idle=…` という行が 5 秒ごとに追加されます。フレームペーシングのログは **Settings → Help and Diagnostics** で切り替えられます。エージェントは各
 gamescope セッション (ゲームモードとデスクトップモード) で動作します: セッションが終了すると (Switch to Desktop、Return to Gaming
 Mode)、新しいセッションのエージェントが送信するまでハートビートは期待されません。VM のサスペンド中や
 スリープ中はインジケーターはオフで、レジューム、ゲストのウェイク、Mac のスリープの後は、アイドルとハートビートのタイマーが
@@ -213,12 +212,11 @@ Mode)、新しいセッションのエージェントが送信するまでハー
 |---|---|
 | Ctrl+Cmd+F | フルスクリーン (macOS がゲームモードをオンにします: Info.plist がゲームであることを宣言しています — `LSApplicationCategoryType` `public.app-category.games`、`GCSupportsGameMode`、`LSSupportsGameMode`。`gamepolicyd` は “Game mode status is now on” と記録します) |
 | Ctrl+Cmd+G | 手動でマウスをキャプチャ / 解放 |
-| Ctrl+Cmd+P | Apple の Metal Performance HUD (FPS、フレーム間隔、GPU 時間、メモリ) の切り替え。View → Show Metal Performance HUD と Settings > Display からも操作できます。有効化には確認と VM の再起動が必要です。オフにするとすぐに非表示になり、次回の再起動時にライブラリがアンロードされます。Apple の HUD は MoltenVK と KosmicKrisp の両方で、非表示でも VM をクラッシュさせたことがあります (STEAMAC-KG/59/7K/7Q/9X/9Y)。Settings > General > Log frame-pacing statistics で HUD を使わずにゲストのディスプレイのタイミング (ゲームの FPS ではありません) を記録できます。クラッシュレポートには、要求された HUD の状態と実際の状態、ライブラリが注入されたかどうか、ドライバーが含まれます |
+| Ctrl+Cmd+P | Apple の Metal Performance HUD の切り替え (再起動とリスクについては [Help and Diagnostics](settings.md#help-and-diagnostics) を参照) |
 | Ctrl+Option | キャプチャしたマウスを解放 |
-| ウィンドウを閉じる | ゲストをシャットダウン (電源ボタン) |
+| ウィンドウを閉じる | **Settings → Launcher** の設定に従い、SteamOS をシャットダウンまたはサスペンド |
 
-macOS のクラッシュレポートで障害が起きたスレッドのスタックに Apple の HUD がある場合、次回起動時から HUD が無効になります。
-Settings > Display で再度有効にできます。Metal コンパイラがモジュールキャッシュへのアクセスを拒否された場合は、
+Metal コンパイラがモジュールキャッシュへのアクセスを拒否された場合は、
 VM を再起動してください。次の macOS アップデートまで別のキャッシュを使います。
 
 マウス (`--mouse auto`、デフォルト): SteamOS のカーソルは Mac のカーソルに正確に追従し、Mac の
@@ -249,7 +247,7 @@ Steam に戻ると、キャプチャは自動的に解放されます。**Mouse*
 `STEAMOS_PASSWORD=... scripts/build-image.sh disk`)。hvc0 コンソールは、`run.sh` を実行している
 ターミナルにあります。
 
-SSH は 1 つのスイッチで切り替えます: **Settings → Advanced → Enable SSH** (または `--ssh-port N` /
+SSH は 1 つのスイッチで切り替えます: **Settings → Network and Streaming → SSH → Enable SSH** (または `--ssh-port N` /
 `--no-ssh`)。起動のたびに、ランチャーは `steamac.ssh=0|1` を渡します: 0 の場合、Mac のポートは
 まったく開かれず (転送なしの gvproxy)、initramfs が SteamOS 内の sshd をマスクします。デフォルトでは、SSH は
 開発用ランチャー (`work/out/steamac-vm`、`./run.sh`、ポート 2222) では有効で、
@@ -360,7 +358,7 @@ EEVDF ではゲームのメインスレッドのカーネル時間が 17.7～19.
 ## Docker を使わない SteamOS ディスクの作成
 
 アプリのユーザーは Docker を必要としません: ランチャー自身がディスクを作成します — 初回起動時の
-セットアップアシスタントの **Install SteamOS** または **Settings → Advanced → Create New Disk…** から作成できます (Set Up:
+セットアップアシスタントの **Install SteamOS** または **Settings → SteamOS → Create New Disk…** から作成できます (Set Up:
 場所と必要な空き容量、Steam クライアント、クラッシュレポート。stable/rc ブランチ、home のサイズ、ユーザー `steamos` の
 パスワードは Advanced に。続いて Valve のライセンス、最後にフェーズ・進捗・残り時間・Stop・Resume 付きのインストール)。提示されるのは stable
 と rc のみです: beta/preview/main は Valve の開発用署名鍵を使っている場合があり、それはランチャーに

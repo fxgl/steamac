@@ -3,14 +3,68 @@ import Combine
 import Foundation
 import SwiftUI
 
+extension GuestGraphicsPath {
+    var name: String {
+        switch self {
+        case .vulkan: return "Vulkan"
+        case .dxmt: return "DXMT"
+        case .gptk: return "GPTK"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .vulkan: return "cube"
+        case .dxmt: return "bolt.fill"
+        case .gptk: return "hammer.fill"
+        }
+    }
+
+    func displayName(driver: LauncherSettings.VulkanDriver) -> String {
+        switch self {
+        case .vulkan: return "Vulkan · " + driver.name
+        case .dxmt: return name
+        case .gptk: return "GPTK (D3DMetal)"
+        }
+    }
+}
+
+struct GameGraphics: Codable, Equatable {
+    let engine: GuestGraphicsPath
+    let driver: LauncherSettings.VulkanDriver
+}
+
+/// One user choice. Vulkan's two implementations share the same guest wire value.
+enum EngineChoice: String, CaseIterable, Identifiable {
+    case moltenvk, kosmickrisp, dxmt, gptk
+
+    var id: String { rawValue }
+    var driver: LauncherSettings.VulkanDriver? { LauncherSettings.VulkanDriver(rawValue: rawValue) }
+    var engine: GuestGraphicsPath { GuestGraphicsPath(rawValue: rawValue) ?? .vulkan }
+    var name: String { driver?.name ?? engine.name }
+    var symbol: String { self == .kosmickrisp ? "cube.transparent" : engine.symbol }
+
+    init(_ engine: GuestGraphicsPath, driver: LauncherSettings.VulkanDriver) {
+        switch engine {
+        case .vulkan: self = driver == .kosmickrisp ? .kosmickrisp : .moltenvk
+        case .dxmt: self = .dxmt
+        case .gptk: self = .gptk
+        }
+    }
+}
+
 /// Host-only driver choice is deliberately absent from the guest payload.
 struct GameProfile: Codable, Equatable {
-    var gfx: String?
+    var gfx: GuestGraphicsPath?
     var driver: String?
     var env = ""
-    var isDefault: Bool { gfx == nil && driver == nil && env.isEmpty }
+    // Only graphics are eligible for automatic use. Never cache or apply remote launch words here.
+    var recommended: GameGraphics?
+    var isDefault: Bool { gfx == nil && driver == nil && env.isEmpty && recommended == nil }
+    /// Before the unified picker, a profile could set only a driver.
+    var selectedEngine: GuestGraphicsPath? { gfx ?? (driver == nil ? nil : .vulkan) }
 
-    init(gfx: String? = nil, driver: String? = nil, env: String = "") {
+    init(gfx: GuestGraphicsPath? = nil, driver: String? = nil, env: String = "") {
         self.gfx = gfx
         self.driver = driver
         self.env = env
@@ -19,7 +73,8 @@ struct GameProfile: Codable, Equatable {
     /// hand, `defaults write … profile.<appid>`) must not be dropped.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        gfx = try c.decodeIfPresent(String.self, forKey: .gfx)
+        gfx = try c.decodeIfPresent(String.self, forKey: .gfx).flatMap(GuestGraphicsPath.init(rawValue:))
+        recommended = try c.decodeIfPresent(GameGraphics.self, forKey: .recommended)
         driver = try c.decodeIfPresent(String.self, forKey: .driver)
         env = try c.decodeIfPresent(String.self, forKey: .env) ?? ""
     }
@@ -49,12 +104,12 @@ struct GameProfile: Codable, Equatable {
     }
 
     var summary: String {
-        let graphics = gfx == "dxmt" ? "DXMT" : "Vulkan"
-        let driverName = driver.flatMap(LauncherSettings.VulkanDriver.init(rawValue:))?.name
+        let graphics = (gfx ?? .vulkan).name
+        let driverName = gfx == .vulkan ? driver.flatMap(LauncherSettings.VulkanDriver.init(rawValue:))?.name : nil
         return ([graphics] + (driverName.map { [$0] } ?? []) + (env.isEmpty ? [] : [env])).joined(separator: " · ")
     }
 
-    static let securityText = String(localized: "Games use DXMT only when their profile selects it. Their D3D11 and D3D10 draw through DXMT directly with the Mac's Metal using native ARM64EC Proton when installed, or Proton 10.0 (x86-64) otherwise; games with Default graphics stay on Vulkan. DXMT has compatibility gaps, including no D3D11 stream output. Allowing DXMT takes effect on the next VM start. Security risk: while on, programs in SteamOS can run code on the Mac with your user's rights. The executor runs inside the VM process and trusts the guest; a fault can stop the VM.")
+    static let securityText = String(localized: "DXMT runs D3D10 and D3D11 directly on Metal. Some features, including D3D11 stream output, are unsupported. Security risk: programs in SteamOS can run code on the Mac with your user's rights. The executor runs inside the VM process and trusts the guest; a fault can stop the VM.")
     static func selfCheck() -> [String] {
         var failures: [String] = []
         if sanitizedEnv("DXVK_A=1 PROTON_B=2 DXVK_A=3 BAD=secret WINE_X=$(id)") != "DXVK_A=3 PROTON_B=2" { failures.append("profiles: env canonicalization") }
@@ -63,7 +118,7 @@ struct GameProfile: Codable, Equatable {
         }
         if !validEnv("VKD3D_CONFIG=dxr;dxr11 MTL_HUD_ENABLED=1") || !validEnv("") { failures.append("profiles: valid env rejected") }
         let data = Data(#"{"recommended":{"driver":"moltenvk","gfx":"vulkan","env":null,"installs":2,"sessions":3,"ratings":{"well":2,"issues":0,"unplayable":0,"no_start":0},"fps_avg_median":29,"launch_rate":1}}"#.utf8)
-        if (try? JSONDecoder().decode(GameRecommendation.Response.self, from: data).recommended?.profile) != GameProfile(gfx: "vulkan", driver: "moltenvk") { failures.append("profiles: recommendation decoding") }
+        if (try? JSONDecoder().decode(GameRecommendation.Response.self, from: data).recommended?.profile) != GameProfile(gfx: .vulkan, driver: "moltenvk") { failures.append("profiles: recommendation decoding") }
         let progress = BootProgress()
         var event: GuestGameEvent?
         progress.onGameEvent = { event = $0 }
@@ -82,10 +137,11 @@ struct GameRecommendation: Decodable {
     let driver: String
     let gfx: String
     let env: String?
-    var profile: GameProfile { GameProfile(gfx: gfx, driver: driver, env: GameProfile.sanitizedEnv(env ?? "")) }
-    var usable: Bool {
-        guard let choice = LauncherSettings.VulkanDriver(rawValue: driver) else { return false }
-        return ["dxmt", "vulkan"].contains(gfx) && choice.unavailableReason == nil
+    var profile: GameProfile { GameProfile(gfx: GuestGraphicsPath(rawValue: gfx), driver: driver, env: GameProfile.sanitizedEnv(env ?? "")) }
+    var graphics: GameGraphics? {
+        guard let engine = GuestGraphicsPath(rawValue: gfx), engine != .gptk,
+              let choice = LauncherSettings.VulkanDriver(rawValue: driver), choice.unavailableReason == nil else { return nil }
+        return GameGraphics(engine: engine, driver: choice)
     }
     struct Response: Decodable {
         let recommended: GameRecommendation?
@@ -94,20 +150,59 @@ struct GameRecommendation: Decodable {
     }
 }
 
-/// Lifetime is one Games tab opening. A lookup sends the appid and this Mac's limits to the
-/// statistics service, so it runs only when the player asks for it (Get Recommendation), never
-/// on its own; a failed lookup can be asked for again. The same answer's ratings feed the game's
-/// Mac compatibility badge (`community`; no ratings yet for a game the service has no reports of).
+/// Shared by the game lifecycle and Settings. Opening the tab never makes a request.
+/// The same answer's ratings feed the game's Mac compatibility badge (`community`; empty for a game
+/// the service has no reports of).
 final class GameRecommendations: ObservableObject {
-    enum State { case loading, unavailable, found(GameRecommendation) }
+    enum State { case loading, unavailable, noMatch, found(GameRecommendation) }
     @Published private(set) var rows: [Int: State] = [:]
     @Published private(set) var community: [Int: MacCompatibility.Ratings] = [:]
-    private var generation = UUID()
-    func reset() { generation = UUID(); rows = [:]; community = [:] }
-    func fetch(_ appid: Int) {
+    private var requests: [Int: UUID] = [:]
+    private var playing: Set<Int> = []
+
+    func reset() {
+        requests.removeAll()
+        rows = [:]
+        community = [:]
+        playing.removeAll()
+    }
+
+    func forget(_ appid: Int) {
+        requests[appid] = nil
+        rows[appid] = nil
+        community[appid] = nil
+    }
+
+    func gameStarted(_ appid: Int, settings: LauncherSettings, store: GameStatsStore) {
+        guard settings.shareGameStats, store.games.first(where: { $0.appid == appid })?.sharing != false,
+              let base = GameStatsStore.serviceURL else { return }
+        playing.insert(appid)
+        fetch(appid, settings: settings, base: base)
+    }
+
+    func gameEnded(_ appid: Int, settings: LauncherSettings) {
+        guard playing.remove(appid) != nil else { return }
+        save(appid, settings: settings)
+    }
+
+    /// The current process has already chosen its tool. Don't ask to restart Steam during play.
+    /// A late response after game-exit saves here too. A failed request preserves the last good choice.
+    private func save(_ appid: Int, settings: LauncherSettings) {
+        let graphics: GameGraphics?
+        switch rows[appid] {
+        case .found(let result): graphics = result.graphics
+        case .noMatch: graphics = nil
+        default: return
+        }
+        var profile = settings.profile(for: appid)
+        guard profile.recommended != graphics else { return }
+        profile.recommended = graphics
+        settings.setProfile(profile, for: appid)
+    }
+
+    func fetch(_ appid: Int, settings: LauncherSettings, base: URL? = GameStatsStore.lookupURL) {
         if case .loading = rows[appid] { return }
-        guard let base = ProcessInfo.processInfo.environment[GameStatsStore.urlEnv].flatMap(URL.init(string:))
-                ?? (Bundle.main.object(forInfoDictionaryKey: "SteamacGameStatsURL") as? String).flatMap(URL.init(string:)),
+        guard let base,
               var c = URLComponents(url: base.appendingPathComponent("v1/games/\(appid)"), resolvingAgainstBaseURL: false) else {
             rows[appid] = .unavailable; return
         }
@@ -117,19 +212,98 @@ final class GameRecommendations: ObservableObject {
             + (mac.pcores.map { [URLQueryItem(name: "max_pcores", value: String($0))] } ?? [])
         guard let url = c.url else { rows[appid] = .unavailable; return }
         rows[appid] = .loading
-        let generation = generation
-        URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
-            let decoded = data.flatMap { try? JSONDecoder().decode(GameRecommendation.Response.self, from: $0) }
-            let status = (response as? HTTPURLResponse)?.statusCode
+        let request = UUID()
+        requests[appid] = request
+        URLSession.shared.dataTask(with: URLRequest(url: url, timeoutInterval: 10)) { [weak self, weak settings] data, response, _ in
+            let result = data.flatMap { try? JSONDecoder().decode(GameRecommendation.Response.self, from: $0) }
             DispatchQueue.main.async {
-                guard self?.generation == generation else { return }
+                guard let self, let settings, self.requests[appid] == request else { return }
+                self.requests[appid] = nil
+                let status = (response as? HTTPURLResponse)?.statusCode
                 // 404: the service has no reports of this game from Macs like this one.
-                if status == 200, let ratings = decoded?.ratings { self?.community[appid] = ratings }
-                else if status == 404 { self?.community[appid] = MacCompatibility.Ratings() }
-                if let result = decoded?.recommended, status == 200 { self?.rows[appid] = .found(result) }
-                else { self?.rows[appid] = .unavailable }
+                if status == 404 { self.community[appid] = MacCompatibility.Ratings() }
+                guard status == 200, let result else {
+                    self.rows[appid] = .unavailable
+                    return
+                }
+                if let ratings = result.ratings { self.community[appid] = ratings }
+                self.rows[appid] = result.recommended.map(State.found) ?? .noMatch
+                if !self.playing.contains(appid) { self.save(appid, settings: settings) }
             }
         }.resume()
+    }
+}
+
+extension LauncherSettings {
+    func engineChoice(for appid: Int?) -> EngineChoice? {
+        guard let appid else { return gameEngine.map { EngineChoice($0, driver: vulkanDriver) } }
+        let profile = profile(for: appid)
+        guard let engine = profile.selectedEngine else { return nil }
+        return EngineChoice(engine, driver: graphics(for: profile).driver)
+    }
+
+    var gptkSelectionIssue: String? {
+        if overrides[.gptk] == "--no-gptk" { return String(localized: "GPTK is disabled by --no-gptk.") }
+        if bootedGPTK == true { return nil }
+        guard gptk else { return String(localized: "GPTK is off. Enable it in engine settings.") }
+        return GPTK(framework: gptkFramework).unavailableReason ?? GPTK.restartReason(booted: bootedGPTK)
+    }
+
+    func selectEngine(_ choice: EngineChoice?, for appid: Int?) {
+        if choice == .gptk && gptkSelectionIssue != nil { return }
+        if let appid {
+            var profile = profile(for: appid)
+            guard profile.gfx != choice?.engine || profile.driver != choice?.driver?.rawValue else { return }
+            profile.gfx = choice?.engine
+            profile.driver = choice?.driver?.rawValue
+            setProfile(profile, for: appid)
+        } else {
+            guard choice != engineChoice(for: nil) else { return }
+            gameEngine = choice?.engine
+            if let driver = choice?.driver { vulkanDriver = driver }
+            if choice == nil {
+                vulkanDriver = .preferred
+                defaults.removeObject(forKey: Key.vulkanDriver.rawValue)
+            }
+        }
+    }
+
+    func graphics(for profile: GameProfile) -> GameGraphics {
+        let manual = profile.selectedEngine ?? gameEngine
+        let recommendation = manual == nil ? profile.recommended : nil
+        let engine = manual ?? recommendation?.engine ?? .vulkan
+        let override = profile.selectedEngine == .vulkan ? profile.driver.flatMap(VulkanDriver.init(rawValue:)) : nil
+        let driver = engine == .vulkan ? (override ?? recommendation?.driver ?? vulkanDriver) : vulkanDriver
+        return GameGraphics(engine: engine, driver: driver)
+    }
+
+    /// The selection never opens a guest channel. Only this boot's grants can do that.
+    func bootEngine(_ engine: GuestGraphicsPath) -> GuestGraphicsPath {
+        switch engine {
+        case .vulkan: return .vulkan
+        case .dxmt: return (bootedDXMT ?? wmtr) ? .dxmt : .vulkan
+        case .gptk: return (bootedGPTK ?? gptk) ? .gptk : .vulkan
+        }
+    }
+
+    func profilePayload() -> Data? {
+        struct Payload: Encodable {
+            struct Profile: Encodable { let gfx: GuestGraphicsPath?; let env: String? }
+            let v = 1
+            let gfx: GuestGraphicsPath?
+            let games: [String: Profile]
+        }
+        let base = bootEngine(gameEngine ?? .vulkan)
+        let games = profiles.reduce(into: [String: Payload.Profile]()) { result, entry in
+            let engine = bootEngine(graphics(for: entry.value).engine)
+            let env = GameProfile.sanitizedEnv(entry.value.env)
+            if engine != base || !env.isEmpty {
+                result[String(entry.key)] = .init(gfx: engine == base ? nil : engine, env: env.isEmpty ? nil : env)
+            }
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try? encoder.encode(Payload(gfx: base == .vulkan ? nil : base, games: games))
     }
 }
 
@@ -168,7 +342,8 @@ final class GameProfileController {
             focus?(f)
             if case .game(let id) = f { self?.offerDriver(id) }
         }
-        subscription = settings.$profiles.dropFirst().debounce(for: .milliseconds(350), scheduler: DispatchQueue.main).sink { [weak self] _ in self?.send() }
+        subscription = settings.$profiles.combineLatest(settings.$gameEngine).dropFirst()
+            .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main).sink { [weak self] _ in self?.send() }
     }
 
     private func connected() {
@@ -177,18 +352,7 @@ final class GameProfileController {
         send()
     }
     private func send() {
-        guard agentUp else { return }
-        struct Payload: Encodable {
-            struct Profile: Encodable { let gfx: String?; let env: String? }
-            let v = 1
-            let games: [String: Profile]
-        }
-        let games = settings.profiles.reduce(into: [String: Payload.Profile]()) { result, entry in
-            let env = GameProfile.sanitizedEnv(entry.value.env)
-            if entry.value.gfx != nil || !env.isEmpty { result[String(entry.key)] = .init(gfx: entry.value.gfx, env: env.isEmpty ? nil : env) }
-        }
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(Payload(games: games)) else { return }
+        guard agentUp, let data = settings.profilePayload() else { return }
         port.send("profiles " + data.base64EncodedString())
     }
     private func acknowledged(_ hash: String, pending: Bool) {
@@ -214,9 +378,10 @@ final class GameProfileController {
         panel.makeKeyAndOrderFront(nil)
     }
     private func offerDriver(_ appid: Int) {
-        let raw = settings.profile(for: appid).driver ?? settings.vulkanDriver.rawValue
+        let graphics = settings.graphics(for: settings.profile(for: appid))
+        let driver = graphics.driver
         guard appid > 0, !offeredGames.contains(appid), alert == nil, prompt == nil,
-              let driver = LauncherSettings.VulkanDriver(rawValue: raw), driver != options.vulkanDriver,
+              graphics.engine == .vulkan, driver != options.vulkanDriver,
               driver.unavailableReason == nil, let window = window() else { return }
         offeredGames.insert(appid)
         let name = settings.gameName(appid) ?? String(appid)

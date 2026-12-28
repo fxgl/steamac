@@ -5,7 +5,7 @@
 ← [マニュアル](README.md)
 
 うまく動かない場合は、ランチャーから直接開発者にレポートを送れます:
-**Help → Report a Problem…** (またはアプリメニューから)、Settings → General の **Report a Problem…** ボタン、
+**Help → Report a Problem…** (またはアプリメニューから)、Settings → Help and Diagnostics の **Report a Problem…** ボタン、
 「SteamOS is not responding…」カードの **Report…** リンク、そして
 VM が予期せず終了した (クラッシュ、エラー) 後に表示される「FX Steam Launcher stopped unexpectedly」ウィンドウの
 **Report…** ボタンです。ダイアログには次の項目があります:

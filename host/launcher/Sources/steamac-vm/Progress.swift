@@ -26,9 +26,10 @@ enum GuestFocus: Equatable {
     case sessionEnded
 }
 
-/// Graphics path reported by the running guest tool, not requested by a profile.
-enum GuestGraphicsPath: String {
-    case dxmt, vulkan, gptk
+/// Wire names shared by requested profiles and the guest's independently reported game-gfx.
+enum GuestGraphicsPath: String, Codable, CaseIterable, Identifiable {
+    case vulkan, dxmt, gptk
+    var id: String { rawValue }
 }
 
 /// A Steam game's lifecycle in the guest, from the agent's cgroup scan (games.rs): its

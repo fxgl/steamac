@@ -8,7 +8,7 @@
 |---|---|
 | [从源码构建](building.md) | 环境要求、构建脚本、创建 SteamOS 磁盘、DMG。 |
 | [使用启动器](using.md) | 应用本身、卸载、语言、Steam 客户端、登录。 |
-| [设置](settings.md) | 设置窗口的每个标签页与按游戏配置。 |
+| [设置](settings.md) | 设置分区、搜索与单独配置游戏。 |
 | [控制器](controllers.md) | 手柄、DualSense 直通、Steam Controller、鼠标与键盘。 |
 | [Vulkan 驱动](vulkan-drivers.md) | MoltenVK 与 KosmicKrisp：各自支持什么、如何切换。 |
 | [串流与远程畅玩](streaming.md) | 局域网、Steam 远程畅玩与 Moonlight。 |

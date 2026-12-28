@@ -307,6 +307,8 @@ private final class PadSlot {
     /// The Mac's supported raw HID controllers.
     private let hid: HIDPassthrough?
     private(set) var controller: GCController?
+    var localType: LauncherSettings.PadType?
+    private var effectiveType: LauncherSettings.PadType { typeOverride ?? localType ?? settings.padType }
     private(set) var remote: GamepadBridge.RemotePad?
     var remoteRumble: ((_ lowFrequency: UInt16, _ highFrequency: UInt16) -> Void)?
     /// The uinput pad the guest has (created over the port), nil = none.
@@ -389,7 +391,7 @@ private final class PadSlot {
         }
     }
 
-    private func guestLine(_ line: String) {
+    func guestLine(_ line: String) {
         let w = line.split(separator: " ")
         if w == ["hello"] {
             // A (re)started service has no pad: create it again (`caps hid` follows a new one).
@@ -495,7 +497,7 @@ private final class PadSlot {
     private func wanted() -> (device: GuestDevice, why: String)? {
         guard settings.virtualPad else { return nil }
         if let remote { return (.pad(remote.kind), "Moonlight controller \(remote.number + 1)") }
-        let type = typeOverride ?? settings.padType
+        let type = effectiveType
         // A Steam Controller goes through in Automatic / Steam Controller; a generic HID that
         // GameController does not publish goes through in Automatic only. USB, BLE, live Puck
         // slots and generic devices reserve free players (`rawPlayers`).
@@ -517,15 +519,31 @@ private final class PadSlot {
         // GameController does not say which HID device a controller is: with several DualSenses
         // connected, the first one found is passed through, and none once two players have one
         // (`passthroughAllowed`: the device could be the other player's).
-        if index == 0, pad == .dualSense, settings.dualSensePassthrough, hidCapable, passthroughAllowed(),
-           controller?.extendedGamepad is GCDualSenseGamepad, let d = hid?.devices.first(where: { !$0.generic && !HIDPassthrough.isSteamController($0) }) {
+        if settings.dualSensePassthrough, pad == .dualSense, let d = dualSenseDevice {
             return (.hid(d), why)
         }
         return (.pad(pad), why)
     }
 
+    private var dualSenseDevice: HIDPassthrough.Device? {
+        guard controller?.extendedGamepad is GCDualSenseGamepad, index == 0, hidCapable,
+              passthroughAllowed() else { return nil }
+        return hid?.devices.first { !$0.generic && !HIDPassthrough.isSteamController($0) }
+    }
+
+    var passthrough: GamepadBridge.Passthrough {
+        guard controller?.extendedGamepad is GCDualSenseGamepad else { return .hidden }
+        return .dualSense(player: index + 1, type: effectiveType, single: passthroughAllowed(),
+                          hid: hidCapable, available: dualSenseDevice != nil)
+    }
+
     private var current: GuestDevice? {
         guestHID.map { .hid($0) } ?? guestPad.map { .pad($0) }
+    }
+
+    var guestName: String? {
+        if let guestHID { return guestHID.identity.name + " · HID" }
+        return guestPad?.title
     }
 
     /// Release the guest's current pad/device when it is no longer what `wanted()` asks for.
@@ -979,9 +997,88 @@ enum GenericHIDRouting {
 final class GamepadBridge {
     /// Players at most: one PadPort each.
     static let maxPads = 4
-    /// The player (1…) each controller drives, for Settings > Controller (main thread; posts
-    /// `.gamepadPlayersChanged` when it changes).
-    nonisolated(unsafe) private(set) static var players: [ObjectIdentifier: Int] = [:]
+    /// Session assignments use object identity, not vendor/model (two identical pads can play together).
+    private var assignments: [Int: GCController] = [:]
+    /// Like the player assignment, the emulation follows a physical controller until disconnect.
+    private var localTypes: [ObjectIdentifier: LauncherSettings.PadType] = [:]
+    private(set) var localControllers: [GCController] = []
+
+    enum Passthrough: Equatable {
+        case hidden, blocked(String), available
+
+        static func dualSense(player: Int, type: LauncherSettings.PadType, single: Bool,
+                              hid: Bool, available: Bool) -> Self {
+            guard player == 1 else { return .blocked(String(localized: "Direct passthrough requires Player 1.")) }
+            guard type == .auto || type == .dualSense else {
+                return .blocked(String(localized: "Choose DualSense or Automatic for passthrough."))
+            }
+            guard single else { return .blocked(String(localized: "Only one DualSense can be assigned for passthrough.")) }
+            guard hid else { return .blocked(String(localized: "SteamOS has not enabled HID passthrough.")) }
+            guard available else { return .blocked(String(localized: "The DualSense HID device is unavailable.")) }
+            return .available
+        }
+    }
+
+    struct Route: Identifiable {
+        let id: Int
+        let controller: GCController?
+        let source: String?
+        let guest: String?
+        let selectable: Bool
+        let localType: LauncherSettings.PadType?
+        let passthrough: Passthrough
+    }
+
+    var canChangeType: Bool { typeOverride == nil }
+
+    func setType(_ type: LauncherSettings.PadType?, for controller: GCController) {
+        guard canChangeType, type != .steamController,
+              slots.contains(where: { $0.controller === controller && canAssign($0.index) }) else { return }
+        localTypes[ObjectIdentifier(controller)] = type
+        reconcileAll()
+    }
+
+    var routes: [Route] {
+        slots.map { slot in
+            let raw = assignedRawDevice(for: slot.index)
+            let source = slot.remote.map { "Moonlight · \(Int($0.number) + 1)" } ?? raw?.identity.name
+            return Route(id: slot.index + 1, controller: slot.controller, source: source,
+                         guest: slot.guestName, selectable: canAssign(slot.index),
+                         localType: slot.localType, passthrough: slot.passthrough)
+        }
+    }
+
+    var hasAssignments: Bool { !assignments.isEmpty }
+
+    private func isStandIn(_ controller: GCController) -> Bool {
+        suppressedStandIns.contains { $0 === controller }
+    }
+
+    private func canAssign(_ index: Int) -> Bool {
+        settings.virtualPad && usable(index) && slots[index].serviceReady
+            && slots[index].remote == nil && assignedRawDevice(for: index) == nil
+    }
+
+    func assign(_ controller: GCController, to player: Int) {
+        move(controller, to: player - 1, connected: Self.connected)
+    }
+
+    private func move(_ controller: GCController, to index: Int, connected: [GCController]) {
+        guard slots.indices.contains(index), canAssign(index), !isStandIn(controller),
+              connected.contains(where: { $0 === controller }) else { return }
+        let previous = slots.first { $0.controller === controller }?.index
+        assignments = assignments.filter { $0.value !== controller }
+        if let previous, previous != index, let displaced = slots[index].controller {
+            assignments[previous] = displaced
+        }
+        assignments[index] = controller
+        assignControllers(connected: connected)
+    }
+
+    func resetAssignments() {
+        assignments.removeAll()
+        assignControllers(resetOrder: true)
+    }
 
     private let slots: [PadSlot]
     private let settings: LauncherSettings
@@ -1079,6 +1176,76 @@ final class GamepadBridge {
         }
         // assignControllers() filters disconnected HID reservations and fills free players with
         // controllers connected during the stream, without retaining their temporary player.
+    }
+
+    /// Settings capture: exercise the same PadPorts and GameController profiles as real input.
+    static func previewPlayers(settings: LauncherSettings) throws -> GamepadBridge {
+        let ports = try (0..<maxPads).map { try PadPort(player: $0) }
+        let bridge = GamepadBridge(ports: ports, settings: settings, typeOverride: nil)
+        for slot in bridge.slots { slot.guestLine("hello") }
+        let first = GCController.withExtendedGamepad(), second = GCController.withExtendedGamepad()
+        bridge.assignControllers(connected: [first, second])
+        first.extendedGamepad?.buttonA.setValue(1)
+        first.extendedGamepad?.leftThumbstick.setValueForXAxis(0.65, yAxis: 0.6)
+        second.extendedGamepad?.rightTrigger.setValue(0.8)
+        second.extendedGamepad?.dpad.setValueForXAxis(-1, yAxis: 0)
+        bridge.setType(.dualSense, for: second)
+        return bridge
+    }
+
+    static func assignmentSelfCheck(settings: LauncherSettings) -> [String] {
+        do {
+            let ports = try (0..<maxPads).map { try PadPort(player: $0) }
+            let bridge = GamepadBridge(ports: ports, settings: settings, typeOverride: nil)
+            let a = GCController.withExtendedGamepad(), b = GCController.withExtendedGamepad()
+            let pads = [a, b]
+            for slot in bridge.slots.prefix(3) { slot.guestLine("hello") }
+            bridge.assignControllers(connected: pads)
+            bridge.move(b, to: 0, connected: pads)
+            bridge.assignControllers(connected: pads)
+            guard bridge.routes[0].controller === b, bridge.routes[1].controller === a,
+                  bridge.routes[0].guest == GuestPad.xbox360.title else { return ["input: swap identical gamepads"] }
+            bridge.setType(.dualSense, for: a)
+            guard bridge.routes[1].guest == GuestPad.dualSense.title, bridge.routes[1].passthrough == .hidden,
+                  bridge.routes[0].guest == GuestPad.xbox360.title else { return ["input: emulation must not grant HID access"] }
+            guard Passthrough.dualSense(player: 1, type: .auto, single: true, hid: true, available: true) == .available,
+                  Passthrough.dualSense(player: 1, type: .dualSense, single: true, hid: true, available: true) == .available,
+                  case .blocked = Passthrough.dualSense(player: 2, type: .dualSense, single: true, hid: true, available: true),
+                  case .blocked = Passthrough.dualSense(player: 1, type: .xbox360, single: true, hid: true, available: true),
+                  case .blocked = Passthrough.dualSense(player: 1, type: .auto, single: false, hid: true, available: true),
+                  case .blocked = Passthrough.dualSense(player: 1, type: .auto, single: true, hid: false, available: true),
+                  case .blocked = Passthrough.dualSense(player: 1, type: .auto, single: true, hid: true, available: false)
+            else { return ["input: direct DualSense passthrough availability"] }
+            bridge.move(a, to: 2, connected: pads)
+            bridge.move(a, to: 3, connected: pads)
+            guard bridge.routes[1].guest == nil, bridge.routes[2].controller === a,
+                  !bridge.routes[3].selectable else { return ["input: empty and offline player slots"] }
+            guard bridge.routes[2].guest == GuestPad.dualSense.title else { return ["input: emulation lost on move"] }
+            bridge.setType(nil, for: a)
+            guard bridge.routes[2].guest == GuestPad.xbox360.title else { return ["input: default emulation not restored"] }
+            bridge.setType(.dualShock4, for: a)
+            bridge.remotePads = [0: RemotePad(number: 0)]
+            bridge.assignControllers(connected: pads)
+            bridge.move(a, to: 0, connected: pads)
+            guard !bridge.routes[0].selectable, bridge.routes[0].controller == nil,
+                  bridge.routes[2].controller === a else { return ["input: local pad displaced Moonlight"] }
+            bridge.remotePads.removeAll()
+            bridge.assignControllers(connected: [a])
+            guard bridge.assignments.count == 1, bridge.routes[2].controller === a else {
+                return ["input: lost assignment on peer disconnect"]
+            }
+            bridge.assignControllers(connected: [])
+            guard !bridge.hasAssignments, bridge.localTypes.isEmpty, !bridge.routes.contains(where: { $0.guest != nil })
+            else { return ["input: stale player on disconnect"] }
+            let forced = GamepadBridge(ports: [try PadPort(player: 0)], settings: settings, typeOverride: .dualShock4)
+            forced.slots[0].guestLine("hello")
+            forced.assignControllers(connected: [a])
+            forced.setType(.dualSense, for: a)
+            guard !forced.canChangeType, forced.routes[0].guest == GuestPad.dualShock4.title else {
+                return ["input: individual mode overrode --pad"]
+            }
+            return []
+        } catch { return ["input: player assignment ports: \(error)"] }
     }
 
     static func remoteRestorationSelfCheck() -> [String] {
@@ -1193,9 +1360,12 @@ final class GamepadBridge {
             self?.assignControllers()
         })
         // @Published emits before the property changes: re-read on the next main-queue turn.
-        for p in [settings.$controllerID.map { _ in () }.eraseToAnyPublisher(), settings.$additionalPads.map { _ in () }.eraseToAnyPublisher()] {
-            subscriptions.append(p.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] in self?.assignControllers() })
-        }
+        subscriptions.append(settings.$controllerID.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.resetAssignments()
+        })
+        subscriptions.append(settings.$additionalPads.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.assignControllers()
+        })
         for p in [settings.$padType.map { _ in () }.eraseToAnyPublisher(), settings.$virtualPad.map { _ in () }.eraseToAnyPublisher()] {
             subscriptions.append(p.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
                 guard let self else { return }
@@ -1204,12 +1374,9 @@ final class GamepadBridge {
                 self.assignControllers()
             })
         }
-        for p in [settings.$virtualPad.map { _ in () }.eraseToAnyPublisher(), settings.$padType.map { _ in () }.eraseToAnyPublisher(),
-                  settings.$dualSensePassthrough.map { _ in () }.eraseToAnyPublisher()] {
-            subscriptions.append(p.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] in
-                self?.reconcileAll()
-            })
-        }
+        subscriptions.append(settings.$dualSensePassthrough.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.reconcileAll()
+        })
         for p in [settings.$swapABXY.map { _ in () }.eraseToAnyPublisher(), settings.$stickDeadzone.map { _ in () }.eraseToAnyPublisher()] {
             subscriptions.append(p.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] in
                 for s in self?.slots ?? [] { s.refresh() }
@@ -1302,16 +1469,20 @@ final class GamepadBridge {
     /// briefly exists twice in the guest, and the old slot cannot clear the new slot's handler.
     private func reconcileAll() {
         updateRawPlayers()
-        for s in slots { s.releaseIfUnwanted() }
+        for s in slots {
+            s.localType = s.controller.flatMap { localTypes[ObjectIdentifier($0)] }
+            s.releaseIfUnwanted()
+        }
         for s in slots { s.reconcile() }
+        NotificationCenter.default.post(name: .gamepadPlayersChanged, object: self)
     }
 
     /// Give the players their controllers. One player: the controller chosen in Settings, else
     /// the first connected (the chosen one is not connected: fall back to it as well). Several:
     /// everybody keeps theirs while it is connected, the chosen one is player 1 when it is there,
     /// and free players get the remaining controllers in connection order.
-    private func assignControllers(newlyHIDReady: Int? = nil) {
-        let connected = GamepadBridge.connected
+    private func assignControllers(newlyHIDReady: Int? = nil, connected: [GCController] = GamepadBridge.connected,
+                                   resetOrder: Bool = false) {
         var candidates = connected
         // Moonlight controllers come first: the remote player is the one using SteamOS during a
         // stream (with one usable player, a Mac controller waits until the stream ends).
@@ -1396,7 +1567,7 @@ final class GamepadBridge {
         if singlePlayer {
             if available(0) { next[0] = chosen ?? candidates.first }
         } else {
-            for (i, s) in slots.enumerated() where usable(i) && available(i) {
+            for (i, s) in slots.enumerated() where !resetOrder && usable(i) && available(i) {
                 if let c = s.controller, candidates.contains(where: { $0 === c }) { next[i] = c }
             }
             // Two controllers of one model have the same identifier: player 1 keeps a matching one.
@@ -1406,6 +1577,15 @@ final class GamepadBridge {
             }
             for i in slots.indices where usable(i) && available(i) && next[i] == nil {
                 next[i] = candidates.first { c in !next.contains { $0 === c } }
+            }
+        }
+        // Explicit moves override the normal fill order, never a Moonlight or raw HID reservation.
+        // Keep pins during a stream, but discard them when the physical device goes away.
+        if !assignments.isEmpty {
+            assignments = assignments.filter { _, pad in connected.contains { $0 === pad } }
+            for (index, pad) in assignments where canAssign(index) && candidates.contains(where: { $0 === pad }) {
+                if let old = next.firstIndex(where: { $0 === pad }) { next[old] = next[index] }
+                next[index] = pad
             }
         }
         // A controller that changes players leaves the old one first (one input handler each).
@@ -1420,13 +1600,12 @@ final class GamepadBridge {
             }
         }
         suppressedStandIns = suppressed
+        if !localTypes.isEmpty {
+            localTypes = localTypes.filter { key, _ in connected.contains { ObjectIdentifier($0) == key } }
+        }
+        localControllers = candidates
         // Preserve raw HID reservations while filling free players, then route every HID kind.
         reconcileAll()
-        let players = Dictionary(uniqueKeysWithValues: slots.compactMap { s in s.controller.map { (ObjectIdentifier($0), s.index + 1) } })
-        if players != GamepadBridge.players {
-            GamepadBridge.players = players
-            NotificationCenter.default.post(name: .gamepadPlayersChanged, object: nil)
-        }
     }
 
     private static func axis(_ v: Float) -> Int32 {
@@ -1542,6 +1721,7 @@ final class GamepadBridge {
         switch args.first {
         case "on", "off":
             slot.setTestPad(args.first == "on")
+            NotificationCenter.default.post(name: .gamepadPlayersChanged, object: self)
         case "test":
             slot.injectTestSequence()
         case "state":
@@ -1553,6 +1733,6 @@ final class GamepadBridge {
 }
 
 extension Notification.Name {
-    /// GamepadBridge.players changed.
+    /// Controller assignments or the devices actually sent to SteamOS changed.
     static let gamepadPlayersChanged = Notification.Name("GamepadBridgePlayersChanged")
 }

@@ -53,9 +53,9 @@ SteamOS から利用されます。Steam、Proton、FEX は Valve のハード�
   ローカルネットワークでの **Moonlight** ストリーミングと **Steam Remote Play**。
 - 2 種類の Vulkan ドライバー：**KosmicKrisp**（Metal 4、macOS 26 以降ではデフォルト）と **MoltenVK**（Metal 3）。
 - **DXMT**（Direct3D 11 を Metal で直接実行、実験的）：デフォルトでは無効です。
-  **Settings → Advanced → Allow DXMT** を有効にすると、ゲームごとのプロファイルで選択できます。
-- [GPTK (D3D11/12)](manual/ja/settings.md#gptk) は既定でオフです。**Settings → Advanced → Allow GPTK** で
-  ご自身の `D3DMetal.framework` を指定し、Steam でゲームごとに **SteamMac D3DMetal** を選びます。
+  **Settings → 3D → DXMT → Allow DXMT** を有効にすると、ゲームごとのプロファイルで選択できます。
+- [GPTK (D3D11/12)](manual/ja/settings.md#gptk) は既定でオフです。**Settings → 3D → GPTK → Allow GPTK** で
+  ご自身の `D3DMetal.framework` を指定し、**Settings → Games** でゲームごとに **GPTK** を選びます。
 
 どのゲームがどの程度動作するかは、プレイヤーからの報告をまとめた[ゲーム統計](https://fxgl.github.io/steamac/games.html)で確認できます。
 

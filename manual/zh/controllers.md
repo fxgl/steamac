@@ -5,11 +5,11 @@
 ← [手册](README.md)
 
 macOS GameController 框架支持的任何控制器（Xbox、DualSense、DualShock 4、MFi……）
-都在 SteamOS 中驱动一个手柄：首个已连接的或在设置 → 控制器中选定的是玩家 1，其余是玩家 2–4（见下文“多个控制器”）。该手柄不是 virtio-input
+都在 SteamOS 中驱动一个手柄：首个已连接的或在设置 → 操控 → 控制器中选定的是玩家 1，其余是玩家 2–4（见下文“多个控制器”）。该手柄不是 virtio-input
 设备：启动器经 virtio-console 端口 `fx.pad` 发往客户机 root 服务
 `fx-pad.service`（`fx-progress-agent pad`，端口出现时由 udev 启动），由它经 uinput 创建。
 因此虚拟机运行时它跟随 Mac：控制器连接即出现（Steam 显示“Controller Connected”），其控制器断开即消失，种类随之变化。
-设置 → 控制器 → **在 SteamOS 中显示为**（单次启动用 `--pad auto|xbox360|dualsense|dualshock4|steamcontroller`）：
+设置 → 操控 → 控制器 → **在 SteamOS 中显示为**（单次启动用 `--pad auto|xbox360|dualsense|dualshock4|steamcontroller`）：
 
 - **自动**（默认）：与驱动它的控制器同类——DualSense（或 Edge）→
   DualSense，DualShock 4 → DualShock 4，其他 → Xbox 360 手柄；Steam Controller 以其本身交给 SteamOS（见下文“Steam Controller 直通”）；
@@ -19,7 +19,7 @@ macOS GameController 框架支持的任何控制器（Xbox、DualSense、DualSho
 - **Steam Controller**：Steam Controller 以其本身交给 SteamOS，其他控制器驱动 Xbox 360 手柄。
 
 **Home / PS 按钮诊断。** 启动器请求 macOS 将此按钮留给 SteamOS，但系统不保证遵从。
-如果 USB 正常而蓝牙无效，请比较设置 → 控制器中的 **Home** 实时指示器，在两种连接下
+如果 USB 正常而蓝牙无效，请比较设置 → 操控 → 控制器中的 **Home** 实时指示器，在两种连接下
 分别按下并松开按钮后提交报告。启动器日志记录 GameController 是否提供 Home、系统手势绑定、
 按钮及配置文件回调，以及事件是否进入客户机手柄端口队列；`pad state` 也包含 Home 当前状态。
 这些信息用于区分 Mac 输入处理与客户机传递故障，不能将所有蓝牙故障都归因于 DualSense
@@ -27,7 +27,7 @@ macOS GameController 框架支持的任何控制器（Xbox、DualSense、DualSho
 
 **振动。** 手柄带 `FF_RUMBLE`，如真实驱动，SDL 与 Steam 可驱动振动——经 Steam Input 的游戏经 Steam 虚拟 Xbox 手柄触达。uinput 把回放交给用户态驱动：`fx-pad` 实现内核 ff-memless 规则（延迟、时长、重复、重载、效果叠加）并向启动器发送合成等级 `rumble <strong> <weak>`，启动器用 GameController 触觉播放：强电机左手、弱电机右手（无分 TW 电机的控制器 whole one level）；虚拟机挂起期间无振动。端口协议：`guest/progress-agent/src/pad.rs`。触摸板、陀螺仪、光条与自适应扳机是真实控制器的 HID 功能，该 evdev 设备没有。
 
-**DualSense 直通。** 当 DualSense（或 Edge）驱动手柄且呈现为 DualSense 时，设置 → 控制器 → **直通 DualSense**（默认开，立即生效）把控制器本身而非 uinput 手柄交给 SteamOS。启动器以裸 HID 设备打开它
+**DualSense 直通。** 当 DualSense（或 Edge）驱动手柄且呈现为 DualSense 时，设置 → 操控 → 控制器 → **直通 DualSense**（默认开，立即生效）把控制器本身而非 uinput 手柄交给 SteamOS。启动器以裸 HID 设备打开它
 （IOHIDManager，不独占：GameController 照常选中并可唤醒睡眠客户机），
 `fx-pad` 用 `/dev/uhid` 重建它：相同报告描述符、vendor/product、USB 或蓝牙总线。客户机
 `hid-playstation` 驱动如对插入的控制器一样绑定（手柄、
@@ -77,10 +77,10 @@ Apple 在 [IOHIDDevice](https://github.com/apple-oss-distributions/IOHIDFamily/b
 SteamOS 发出关机或重启通知时，启动器会解除独占。若仅客户机的手柄服务意外停止，macOS 无法得知客户机一侧的端口已关闭，因此设备可能保持独占，直至服务再次发出 `hello`、虚拟机暂停或停止。
 
 其报告描述符含键盘和鼠标集合（控制器的桌面模式），因此 macOS 只有在系统设置 → 隐私与安全性 → **输入监控**允许后才打开它：启动器会请求该权限，授予后立即打开设备（`hid passthrough: Input Monitoring granted, reopening the HID manager`）。macOS 把蓝牙 LE Steam Controller 64 字节的 feature report 1（Steam 的命令通道）返回为 65 字节，因此只有该控制器经蓝牙的 GET_REPORT 缓冲区在描述符尺寸之外留有余量；USB DualSense 使用描述符的原始尺寸（1.9.9 中带余量时其固件 report 32 超时，STEAMAC-84）。断开的控制器按启动器持有的设备引用移除，因此经 USB 或蓝牙重新连接后直通的是新设备。
-控制器需要此权限时，设置 → 控制器会显示警告，并提供 **Mac 输入监控设置…** 按钮，请求访问权限并打开相应的系统设置页面。警告仅在启用 Steam Controller 或通用 HID 控制器匹配时显示。如果已启用访问权限但控制器仍不可用，请重新启动启动器。
+控制器需要此权限时，设置 → 操控 → 控制器会显示警告，并提供 **Mac 输入监控设置…** 按钮，请求访问权限并打开相应的系统设置页面。警告仅在启用 Steam Controller 或通用 HID 控制器匹配时显示。如果已启用访问权限但控制器仍不可用，请重新启动启动器。
 在 SteamOS 的 Steam 中更新直通 Steam Controller 的固件无法完成（经 Puck 和 USB 均如此）。请在虚拟机未运行时用 Mac 上的 Steam 更新。
 
-**多个控制器。** 开启设置 → 控制器 → **更多控制器**（默认开，立即生效）后，其余已连接的控制器成为玩家 2–4，在 SteamOS 中各有自己的手柄，用于本地合作。每个玩家一个 virtio-console 端口：玩家 1 用上述 `fx.pad`，其余用 `fx.pad2` … `fx.pad4`，各由以端口命名的 `fx-pad@.service` 实例服务（同一个 `fx-progress-agent pad`，以 `FX_PAD_PORT` 指定端口，由 udev 启动），因此各玩家端口上的协议相同，手柄的振动在驱动它的控制器上播放。客户机对应端口的服务发出 `hello` 后该玩家才获得控制器：没有 `fx-pad@.service` 的客户机层仍只有一个手柄。设置中选定的控制器是玩家 1，除非该位置已被蓝牙 LE Steam Controller 占用；玩家的控制器在断开前保持不变（其他玩家不递补），重新连接的控制器占用第一个空位。蓝牙 LE Steam Controller 也保持其玩家位置：较低编号玩家断开不会使其递补，新连接的 GameController 控制器也不会将其挤走。BLE 控制器断开时释放位置，重新连接时占用编号最低的可用空位。**在 SteamOS 中显示为**、A/B 互换与死区对所有手柄生效（“自动”时每个手柄与各自的控制器同类）。只有玩家 1 的 DualSense 可直通，且另一玩家的控制器也是 DualSense 时不直通（GameController 不报告哪个 HID 设备属于谁）：此时两者都获得 uinput 手柄。Steam Controller 可直通给任意空闲可用玩家（见上文）。虚拟机运行时，设置 → 控制器中的实时输入测试会标出每个控制器对应的玩家（**玩家 2**）。关闭：只使用玩家 1；BLE Steam Controller 不会挤走已占用该位置的 GameController 控制器，如果 BLE 已占据该位置，新连接的 GameController 控制器则需等待。
+**多个控制器。** 开启设置 → 操控 → 控制器 → **更多控制器**（默认开，立即生效）后，其余已连接的控制器成为玩家 2–4，在 SteamOS 中各有自己的手柄，用于本地合作。每个玩家一个 virtio-console 端口：玩家 1 用上述 `fx.pad`，其余用 `fx.pad2` … `fx.pad4`，各由以端口命名的 `fx-pad@.service` 实例服务（同一个 `fx-progress-agent pad`，以 `FX_PAD_PORT` 指定端口，由 udev 启动），因此各玩家端口上的协议相同，手柄的振动在驱动它的控制器上播放。客户机对应端口的服务发出 `hello` 后该玩家才获得控制器：没有 `fx-pad@.service` 的客户机层仍只有一个手柄。设置中选定的控制器是玩家 1，除非该位置已被蓝牙 LE Steam Controller 占用；玩家的控制器在断开前保持不变（其他玩家不递补），重新连接的控制器占用第一个空位。蓝牙 LE Steam Controller 也保持其玩家位置：较低编号玩家断开不会使其递补，新连接的 GameController 控制器也不会将其挤走。BLE 控制器断开时释放位置，重新连接时占用编号最低的可用空位。**在 SteamOS 中显示为**设置默认类型。玩家卡片可以测试按键、摇杆和扳机，并可单独选择 SteamOS 类型，直至控制器断开连接。选择**默认**可恢复共用设置。`--pad` 会固定本次会话的类型。A/B 互换与死区仍然共用。只有实体 DualSense 才显示直通复选框。只有玩家 1 的 DualSense 可直通，且另一玩家的控制器也是 DualSense 时不直通（GameController 不报告哪个 HID 设备属于谁）：此时两者都获得 uinput 手柄。Steam Controller 可直通给任意空闲可用玩家（见上文）。关闭：只使用玩家 1；BLE Steam Controller 不会挤走已占用该位置的 GameController 控制器，如果 BLE 已占据该位置，新连接的 GameController 控制器则需等待。
 
 `--control-fifo` 测试命令：`pad on`（无控制器的手柄，如 `--input-selftest` 所用）、
 `pad off`、`pad test`（A + 左摇杆）——均可带玩家编号（`pad on 2`；不带则为 1）——以及 `pad state`（客户机手柄、上次振动等级、客户机是否接管 HID 设备、已连接 DualSense 与 Steam Controller 及直通输入报告数）。

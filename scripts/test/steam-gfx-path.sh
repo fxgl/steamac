@@ -1,10 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # guest/layer/usr/lib/steamac/steam-gfx-path against a fake Steam tree (two x86-64 Protons, an ARM64 Proton, prefixes)
-# and a DXMT payload, with stand-ins for steam-dxmt-tool and steam-compat-default. Layers before the thin DXMT tools
-# swapped DXMT into x86-64 Protons in place; legacy() recreates what they left. Every boot undoes it:
-#   helpers   the thin tools are built only on a DXMT boot, after the restore; steam-compat-default gets the mode
-#             (vulkan without DXMT files)
+# and a DXMT payload, with a stand-in for steam-dxmt-tool. Layers before the thin DXMT tools swapped DXMT into
+# x86-64 Protons in place; legacy() recreates what they left. Every boot undoes it:
+#   helpers   the thin tools are built only on a DXMT boot, after the restore, and only with a payload
 #   restore   Proton's files are back byte for byte, every added file and marker is gone, prefixes hold Proton's
 #             DXVK again and nothing else changed, on a DXMT boot as on a Vulkan one; a second run changes nothing
 #   update    Steam updated a Proton after the swap: its new stock files stay, the stale originals go
@@ -56,12 +55,12 @@ prefixes() {
 prefixes
 X=$T/dxmt; mkdir -p "$X/x86_64-windows" "$X/x86_64-unix"
 for f in d3d11 dxgi d3d10core winemetal; do blob "$X/x86_64-windows/$f.dll" m; done; blob "$X/x86_64-unix/winemetal.so" s
-for h in tool compat; do printf '#!/bin/sh\necho "%s $*" >> "$CALLS"\n' "$h" > "$T/$h"; chmod +x "$T/$h"; done
+printf '#!/bin/sh\necho tool >> "$CALLS"\n' > "$T/tool"; chmod +x "$T/tool"
 snap() { (cd "$T" && find steam -type f | LC_ALL=C sort | while read -r f; do echo "$f $(cksum < "$f")"; done
   find steam -type l | LC_ALL=C sort | while read -r f; do echo "$f -> $(readlink "$f")"; done); }
 run() { echo "$1" > "$T/cmdline"; : > "$T/calls"
   STEAMAC_CMDLINE=$T/cmdline STEAMAC_STEAM_ROOT=$ST STEAMAC_DXMT_DIR=${2:-$X} STEAMAC_GFX_STATE=$T/state HOME=$T \
-    STEAMAC_DXMT_TOOL=$T/tool STEAMAC_COMPAT_DEFAULT=$T/compat CALLS=$T/calls bash "$S" 2>>"$T/log"; }
+    STEAMAC_DXMT_TOOL=$T/tool CALLS=$T/calls bash "$S" 2>>"$T/log"; }
 key() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 # What an older layer's in-place swap left: DXMT's files (builtin marker cleared) in the Proton's tree, Proton's
 # originals and the installed checksums in $STATE/orig, winemetal next to Wine's builtins and in the prefix template,
@@ -99,10 +98,10 @@ clean() { # what every restore must leave: label
 # helpers: the restore runs first, the thin tools are built only on a DXMT boot
 stock=$(snap)
 run "quiet steamac.gfx=dxmt"
-[ "$(cat "$T/calls")" = "$(printf 'tool \ncompat dxmt')" ] || fail helpers "DXMT boot: $(tr '\n' '|' < "$T/calls")"
+[ "$(cat "$T/calls")" = "tool" ] || fail helpers "DXMT boot: $(tr '\n' '|' < "$T/calls")"
 [ "$(snap)" = "$stock" ] || fail helpers "a stock tree changed"
-run "steamac.gfx=vulkan"; [ "$(cat "$T/calls")" = "compat vulkan" ] || fail helpers "Vulkan boot: $(tr '\n' '|' < "$T/calls")"
-run "steamac.gfx=dxmt" "$T/none"; [ "$(cat "$T/calls")" = "compat vulkan" ] || fail helpers "no payload: $(tr '\n' '|' < "$T/calls")"
+run "steamac.gfx=vulkan"; [ ! -s "$T/calls" ] || fail helpers "Vulkan boot: $(cat "$T/calls")"
+run "steamac.gfx=dxmt" "$T/none"; [ ! -s "$T/calls" ] || fail helpers "no payload: $(cat "$T/calls")"
 
 # restore, on both boots
 for mode in dxmt vulkan; do

@@ -96,7 +96,7 @@ enum Provision {
         try? FileManager.default.removeItem(atPath: payload.path)
         // Regenerated meanwhile (Settings)? Then the newer one stays pending.
         if GuestPassword.password(disk: payload.disk) == payload.password { GuestPassword.markApplied(disk: payload.disk) }
-        log("config applied: the SteamOS password shown in Settings > Advanced is active")
+        log("config applied: the SteamOS password shown in Settings > Network and Streaming is active")
     }
 }
 
@@ -168,7 +168,7 @@ enum GuestPassword {
             let detail = SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)"
             throw OptionError("Keychain: \(detail)", localized: String(localized: "Keychain: \(detail)"))
         }
-        log("config: generated a new SteamOS password for disk \(disk) (Keychain; shown in Settings > Advanced), applied on the next start")
+        log("config: generated a new SteamOS password for disk \(disk) (Keychain; shown in Settings > Network and Streaming), applied on the next start")
         return pw
     }
 

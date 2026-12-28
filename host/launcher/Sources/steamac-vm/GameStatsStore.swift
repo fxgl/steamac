@@ -43,6 +43,11 @@ final class GameStatsStore: ObservableObject {
         return (Bundle.main.object(forInfoDictionaryKey: "SteamacGameStatsURL") as? String).flatMap(URL.init(string:))
     }
 
+    /// Public read-only lookups are available even in a build that cannot upload reports.
+    static var lookupURL: URL? {
+        serviceURL ?? (Bundle.main.object(forInfoDictionaryKey: "SteamacGameStatsURL") as? String).flatMap(URL.init(string:))
+    }
+
     enum SessionState: String, Codable {
         /// Not uploaded yet.
         case pending
@@ -418,9 +423,11 @@ final class GameStatsConsentPanel {
 enum GameStatsText {
     static let summary = String(localized: "How your games run in SteamOS goes to the public game statistics, so every Mac player can see which games start and how fast they run on which Mac.")
     static let whatIsSent = [
+        String(localized: "At launch, shared games request recommendations using the Steam App ID, RAM, GPU cores and performance cores."),
+        String(localized: "Opening a shared game’s details requests player statistics by Steam App ID. The chip is matched on this Mac."),
         String(localized: "Each game session: the game's Steam app ID and name, how long it ran and was played, whether its window appeared, frame rate, memory use, Proton version, resolution, graphics path and sanitized graphics launch settings."),
         String(localized: "This Mac: model, chip, CPU and GPU cores, memory, macOS version; the VM's size, Vulkan driver and SteamOS build; the launcher version."),
-        String(localized: "Your rating of a game, if you set one in Settings > Games."),
+        String(localized: "Your rating of a game, if you set one in Settings > My Games."),
         String(localized: "A random install ID (not linked to you or to crash reports) to count Macs."),
         String(localized: "Never: your name, user or computer name, IP address, Steam account, files or other text you type."),
     ]
@@ -441,7 +448,7 @@ private struct GameStatsConsentView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Text("Sessions already recorded on this Mac are included. You can rate games, turn sharing off for single games or altogether in Settings > Games.")
+                Text("Sessions already recorded on this Mac are included. You can rate games, turn sharing off for single games or altogether in Settings > My Games.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Link("Open Statistics Page", destination: GameStatsStore.pageURL).font(.caption)

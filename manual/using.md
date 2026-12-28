@@ -17,7 +17,7 @@ ad-hoc signing with hypervisor + disable-library-validation entitlements. The ap
 `/Applications`.
 
 Launching from Finder (without arguments) uses the kernel, initramfs, and layer from the bundle,
-and the SteamOS disk from Settings → Advanced → Disk image. By default:
+and the SteamOS disk from Settings → SteamOS → Disk image. By default:
 `~/Library/Application Support/es.fxgam.steamac/steamos.img`; otherwise, the repository's
 `work/out/steamos.img` (next to the bundle or where it was built). If there is no disk, the
 setup assistant opens and offers **Install SteamOS** (see [Creating the SteamOS disk without Docker](building.md#creating-the-steamos-disk-without-docker)) or **Use an Existing Disk**
@@ -59,7 +59,7 @@ The launcher does not partition the Mac's drive: SteamOS, its games and saves li
 file. To remove everything:
 
 1. Quit FX Steam Launcher (SteamOS shuts down with it).
-2. Delete the disk image shown in Settings → Advanced → Disk image (by default
+2. Delete the disk image shown in Settings → SteamOS → Disk image (by default
    `~/Library/Application Support/es.fxgam.steamac/steamos.img`, deleted in step 4). A disk on another
    volume may also leave `steamos.provision.img` (until its first start finished) and the download cache
    `steamos.img.cache` next to it.
@@ -101,7 +101,7 @@ also open the catalogs directly. To check a language without changing the system
 ## Steam client
 
 Choose which Steam client SteamOS launches in the setup assistant when installing SteamOS, or in
-**Settings → Advanced → Steam client** (applies on next start,
+**Settings → SteamOS → Steam client** (applies on next start,
 “Restart VM to apply”); for a single launch, use `--steam-client frame|deck|deckbeta`. The launcher
 passes the selection on every boot in the kernel cmdline as `steamac.steam_client=…`;
 `/usr/lib/steamac/steam-client` in the layer reads it each time Steam starts. The Steam service

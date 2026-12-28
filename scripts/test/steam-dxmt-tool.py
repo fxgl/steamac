@@ -109,7 +109,7 @@ class ToolTests:
         return tool_builder.install(self.variant, self.source, self.payload, self.dest)
 
     def available(self):
-        return tool_builder.available(self.variant, self.source, self.dest)
+        return tool_builder.available(self.variant, self.source, self.payload, self.dest)
 
     def snapshot(self):
         return {str(f.relative_to(self.source)): f.read_bytes() for f in self.source.rglob("*") if f.is_file()}
@@ -147,8 +147,8 @@ class ToolTests:
             self.assertFalse((tool / name).exists() or (tool / name).is_symlink())
         # restoring Protons changed in place by older layers must leave both the stock tool and this one alone
         env = dict(os.environ, HOME=str(self.root), STEAMAC_STEAM_ROOT=str(self.steam),
-                   STEAMAC_CMDLINE=str(self.root / "cmdline"), STEAMAC_COMPAT_DEFAULT="/usr/bin/true",
-                   STEAMAC_DXMT_TOOL="/usr/bin/true", STEAMAC_DXMT_DIR=str(self.payload))
+                   STEAMAC_CMDLINE=str(self.root / "cmdline"), STEAMAC_DXMT_TOOL="/usr/bin/true",
+                   STEAMAC_DXMT_DIR=str(self.payload))
         for mode in ("vulkan", "dxmt"):
             (self.root / "cmdline").write_text("steamac.gfx=" + mode)
             result = subprocess.run(["bash", str(SCRIPT.with_name("steam-gfx-path"))], env=env, capture_output=True)

@@ -6,7 +6,7 @@
 
 ## 剪贴板
 
-设置 → 通用 → **与 SteamOS 共享剪贴板**（默认开，立即生效）：Mac 上复制的文本（UTF-8）
+设置 → 启动器 → **与 SteamOS 共享剪贴板**（默认开，立即生效）：Mac 上复制的文本（UTF-8）
 与 PNG 图片可粘贴到 SteamOS（Ctrl+V——Steam 文本框、游戏与桌面模式应用），反向亦可；文本上限 1 MiB、单图 16 MiB（超限跳过并记日志）。密码管理器标为隐藏或临时
 （`org.nspasteboard.ConcealedType` / `TransientType`）的内容保留在 Mac，除非开启**包含隐藏（密码管理器）内容**。启动器只在应用活跃且虚拟机运行时每 0.5 秒检查粘贴板
 `changeCount`，每次激活检查一次——后台、挂起或睡眠时从不检查；SteamOS 来的图片落在 Mac 上为 PNG + TIFF。
@@ -25,7 +25,7 @@ Klipper 恢复的历史）不发往 Mac；共享内容改为在 Mac 侧提供。
 
 ## 共享文件夹
 
-**设置 → 高级 → 共享文件夹**（下次启动生效）把一个 Mac 文件夹作为标签为 `macshare` 的 virtio-fs 设备提供给
+**设置 → SteamOS → 共享文件夹**（下次启动生效）把一个 Mac 文件夹作为标签为 `macshare` 的 virtio-fs 设备提供给
 SteamOS，每次启动时挂载到 **SteamOS 中的挂载点**（默认 `/home/steamos/MacShare`）。文件就地读写，不复制：
 存放在 Mac 上的游戏以 Mac 磁盘的速度加载，SteamOS 写入的内容立即出现在 Mac 上。默认关闭（未选择文件夹）。
 命令行：`--share DIR`、`--share-mount PATH`，`--no-share` 仅本次启动。

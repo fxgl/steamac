@@ -1,14 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// "Send crash reports and diagnostics" (CrashReporting): Settings > General and the SteamOS
+/// "Send crash reports and diagnostics" (CrashReporting): Settings > Help and the SteamOS
 /// setup assistant's Set Up step (CreateDiskWindowController). Bound to
 /// `sendCrashReports`; the VM process applies a change right away, the supervisor before the
 /// next boot or report.
 struct CrashReportsToggle: View {
     @ObservedObject var settings: LauncherSettings
-    /// Settings window: the "applies now" / command-line override captions.
-    var showsApplies = false
     /// SteamOS setup assistant: a checkbox (Settings uses switches).
     var checkbox = false
     @State private var showDetails = false
@@ -23,11 +21,8 @@ struct CrashReportsToggle: View {
                     .buttonStyle(.link)
                     .font(.caption)
                     .popover(isPresented: $showDetails, arrowEdge: .bottom) { WhatIsSentView() }
-                if showsApplies {
-                    Text("applies now").font(.caption).foregroundStyle(.secondary)
-                    if let flag = settings.overrides[.sendCrashReports] {
-                        Text("overridden by command line (\(flag))").font(.caption).foregroundStyle(.red)
-                    }
+                if !checkbox, let flag = settings.overrides[.sendCrashReports] {
+                    Text("overridden by command line (\(flag))").font(.caption).foregroundStyle(.red)
                 }
             }
         }
@@ -47,7 +42,7 @@ struct WhatIsSentView: View {
                 }
                 .font(.callout)
             }
-            Text("Reports go to the developers' own Sentry server (sentry.fxgam.es). Turn this off any time in Settings > General, or for one run with --no-crash-reports / STEAMAC_SENTRY=0.")
+            Text("Reports go to the developers' own Sentry server (sentry.fxgam.es). Turn this off any time in Settings > Help and Diagnostics, or for one run with --no-crash-reports / STEAMAC_SENTRY=0.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)

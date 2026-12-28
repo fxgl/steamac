@@ -259,6 +259,7 @@ async function configSummaries(db, scope) {
   ) SELECT appid, (SELECT game FROM game_names WHERE game_names.appid = ranked.appid) AS game,
     count(*) AS sessions, count(DISTINCT install) AS installs, avg(launched) AS launch_rate,
     sum(play_s) / 3600.0 AS play_hours, max(received) AS last_seen, ${medians},
+    count(fps_avg) AS fps_samples, avg(fps_avg) AS fps_avg_mean, avg(fps_low1) AS fps_low1_mean,
     mac_chip AS chip, mac_ram_gb AS ram_gb, vm_driver AS driver, max(vm_wmtr) AS wmtr, effective_gfx AS gfx, env,
     1.0 * sum(CASE WHEN launched = 1 AND end = 'exit' AND run_s < 60 THEN 1 ELSE 0 END) / nullif(sum(launched), 0) AS early_exit_rate
     FROM ranked GROUP BY ${CONFIG_GROUP} ORDER BY sessions DESC, appid`).bind(...scope.bindings).all();
@@ -281,6 +282,7 @@ function mergeConfigs(sessions, ratings) {
     let row = rows.get(configKey(r));
     if (!row) {
       row = { appid: r.appid, game: r.game, sessions: 0, installs: 0, launch_rate: null, play_hours: 0, fps_avg_median: null, last_seen: r.last_seen, ratings: emptyRatings(),
+        fps_samples: 0, fps_avg_mean: null, fps_low1_mean: null,
         chip: r.chip, ram_gb: r.ram_gb, driver: r.driver, wmtr: r.wmtr, gfx: r.gfx, env: r.env, early_exit_rate: null, fps_low1_median: null, game_mib_median: null, host_mib_median: null };
       rows.set(configKey(r), row);
     }
@@ -293,7 +295,7 @@ function mergeConfigs(sessions, ratings) {
  *  Require two distinct installs across either source and at least one "well" or "issues" rating:
  *  a window appearing is not evidence that the game plays (an error dialog opens one, STEAMAC-C5).
  *  Ties prefer launch success, then fewer early exits (missing rates last), then stable profile-key order.
- *  Only Vulkan and DXMT can be applied by a profile; GPTK must be set manually in Steam. */
+ *  Only recommend Vulkan and DXMT. GPTK needs a user-supplied Apple framework. */
 async function recommended(db, scope) {
   const group = "vm_driver, effective_gfx, env";
   const applicable = { ...scope, where: `${scope.where} AND ${EFFECTIVE_GFX} IN ('vulkan', 'dxmt')` };
@@ -358,7 +360,7 @@ export default {
       if (!isGet || request.method !== "GET") return json({ error: "Method not allowed" }, 405, { Allow: isGet ? "GET, OPTIONS" : "POST, OPTIONS" });
       // Version aggregate answers so a deploy never serves a cached answer from the previous rules.
       const filters = hardwareFilters(url.searchParams);
-      const key = `${url.origin}${path}?${new URLSearchParams({ aggregates: "6", ...filters })}`;
+      const key = `${url.origin}${path}?${new URLSearchParams({ aggregates: "7", ...filters })}`;
       const now = Date.now(), expired = now - CACHE_TTL_S * 1000;
       const hit = await env.DB.prepare("SELECT body FROM responses WHERE key = ? AND created > ?").bind(key, expired).first("body");
       if (hit !== null) return cachedJSON(hit);

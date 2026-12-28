@@ -53,9 +53,9 @@ Updates install from inside the app (**Check for Updates…** in the app menu).
   and **Steam Remote Play** on your network.
 - Two Vulkan drivers: **KosmicKrisp** (Metal 4, macOS 26+, the default there) and **MoltenVK** (Metal 3).
 - **DXMT** (Direct3D 11 straight to Metal, experimental): off by default; after
-  **Settings → Advanced → Allow DXMT** a per-game profile can select it.
-- [GPTK (D3D11/12)](manual/settings.md#gptk) is off by default. **Settings → Advanced → Allow GPTK**
-  uses your copy of Apple’s `D3DMetal.framework`. Choose **SteamMac D3DMetal** per game in Steam.
+  **Settings → 3D → DXMT → Allow DXMT** a per-game profile can select it.
+- [GPTK (D3D11/12)](manual/settings.md#gptk) is off by default. **Settings → 3D → GPTK → Allow GPTK**
+  uses your copy of Apple’s `D3DMetal.framework`. Choose **GPTK** per game in **Settings → Games**.
 
 Which games run and how well, reported by players: [game statistics](https://fxgl.github.io/steamac/games.html).
 

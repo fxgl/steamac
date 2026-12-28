@@ -6,26 +6,39 @@
 
 ## 設定ウィンドウ
 
-**FX Steam Launcher → Settings…** (Cmd+,。ゲストがキーボードを使っているときも動作します)。ほとんどのフィールドには
-“applies now” (すぐに反映) または “applies on next start” (次回の VM
-起動時に反映) のラベルが付いています。後者のグループで何かを変更すると、下部に **Restart VM to apply** が表示されます:
-ゲストは電源ボタン経由で通常どおりシャットダウンし、スーパーバイザーが新しい値で VM を再び起動します
-(**Restart VM** メニュー項目からも実行できます)。コマンドラインのフラグは保存された値より優先されますが、
-その起動に限ります: フィールドには “overridden by command line
-(--cpus 6)” と表示されます。
+**FX Steam Launcher → Settings…** (Cmd+,。SteamOS がキーボード入力を受け取っているときも使えます)。
+左側からセクションを選ぶか、設定を検索して結果を選ぶと該当のセクションが開きます。ゲーム名や
+Steam App ID を探すときは、**My Games** 内の検索欄を使ってください。
 
-| タブ | すぐに反映 | 次回起動時 |
-|---|---|---|
-| General | 起動/シャットダウンのオーバーレイ、GPU アイドル時の “Still working…” インジケーター、“When FX Steam Launcher is in the background”: **Mute sound** (デフォルトでオン: `krun_snd_control_set_volume(…, mute)` で約 150 ms かけて徐々にフェードアウトし、ウィンドウに戻ると音量が戻ります) と **Pause the game** (デフォルトでオフ: ゲストエージェントはフォーカス中のゲームだけを凍結します — `systemctl --user freeze app-steam-app<appid>-*.scope`、cgroup v2。Steam、ダウンロード、アップデートは動作し続けます。オンラインゲームは切断されることがあります)。エージェントが凍結を確認している間 (`game-frozen`/`game-thawed`)、ウィンドウは暗くなり、“Game paused · Click to resume” カードとタイトルの “— paused” が表示されます。ウィンドウをクリックするとゲームが再開し、そのクリックはゲストに渡されません。クラッシュレポート (`--no-crash-reports`、[クラッシュレポート](privacy-and-updates.md#クラッシュレポート-sentry)を参照)、**Check for updates at startup** (デフォルトでオン、[アップデートの確認](privacy-and-updates.md#アップデートの確認)を参照)、フレーム統計のログ (`--perf-stats`)、**Use the Mac's keyboard layouts in Desktop Mode** (デフォルトでオン、[デスクトップモード](desktop-mode.md#デスクトップモード)を参照) | 起動時のフルスクリーン、**Use the Mac's time zone and clock format** (デフォルトでオン。[ビルドと実行](building.md#ビルドと実行)を参照) |
-| Display | ゲストがウィンドウサイズに追従、ウィンドウ右上の Apple の Metal Performance HUD (Ctrl+Cmd+P、View → Show Metal Performance HUD)、**MetalFX super resolution** (デフォルトでオフ): ウィンドウのピクセル数がゲストより多いとき (Retina 画面、拡大縮小された、またはフルスクリーンのウィンドウでは 2 倍)、リニア / ニアレストの拡大の代わりに、Apple の MetalFX 空間アップスケーラーでゲストの画像をウィンドウのピクセルサイズに拡大します。ランチャー内でゲストのフレームに対して実行されるため、すべてのゲームと Steam の UI で動作します | 物理サイズの取得元 (ディスプレイから自動 / DPI / mm — `--dpi`、`--display-mm`)、リフレッシュレート (`--refresh`)、ウィンドウサイズ (`--display`): 1280 × 800 (Steam Deck) から 3840 × 2560 までの標準的な 16:10、16:9、21:9、3:2 の解像度 (ディスプレイに収まらないものには “larger than this screen” と表示され、ウィンドウは従来どおり縮小されます)、“Fit to screen” (ディスプレイに合う最大サイズ、起動のたびに再計算)、または “Custom…” (W × H のフィールド)。**Retina resolution** (任意、デフォルトでオフ): ゲストのディスプレイは、同じ EDID の物理サイズのまま画面のピクセル密度 (ウィンドウのポイント × 画面のバッキングスケール。起動時に取得し、どの辺も 8192 px を超えないようにスケールを下げます) になります。そのため SteamOS は UI を同じサイズまで拡大し、文字がくっきり表示されます。ただしゲームは 4 倍のピクセルを描画し、各フレームのコピーも 4 倍の大きさになります。代わりにおすすめの設定: Retina resolution をオフ + MetalFX super resolution (Retina 画面では 2 倍のアップスケール) |
-| Mouse | ゲーム内での自動キャプチャ、ゲームの一覧 (`appmanifest_<appid>.acf` からの名前、Default/Auto/Off、削除) | **SteamOS cursor size** (SteamOS のカーソルサイズ): Small (24 × 24 px)、Medium (48 × 48 px)、Default、Large、Extra large。後ろの 3 つはゲストの解像度に応じて拡大縮小されます。Small または Medium が利用できない場合、SteamOS は Default を使います。 |
-| Controller | 仮想パッドを操作する物理コントローラー (GameController) (最初に接続されたもの、または選択したもの)、SteamOS にパッドを渡すかどうかと何として見せるか (`--no-gamepad`、`--pad`、[コントローラー](controllers.md#コントローラー)を参照)、DualSense をそのままパススルーするかどうか、追加のコントローラーをプレイヤー 2–4 にするかどうか、A/B と X/Y の入れ替え、スティックのデッドゾーン、ライブ入力テスト | — |
-| Sound | 出力デバイス (System default は macOS に追従、または特定の CoreAudio デバイス)、音量/ミュート、Low/Normal/Safe のバッファ — `krun_snd_control_set_*` 経由 (`dlsym` で検索します。これらの機能がないビルドではフィールドが無効になり、説明が表示されます) | サウンド (`--no-sound`) |
-| Games | **Share game statistics** (同意するまでオフ、[ゲーム統計](privacy-and-updates.md#ゲーム統計)を参照)、既知のゲームとセッションが記録されたゲーム: ゲームごとのプロファイル (グラフィックス、Vulkan ドライバー、起動オプション。後述)、セッション、プレイ時間、前回のセッションの FPS / 1% low / ゲームのメモリ / Vulkan ドライバー、任意の評価 (Runs well / Playable with issues / Starts, but unplayable / Does not start)、ゲームごとの **Share** スイッチ | プロファイルによっては Steam または VM の再起動が必要です (後述) |
-| Shaders | KosmicKrisp のコンパイル進捗表示、キャッシュのサイズと使用量。**Clear** はそのゲームが最後に使用したシェーダーを、**Clear Shader Cache…** はすべての項目を削除します。失敗した場合は、他のランチャーの書き込みが終わってから再試行してください。 | **Compile shaders without stopping the game** |
-| Advanced | — | vCPU (`--cpus`)、RAM (`--mem`)、SSH の有効/無効 + ポート (`--ssh-port`、`--no-ssh`) と生成されたパスワード、ネットワーク (`--no-net`)、ディスクイメージ (`--disk`)、Create New Disk…、Steam クライアント (`--steam-client`、[Steam クライアント](using.md#steam-クライアント)を参照)、Vulkan ドライバー (`--vulkan-driver`、[Vulkan ドライバー](vulkan-drivers.md#vulkan-ドライバー)を参照)、Allow DXMT (D3D11 on the Mac's Metal)、実験的機能 (`--wmtr-lib`、`--no-wmtr`、[Vulkan ドライバー](vulkan-drivers.md#vulkan-ドライバー)を参照)、共有フォルダー + SteamOS 内のマウントポイント + Steam ライブラリとしての使用 (`--share`、`--share-mount`、`--no-share`、`--share-library`、`--no-share-library`、[共有フォルダー](clipboard-and-shared-folder.md#共有フォルダー)を参照) |
+ほとんどの変更はすぐに反映されます。次回の VM 起動時に反映される変更があると、下部の共通バーに
+**Restart VM to apply** が表示されます。SteamOS は正常にシャットダウンし、新しい設定で起動します。
+適用条件や重要な警告は該当する設定に表示されます。コマンドラインのフラグはその起動に限って優先され、
+該当項目には “overridden by command line (--cpus 6)” のように表示されます。
 
-**Display → Use the area behind the notch in full screen** (デフォルトでオフ) の変更は、次に
+| サイドバー | 設定 |
+|---|---|
+| **My Games** | 最近のゲーム、評価、エンジン、統計共有、[ゲームごとのプロファイル](#ゲームごとのプロファイル)。 |
+| **For All Games → Display and Graphics** | **Display**、**3D**、**Shaders**。 |
+| **For All Games → Controls** | **Mouse** と **Controller**。 |
+| **For All Games → Sound** | 出力デバイス、音量、ミュート、音声バッファー、SteamOS の音声の有効・無効。 |
+| **System → SteamOS** | ディスクイメージ、共有フォルダー、CPU とメモリ、Steam クライアント、設定のリセット。 |
+| **System → Network and Streaming** | ネットワーク、LAN Remote Play、Moonlight、SSH。 |
+| **System → Launcher** | ウィンドウを閉じたときの動作、バックグラウンド時の動作、アップデート、Mac との連携、クリップボード、インジケーター。 |
+| **Help and Diagnostics** (最下部) | 問題報告、クラッシュレポート、ログ、Metal Performance HUD。 |
+
+サイドバーの矢印で画面・グラフィックスと操作の各ページを表示できます。グレーの GPTK を選ぶと、エンジンを変更せずに、利用できない理由と設定が表示されます。
+
+## Display and Graphics
+
+### Display
+
+**Open in full screen**は次回の VM 起動時に反映されます。
+
+すぐに反映: ゲストがウィンドウサイズに追従、**MetalFX super resolution** (デフォルトでオフ): ウィンドウのピクセル数がゲストより多いとき (Retina 画面、拡大縮小された、またはフルスクリーンのウィンドウでは 2 倍)、リニア / ニアレストの拡大の代わりに、Apple の MetalFX 空間アップスケーラーでゲストの画像をウィンドウのピクセルサイズに拡大します。ランチャー内でゲストのフレームに対して実行されるため、すべてのゲームと Steam の UI で動作します。
+
+次回の VM 起動時に反映: 物理サイズの取得元 (ディスプレイから自動 / DPI / mm — `--dpi`、`--display-mm`)、リフレッシュレート (`--refresh`)、ウィンドウサイズ (`--display`): 1280 × 800 (Steam Deck) から 3840 × 2560 までの標準的な 16:10、16:9、21:9、3:2 の解像度 (ディスプレイに収まらないものには “larger than this screen” と表示され、ウィンドウは縮小されます)、“Fit to screen” (ディスプレイに合う最大サイズ、起動のたびに再計算)、または “Custom…” (W × H のフィールド)。**Retina resolution** (任意、デフォルトでオフ): ゲストのディスプレイは、同じ EDID の物理サイズのまま画面のピクセル密度 (ウィンドウのポイント × 画面のバッキングスケール。起動時に取得し、どの辺も 8192 px を超えないようにスケールを下げます) になります。そのため SteamOS は UI を同じサイズまで拡大し、文字がくっきり表示されます。ただしゲームは 4 倍のピクセルを描画し、各フレームのコピーも 4 倍の大きさになります。代わりにおすすめの設定: Retina resolution をオフ + MetalFX super resolution (Retina 画面では 2 倍のアップスケール)。
+
+** Use the area behind the notch in full screen** (デフォルトでオフ) の変更は、次に
 フルスクリーンにしたときに反映されます。ノッチのある MacBook の内蔵ディスプレイではウィンドウが画面全体に
 広がり、映像の一部がノッチに隠れます。VM ウィンドウにフォーカスがある間は、映像がメニューバーを覆います。
 Ctrl+Cmd+F でフルスクリーンを終了できます。Split View と外部ディスプレイには影響しません。
@@ -46,11 +59,65 @@ Performance に **Enable VRR** が表示されます。オンにすると、game
 フレームは 8.3、16.7、25 ms のいずれかの間隔で VM から出ます。Adaptive-Sync ディスプレイでのネイティブ
 フルスクリーンでは macOS も各フレームを届いた時点で表示します。ウィンドウではディスプレイの固定リフレッシュで表示されます。
 
+### 3D
+
+ここで既定の 3D エンジンを選びます。変更は Steam 起動時に反映されます。
+
+[Vulkan ドライバー](vulkan-drivers.md) (`--vulkan-driver`) と、DXMT (`--wmtr-lib`、`--no-wmtr`) および GPTK (`--gptk`、`--no-gptk`) の許可設定は VM 起動時に反映されます。
+
+#### GPTK
+
+**Settings → Display and Graphics → 3D → GPTK → Allow GPTK** は既定で無効の実験的機能です。SteamOS から Mac のユーザー権限で
+動作するプロセスに描画コマンドを送るため、信頼できる VM だけで有効にしてください。
+
+1. Mac に Rosetta、SteamOS に **Proton 11.0 (ARM64)** をインストールします。
+   [Apple Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) の `D3DMetal.framework`
+   を Mac に保存します。アプリに含まれるのはアダプターだけで、Apple のフレームワークは含まれません。
+2. **Allow GPTK** をオンにし、フレームワークを選択して VM を再起動します。移動後は **Choose Framework…** で選び直します。
+3. GPTK は別の Proton プレフィックスを使うので、ローカルのセーブデータをバックアップします。D3D11/12 ゲームには **Settings → My Games** で **GPTK** を選びます。D3D10 には標準の Proton を使ってください。
+
+戻すには Vulkan を選び、Steam の手動指定を解除します。GPTK をオフにして VM を再起動すると、選択を残しても標準の Proton と元の
+プレフィックスが使われます。フレームワークが見つからない場合や起動時の準備に失敗した場合も同様です。
+`--gptk /path/to/D3DMetal.framework` と `--no-gptk` は今回の起動だけに適用されます。
+
+### Shaders
+
+KosmicKrisp のコンパイル進捗表示、キャッシュのサイズと使用量。**Clear** はそのゲームが最後に使用したシェーダーを、**Clear Shader Cache…** はすべての項目を削除します。失敗した場合は、他のランチャーの書き込みが終わってから再試行してください。
+
+**Compile shaders without stopping the game** は次回の VM 起動時に反映されます。
+
+## Controls
+
+### Mouse
+
+ゲーム内での自動キャプチャ（ゲーム別の指定は **My Games**）。
+
+次回の VM 起動時に反映: **SteamOS cursor size** (SteamOS のカーソルサイズ): Small (24 × 24 px)、Medium (48 × 48 px)、Default、Large、Extra large。後ろの 3 つはゲストの解像度に応じて拡大縮小されます。Small または Medium が利用できない場合、SteamOS は Default を使います。
+
+### Controller
+
+**Mac → SteamOS** でプレイヤーの下にあるメニューからコントローラーを選択します。使用中のプレイヤーを選択すると 2 台が入れ替わります。割り当ては切断または VM の再起動まで有効です。**Restore automatic assignment** で自動割り当てに戻ります。Moonlight と HID パススルーの枠は予約されています。 プレイヤーの SteamOS メニューから、接続中のコントローラーの種類を変更できます。パススルーのチェックボックスは実機の DualSense のみで表示されます。直接渡すにはプレイヤー 1 に割り当てます。
+
+すぐに反映: 仮想パッドを操作する物理コントローラー (GameController) (最初に接続されたもの、または選択したもの)、SteamOS にパッドを渡すかどうかと何として見せるか (`--no-gamepad`、`--pad`、[コントローラー](controllers.md#コントローラー)を参照)、DualSense をそのままパススルーするかどうか、追加のコントローラーをプレイヤー 2–4 にするかどうか、A/B と X/Y の入れ替え、スティックのデッドゾーン、ライブ入力テスト。
+
+## Sound
+
+すぐに反映: 出力デバイス (System default は macOS に追従、または特定の CoreAudio デバイス)、音量/ミュート、Low/Normal/Safe のバッファ — `krun_snd_control_set_*` 経由 (`dlsym` で検索します。これらの機能がないビルドではフィールドが無効になり、説明が表示されます)。
+
+**SteamOS audio device** の変更 (`--no-sound` で無効化) は、次回の VM 起動時に反映されます。
+
+## SteamOS
+
+ここでディスクイメージ (`--disk`) の選択や新規作成、次回起動時の [Steam クライアント](using.md#steam-クライアント)
+(`--steam-client`) の変更ができます。[共有フォルダー](clipboard-and-shared-folder.md#共有フォルダー)は Steam ライブラリとしても使えます。
+**CPU and memory** では vCPU 数 (`--cpus`) や VM のメモリ (`--mem`) を変更でき、グラフィックスと macOS のメモリ割り当ても確認できます。
+**Reset All Settings…** はランチャーの設定をデフォルトに戻します。ディスクイメージは削除されません。
+
 **VM の RAM とグラフィックスは Mac のメモリを共有します。** VM の RAM を自動にした場合は物理 RAM の半分
 (4–16 GiB) です。ランチャーは起動のたびに、macOS、他のアプリ、ドライバーのオーバーヘッド用に、少なくとも 3 GiB またはホスト RAM の 4 分の 1 を
 確保します。残りが GPU の予算 (256 MiB–16 GiB、
 256 MiB 単位で切り捨て) です。16 GiB の Mac では、VM 8 GiB + GPU 4 GiB + 予備 4 GiB になります。
-VM をカスタムで 9 GiB にすると、グラフィックスには 3 GiB が残ります。Settings → Advanced には両方の割り当てが表示され、
+VM をカスタムで 9 GiB にすると、グラフィックスには 3 GiB が残ります。Settings → SteamOS には両方の割り当てが表示され、
 カスタムの VM メモリでグラフィックスに残る量が 2 GiB 未満になる場合や合計を超える場合は警告が出ます。
 KosmicKrisp と MoltenVK はどちらも、この予算を Venus の device-local ヒープと、
 有効な場合は `VK_EXT_memory_budget` を通じて通知します。そのため zink の GL メモリクエリと DXVK/vkd3d には、
@@ -81,7 +148,7 @@ KosmicKrisp が同時にコンパイルするシェーダーの数を制限し�
 macOS が自動的に解放できる領域は空きとして数えます。
 
 **ゲーム用の空き容量を増やす:** Mac の空き容量が自動的に SteamOS 内の空き容量になるわけではありません。
-home の容量はディスク作成時に固定されます。**Settings → Advanced → Grow Disk…** で、
+home の容量はディスク作成時に固定されます。**Settings → SteamOS → Grow Disk…** で、
 ディスクを作り直したりゲームを削除したりせずに容量を増やせます (拡大のみ、最大 4096 GiB)。実行中のディスクでは、
 **Grow and Restart** が SteamOS を通常どおりシャットダウンし、VM の停止中にディスクの排他ロックを取得して、
 イメージを拡大してから再び起動します。SteamOS は使用前に、最後の home パーティションを
@@ -91,7 +158,7 @@ SteamOS が書き込んだ分だけ消費されます。exFAT は追加した容
 空き容量をチェックします。SteamOS を停止した状態でターミナルから:
 `work/out/steamac-vm --grow-disk /path/to/steamos.img --home-gib 128`。
 
-**home の容量を減らす:** **Settings → Advanced → Shrink Disk…** で、データが収まる範囲で
+**home の容量を減らす:** **Settings → SteamOS → Shrink Disk…** で、データが収まる範囲で
 home を縮小できます。必要に応じて、専用の一時起動でアンマウントした home を `e2fsck` で検査し、
 `resize2fs` で縮小します。VM が停止した後で、ランチャーが GPT を更新してイメージを切り詰めます。
 ファイルシステムが正常で、すでに目標サイズに収まっている場合は、一時起動は不要です。一時起動中は
@@ -105,7 +172,7 @@ home を縮小できます。必要に応じて、専用の一時起動でアン
 
 **Mac の容量を取り戻す:** ゲームをアンインストールした後 (または大きく拡大した後)、スパースな
 `steamos.img` は、SteamOS がそのブロックをもう必要としていなくても、ディスク上で大きいままのことがあります。
-**Settings → Advanced → Reclaim Disk Space…** (SteamOS の実行中) は、ゲストに `/home` (マウントされていれば `/var` も) の `fstrim`
+**Settings → SteamOS → Reclaim Disk Space…** (SteamOS の実行中) は、ゲストに `/home` (マウントされていれば `/var` も) の `fstrim`
 を依頼します。virtio-blk の DISCARD が Mac のイメージに穴を開けます。容量は
 変わりません — 割り当てサイズが減るのは**イメージが APFS 上にある場合だけ**です。HFS+ と exFAT では
 この方法で容量を取り戻せません。ランチャーは開始前にボリュームをチェックします。APFS のクローンやスナップショットが
@@ -113,51 +180,78 @@ home を縮小できます。必要に応じて、専用の一時起動でアン
 Shrink Disk は home の容量を減らします。Reclaim Disk Space は容量を変えず、イメージ内の未使用領域を解放します。
 
 テスト用: `STEAMAC_DEFAULTS_DOMAIN=<domain>` は設定のドメインを置き換えます。`--selftest-settings
---selftest-out DIR` は VM なしでウィンドウを開き、各タブの PNG を書き出します。`--control-fifo` には
+--selftest-out DIR` は VM なしでウィンドウを開き、各設定ページの PNG を書き出します。`--control-fifo` には
 `settings TAB`、`settings-dump PNG`、`set KEY VALUE` (ウィンドウからの操作と同じ)、`restart` があります。
 
-### GPTK
+## Network and Streaming
 
-**Settings → Advanced → Allow GPTK** は既定で無効の実験的機能です。SteamOS から Mac のユーザー権限で
-動作するプロセスに描画コマンドを送るため、信頼できる VM だけで有効にしてください。
+**Network** (`--no-net` で無効化) は SSH を含む SteamOS のネットワークを設定します。**LAN Remote Play** とともに
+VM 起動時に反映されます。**Enable Moonlight streaming** は、ウィンドウ表示の VM が動作中ならすぐに反映されます。
+ペアリング、ローカルネットワークへのアクセス、ポート、安全のための注意点は[ストリーミング](streaming.md)を参照してください。
 
-1. Mac に Rosetta、SteamOS に **Proton 11.0 (ARM64)** をインストールします。
-   [Apple Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) の `D3DMetal.framework`
-   を Mac に保存します。アプリに含まれるのはアダプターだけで、Apple のフレームワークは含まれません。
-2. **Allow GPTK** をオンにし、フレームワークを選択して VM を再起動します。移動後は **Choose Framework…** で選び直します。
-3. GPTK は別の Proton プレフィックスを使うので、ローカルのセーブデータをバックアップします。Steam で D3D11 または
-   D3D12 ゲームの **プロパティ → 互換性** から **SteamMac D3DMetal** を指定します。他のゲームの設定は変わりません。
-   D3D10 には標準の Proton を使ってください。
+**Enable SSH** をオンにするとポートとログイン情報が表示されます。設定は次回の VM 起動時に反映されます (`--ssh-port`、`--no-ssh`)。
+次回起動するディスクについて、利用可能ならユーザー名、生成されたパスワード、接続コマンドが表示されます。パスワードの表示、コピー、
+再生成ができ、新しいパスワードは次回の起動時に適用されます。SSH がオフの場合は、Mac のポートは開かず、SteamOS の SSH サーバーも無効です。
 
-戻すには Steam の指定を解除します。GPTK をオフにして VM を再起動すると、選択を残しても標準の Proton と元の
-プレフィックスが使われます。フレームワークが見つからない場合や起動時の準備に失敗した場合も同様です。
-`--gptk /path/to/D3DMetal.framework` と `--no-gptk` は今回の起動だけに適用されます。
+## Launcher
 
-### ゲームごとのプロファイル
+**When closing the window** で、ウィンドウを閉じたときに SteamOS をシャットダウンするか
+[サスペンドする](suspend-and-sleep.md)かを選べます。バックグラウンド時の **Mute sound** (既定ではオン) は、
+音を短時間でフェードアウトし、ウィンドウに戻ると音量を復元します。**Pause the game** (既定ではオフ) は
+フォーカス中のゲームだけを一時停止します。Steam、ダウンロード、アップデートは動作し続けますが、オンラインゲームは
+切断される場合があります。ウィンドウをクリックするとゲームが再開します。そのクリックは SteamOS に渡されません。
 
-**Settings → Games** は、マウスの自動キャプチャとは別に、Steam の app id ごとにプロファイルを保存します:
-**Graphics** — Default (= Vulkan) / Vulkan / DXMT、**Vulkan driver** — Default (グローバルのドライバー) /
-KosmicKrisp / MoltenVK (利用可能なドライバーだけが表示されます)、**Launch options** — `%command%` の前に置かれる、
+ここでは起動・シャットダウンのオーバーレイ、GPU がアイドルのときのインジケーター、
+[起動時のアップデート確認](privacy-and-updates.md#アップデートの確認)、[クリップボード共有](clipboard-and-shared-folder.md)、
+Mac との連携も設定できます。[デスクトップモード](desktop-mode.md#デスクトップモード)のキーボード配列はすぐに同期され、
+Mac のタイムゾーンと時刻形式は次回の VM 起動時に反映されます。
+
+## Help and Diagnostics
+
+[クラッシュレポート](privacy-and-updates.md#クラッシュレポート-sentry)がオフでも、**Report a Problem…** から
+[問題を報告](report-a-problem.md)できます。ログのパスもここに表示されます。**Log frame-pacing statistics**
+(`--perf-stats`) は HUD を使わずにゲストのディスプレイのタイミングを記録します。ゲームの FPS は記録しません。
+
+**Metal Performance HUD** (Ctrl+Cmd+P または **View → Show Metal Performance HUD** でも切り替え可) は、
+VM ウィンドウの右上に FPS、フレーム間隔、GPU 時間、メモリを表示します。HUD に表示される Mac の drawable サイズは、
+ゲームの描画解像度と異なる場合があります。有効化には確認が必要で、次回の VM 起動時に反映されます。オフにするとすぐに
+非表示になりますが、ライブラリをアンロードするには再起動が必要です。Apple の HUD は、非表示の状態でも
+MoltenVK と KosmicKrisp の両方で VM をクラッシュさせたことがあります。macOS のクラッシュレポートで障害が起きた
+スレッドに HUD がある場合、次回の起動から無効になります。クラッシュレポートには要求された HUD の状態と実際の状態、
+ライブラリが注入されたかどうか、ドライバーが含まれます。
+
+## ゲームごとのプロファイル
+
+**Settings → My Games** の最近のゲーム一覧で、名前または Steam App ID を検索します。最近プレイしたゲームが先に表示されます。ゲーム名をクリックするとカードが開きます。表でもエンジンの選択と任意の評価ができます。ゲームのカードには、セッションの情報 (記録されていれば前回の FPS と
+1% low)、エンジンと推奨設定、評価と共有、マウスキャプチャ (Default/Auto/Off)、シェーダーキャッシュがまとまっています。
+**Advanced** を開くと **Launch options** が表示されます。リセットすると保存した名前と設定が
+消去され、セッション、評価、共有設定、シェーダーは残ります。キャッシュは個別に消去できます。
+
+**Launch options** は `%command%` の前に置かれる、
 スペース区切りの `NAME=value` の語で、任意のシェルコマンドではありません。文字列全体は
 256 文字までです。名前はプレフィックス `VKD3D_`、`DXVK_`、`PROTON_`、`WINE_`、`MESA_`、
 `RADV_`、`VK_`、`DXMT_`、`MTL_`、`STEAMAC_` のいずれかに、0 文字以上の `[A-Z0-9_]` が続く形式です。
 値は `[A-Za-z0-9_.,:;+-]*` に一致する必要があります (空も可)。代入は名前順に並べ替えられ、名前が重複した場合は
 最後のものが優先されます。無効な入力はエラーとともに表示されたままになり、保存も送信もされません。空のフィールドは
-プロファイルが何も上書きしないことを意味します (強制された値のように見えた `VKD3D_CONFIG=dxr` の例は、
-フィールドに表示されなくなりました。STEAMAC-8X)。Metal Performance HUD に表示されるのは Mac の drawable のサイズで、
-ゲームのレンダリング解像度とは異なる場合があります。
+プロファイルが何も上書きしないことを意味します。
 
-**Settings → Games** を開くだけでは、推奨プロファイルは取得されません。
-**Get Recommendation** または **Retry** を押すと、**Share game statistics** の設定にかかわらず、
-ゲームの Steam App ID と、この Mac の RAM 容量、GPU コア数、パフォーマンスコア数が統計サービスに送信されます。
+**My Games** の **Statistics sharing** を展開すると **Share game statistics** が表示されます。同意するまでこの設定はオフです。[ゲーム統計](privacy-and-updates.md#ゲーム統計)を参照してください。 起動時に **Share game statistics** とゲームの **Share** が両方オンの場合だけ、Steam App ID と手動取得と同じ Mac の情報を使って推奨設定を取得します。
+**Auto** の場合、表のボタンの下に選択されたエンジンが表示されます。星にカーソルを合わせると評価の意味が表示されます。選択した星を再度クリックすると評価が解除されます。自動選択はゲーム終了後に保存されるため、実行中のゲームには影響しません。
+
+ゲームの詳細の **Player statistics** では、同じチップを搭載した Mac とすべての Mac を比較できます。平均 FPS と 1% low は計測値があるセッションの平均です。起動成功率はゲーム画面が表示された割合です。評価は 4 段階で、括弧内は投票数です。
+
+指標を選ぶと、同じチップとすべての Mac についてエンジンを比較できます。ダッシュはデータなしを表します。**Auto** がオンのときは、現在使用可能なエンジンに印が付きます。手動で選ぶにはエンジン名かラジオボタンを押します。
+
+**Settings → My Games** を開くだけでは、推奨プロファイルは取得されません。
+**Get Recommendation** または **Retry** を押すと、ゲームの Steam App ID と、この Mac の RAM 容量、GPU コア数、パフォーマンスコア数が統計サービスに送信されます。このゲームまたは全ゲームの共有がオフなら、送信前に確認を求められます。
 サービスはこれらを **My Mac** の上限として使い、この Mac 以下の性能の Mac のプロファイルを探します。構成は
 `(runs well + 0.5 × playable with issues) / all ratings` で順位付けされ、次に起動の成功率が高く、
 早期終了が少ないものが優先されます。少なくとも 2 つの異なるインストールが必要です (詳細は[ゲーム統計](privacy-and-updates.md#ゲーム統計)を参照)。
-該当するプロファイルは **Recommended: … — Apply** と表示され、**Apply** を押したときだけ適用されます。
+推奨設定に起動オプションが含まれる場合は、**Review launch options** で **Advanced** を開き、適用せずに内容を確認できます。取得済みの推奨設定は更新できます。
 
-DXMT には **Settings → Advanced → Allow DXMT (D3D11 on the Mac's Metal)** と、その許可を付けた
-VM の起動が必要です。オフの間、DXMT のプロファイルは無効として表示され、既存のセキュリティ警告とともに
-**Allow DXMT…** が表示されます。Vulkan のみで起動した VM では、DXMT の互換ツールを選択できません。
+**Auto** は手動指定がなければ保存された推奨エンジンと Vulkan ドライバーを使います。推奨がなければ Vulkan を使います。エンジン横の **Apply** はグラフィックスのみを変更します。起動オプションを置き換えるには **Advanced** で起動オプション横の **Apply** を押します。
+
+ゲームのカードでエンジンの横にある歯車を押すか、**Settings → Display and Graphics → 3D** で設定できます。DXMT と GPTK は VM 全体への明示的な許可と VM の再起動が必要です。Steam の手動指定が優先されます。起動時には実際のエンジンと、Vulkan の場合はドライバーが表示されます。
 Vulkan ドライバーはプロセスごとではなく、**VM の起動ごと**に選択されます。別のプロファイルドライバーを持つゲームが
 起動したりフォーカスを得たりすると、ランチャーはそのドライバーで VM を再起動し、Steam の準備ができたら
 ゲームを再起動することを提案します。この 1 回限りの上書きは、グローバルのドライバー設定を変更しません。

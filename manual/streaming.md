@@ -7,7 +7,7 @@
 ## LAN networking and Steam Remote Play
 
 Ordinary networking uses gvproxy user-mode NAT (`192.168.127.2` in SteamOS); LAN broadcasts
-do not cross that NAT. **Settings → Advanced → LAN Remote Play** (next start), or
+do not cross that NAT. **Settings → Network and Streaming → LAN Remote Play** (next start), or
 `--lan-remote-play`, enables a launcher-side discovery relay and same-port forwards:
 UDP **27031–27036**, TCP **27036–27037**, from the Mac to the guest. It is **off by default**:
 enabling it exposes Steam's Remote Play services to other machines, independently of SSH.
@@ -40,14 +40,14 @@ and [discovery envelope framing](https://github.com/OpenSourceLAN/steam-discover
 
 ## Streaming with Moonlight
 
-**Settings → Streaming → Enable Moonlight streaming** turns on the built-in GameStream host
+**Settings → Network and Streaming → Enable Moonlight streaming** turns on the built-in GameStream host
 immediately; it is **off by default** and available only in the windowed VM process. Install
 [Moonlight](https://moonlight-stream.org/) on another device on your trusted local network,
 allow macOS **Local Network** access and incoming connections, and select this Mac in Moonlight
 (or add the Mac's LAN address manually). Enter the four-digit PIN shown on that device in the
 pairing window on the Mac, then launch **SteamOS** in Moonlight.
 
-The Streaming tab shows host/session status and paired devices with their pairing dates.
+The **Moonlight** section shows host/session status and paired devices with their pairing dates.
 **Revoke** removes a device's access and ends its current stream; it must pair again.
 **End stream** disconnects the current session without revoking it. Disabling streaming closes
 the listeners and ends the session. VM suspension or SteamOS sleep also stops streaming and
@@ -56,7 +56,7 @@ While a client streams, the launcher's background-game-pause preference does not
 
 The Mac listens on TCP **47984, 47989** while enabled and TCP **48010** / UDP
 **47998–48000** for a session; Bonjour discovery uses **_nvstream._tcp**. Do not expose these
-ports to the public Internet. This is independent of **Advanced → LAN Remote Play** and does
+ports to the public Internet. This is independent of **Network and Streaming → LAN Remote Play** and does
 not require Steam Link, guest Steam Remote Play, or a virtual display.
 
 The stream contains the guest display, including the visible DXMT game layer, and guest playback

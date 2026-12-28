@@ -143,6 +143,11 @@ enum StallSelfTest {
                                detail: "Did it close by itself? Report it with the logs of this session.",
                                link: "Report…", duration: 30) {}
         }
+        let gameTitle = "Half Sword"
+        let lowMemory = String(localized: "Your Mac is low on memory")
+        func showEngineNotice() {
+            wc.noticeView.showGameEngine(appid: 4242, title: gameTitle, path: .vulkan, driver: .moltenvk)
+        }
         let steps: [Step] = [
             Step(name: "01-boot-overlay-gpu-idle", action: {}, wait: 3.0) {
                 wc.overlay.shown ? expectHidden("boot overlay up, GPU idle 3 s") : "boot overlay should be shown"
@@ -256,17 +261,22 @@ enum StallSelfTest {
             Step(name: "14-setting-on", action: { monitor.enabled = true }, wait: 2.6) {
                 expectShown(title: working, detail: workingDetail)
             },
-            // The notice card (main.swift): a game closed, with Report…; low memory, without a link.
-            Step(name: "14a-notice-game-closed", action: showClosedNotice, wait: 0.6) {
+            // The notice card (main.swift): game closed, low memory and the actual graphics engine.
+            Step(name: "14a-notice-game-closed", action: {
+                showClosedNotice()
+                showEngineNotice()
+            }, wait: 0.6) {
                 expectReportLink(wc.noticeView)
             },
             Step(name: "14b-notice-low-memory", action: {
-                wc.noticeView.show(symbol: "externaldrive.fill.badge.exclamationmark", tint: 0xf0a030,
-                                   title: String(localized: "Your Mac is running out of disk space"),
-                                   detail: String(localized: "\("4.8") GB left. When it is full, SteamOS cannot save games. Free up space on the Mac."),
+                wc.noticeView.show(symbol: "memorychip.fill", tint: 0xf0a030, title: lowMemory,
+                                   detail: String(localized: "\(gameTitle) may stutter or close. Quit other apps to free memory."),
                                    duration: 30)
+                showEngineNotice()
             }, wait: 0.6) {
-                wc.noticeView.shown && wc.noticeView.linkFrame.isEmpty ? nil : "disk-space notice (no link) should replace it"
+                let notice = wc.noticeView
+                return notice.shown && notice.linkFrame.isEmpty && notice.currentTitle == lowMemory
+                    ? nil : "the engine notice must not replace the memory warning"
             },
             Step(name: "14c-notice-during-fade", action: {
                 wc.noticeView.hide()
@@ -277,8 +287,17 @@ enum StallSelfTest {
             Step(name: "14d-notice-hidden", action: { wc.noticeView.hide() }, wait: 0.6) {
                 wc.noticeView.isIdle ? nil : "notice should be hidden and idle"
             },
-            Step(name: "15-shutdown", action: { guest("shutdown poweroff\n") }, wait: 0.6) {
-                wc.overlay.shown && progress.state.phase == .shutdown(reboot: false)
+            Step(name: "14e-notice-engine", action: showEngineNotice, wait: 0.6) {
+                let notice = wc.noticeView
+                return notice.shown && notice.linkFrame.isEmpty && notice.currentTitle == gameTitle
+                    && notice.currentDetail.contains("MoltenVK") ? nil : "expected the game's title and the booted Vulkan driver"
+            },
+            Step(name: "15-shutdown", action: {
+                wc.noticeView.hideGameEngine(appid: 4242)
+                guest("shutdown poweroff\n")
+            }, wait: 0.6) {
+                guard wc.noticeView.isIdle else { return "the finished game's engine notice should be gone" }
+                return wc.overlay.shown && progress.state.phase == .shutdown(reboot: false)
                     ? expectHidden("shutdown overlay") : "shutdown overlay should be shown"
             },
         ]

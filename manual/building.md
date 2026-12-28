@@ -55,7 +55,7 @@ VM options: `./run.sh --display 1920x1080 --cpus 10 --mem 24576` (full list:
 
 Frame pacing: `./run.sh --perf-stats` (or `STEAMAC_PERF_STATS=1`) prints guest-frame and on-screen
 frame intervals to the terminal every 5 s (p50/p95/p99/max, number of intervals > 25 and > 50 ms).
-The guest's virtual refresh (Settings → Display → Refresh rate) is not phase-locked to the Mac's
+The guest's virtual refresh (Settings → Display and Graphics → Display → Refresh rate) is not phase-locked to the Mac's
 display, so a guest frame flushed near a refresh boundary used to appear one refresh early or late:
 a 60 Hz guest on a 120 Hz display held frames for one, two or three refreshes (`vsyncs(120 Hz)
 1:16 2:275 3:10`). Each frame is now presented with a minimum on-screen time of the whole display
@@ -167,7 +167,7 @@ probe changes nothing. An existing value is only prefixed, never replaced, a val
 `~/.config/steamac/title-defaults.json`, which also keeps the previous value).
 Profile `env` words override the built-in entry; without a profile override, DD2 keeps the feature-gated default.
 
-SteamOS takes the Mac's time zone and 12/24-hour clock format (Settings > General
+SteamOS takes the Mac's time zone and 12/24-hour clock format (Settings → Launcher
 **Use the Mac's time zone and clock format**, on by default, applies on the next start).
 On every boot the launcher adds `steamac.tz=<IANA zone of the Mac>` (`TimeZone.current`) and
 `steamac.clock24=0|1` (the localized `j` hour template, honoring macOS's **24-hour time** switch).
@@ -189,8 +189,7 @@ With the launcher setting off, no zone or format is touched. A test can explicit
 Boot and shutdown progress does not disappear before `ready`: the first click or keypress in the
 window collapses the full-screen overlay into a progress pill at the bottom center (stage,
 percentage, bar, detail line such as `378 / 564 MB · 1.9 MB/s`; input reaches the guest). Clicking
-the pill or View → Show Boot Progress expands it again; with the overlay disabled (Settings >
-General), the pill appears immediately. While a new disk is being prepared or the Steam client is
+the pill or View → Show Boot Progress expands it again; with the overlay disabled (Settings → Launcher), the pill appears immediately. While a new disk is being prepared or the Steam client is
 being downloaded / installed, clicks and keypresses do not collapse the overlay, and an overlay
 previously collapsed by clicking expands automatically (`overlay: expanded for
 steam-download`); one collapsed via View → Show Boot Progress remains a pill until `ready`. Before
@@ -212,7 +211,7 @@ guest agent has also stopped sending heartbeats (> 5 s), it says “SteamOS is n
 (this applies regardless of focus). An idle Steam interface sends no GPU commands for minutes and
 does not trigger the indicator. It disappears on the very next GPU command or when focus leaves the
 game; every occurrence is logged (`stall: gpu idle 3.1 s (guest alive, …)`). With `--perf-stats`, a line
-`perf: gpu ctrl/s=… ring/s=… longest-idle=…` is added every 5 s. Disable it in Settings > General. The agent runs in each
+`perf: gpu ctrl/s=… ring/s=… longest-idle=…` is added every 5 s. Toggle frame-pacing logging in **Settings → Help and Diagnostics**. The agent runs in each
 gamescope session (gaming and Desktop Mode): when a session ends (Switch to Desktop, Return to Gaming
 Mode), no heartbeat is expected until the new session's agent sends one; while the VM is suspended or
 asleep the indicator is off, and after resume, guest wake, and Mac sleep, idle and heartbeat timers
@@ -225,12 +224,11 @@ modal loops that stop the main queue (which delivers heartbeats) while SteamOS r
 |---|---|
 | Ctrl+Cmd+F | full screen (macOS turns on Game Mode: Info.plist declares a game — `LSApplicationCategoryType` `public.app-category.games`, `GCSupportsGameMode`, `LSSupportsGameMode`; `gamepolicyd` logs “Game mode status is now on”) |
 | Ctrl+Cmd+G | manually capture / release the mouse |
-| Ctrl+Cmd+P | toggle Apple's Metal Performance HUD (FPS, frame interval, GPU time, memory); also View → Show Metal Performance HUD and Settings > Display. Enabling the HUD asks for confirmation and takes effect at the next VM boot. Turning it off hides it immediately; restart to unload the library. Apple's HUD has crashed the VM with both MoltenVK and KosmicKrisp, even with the overlay hidden (STEAMAC-KG/59/7K/7Q/9X/9Y). Settings > General > Log frame-pacing statistics records guest display timing (not game FPS) without the HUD. Crash reports carry the requested and effective HUD state, whether its library was injected, and the driver |
+| Ctrl+Cmd+P | toggle Apple’s Metal Performance HUD (see [Help and Diagnostics](settings.md#help-and-diagnostics) for restart requirements and risks) |
 | Ctrl+Option | release the captured mouse |
-| close window | shut down the guest (power button) |
+| close window | shut down or suspend SteamOS, as chosen in **Settings → Launcher** |
 
-If the macOS crash report shows Apple's HUD on the crashing thread, the launcher turns it off
-for subsequent boots. You can enable it again in Settings > Display. If Metal's compiler is denied
+If Metal's compiler is denied
 access to its module cache, restart the VM to use a separate cache until the next macOS update.
 
 Mouse (`--mouse auto`, by default): the SteamOS cursor follows the Mac cursor precisely, and the Mac
@@ -261,7 +259,7 @@ Guest access: `ssh -p 2222 steamos@127.0.0.1`, password `steamos` (change via
 `STEAMOS_PASSWORD=... scripts/build-image.sh disk`). The hvc0 console is in the terminal running
 `run.sh`.
 
-SSH is toggled with one switch: **Settings → Advanced → Enable SSH** (or `--ssh-port N` /
+SSH is toggled with one switch: **Settings → Network and Streaming → SSH → Enable SSH** (or `--ssh-port N` /
 `--no-ssh`). On each boot the launcher passes `steamac.ssh=0|1`: with 0, the Mac port is not opened
 at all (gvproxy without forwarding), and initramfs masks sshd in SteamOS. By default SSH is enabled
 in the dev launcher (`work/out/steamac-vm`, `./run.sh`, port 2222) and disabled in
@@ -375,7 +373,7 @@ The launcher adds none of these tuning arguments. `--cmdline` replaces its defau
 ## Creating the SteamOS disk without Docker
 
 The app user does not need Docker: the launcher creates the disk itself — through the setup
-assistant's **Install SteamOS** at first launch or **Settings → Advanced → Create New Disk…** (Set Up:
+assistant's **Install SteamOS** at first launch or **Settings → SteamOS → Create New Disk…** (Set Up:
 location with the space it needs, Steam client and crash reports, with the stable/rc branch, home size and
 password for user `steamos` under Advanced; then Valve's license; then the installation with its phase,
 progress, time left, Stop, and Resume). Only stable

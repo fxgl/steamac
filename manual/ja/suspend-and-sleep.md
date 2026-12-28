@@ -6,7 +6,7 @@
 
 ## サスペンド
 
-**方法:** Settings → General → “When closing the window” → **Suspend** — ウィンドウを閉じると、
+**方法:** Settings → Launcher → “When closing the window” → **Suspend** — ウィンドウを閉じると、
 VM はシャットダウンする代わりにサスペンドします。または **FX Steam Launcher → Suspend** (Ctrl+Cmd+S、
 ゲストがキーボードを使っているときも動作します) を使います。`krun_vmm_handle_pause` (libkrun パッチ 0011) がすべての vCPU と
 ゲストの音声を止め、ウィンドウは非表示になり、メニューバーに ⏸ アイコンが表示されます: “SteamOS suspended”、

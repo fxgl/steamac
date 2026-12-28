@@ -17,7 +17,7 @@ desync、ディスク作成用の Valve の CA が入ります (ライセンス�
 `/Applications` に移動できます。
 
 Finder から (引数なしで) 起動すると、バンドル内のカーネル、initramfs、レイヤーと、
-Settings → Advanced → Disk image で指定した SteamOS ディスクを使います。デフォルトは
+Settings → SteamOS → Disk image で指定した SteamOS ディスクを使います。デフォルトは
 `~/Library/Application Support/es.fxgam.steamac/steamos.img` で、それ以外の場合はリポジトリの
 `work/out/steamos.img` (バンドルの隣、またはビルドした場所) を使います。ディスクがない場合は、
 セットアップアシスタントが開き、**Install SteamOS** ([Docker を使わない SteamOS ディスクの作成](building.md#docker-を使わない-steamos-ディスクの作成)を参照) または **Use an Existing Disk** を提示します
@@ -55,7 +55,7 @@ would like to access files on a removable volume」と尋ねます — 許可し
 ファイルに入っています。すべてを削除するには:
 
 1. FX Steam Launcher を終了します (SteamOS も一緒にシャットダウンします)。
-2. Settings → Advanced → Disk image に表示されているディスクイメージを削除します (デフォルトは
+2. Settings → SteamOS → Disk image に表示されているディスクイメージを削除します (デフォルトは
    `~/Library/Application Support/es.fxgam.steamac/steamos.img` で、手順 4 で削除されます)。別の
    ボリューム上のディスクでは、その隣に `steamos.provision.img` (初回起動が完了するまで) とダウンロードキャッシュ
    `steamos.img.cache` が残っていることもあります。
@@ -97,7 +97,7 @@ todo.json` で不足しているものを一覧し、`host/launcher/l10n.py impo
 ## Steam クライアント
 
 SteamOS が起動する Steam クライアントは、SteamOS のインストール時にセットアップアシスタントで、
-または **Settings → Advanced → Steam client** で選べます (次回起動時に適用、
+または **Settings → SteamOS → Steam client** で選べます (次回起動時に適用、
 「Restart VM to apply」)。1 回の起動だけなら `--steam-client frame|deck|deckbeta` を使います。ランチャーは
 起動のたびにカーネルの cmdline で `steamac.steam_client=…` として選択内容を渡し、
 レイヤー内の `/usr/lib/steamac/steam-client` が Steam の起動のたびにそれを読み取ります。Steam のサービスは

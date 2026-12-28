@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 TOOL = "steamac_d3dmetal_test"
+DIRECTORY = "steamac-d3dmetal-test"
 PROTON = "Proton 11.0 (ARM64)"
 SOURCE = "/usr/lib/steamac/steam-dxmt-tool"
 BOOT_FILE = Path("/proc/sys/kernel/random/boot_id")
@@ -135,7 +136,7 @@ def payload_files(payload, *, unified=True, probes=False):
 def stage_tool(steam, payload, dxmt, *, unified=True, scratch_root=None,
                boot_file=BOOT_FILE):
     destination = (scratch_root / "bundle" if scratch_root is not None
-                   else steam / "compatibilitytools.d" / "steamac-d3dmetal-test")
+                   else steam / "compatibilitytools.d" / DIRECTORY)
     if destination.is_symlink() or (destination.exists() and not (destination / MARKER).is_file()):
         raise ValueError(f"refusing to replace an unmanaged tool at {destination}")
     # Disarm the saved tool before staging, including on a Steam restart in this boot.
@@ -206,7 +207,7 @@ def stage_tool(steam, payload, dxmt, *, unified=True, scratch_root=None,
             '"from_oslist" "windows"\n"to_oslist" "linux"\n} } }\n'
         )
         (bundle / MARKER).touch()
-        (tool / READY).touch()
+        (tool / READY).write_text(str(boot_id) + "\n")
         previous = scratch / "previous"
         if destination.exists():
             destination.rename(previous)
@@ -231,19 +232,29 @@ def stage_tool(steam, payload, dxmt, *, unified=True, scratch_root=None,
 
 def main(args):
     steam = Path.home() / ".local/share/Steam"
-    if args == ["--boot"]:
+    if args in (["--boot"], ["--boot-tool"]):
         cmdline = Path(os.environ.get("STEAMAC_CMDLINE", "/proc/cmdline"))
-        if "steamac.gptk=1" not in shlex.split(cmdline.read_text()):
-            return
-        here = Path(__file__).resolve().parent
+        authorized = "steamac.gptk=1" in shlex.split(cmdline.read_text())
         steam = Path(os.environ.get("STEAMAC_STEAM_ROOT", steam))
-        payload = Path(os.environ.get("STEAMAC_NEPTUNE_DIR", here / "neptune-payload"))
         boot_file = Path(os.environ.get("STEAMAC_BOOT_ID_FILE", BOOT_FILE))
-        tool = stage_tool(steam, payload, runpy.run_path(here / "steam-dxmt-tool"), unified=False, boot_file=boot_file)
-        print(f"Staged D3DMetal Proton tool {tool}")
+        if args == ["--boot-tool"]:
+            bundle = steam / "compatibilitytools.d" / DIRECTORY
+            tool = bundle / "tool"
+            ready = tool / READY
+            if (authorized and not bundle.is_symlink() and (bundle / MARKER).is_file()
+                    and (bundle / "compatibilitytool.vdf").is_file() and (tool / "toolmanifest.vdf").is_file()
+                    and (tool / "run").is_file() and (tool / "proton").is_file()
+                    and ready.is_file() and ready.read_text().strip() == str(uuid.UUID(boot_file.read_text().strip()))):
+                print(TOOL)
+            return
+        if authorized:
+            here = Path(__file__).resolve().parent
+            payload = Path(os.environ.get("STEAMAC_NEPTUNE_DIR", here / "neptune-payload"))
+            tool = stage_tool(steam, payload, runpy.run_path(here / "steam-dxmt-tool"), unified=False, boot_file=boot_file)
+            print(f"Staged D3DMetal Proton tool {tool}")
         return
     if len(args) not in (1, 2, 3) or (len(args) > 1 and args[1] != "--gptk"):
-        raise SystemExit("usage: stage-d3dmetal-tool.py --boot | PAYLOAD [--gptk [SCRATCH]]")
+        raise SystemExit("usage: stage-d3dmetal-tool.py --boot | --boot-tool | PAYLOAD [--gptk [SCRATCH]]")
     scratch = Path(args[2]) if len(args) == 3 else None
     print(stage_tool(steam, Path(args[0]), runpy.run_path(SOURCE),
                      unified=len(args) > 1, scratch_root=scratch))

@@ -19,7 +19,7 @@ steamos-manager が動作する外側のセッションバスに送ります。�
 相対ポインターを維持し、gamescope の拡大縮小に合わせてそのウィンドウにマッピングします。また、デスクトップモードに直接
 起動した場合 (`steamos-session-select plasma-persistent`) は、デスクトップが起動した時点で `ready` を報告します。
 
-**キーボードレイアウト。** Settings > General の **Use the Mac's keyboard layouts in Desktop Mode** (デフォルトで
+**キーボードレイアウト。** Settings → Launcher の **Use the Mac's keyboard layouts in Desktop Mode** (デフォルトで
 オン、即時適用) を有効にすると、デスクトップモードでは Mac で有効なキーボードレイアウトが入力
 メニューの順に使え、Mac の入力ソースに合わせて切り替わります (地球儀キー、Control-Space)。ランチャーは
 それぞれを XKB レイアウトに対応付けます (`com.apple.keylayout.Russian` → `ru(mac)`、`RussianWin` → `ru(winkeys)`、

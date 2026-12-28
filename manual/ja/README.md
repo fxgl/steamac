@@ -8,7 +8,7 @@
 |---|---|
 | [ソースからのビルド](building.md) | 必要なもの、ビルドスクリプト、SteamOS ディスクの作成、DMG。 |
 | [ランチャーの使い方](using.md) | アプリ、アンインストール、言語、Steam クライアント、サインイン。 |
-| [設定](settings.md) | 設定ウィンドウの各タブとゲームごとのプロファイル。 |
+| [設定](settings.md) | 設定のセクションと検索、ゲームごとのプロファイル。 |
 | [コントローラー](controllers.md) | ゲームパッド、DualSense パススルー、Steam Controller、マウスとキーボード。 |
 | [Vulkan ドライバー](vulkan-drivers.md) | MoltenVK と KosmicKrisp の対応機能と切り替え方法。 |
 | [ストリーミングとリモートプレイ](streaming.md) | LAN、Steam Remote Play、Moonlight。 |

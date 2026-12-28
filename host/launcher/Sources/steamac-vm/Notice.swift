@@ -3,9 +3,8 @@ import QuartzCore
 
 /// A short notice over the picture, near the bottom (FX overlay colors, like the GPU-idle card):
 /// a symbol, a title, a line of detail and an optional link, for `duration` seconds. Used after a
-/// game closes ("Closed unexpectedly? Report…", main.swift) and when a game starts while the Mac
-/// is low on memory. Never takes mouse events except on its link; when hidden it is `isHidden`
-/// with every animation removed.
+/// game launches or closes, or for low memory and disk space (main.swift). Never takes mouse
+/// events except on its link; when hidden it is `isHidden` with every animation removed.
 final class NoticeCardView: OverlayCardView {
     private let symbol = CALayer()
     private let titleLayer = CATextLayer()
@@ -18,8 +17,10 @@ final class NoticeCardView: OverlayCardView {
     private var tint: UInt32 = 0x66c0f4
     private var onLink: (() -> Void)?
     private var hideWork: DispatchWorkItem?
+    private var engineAppID: Int?
 
     var currentTitle: String { title }
+    var currentDetail: String { detail }
     /// The link, in view coordinates; empty when there is none.
     override var linkFrame: CGRect {
         linkTitle != nil && onLink != nil && shown ? linkLayer.frame.offsetBy(dx: card.frame.minX, dy: card.frame.minY) : .zero
@@ -44,9 +45,25 @@ final class NoticeCardView: OverlayCardView {
 
     // MARK: showing
 
+    /// Informational only: don't displace a warning or a Report… link, or queue for later.
+    func showGameEngine(appid: Int, title: String, path: GuestGraphicsPath, driver: LauncherSettings.VulkanDriver) {
+        guard isHidden else { return }
+        let engine = path.displayName(driver: driver)
+        show(symbol: path.symbol, tint: 0x66c0f4, title: title,
+             detail: String(localized: "Graphics engine: \(engine)", comment: "Game launch notice; the reported graphics engine"),
+             duration: 4)
+        engineAppID = appid
+    }
+
+    /// The title and engine belong to the run that just ended; a warning may have replaced them.
+    func hideGameEngine(appid: Int) {
+        if engineAppID == appid { hide() }
+    }
+
     /// Show (or replace) the notice for `duration` seconds; `link` with `action` adds a link.
     func show(symbol name: String, tint: UInt32, title: String, detail: String, link: String? = nil,
               duration: TimeInterval, action: (() -> Void)? = nil) {
+        engineAppID = nil
         symbolName = name
         self.tint = tint
         self.title = title
@@ -75,6 +92,7 @@ final class NoticeCardView: OverlayCardView {
     }
 
     func hide() {
+        engineAppID = nil
         hideWork?.cancel()
         hideWork = nil
         guard shown else { return }

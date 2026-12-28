@@ -212,9 +212,9 @@ struct Options {
     Without a flag, next-start values come from the Settings window (defaults domain es.fxgam.steamac):
     vCPUs, RAM, SSH port, network, sound, virtual pad, refresh, window size, physical size (DPI),
     fullscreen, perf stats, SteamOS cursor size, Steam client, Vulkan driver, Mac time zone and 12/24-hour format
-    (Settings > General: adds steamac.tz= and steamac.clock24= unless --cmdline sets them).
+    (Settings > Launcher: adds steamac.tz= and steamac.clock24= unless --cmdline sets them).
     Inside FX Steam Launcher.app, --kernel/--initrd/--disk default to the bundled Image, initramfs and
-    layer plus the disk image chosen in Settings > Advanced.
+    layer plus the disk image chosen in Settings > SteamOS.
 
       --kernel PATH        raw arm64 Image (KRUN_KERNEL_FORMAT_RAW)
       --initrd PATH        initramfs
@@ -222,24 +222,24 @@ struct Options {
                            steamac.ssh/steam_client/tz are added unless STR sets them)
       --disk PATH[:ro]     raw virtio-blk disk; repeatable, order = vda, vdb, ...
       --share DIR          expose the Mac folder DIR to SteamOS as the virtio-fs device tagged "macshare"
-                           (default: Settings > Advanced "Shared folder", none unless chosen). virtio-fs does
+                           (default: Settings > SteamOS "Shared folder", none unless chosen). virtio-fs does
                            not confine the guest to DIR: root in SteamOS may reach what this Mac user can read
-      --share-mount PATH   where SteamOS mounts the shared folder (default: Settings > Advanced "Mount point in
+      --share-mount PATH   where SteamOS mounts the shared folder (default: Settings > SteamOS "Mount point in
                            SteamOS", /home/steamos/MacShare): a subdirectory of /home/steamos/;
                            kernel cmdline steamac.share=PATH, the initramfs creates a mount unit for it on every boot
       --no-share           no shared folder this run
       --share-library      create SteamLibrary in the shared folder on next start and register it in Steam
-                           once per path (default: Settings > Advanced "Use as a Steam library", on).
+                           once per path (default: Settings > SteamOS "Use as a Steam library", on).
                            Proton requires symbolic links: APFS recommended, exFAT unsupported;
                            automatic registration skips shares without symbolic link support
       --no-share-library   do not create or register a shared Steam library this run
-      --cpus N             vCPUs (default: Settings > Advanced, automatic = this Mac's performance
+      --cpus N             vCPUs (default: Settings > SteamOS, automatic = this Mac's performance
                            cores, 2..8)
-      --mem MiB            guest RAM (default: Settings > Advanced, automatic = half this Mac's RAM,
+      --mem MiB            guest RAM (default: Settings > SteamOS, automatic = half this Mac's RAM,
                            4096..16384; the GPU's memory comes from the same RAM)
       --display WxH        initial window size in points (default 1280x800); the guest display follows
                            the window: content size in points = guest pixels, x the screen's backing
-                           scale with Settings > Display > Retina resolution (even, min 800x500, max
+                           scale with Settings > Display and Graphics > Display > Retina resolution (even, min 800x500, max
                            8192), applied when a resize / fullscreen switch ends
       --refresh HZ         EDID refresh rate (default 60)
       --dpi N              EDID pixel density instead of the default physical size (below)
@@ -252,14 +252,14 @@ struct Options {
       --log FILE           also append the hvc0 console to FILE
       -AppleLanguages '(L)' UI language for this run: en, ru or zh-Hans (default: the macOS language)
       --no-net             no virtio-net / gvproxy
-      --lan-remote-play    expose Steam Remote Play on the LAN (Settings > Advanced; off by default)
+      --lan-remote-play    expose Steam Remote Play on the LAN (Settings > Network and Streaming; off by default)
       --no-lan-remote-play disable the LAN discovery relay and Remote Play forwards for this boot
       --no-sound           no virtio-snd (default: guest audio plays on the Mac's default output
                            device and follows it when it changes; guest recording uses the default
                            input device, asking for microphone permission the first time)
       --ssh-port PORT      SSH on: host 127.0.0.1:PORT -> guest 192.168.127.2:22 (default 2222)
       --no-ssh             SSH off: no port forward, guest sshd masked (kernel cmdline steamac.ssh=0/1
-                           is added on every boot; the default comes from Settings > Advanced "Enable
+                           is added on every boot; the default comes from Settings > Network and Streaming "Enable
                            SSH": on for this dev launcher, off in the release .app)
       --shm-mib MiB        virtio-gpu host-visible shared memory window (default 8192)
       --gpu-flags HEX      virglrenderer flags (default VENUS|NO_VIRGL = 0xc0)
@@ -271,7 +271,7 @@ struct Options {
                            only for other guest compositors). capture: always click-to-capture.
       --auto-capture on|off  auto mode: capture on click in games, for this run (default: the saved
                            setting, menu Mouse > Auto-Capture Mouse in Games; per-game overrides apply)
-      --no-gamepad         no virtual gamepad this run (default: Settings > Controller "Virtual
+      --no-gamepad         no virtual gamepad this run (default: Settings > Controls > Controller "Virtual
                            controller", which applies while the VM runs)
       --pad TYPE           what the virtual gamepad is in SteamOS this run (default: Settings >
                            Controller): auto: the same kind as the controller that drives it
@@ -283,17 +283,17 @@ struct Options {
                            expose it (PlayStation button glyphs in Steam). Any connected
                            controller drives it; its rumble plays on that controller.
                            Further controllers are players 2-4 with a pad each (auto: of
-                           its own controller's kind; Settings > Controller "Additional
+                           its own controller's kind; Settings > Controls > Controller "Additional
                            controllers").
       --krun-log-level N   libkrun log level 0=off .. 5=trace (default 2=warn)
       --steam-client C     Steam client SteamOS starts (kernel cmdline steamac.steam_client=C, added on
-                           every boot; default: Settings > Advanced "Steam client", deck unless changed):
+                           every boot; default: Settings > SteamOS "Steam client", deck unless changed):
                            deck: public ARM64 Steam Deck client (steamdeck_stable);
                            deckbeta: Steam Deck client beta (steamdeck_publicbeta);
                            frame: Valve's Steam Frame client beta (stock; until an account is remembered
                            the Steam Deck client is used for its on-screen sign-in QR code).
                            Switching downloads the other client (~1 GB) when Steam starts.
-      --vulkan-driver D    host Vulkan driver behind Venus (default: Settings > Advanced "Vulkan driver",
+      --vulkan-driver D    host Vulkan driver behind Venus (default: Settings > Display and Graphics > 3D "Vulkan driver",
                            KosmicKrisp where available, else MoltenVK):
                            kosmickrisp: Mesa's KosmicKrisp on Metal 4 (macOS 26 or newer, builds that
                            include it: host/kosmickrisp);
@@ -301,10 +301,10 @@ struct Options {
                            Switching makes Steam and games rebuild their shader caches.
       --wmtr-lib PATH      experimental: offer the guest the wmtr virtio-gpu context type (capset 30), DXMT's
                            winemetal calls run on this Mac's Metal by the executor library PATH
-                           (default: Settings > Advanced "Allow DXMT", off unless changed)
+                           (default: Settings > Display and Graphics > 3D "Allow DXMT", off unless changed)
       --no-wmtr            the guest gets no wmtr context type for this run
       --gptk PATH          enable SteamMac D3DMetal for this boot using Apple's D3DMetal.framework at PATH
-                           (experimental, needs Rosetta and Proton 11 ARM64; default: Settings > Advanced, off)
+                           (experimental, needs Rosetta and Proton 11 ARM64; default: Settings > Display and Graphics > 3D, off)
       --no-gptk            disable GPTK for this boot even if enabled in Settings
       --no-free-page-replace  keep the RAM that SteamOS frees charged to this Mac (libkrun's default
                            madvise()); by default it is replaced with fresh memory and given back
@@ -312,7 +312,7 @@ struct Options {
                            and no game runs (also 15 s after the last game quits), it drops it and
                            compacts memory, so free page reporting gives that RAM back to the Mac
 
-    Creating a SteamOS disk (no Docker; the same code as Settings > Advanced "Create New Disk…"):
+    Creating a SteamOS disk (no Docker; the same code as Settings > SteamOS "Create New Disk…"):
       --create-disk PATH   download the signed SteamOS bundle of the branch (default: the saved setting,
                            else stable), verify it against Valve's CA, rebuild the rootfs with desync
                            (resumable; cache in ~/Library/Caches/es.fxgam.steamac when PATH is on the home
@@ -334,13 +334,13 @@ struct Options {
                            fits; use Shrink Disk… in Settings for the one-shot e2fsck/resize boot.
 
     SSH: --ssh-password DISK prints user, generated password and state (pending / applied) of DISK
-    (the password Settings > Advanced shows; it exists once SSH was enabled for that disk).
+    (the password Settings > Network and Streaming shows; it exists once SSH was enabled for that disk).
 
-    Crash reports (Settings > General "Send crash reports and diagnostics", on by default):
+    Crash reports (Settings > Help and Diagnostics "Send crash reports and diagnostics", on by default):
       --no-crash-reports   no crash reports or diagnostics for this run (also STEAMAC_SENTRY=0);
                            STEAMAC_SENTRY_DEBUG=1 prints the Sentry SDK's debug log
 
-    Updates (Settings > General "Check for updates at startup", on; never in the dev launcher
+    Updates (Settings > Launcher "Check for updates at startup", on; never in the dev launcher
     work/out/steamac-vm): the first boot asks api.github.com for the latest fxgl/steamac release, at
     most every 6 h; menu FX Steam Launcher > Check for Updates… checks at any time. Test hooks:
     STEAMAC_UPDATE_URL (release JSON, http(s):// or file://; also enables the dev launcher's startup
@@ -389,7 +389,7 @@ struct Options {
                            stats dump PNG (game statistics question window)
 
     Window keys: Ctrl+Cmd+F fullscreen, Ctrl+Cmd+G capture/release the mouse, Ctrl+Option release,
-    Ctrl+Cmd+P Metal Performance HUD on/off (Settings > Display; enabling requires a VM restart).
+    Ctrl+Cmd+P Metal Performance HUD on/off (Settings > Help and Diagnostics; enabling requires a VM restart).
     Closing the window (or SIGINT/SIGTERM) presses the guest power key; a second request force-quits.
     Console: hvc0 <-> this terminal (raw mode when stdin is a TTY; Ctrl+] twice force-quits).
     """

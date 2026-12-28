@@ -142,7 +142,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     let overlay: OverlayView
     /// "Still working" card shown when the guest GPU goes idle (StallMonitor), above the overlay.
     let stallView: StallIndicatorView
-    /// Short notices near the bottom: a game closed (Report…), low memory at a game start.
+    /// Short notices near the bottom: game graphics, unexpected game exits and host resource warnings.
     let noticeView: NoticeCardView
     private var stall: StallMonitor?
     /// "Compiling shaders…" card in the upper left (ShaderCompileMonitor), above the GPU-idle card.

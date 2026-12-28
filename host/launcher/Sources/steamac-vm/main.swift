@@ -25,6 +25,7 @@ do {
 if Supervisor.isChild, let driver = Supervisor.profileDriver { options.vulkanDriver = driver }
 settings.bootedDriver = Supervisor.isChild ? options.vulkanDriver : nil
 settings.bootedDXMT = Supervisor.isChild ? options.wmtrLibrary != nil : nil
+settings.bootedGPTK = Supervisor.isChild ? options.gptk != nil : nil
 
 // Decide before anything can initialise Metal: off means no Apple HUD completion handlers,
 // not just a hidden overlay. Enabling the HUD later takes effect on the next VM boot.
@@ -89,7 +90,7 @@ if let disk = options.shrinkDisk {
 if let disk = options.showSSHPassword {
     guard let id = GuestPassword.identity(ofDisk: disk) else { fatal("\(disk): not a GPT disk image") }
     guard let state = GuestPassword.state(disk: id), let pw = GuestPassword.password(disk: id) else {
-        fatal("no generated SSH password for \(disk) (disk \(id)); enable SSH in Settings > Advanced")
+        fatal("no generated SSH password for \(disk) (disk \(id)); enable SSH in Settings > Network and Streaming")
     }
     print("user \(GuestPassword.user)\npassword \(pw)\nstate \(state.rawValue)\ndisk \(id)")
     exit(0)
@@ -628,7 +629,7 @@ do {
     wc.onWakeRequest = { what in suspender.resume(origin: what) }
     wc.onGuestSizeRequest = { w, h in vm.resizeDisplay(width: w, height: h) }
     let settingsContext = SettingsContext(settings: settings, sound: sound, restart: { lifecycle.requestRestart() },
-                                          vmHasPad: gamepad != nil, vmHasSound: vm.soundControl != nil,
+                                          gamepad: gamepad, vmHasSound: vm.soundControl != nil,
                                           diskPath: options.disks.first?.path, streamHost: streamHost,
                                           compactDisk: diskCompact)
     gamepad?.onInputMonitoringNeeded = { needed in
@@ -660,6 +661,8 @@ do {
     // the player saw closes after a short session or under memory pressure
     // (GameSessionTracker.offersReportAfterExit), a notice offers Report… with this session's logs.
     gameStats.onGameEnd = { id, title, report, how in
+        settings.recommendations.gameEnded(id, settings: settings)
+        wc.noticeView.hideGameEngine(appid: id)
         guard how == .exit, report.launched,
               GameSessionTracker.offersReportAfterExit(playS: report.playS,
                                                        hostPressure: CrashReporting.HostMemory.current().pressure)
@@ -675,14 +678,21 @@ do {
     }
     // A game starting while macOS is under memory pressure: the VM's RAM gets compressed and
     // swapped, and games stutter or close (a 24 GB Mac with 28 GB of swap in use, STEAMAC report).
-    gameStats.onGameStart = { id in
+    gameStats.onGameStart = { [weak gameStats] id in
+        settings.recommendations.gameStarted(id, settings: settings, store: .shared)
         let memory = CrashReporting.HostMemory.current()
-        guard memory.pressure == "warning" || memory.pressure == "critical" else { return }
+        guard let gameStats, memory.pressure == "warning" || memory.pressure == "critical" else { return }
         log("memory: \(id) started under host memory pressure (\(memory.summary))")
         wc.noticeView.show(symbol: "memorychip.fill", tint: 0xf0a030,
                            title: String(localized: "Your Mac is low on memory"),
                            detail: String(localized: "\(gameStats.title(of: id)) may stutter or close. Quit other apps to free memory."),
                            duration: 10)
+    }
+    // `game-gfx` is what the running game chose; the Vulkan driver is fixed for this VM boot.
+    let bootedDriver = options.vulkanDriver
+    gameStats.onGameGraphics = { id, title, path in
+        guard progress.state.phase == .running, !wc.overlay.shown, !wc.pill.shown else { return }
+        wc.noticeView.showGameEngine(appid: id, title: title, path: path, driver: bootedDriver)
     }
     // The Mac's disk filling up: SteamOS then gets write errors (HostDiskSpace).
     let hostDisk = options.disks.first { !$0.readOnly }.map { disk in

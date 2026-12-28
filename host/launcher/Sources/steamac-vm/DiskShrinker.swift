@@ -216,7 +216,7 @@ enum DiskShrinker {
         let checked = try request(fd: fd, table: table, path: r.path, homeGiB: r.homeGiB)
         guard checked.diskGUID == r.diskGUID else { throw diskChanged }
         guard allowGuestPass || checked.filesystemFits else {
-            throw OptionError("home must be clean and fit within \(r.homeGiB) GiB; use Settings → Advanced → Shrink Disk… for the one-shot shrink boot")
+            throw OptionError("home must be clean and fit within \(r.homeGiB) GiB; use Settings → SteamOS → Shrink Disk… for the one-shot shrink boot")
         }
         let homeIdx = table.entries.count - 1
         let home = table.entries[homeIdx]

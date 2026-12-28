@@ -79,14 +79,19 @@ fn validate(bytes: &[u8]) -> io::Result<()> {
     let bad = || io::Error::new(io::ErrorKind::InvalidInput, "invalid profile JSON");
     let root: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| bad())?;
     let root = root.as_object().ok_or_else(bad)?;
-    if root.len() != 2 || root.get("v").and_then(|v| v.as_u64()) != Some(1) { return Err(bad()); }
+    if root.keys().any(|key| !matches!(key.as_str(), "v" | "gfx" | "games"))
+        || root.get("v").and_then(|v| v.as_u64()) != Some(1)
+        || root.get("gfx").is_some_and(|v| !matches!(v.as_str(), Some("dxmt" | "gptk")))
+    {
+        return Err(bad());
+    }
     let games = root.get("games").and_then(|v| v.as_object()).ok_or_else(bad)?;
     for (appid, profile) in games {
         if !valid_appid(appid) { return Err(bad()); }
         let profile = profile.as_object().ok_or_else(bad)?;
         for (key, value) in profile {
             match (key.as_str(), value.as_str()) {
-                ("gfx", Some("dxmt" | "vulkan")) => {}
+                ("gfx", Some("dxmt" | "gptk" | "vulkan")) => {}
                 ("env", Some(env)) if valid_env(env) => {}
                 _ => return Err(bad()),
             }
@@ -157,10 +162,28 @@ mod tests {
 
     #[test]
     fn profile_shape_and_words() {
-        for valid in [r#"{"v":1,"games":{}}"#, r#"{"v":1,"games":{"570":{"gfx":"dxmt","env":"FOO=1 BAR=;"},"12":{}}}"#] {
+        for valid in [
+            r#"{"v":1,"games":{}}"#,
+            r#"{"v":1,"games":{"570":{"gfx":"dxmt","env":"FOO=1 BAR=;"},"12":{}}}"#,
+            r#"{"v":1,"gfx":"dxmt","games":{"570":{"gfx":"gptk"},"12":{"gfx":"vulkan"}}}"#,
+            r#"{"v":1,"gfx":"gptk","games":{}}"#,
+        ] {
             validate(valid.as_bytes()).unwrap();
         }
-        for bad in [r#"{"v":2,"games":{}}"#, r#"{"v":1,"games":[]}"#, r#"{"v":1,"games":{"../1":{}}}"#, r#"{"v":1,"games":{"1":{"gfx":"default"}}}"#, r#"{"v":1,"games":{"1":{"driver":"moltenvk"}}}"#, r#"{"v":1,"games":{"1":{"env":"FOO=1 command"}}}"#, r#"{"v":1,"games":{"1":{"env":"1BAD=x"}}}"#, r#"{"v":1,"games":{"1":{"env":"FOO=1\nBAR=2"}}}"#] {
+        for bad in [
+            r#"{"v":2,"games":{}}"#,
+            r#"{"v":1,"games":[]}"#,
+            r#"{"v":1,"gfx":"gptk"}"#,
+            r#"{"v":1,"gfx":"vulkan","games":{}}"#,
+            r#"{"v":1,"gfx":null,"games":{}}"#,
+            r#"{"v":1,"extra":"gptk","games":{}}"#,
+            r#"{"v":1,"games":{"../1":{}}}"#,
+            r#"{"v":1,"games":{"1":{"gfx":"default"}}}"#,
+            r#"{"v":1,"games":{"1":{"driver":"moltenvk"}}}"#,
+            r#"{"v":1,"games":{"1":{"env":"FOO=1 command"}}}"#,
+            r#"{"v":1,"games":{"1":{"env":"1BAD=x"}}}"#,
+            r#"{"v":1,"games":{"1":{"env":"FOO=1\nBAR=2"}}}"#,
+        ] {
             assert!(validate(bad.as_bytes()).is_err(), "{bad}");
         }
         for bad in ["", "-1", "12/3", "１２", "1 2"] { assert!(!valid_appid(bad)); }

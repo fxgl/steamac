@@ -4,7 +4,7 @@
 
 ← [マニュアル](README.md)
 
-Venus の背後で動くホストの Vulkan ドライバーは、**Settings → Advanced → Vulkan driver** で選択します (次回起動時に
+Venus の背後で動くホストの Vulkan ドライバーは、**Settings → Display and Graphics → 3D → MoltenVK / KosmicKrisp** で選択します (次回起動時に
 適用)。1 回の起動だけなら `--vulkan-driver moltenvk|kosmickrisp` で指定できます。デフォルトは KosmicKrisp で、
 Mac とビルドが対応している場合 (macOS 26 以降、macOS 26 以降で作られたビルド) に使われ、それ以外では MoltenVK です。
 Settings で選択したドライバーはそのまま維持されます。virglrenderer は
@@ -136,7 +136,7 @@ KosmicKrisp 上の共有 Vulkan イメージは、非公開のタイルヒープ
 Linux での実際のエクスポート/インポートされた Vulkan の fd)。これが検証するのは共有の仕組みであり、MSFS 2024 ではありません:
 MoltenVK のホストの `OPTIMAL` のケースは、中断する代わりに既知の行ピッチの制限をスキップします。
 
-**Allow DXMT (Mac の Metal 上の D3D11)、実験的機能。** Settings → Advanced → **Allow DXMT (D3D11 on
+**Allow DXMT (Mac の Metal 上の D3D11)、実験的機能。** Settings → Display and Graphics → 3D → DXMT → **Allow DXMT (D3D11 on
 the Mac's Metal)** はデフォルトでオフで、次回起動時に適用されます (1 回の起動だけなら `--wmtr-lib PATH` または `--no-wmtr`)。
 アプリには `libwmtr_host.dylib` が同梱されており、ゲストのレイヤーには DXMT の
 `{d3d11,dxgi,d3d10core,winemetal}.dll` と `winemetal.so` が含まれます。macOS が Metal のドローアブルを提供できない場合 (
@@ -166,7 +166,7 @@ Proton のソースは管理対象のツールを無効にします。マッピ�
 標準の Proton の初回起動前でも同様です。トグルをオフにすると `steamac.gfx=vulkan` で起動します。
 以前のレイヤーは x86-64 の Proton に DXMT を直接組み込んでいました。`steam-gfx-path` は起動のたびにそれらの Proton の元のファイルを復元します。
 
-Steam の起動前に、`steam-compat-default` は **プロファイルで DXMT を選択したゲームにだけ**、
+Steam の起動前に、`steam-compat-default` は **既定値またはプロファイルで DXMT が選択されたゲームに**、
 ゲームごとのマッピングを優先度 250 で与えます: ARM64EC のツールが利用可能であればそれへ、そうでなければ x86-64 のツールへ。
 これは DXMT が有効な起動時にのみ行われます。古い x86-64 専用のペイロードは、ARM64EC の Wine では winemetal を
 初期化できません。ネイティブの PE の DLL とネイティブの Unix ライブラリの両方が必要です。

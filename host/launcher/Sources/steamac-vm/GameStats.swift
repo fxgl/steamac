@@ -430,6 +430,7 @@ final class GameSessionTracker {
         var playS = 0.0
         var proton: String?
         var gfx: String?
+        var didReportGraphics = false
         var res: String?
         var frames = GameFrames()
         var anonPeakKiB = 0
@@ -441,6 +442,15 @@ final class GameSessionTracker {
             self.fromGameStart = fromGameStart
             let env = GameProfile.sanitizedEnv(LauncherSettings.shared.profile(for: appid).env)
             self.env = env.isEmpty ? nil : env
+        }
+
+        mutating func reportGraphics(_ path: GuestGraphicsPath?) -> GuestGraphicsPath? {
+            gfx = path?.rawValue
+            // The agent always sends game-start before game-gfx. Focus alone can still refer to
+            // a game that has already exited, so don't announce graphics for a focus-only session.
+            guard let path, fromGameStart, !didReportGraphics else { return nil }
+            didReportGraphics = true
+            return path
         }
     }
 
@@ -466,8 +476,10 @@ final class GameSessionTracker {
     private var activeSince: CFTimeInterval = 0
     /// The whole VM is paused (suspend, guest sleep).
     var vmPaused = false { didSet { if vmPaused != oldValue { updateActivity() } } }
-    /// A game's first scope appeared (`game-start`): its app id.
+    /// A game's session began (`game-start` or first focus): its app id.
     var onGameStart: ((Int) -> Void)?
+    /// A running game reported a recognized graphics path for the first time: app id, title, path.
+    var onGameGraphics: ((Int, String, GuestGraphicsPath) -> Void)?
     /// A game's session ended: its app id, title, the report and how it ended.
     var onGameEnd: ((Int, String, GameSessionReport, GameSessionReport.End) -> Void)?
 
@@ -539,7 +551,7 @@ final class GameSessionTracker {
         case .proton(let id, let version):
             live[id]?.proton = String(version.prefix(64))
         case .gfx(let id, let path):
-            live[id]?.gfx = path?.rawValue
+            if let engine = live[id]?.reportGraphics(path) { onGameGraphics?(id, title(of: id), engine) }
         case .exit(let id):
             end(id, .exit)
         }
@@ -594,9 +606,8 @@ final class GameSessionTracker {
         playS < 600 || hostPressure == "warning" || hostPressure == "critical"
     }
 
-    /// --selftest-settings: onGameStart fires once per session whether the focus or `game-start`
-    /// comes first, and not again for either of them later in the session. No session ends, so
-    /// nothing is recorded.
+    /// --selftest-settings: start and graphics notices follow the guest's lifecycle. No session
+    /// ends, so nothing is recorded.
     static func selfCheck() -> [String] {
         var failures: [String] = []
         if !offersReportAfterExit(playS: 120, hostPressure: "normal")
@@ -612,20 +623,31 @@ final class GameSessionTracker {
         let progress = BootProgress()
         let tracker = GameSessionTracker(options: Options(), progress: progress) { nil }
         var starts: [Int] = []
+        var graphics: [Int: [GuestGraphicsPath]] = [:]
         tracker.onGameStart = { starts.append($0) }
-        progress.onFocus?(.game(570))
-        progress.onGameEvent?(.start(appid: 570))
-        progress.onGameEvent?(.start(appid: 730))
-        progress.onFocus?(.game(730))
-        progress.onFocus?(.game(570))
-        progress.onGameEvent?(.start(appid: 730))
-        progress.onFocus?(.steam)
-        return starts == [570, 730] ? [] : ["game stats: onGameStart \(starts), expected [570, 730] (focus first, start first, repeats)"]
+        tracker.onGameGraphics = { id, _, path in graphics[id, default: []].append(path) }
+        for line in [
+            "game-gfx 570 gptk", "focus game 570", "game-gfx 570 dxmt", "game-start 570",
+            "game-start 730", "game-gfx 730 future-path", "focus game 730", "focus game 570", "game-start 730",
+            "game-gfx 570 vulkan", "game-gfx 570 vulkan", "game-gfx 570 future-path", "game-gfx 570 dxmt",
+            "game-gfx 730 gptk", "focus steam",
+        ] {
+            progress.guestLine(line)
+        }
+        var failures: [String] = []
+        if starts != [570, 730] {
+            failures.append("game stats: onGameStart \(starts), expected [570, 730] (focus first, start first, repeats)")
+        }
+        if graphics != [570: [.vulkan], 730: [.gptk]] {
+            failures.append("game stats: unexpected launch notices \(graphics); one recognized report per started session")
+        }
+        return failures
     }
 
-    /// The game's name as Steam's store knows it, else "App <id>".
+    /// Prefer the guest's current name, including for a game with no finished sessions yet.
     func title(of id: Int) -> String {
-        store.games.first { $0.appid == id }?.title ?? String(localized: "App \(String(id))", comment: "Game without a known name; Steam app ID")
+        LauncherSettings.shared.gameName(id) ?? store.games.first { $0.appid == id }?.name
+            ?? String(localized: "App \(String(id))", comment: "Game without a known name; Steam app ID")
     }
 
     private func makeReport(_ s: Live, end: GameSessionReport.End) -> GameSessionReport {

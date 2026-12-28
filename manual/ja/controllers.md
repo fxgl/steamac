@@ -5,13 +5,13 @@
 ← [マニュアル](README.md)
 
 macOS の GameController フレームワークが対応するコントローラー (Xbox、DualSense、DualShock 4、MFi、…) なら、どれでも
-SteamOS のゲームパッドを操作できます: 最初に接続したもの、または Settings → Controller で選んだものが
+SteamOS のゲームパッドを操作できます: 最初に接続したもの、または Settings → Controls → Controller で選んだものが
 プレイヤー 1 になり、それ以降のものはプレイヤー 2–4 になります (後述の「複数のコントローラー」)。このパッドは virtio-input
 デバイスではありません: ランチャーは virtio-console ポート `fx.pad` を通じてゲストの root サービス
 `fx-pad.service` (`fx-progress-agent pad`、ポートが現れたときに udev が起動します) にパッドを送り、そのサービスが
 uinput でパッドを作成します。そのため VM の動作中は Mac に追従します: コントローラーが接続すると現れ (Steam が
 “Controller Connected” と表示します)、そのコントローラーがなくなると消え、コントローラーに合わせて種類も変わります。
-Settings → Controller → **Appears in SteamOS as** (`--pad auto|xbox360|dualsense|dualshock4|steamcontroller`
+Settings → Controls → Controller → **Appears in SteamOS as** (`--pad auto|xbox360|dualsense|dualshock4|steamcontroller`
 で 1 回の実行に限って指定):
 
 - **Automatic** (デフォルト): 操作しているコントローラーと同じ種類 — DualSense (または Edge) →
@@ -26,7 +26,7 @@ Settings → Controller → **Appears in SteamOS as** (`--pad auto|xbox360|duals
 
 **Home / PS ボタンの診断。** ランチャーはこのボタンを SteamOS に任せるよう macOS に要求しますが、
 macOS がその設定を上書きすることがあります。USB では動くのに Bluetooth では動かない場合は、
-Settings → Controller のライブの **Home** インジケーターを比べ、それぞれの接続でボタンを押して離した後に
+Settings → Controls → Controller のライブの **Home** インジケーターを比べ、それぞれの接続でボタンを押して離した後に
 レポートを送ってください。ランチャーのログには、GameController が Home を公開しているか、
 そのシステムジェスチャーの割り当て、ボタンとプロファイルのコールバック、Home イベントが
 ゲストのパッドポート向けにキューに入ったかが記録されます。`pad state` には現在の Home の状態が含まれます。これにより、Bluetooth での失敗を
@@ -46,7 +46,7 @@ GameController のハプティクスでそれを再生します: 強いモータ
 トリガーは本物のコントローラーの HID 機能であり、この evdev デバイスは持っていません。
 
 **DualSense のパススルー。** DualSense (または Edge) がパッドを操作していて、パッドが
-DualSense として表示される場合、Settings → Controller → **Pass a DualSense through** (デフォルトでオン、即時適用) により、
+DualSense として表示される場合、Settings → Controls → Controller → **Pass a DualSense through** (デフォルトでオン、即時適用) により、
 uinput パッドの代わりにコントローラーそのものを SteamOS に渡します。ランチャーはそれを生の HID デバイスとして開き
 (IOHIDManager、占有はしません: GameController は引き続きそれを選択し、スリープ中のゲストを起こします)、
 `fx-pad` が `/dev/uhid` でそれを再作成します: レポートディスクリプター、ベンダー/プロダクト、USB または Bluetooth の
@@ -144,7 +144,7 @@ SteamOS がシャットダウンまたは再起動を通知すると、ランチ
 そのレポートディスクリプターにはキーボードとマウスのコレクション (コントローラーのデスクトップモード) があるため、macOS は
 System Settings → Privacy & Security → **Input Monitoring** が許可されている場合にしかそれを開きません: ランチャーは
 許可を求め、許可されるとすぐにデバイスを開きます (`hid passthrough: Input Monitoring granted, reopening the HID manager`)。
-コントローラーにこの権限が必要な場合、Settings → Controller に警告が表示され、
+コントローラーにこの権限が必要な場合、Settings → Controls → Controller に警告が表示され、
 アクセスを要求して該当する System Settings のパネルを開く **Mac Input Monitoring Settings…** ボタンが表示されます。
 警告は Steam Controller または汎用 HID のマッチングが有効な間だけ表示されます。アクセスがすでに
 有効なのにコントローラーが使えない場合は、ランチャーを再起動してください。
@@ -156,7 +156,7 @@ macOS は Bluetooth LE の Steam Controller の 64 バイトのフィーチャ�
 パススルー中の Steam Controller のファームウェア更新を SteamOS の Steam から行っても完了しません (Puck 経由と
 USB 接続の両方で確認)。VM を起動していないときに Mac の Steam で更新してください。
 
-**複数のコントローラー。** Settings → Controller → **Additional controllers** (デフォルトでオン、
+**複数のコントローラー。** Settings → Controls → Controller → **Additional controllers** (デフォルトでオン、
 即時適用) を有効にすると、それ以降に接続したコントローラーはプレイヤー 2–4 になり、それぞれが SteamOS に独自のゲームパッドを持つため、
 ローカル協力プレイができます。各プレイヤーには virtio-console ポートがあります: 前述のとおりプレイヤー 1 は `fx.pad`、
 そして `fx.pad2` … `fx.pad4` で、それぞれポート名にちなんで名付けられた `fx-pad@.service` のインスタンスが担当します
@@ -169,13 +169,10 @@ Bluetooth LE の Steam Controller がすでにそのプレイヤーを占めて�
 Bluetooth LE の Steam Controller もプレイヤーを保持します: 小さい番号のプレイヤーが切断しても
 繰り上がらず、新たに接続した GameController のコントローラーに押し出されることもありません。BLE の
 コントローラーを切断するとそのプレイヤーは空き、再接続すると空いている使用可能なプレイヤーのうち最も小さい番号を取ります。
-**Appears in SteamOS as**、A/B の入れ替え、デッドゾーンはすべてのパッドに適用されます (
-Automatic では各パッドがそれぞれのコントローラーの種類になります)。パススルーされるのはプレイヤー 1 の
+**Appears in SteamOS as** は共通の既定値です。プレイヤーカードでボタン、スティック、トリガーをテストし、切断まで SteamOS に表示する種類を変更できます。**Default** で共通の設定に戻ります。`--pad` を指定すると種類が固定されます。A/B の入れ替えとデッドゾーンは共通です。実機の DualSense のみパススルーのチェックボックスが表示されます。パススルーされるのはプレイヤー 1 の
 DualSense だけで、別のプレイヤーのコントローラーも DualSense の場合はパススルーされません
 (GameController はどの HID デバイスが誰のものかを教えてくれません): その場合は両方とも uinput パッドになります。Steam
-Controller は、空いている使用可能などのプレイヤーでもパススルーされます (前述)。VM の
-動作中は、Settings → Controller のライブ入力テストで、各コントローラーにそのプレイヤーのバッジ
-(**Player 2**) が表示されます。オフの場合: プレイヤー 1 だけが使われます。BLE の Steam Controller は既存の
+Controller は、空いている使用可能などのプレイヤーでもパススルーされます (前述)。オフの場合: プレイヤー 1 だけが使われます。BLE の Steam Controller は既存の
 GameController のコントローラーを押し出さず、BLE がすでにそのプレイヤーを所有している場合、新しい GameController のコントローラーは待機します。
 
 `--control-fifo` のテストコマンド: `pad on` (コントローラーのないパッド。`--input-selftest` が使います)、

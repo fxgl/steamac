@@ -8,7 +8,7 @@
 |---|---|
 | [Сборка из исходников](building.md) | Требования, сборочные скрипты, создание диска SteamOS, DMG. |
 | [Работа с лаунчером](using.md) | Приложение, удаление, языки, клиент Steam, вход. |
-| [Настройки](settings.md) | Все вкладки окна настроек и профили для игр. |
+| [Настройки](settings.md) | Разделы настроек, поиск и профили для игр. |
 | [Контроллеры](controllers.md) | Геймпады, проброс DualSense, Steam Controller, мышь и клавиатура. |
 | [Драйверы Vulkan](vulkan-drivers.md) | MoltenVK и KosmicKrisp: что поддерживает каждый и как переключать. |
 | [Стриминг и Remote Play](streaming.md) | Локальная сеть, Steam Remote Play и Moonlight. |

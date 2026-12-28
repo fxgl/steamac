@@ -227,22 +227,6 @@
         }
       }
     },
-    "%@ game memory" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ памяти игры"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "游戏内存 %@"
-          }
-        }
-      }
-    },
     "%@ is on a FAT32/MS-DOS volume, which cannot store files of 4 GiB or larger. The SteamOS disk and its 10 GiB rootfs exceed this limit: choose an APFS, Mac OS Extended, or exFAT volume" : {
       "localizations" : {
         "ru" : {
@@ -275,6 +259,22 @@
         }
       }
     },
+    "%@ is unavailable on this boot. Using Vulkan. Check engine settings and restart the VM." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ недоступен в этом сеансе. Используется Vulkan. Проверьте настройки движка и перезапустите ВМ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次启动无法使用 %@，将使用 Vulkan。请检查引擎设置并重启虚拟机。"
+          }
+        }
+      }
+    },
     "%@ may stutter or close. Quit other apps to free memory." : {
       "localizations" : {
         "ru" : {
@@ -287,6 +287,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 可能会卡顿或关闭。请退出其他应用以释放内存。"
+          }
+        }
+      }
+    },
+    "%@ now · %@ after restart" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сейчас %@ · после перезапуска %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前为 %@ · 重启后使用 %@"
           }
         }
       }
@@ -373,12 +389,34 @@
         }
       }
     },
-    "%@ · %@" : {
+    "%@ · by default" : {
       "localizations" : {
-        "en" : {
+        "ru" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ · %2$@"
+            "state" : "translated",
+            "value" : "%@ · по умолчанию"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 默认"
+          }
+        }
+      }
+    },
+    "%@ · by recommendation" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · по рекомендации"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 按推荐"
           }
         }
       }
@@ -572,24 +610,18 @@
         }
       }
     },
-    "%lld FPS (1%% low %lld)" : {
+    "%lld FPS" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld FPS (1%% low %2$lld)"
-          }
-        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld FPS (1%% low %lld)"
+            "value" : "%lld FPS"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld FPS（1%% low %lld）"
+            "value" : "%lld FPS"
           }
         }
       }
@@ -664,18 +696,34 @@
         }
       }
     },
-    "A Mac folder SteamOS reads and writes in place (virtio-fs, no copy), mounted at the path below on every boot. Games stored there load at the Mac disk's speed. Security: virtio-fs does not confine SteamOS to this folder; with a share set, root in SteamOS can potentially read anything your Mac user can. Share only with a SteamOS you trust." : {
+    "1% low" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Папка Mac, которую SteamOS читает и пишет на месте (virtio-fs, без копирования); монтируется по указанному ниже пути при каждой загрузке. Игры в ней загружаются со скоростью диска Mac. Безопасность: virtio-fs не ограничивает SteamOS этой папкой; с включённой общей папкой root в SteamOS потенциально может прочитать всё, что доступно вашему пользователю Mac. Открывайте папку только той SteamOS, которой доверяете."
+            "value" : "1% low"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SteamOS 可直接读写的 Mac 文件夹（virtio-fs，无需复制），每次启动时挂载到下方路径。存放于此的游戏以 Mac 磁盘的速度加载。安全：virtio-fs 不会把 SteamOS 限制在此文件夹内；设置共享后，SteamOS 中的 root 可能读取你的 Mac 用户能读取的任何内容。仅与你信任的 SteamOS 共享。"
+            "value" : "最低 1% 帧率"
+          }
+        }
+      }
+    },
+    "3D engine" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3D-движок"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3D 引擎"
           }
         }
       }
@@ -846,6 +894,38 @@
         }
       }
     },
+    "Adds SteamLibrary on next start. Use APFS: Proton needs symbolic links and exFAT is unsupported." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamLibrary добавится при следующем запуске. Для Proton нужны символьные ссылки: используйте APFS, exFAT не поддерживается."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次启动时会添加 SteamLibrary。Proton 需要符号链接，请使用 APFS，不支持 exFAT。"
+          }
+        }
+      }
+    },
+    "Adjust mouse capture by game…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настроить захват мыши для отдельной игры…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按游戏设置鼠标捕获…"
+          }
+        }
+      }
+    },
     "Advanced" : {
       "localizations" : {
         "ru" : {
@@ -858,6 +938,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "高级"
+          }
+        }
+      }
+    },
+    "All Macs" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Все Mac"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有 Mac"
           }
         }
       }
@@ -916,6 +1012,22 @@
         }
       }
     },
+    "Choose a controller under a player to move it. Assignments last until disconnect." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Под номером игрока выберите геймпад. Назначение действует до отключения геймпада."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在玩家编号下选择要分配的控制器。分配在控制器断开连接前有效。"
+          }
+        }
+      }
+    },
     "Choose D3DMetal.framework" : {
       "localizations" : {
         "ru" : {
@@ -928,6 +1040,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择 D3DMetal.framework"
+          }
+        }
+      }
+    },
+    "Choose DualSense or Automatic for passthrough." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для прямой передачи выберите DualSense или «Автоматически»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如需直通，请选择 DualSense 或“自动”。"
           }
         }
       }
@@ -1046,6 +1174,22 @@
         }
       }
     },
+    "Last played: %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Последний запуск: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次游玩：%@"
+          }
+        }
+      }
+    },
     "Medium" : {
       "localizations" : {
         "ru" : {
@@ -1145,18 +1289,18 @@
         }
       }
     },
-    "Requires Rosetta and your own D3DMetal.framework from Apple. After restarting the VM, select SteamMac D3DMetal in the game’s Steam compatibility settings. Only enable this for a trusted VM: games send graphics commands to a process on your Mac." : {
+    "Requires Rosetta and your own D3DMetal.framework from Apple. Only enable this for a trusted VM: games send graphics commands to a process on your Mac." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Нужны Rosetta и ваша копия D3DMetal.framework от Apple. Перезапустите ВМ и в свойствах игры в Steam выберите «Совместимость» → SteamMac D3DMetal. Включайте только для доверенной ВМ: игры передают графические команды процессу на Mac."
+            "value" : "Нужны Rosetta и ваша копия D3DMetal.framework от Apple. Включайте только для доверенной ВМ: игры отправляют графические команды процессу на вашем Mac."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需要 Rosetta 和你从 Apple 获取的 D3DMetal.framework。重启虚拟机后，在 Steam 的游戏兼容性设置中选择 SteamMac D3DMetal。游戏会向 Mac 上的进程发送图形指令，请仅为可信的虚拟机启用此功能。"
+            "value" : "需要 Rosetta 和你从 Apple 获得的 D3DMetal.framework。游戏会向 Mac 上的进程发送图形命令，请仅为可信的虚拟机启用此功能。"
           }
         }
       }
@@ -1193,22 +1337,6 @@
         }
       }
     },
-    "The badge next to each game shows your own rating on this Mac. Without one, Get Recommendation fills it from ratings on Macs like yours or smaller." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Значок рядом с игрой показывает вашу оценку на этом Mac. Если её нет, «Получить рекомендацию» заполнит его по оценкам с таких же или менее мощных Mac."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每款游戏旁的标记显示你在这台 Mac 上的评分。如果你尚未评分，点按“获取推荐”后会采用与你相同或更低配置 Mac 的评分。"
-          }
-        }
-      }
-    },
     "This build is missing the GPTK renderer." : {
       "localizations" : {
         "ru" : {
@@ -1225,18 +1353,18 @@
         }
       }
     },
-    "Allow DXMT" : {
+    "This chip" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Разрешить DXMT"
+            "value" : "Этот чип"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允许 DXMT"
+            "value" : "此芯片"
           }
         }
       }
@@ -1253,54 +1381,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允许 DXMT（通过 Mac 的 Metal 运行 D3D11）"
-          }
-        }
-      }
-    },
-    "Allow DXMT applies on the next VM start." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Разрешение DXMT действует со следующего запуска ВМ."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“允许 DXMT”将在下次启动虚拟机时生效。"
-          }
-        }
-      }
-    },
-    "Allow DXMT?" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Разрешить DXMT?"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "允许 DXMT？"
-          }
-        }
-      }
-    },
-    "Allow DXMT…" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Разрешить DXMT…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "允许 DXMT…"
           }
         }
       }
@@ -1370,22 +1450,6 @@
         }
       }
     },
-    "App ID %@" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ID приложения %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App ID %@"
-          }
-        }
-      }
-    },
     "Appears in SteamOS as" : {
       "localizations" : {
         "ru" : {
@@ -1402,18 +1466,18 @@
         }
       }
     },
-    "Apple's Metal HUD can crash the VM with either MoltenVK or KosmicKrisp, even when the overlay is hidden. To measure guest display timing without the HUD, use Settings > General > Log frame-pacing statistics." : {
+    "Apple's Metal HUD can crash the VM with either MoltenVK or KosmicKrisp, even when the overlay is hidden. To measure guest display timing without the HUD, use Settings > Help and Diagnostics > Log frame-pacing statistics." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Панель Metal от Apple может вызвать сбой ВМ и с MoltenVK, и с KosmicKrisp, даже когда она скрыта. Чтобы измерять интервалы между кадрами гостевой системы без панели, включите «Настройки > Основные > Записывать статистику равномерности кадров в журнал»."
+            "value" : "Панель Metal от Apple может вызвать сбой ВМ и с MoltenVK, и с KosmicKrisp, даже когда она скрыта. Чтобы измерять интервалы между кадрами гостевой системы без панели, включите «Настройки > Помощь и диагностика > Записывать статистику равномерности кадров в журнал»."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "使用 MoltenVK 或 KosmicKrisp 时，即使叠加层已隐藏，Apple 的 Metal HUD 也可能导致虚拟机崩溃。若要在不使用 HUD 的情况下测量客户机显示时序，请开启“设置 > 通用 > 记录帧节奏统计”。"
+            "value" : "使用 MoltenVK 或 KosmicKrisp 时，即使叠加层已隐藏，Apple 的 Metal HUD 也可能导致虚拟机崩溃。若要在不使用 HUD 的情况下测量客户机显示时序，请开启“设置 > 帮助与诊断 > 记录帧节奏统计”。"
           }
         }
       }
@@ -1514,6 +1578,22 @@
         }
       }
     },
+    "At launch, shared games request recommendations using the Steam App ID, RAM, GPU cores and performance cores." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При запуске игр с включённым обменом статистикой лаунчер запрашивает рекомендации, отправляя Steam App ID, объём ОЗУ, число ядер GPU и производительных ядер CPU."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动已开启统计共享的游戏时，会使用 Steam App ID、内存大小、GPU 核心数和性能核心数请求推荐。"
+          }
+        }
+      }
+    },
     "Attach the SteamOS image as the first disk to run the shrink boot." : {
       "localizations" : {
         "ru" : {
@@ -1526,6 +1606,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请将 SteamOS 映像作为第一块磁盘连接，然后启动磁盘缩小。"
+          }
+        }
+      }
+    },
+    "Audio settings" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Устройство и задержка"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设备与延迟"
           }
         }
       }
@@ -1558,6 +1654,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动（根据屏幕）"
+          }
+        }
+      }
+    },
+    "Auto marks the engine available on this boot. Select an engine to use it manually." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В режиме «Авто» отмечен доступный сейчас движок. Нажмите на движок, чтобы выбрать его вручную."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动模式会标记本次启动可用的引擎。点击引擎即可手动选择。"
           }
         }
       }
@@ -1654,6 +1766,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动：此 Mac 的每个性能核心分配一个（2 至 8 个）。"
+          }
+        }
+      }
+    },
+    "Available on Mac: %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Свободно на Mac: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 可用空间：%@"
+          }
+        }
+      }
+    },
+    "Average FPS" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Средний FPS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "平均 FPS"
           }
         }
       }
@@ -1766,6 +1910,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按图形路径"
+          }
+        }
+      }
+    },
+    "CPU and memory" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Процессор и память"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "处理器与内存"
           }
         }
       }
@@ -2198,6 +2358,54 @@
         }
       }
     },
+    "Choose an engine by game…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбрать движок для отдельной игры…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按游戏选择引擎…"
+          }
+        }
+      }
+    },
+    "Choose controller…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбрать геймпад…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择控制器…"
+          }
+        }
+      }
+    },
+    "Choose how this controller appears in SteamOS until it disconnects." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите, как SteamOS будет видеть этот геймпад до его отключения."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择此控制器断开前在 SteamOS 中显示的类型。"
+          }
+        }
+      }
+    },
     "Choose…" : {
       "localizations" : {
         "ru" : {
@@ -2375,6 +2583,22 @@
         }
       }
     },
+    "Compare with players" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сравнить с игроками"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与其他玩家比较"
+          }
+        }
+      }
+    },
     "Compile shaders without stopping the game" : {
       "localizations" : {
         "ru" : {
@@ -2456,18 +2680,34 @@
         }
       }
     },
-    "Controller that drives it" : {
+    "Controller settings" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Управляющий контроллер"
+            "value" : "Настройка кнопок и контроллеров"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "控制它的控制器"
+            "value" : "按键与控制器设置"
+          }
+        }
+      }
+    },
+    "Controls" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Управление"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操控"
           }
         }
       }
@@ -2552,6 +2792,22 @@
         }
       }
     },
+    "Couldn’t load player statistics" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось загрузить статистику игроков"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法加载玩家统计"
+          }
+        }
+      }
+    },
     "Couldn’t share your rating." : {
       "localizations" : {
         "ru" : {
@@ -2564,6 +2820,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未能共享你的评价。"
+          }
+        }
+      }
+    },
+    "Couldn’t update your rating." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось обновить оценку."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法更新评分。"
           }
         }
       }
@@ -2660,22 +2932,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "创建 SteamOS 磁盘"
-          }
-        }
-      }
-    },
-    "Creates SteamLibrary in the shared folder on the next start and adds it to Steam once per path, so you can remove it later in Steam. Proton requires symbolic link support: APFS is recommended; exFAT is unsupported. Shares without symbolic link support are not registered automatically." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "При следующем запуске создаёт SteamLibrary в общей папке и добавляет её в Steam один раз для каждого пути, чтобы позже вы могли удалить её из Steam. Для Proton нужна поддержка символических ссылок: рекомендуется APFS; exFAT не поддерживается. Общие папки без поддержки символических ссылок не добавляются автоматически."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下次启动时在共享文件夹中创建 SteamLibrary 并将其添加到 Steam，每个路径仅添加一次，因此你之后可以在 Steam 中将其移除。Proton 需要符号链接支持：推荐使用 APFS；不支持 exFAT。缺少符号链接支持的共享文件夹不会被自动添加。"
           }
         }
       }
@@ -2808,18 +3064,34 @@
         }
       }
     },
-    "DXMT is not in effect while Allow DXMT is off." : {
+    "DXMT" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DXMT не действует, пока выключено «Разрешить DXMT»."
+            "value" : "DXMT"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "关闭“允许 DXMT”时，DXMT 不会生效。"
+            "value" : "DXMT"
+          }
+        }
+      }
+    },
+    "DXMT runs D3D10 and D3D11 directly on Metal. Some features, including D3D11 stream output, are unsupported. Security risk: programs in SteamOS can run code on the Mac with your user's rights. The executor runs inside the VM process and trusts the guest; a fault can stop the VM." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DXMT выполняет команды D3D10 и D3D11 напрямую через Metal. Некоторые функции, включая потоковый вывод D3D11, не поддерживаются. Риск для безопасности: программы в SteamOS смогут выполнять код на Mac с вашими правами. Исполнитель работает в процессе ВМ и доверяет гостевой системе. Сбой может остановить ВМ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DXMT 直接在 Metal 上运行 D3D10 和 D3D11。不支持部分功能，包括 D3D11 流输出。安全风险：SteamOS 中的程序可在 Mac 上以你的用户权限执行代码。执行器位于虚拟机进程内并信任客户机，故障可能导致虚拟机停止。"
           }
         }
       }
@@ -2868,6 +3140,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "默认（关闭）"
+          }
+        }
+      }
+    },
+    "Default 3D engine" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3D-движок по умолчанию"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认 3D 引擎"
           }
         }
       }
@@ -2984,6 +3272,22 @@
         }
       }
     },
+    "Diagnostics" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Диагностика"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "诊断"
+          }
+        }
+      }
+    },
     "Did it close by itself? Report it with the logs of this session." : {
       "localizations" : {
         "ru" : {
@@ -2996,6 +3300,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "是自行关闭的吗？请附上本次会话的日志进行报告。"
+          }
+        }
+      }
+    },
+    "Direct passthrough requires Player 1." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для прямой передачи назначьте геймпад игроку 1."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直通需要将控制器分配给玩家 1。"
+          }
+        }
+      }
+    },
+    "Disk actions" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Действия с диском"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁盘操作"
           }
         }
       }
@@ -3044,6 +3380,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示"
+          }
+        }
+      }
+    },
+    "Display and Graphics" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Экран и графика"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示与图形"
           }
         }
       }
@@ -3402,6 +3754,38 @@
         }
       }
     },
+    "Engine settings" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройки движков"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引擎设置"
+          }
+        }
+      }
+    },
+    "Engine used" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фактический движок"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实际使用的引擎"
+          }
+        }
+      }
+    },
     "Enter a valid email address." : {
       "localizations" : {
         "ru" : {
@@ -3483,6 +3867,22 @@
         }
       }
     },
+    "Explicit compatibility choices in Steam take priority." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройки совместимости в Steam имеют приоритет."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 中指定的兼容性设置优先。"
+          }
+        }
+      }
+    },
     "Extracting Steam update" : {
       "localizations" : {
         "ru" : {
@@ -3495,6 +3895,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在解压 Steam 更新"
+          }
+        }
+      }
+    },
+    "FX Steam Launcher" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FX Steam Launcher"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FX Steam Launcher"
           }
         }
       }
@@ -3783,6 +4199,22 @@
         }
       }
     },
+    "For All Games" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для всех игр"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有游戏"
+          }
+        }
+      }
+    },
     "For Nintendo-style button layouts." : {
       "localizations" : {
         "ru" : {
@@ -3815,18 +4247,34 @@
         }
       }
     },
-    "Forget this game" : {
+    "Forgets the saved name, engine, recommendation, launch options and mouse override. Sessions, rating, sharing and shaders are kept." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Забыть эту игру"
+            "value" : "Лаунчер забудет сохранённое название, движок, рекомендацию, параметры запуска и настройку мыши. Сеансы, оценка, настройки обмена статистикой и шейдеры сохранятся."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "忘记此游戏"
+            "value" : "将忘记保存的名称、引擎、推荐、启动选项和鼠标设置。保留会话、评价、共享设置和着色器。"
+          }
+        }
+      }
+    },
+    "Free" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Свободно"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "空闲"
           }
         }
       }
@@ -3895,6 +4343,54 @@
         }
       }
     },
+    "GPTK" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPTK"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPTK"
+          }
+        }
+      }
+    },
+    "GPTK is disabled by --no-gptk." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPTK отключён параметром --no-gptk."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已通过 --no-gptk 停用 GPTK。"
+          }
+        }
+      }
+    },
+    "GPTK is off. Enable it in engine settings." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPTK выключен. Включите его в настройках движка."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPTK 已关闭。请在引擎设置中启用。"
+          }
+        }
+      }
+    },
     "GPU budget: %lld MiB. macOS and driver reserve: %lld MiB." : {
       "localizations" : {
         "en" : {
@@ -3917,6 +4413,22 @@
         }
       }
     },
+    "Game" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игра"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏"
+          }
+        }
+      }
+    },
     "Game Statistics" : {
       "localizations" : {
         "ru" : {
@@ -3929,6 +4441,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "游戏统计"
+          }
+        }
+      }
+    },
+    "Game memory" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Память игры"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏内存"
           }
         }
       }
@@ -3961,23 +4489,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "游戏配置"
-          }
-        }
-      }
-    },
-    "Games" : {
-      "comment" : "Settings tab: game statistics",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Игры"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "游戏"
           }
         }
       }
@@ -4046,38 +4557,6 @@
         }
       }
     },
-    "Games use DXMT only when their profile selects it. Their D3D11 and D3D10 draw through DXMT directly with the Mac's Metal using native ARM64EC Proton when installed, or Proton 10.0 (x86-64) otherwise; games with Default graphics stay on Vulkan. DXMT has compatibility gaps, including no D3D11 stream output. Allowing DXMT takes effect on the next VM start. Security risk: while on, programs in SteamOS can run code on the Mac with your user's rights. The executor runs inside the VM process and trusts the guest; a fault can stop the VM." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Игры используют DXMT, только если он выбран в их профиле. D3D11 и D3D10 выводятся через DXMT напрямую в Metal на Mac с нативным ARM64EC Proton, если он установлен, иначе с Proton 10.0 (x86-64); игры с графикой по умолчанию остаются на Vulkan. У DXMT есть ограничения совместимости, в том числе отсутствие D3D11 stream output. Разрешение DXMT действует со следующего запуска ВМ. Риск безопасности: пока он включён, программы в SteamOS могут выполнять код на Mac с правами вашего пользователя. Исполнитель работает внутри процесса ВМ и доверяет гостю; ошибка может остановить ВМ."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "游戏仅在其配置选择 DXMT 时才会使用它。D3D11 和 D3D10 通过 DXMT 直接使用 Mac 的 Metal 绘制，已安装原生 ARM64EC Proton 时使用它，否则使用 Proton 10.0（x86-64）；图形设为“默认”的游戏仍使用 Vulkan。DXMT 存在兼容性限制，包括不支持 D3D11 流输出。允许 DXMT 将在下次启动虚拟机时生效。安全风险：启用后，SteamOS 中的程序可以使用您的用户权限在 Mac 上执行代码。执行器运行于虚拟机进程内并信任客户机；故障可能导致虚拟机停止。"
-          }
-        }
-      }
-    },
-    "General" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Основные"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通用"
-          }
-        }
-      }
-    },
     "Generate Password" : {
       "localizations" : {
         "ru" : {
@@ -4142,18 +4621,19 @@
         }
       }
     },
-    "Graphics" : {
+    "Graphics engine: %@" : {
+      "comment" : "Game launch notice; the reported graphics engine",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Графика"
+            "value" : "3D-движок: %@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "图形"
+            "value" : "图形引擎：%@"
           }
         }
       }
@@ -4222,22 +4702,6 @@
         }
       }
     },
-    "Guest audio device (virtio-snd → CoreAudio)." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Аудиоустройство гостевой системы (virtio-snd → CoreAudio)."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "客户机音频设备（virtio-snd → CoreAudio）。"
-          }
-        }
-      }
-    },
     "Guest display follows the window size" : {
       "localizations" : {
         "ru" : {
@@ -4300,6 +4764,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "帮助"
+          }
+        }
+      }
+    },
+    "Help and Diagnostics" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Помощь и диагностика"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帮助与诊断"
           }
         }
       }
@@ -4481,6 +4961,38 @@
         }
       }
     },
+    "Include this game if I turn on sharing" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включить эту игру, если я разрешу обмен статистикой"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启共享时包含此游戏"
+          }
+        }
+      }
+    },
+    "Indicators" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Индикаторы"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指示器"
+          }
+        }
+      }
+    },
     "Install" : {
       "localizations" : {
         "ru" : {
@@ -4625,6 +5137,22 @@
         }
       }
     },
+    "Interface scale" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Масштаб интерфейса"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "界面缩放"
+          }
+        }
+      }
+    },
     "Invalid report server address: %@" : {
       "localizations" : {
         "ru" : {
@@ -4705,6 +5233,22 @@
         }
       }
     },
+    "KosmicKrisp" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KosmicKrisp"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KosmicKrisp"
+          }
+        }
+      }
+    },
     "KosmicKrisp: compiled Metal pipelines" : {
       "localizations" : {
         "ru" : {
@@ -4753,22 +5297,6 @@
         }
       }
     },
-    "Last session: %@" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Последняя сессия: %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上次会话：%@"
-          }
-        }
-      }
-    },
     "Last session: no window appeared" : {
       "localizations" : {
         "ru" : {
@@ -4813,6 +5341,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "启动选项"
+          }
+        }
+      }
+    },
+    "Launch success" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Успешные запуски"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动成功率"
+          }
+        }
+      }
+    },
+    "Launcher" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лаунчер"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动器"
           }
         }
       }
@@ -5057,6 +5617,70 @@
         }
       }
     },
+    "Mac integration" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Интеграция с Mac"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与 Mac 集成"
+          }
+        }
+      }
+    },
+    "Mac → SteamOS" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac → SteamOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac → SteamOS"
+          }
+        }
+      }
+    },
+    "Manual requests send the Steam App ID, RAM, GPU cores and performance cores even with sharing off." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При ручном запросе отправляются Steam App ID, объём ОЗУ, число ядер GPU и производительных ядер CPU, даже если обмен статистикой выключен."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "即使关闭共享，手动查询也会发送 Steam App ID、内存大小、GPU 核心数和性能核心数。"
+          }
+        }
+      }
+    },
+    "Measured sessions: %lld" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеансы с замерами: %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有测量值的会话：%lld"
+          }
+        }
+      }
+    },
     "Memory" : {
       "localizations" : {
         "ru" : {
@@ -5201,18 +5825,34 @@
         }
       }
     },
-    "Moonlight streaming is available while SteamOS is running in a window. It is unavailable in headless mode or without a running VM." : {
+    "MoltenVK" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Трансляция Moonlight доступна, когда SteamOS работает в окне. Она недоступна в режиме без окна или без запущенной ВМ."
+            "value" : "MoltenVK"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Moonlight 串流仅在 SteamOS 以窗口模式运行时可用。无窗口模式或未运行虚拟机时不可用。"
+            "value" : "MoltenVK"
+          }
+        }
+      }
+    },
+    "Moonlight" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moonlight"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moonlight"
           }
         }
       }
@@ -5306,6 +5946,22 @@
         }
       }
     },
+    "Mouse capture" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Захват мыши"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鼠标捕获"
+          }
+        }
+      }
+    },
     "Mute" : {
       "localizations" : {
         "ru" : {
@@ -5338,6 +5994,22 @@
         }
       }
     },
+    "My Games" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Мои игры"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我的游戏"
+          }
+        }
+      }
+    },
     "Network" : {
       "localizations" : {
         "ru" : {
@@ -5350,6 +6022,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "网络"
+          }
+        }
+      }
+    },
+    "Network and Streaming" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеть и трансляция"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网络与串流"
           }
         }
       }
@@ -5435,6 +6123,22 @@
         }
       }
     },
+    "No cached shaders" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нет шейдеров в кеше"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有已缓存的着色器"
+          }
+        }
+      }
+    },
     "No controller connected. Pair one in System Settings › Bluetooth or plug it in via USB." : {
       "localizations" : {
         "ru" : {
@@ -5447,6 +6151,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未连接控制器。请在“系统设置 › 蓝牙”中配对控制器，或通过 USB 连接。"
+          }
+        }
+      }
+    },
+    "No controller connection to SteamOS on this boot." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этом сеансе контроллеры не подключены к SteamOS."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次启动未建立与 SteamOS 的控制器连接。"
+          }
+        }
+      }
+    },
+    "No games found" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игры не найдены"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未找到游戏"
           }
         }
       }
@@ -5483,6 +6219,38 @@
         }
       }
     },
+    "No player reports yet" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока нет данных игроков"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无玩家数据"
+          }
+        }
+      }
+    },
+    "No recorded launches" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нет записей о запуске"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有启动记录"
+          }
+        }
+      }
+    },
     "No release notes." : {
       "localizations" : {
         "ru" : {
@@ -5495,6 +6263,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无更新说明。"
+          }
+        }
+      }
+    },
+    "No settings found" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройки не найдены"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未找到设置"
           }
         }
       }
@@ -5612,7 +6396,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未评分"
+            "value" : "未评价"
           }
         }
       }
@@ -5682,38 +6466,6 @@
         }
       }
     },
-    "Off: no port on the Mac and sshd masked in SteamOS. Turning it on generates a password for the user steamos (kept on, but unused, when SSH is off)." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выкл.: на Mac нет открытого порта, а sshd в SteamOS заблокирован. При включении создаётся пароль для пользователя steamos (сохраняется, но не используется, когда SSH отключён)."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭：Mac 上不开放端口，SteamOS 中禁用 sshd。开启后会为 steamos 用户生成密码（关闭 SSH 后保留密码，但不使用）。"
-          }
-        }
-      }
-    },
-    "Off: no virtio-net / gvproxy (offline guest, also no SSH)." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выкл.: без virtio-net / gvproxy (гостевая система без сети и SSH)."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭：不启用 virtio-net / gvproxy（客户机离线，也无法使用 SSH）。"
-          }
-        }
-      }
-    },
     "Off: one guest pixel per point, scaled up to Retina screens (MetalFX super resolution can sharpen it). On: the guest renders at the screen's full pixel density." : {
       "localizations" : {
         "ru" : {
@@ -5746,6 +6498,22 @@
         }
       }
     },
+    "On" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вкл."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开"
+          }
+        }
+      }
+    },
     "On top of the guest's own volume." : {
       "localizations" : {
         "ru" : {
@@ -5758,6 +6526,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在客户机自身音量的基础上调整。"
+          }
+        }
+      }
+    },
+    "Only one DualSense can be assigned for passthrough." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для прямой передачи оставьте только один назначенный DualSense."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直通时只能分配一个 DualSense。"
+          }
+        }
+      }
+    },
+    "Only the Steam App ID is sent." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправляется только Steam App ID."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅发送 Steam 应用 ID。"
           }
         }
       }
@@ -5810,6 +6610,22 @@
         }
       }
     },
+    "Open game details" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть карточку игры"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开游戏详情"
+          }
+        }
+      }
+    },
     "Open in full screen" : {
       "localizations" : {
         "ru" : {
@@ -5838,6 +6654,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在打开 Steam"
+          }
+        }
+      }
+    },
+    "Opening a shared game’s details requests player statistics by Steam App ID. The chip is matched on this Mac." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если для игры включён обмен, при открытии её карточки лаунчер запрашивает статистику игроков по Steam App ID. Чип сопоставляется на этом Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开已启用共享的游戏详情时，会按 Steam 应用 ID 请求玩家统计。芯片匹配在本机完成。"
           }
         }
       }
@@ -5938,18 +6770,18 @@
         }
       }
     },
-    "Paired clients" : {
+    "Paired Moonlight clients" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сопряжённые клиенты"
+            "value" : "Сопряжённые устройства Moonlight"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已配对客户端"
+            "value" : "已配对的 Moonlight 设备"
           }
         }
       }
@@ -6098,34 +6930,18 @@
         }
       }
     },
-    "Per-game mouse settings and the chosen disk image are forgotten too." : {
+    "Permission and library settings apply to the entire VM." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Настройки мыши для отдельных игр и выбранный образ диска тоже будут забыты."
+            "value" : "Разрешение и выбор библиотеки действуют для всей ВМ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每个游戏的鼠标设置和所选磁盘映像也会被清除。"
-          }
-        }
-      }
-    },
-    "Physical size source" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Определение физического размера"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "物理尺寸来源"
+            "value" : "权限和库设置适用于整个虚拟机。"
           }
         }
       }
@@ -6179,6 +6995,22 @@
         }
       }
     },
+    "Player statistics" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Статистика игроков"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "玩家统计"
+          }
+        }
+      }
+    },
     "Powered off" : {
       "localizations" : {
         "ru" : {
@@ -6223,6 +7055,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在准备 FX Steam Launcher %@…"
+          }
+        }
+      }
+    },
+    "Primary controller" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Основной контроллер"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主控制器"
           }
         }
       }
@@ -6291,18 +7139,18 @@
         }
       }
     },
-    "Ratings are optional. Sessions and ratings are uploaded only for games with sharing enabled." : {
+    "Rating" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Оценки необязательны. Сеансы и оценки отправляются только для игр, которыми вы делитесь."
+            "value" : "Оценка"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "评分是可选的。仅上传已开启共享的游戏的会话和评分。"
+            "value" : "评价"
           }
         }
       }
@@ -6335,6 +7183,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在读取软件包清单…"
+          }
+        }
+      }
+    },
+    "Recently played first" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сначала недавние"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近游玩优先"
           }
         }
       }
@@ -6419,22 +7283,6 @@
         }
       }
     },
-    "Recommendations aren't fetched automatically. Get Recommendation and Retry send the game's Steam App ID and this Mac's RAM, GPU core count, and performance core count to the statistics service, even with sharing off." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Рекомендации не запрашиваются автоматически. Кнопки «Получить рекомендацию» и «Повторить попытку» отправляют в сервис статистики Steam App ID игры, объём ОЗУ, число ядер GPU и число производительных ядер этого Mac, даже если отправка статистики выключена."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不会自动请求推荐。点击“获取推荐”或“重试”时，即使未开启共享，启动器也会将游戏的 Steam App ID 以及本机的内存大小、GPU 核心数和性能核心数发送给统计服务。"
-          }
-        }
-      }
-    },
     "Recommended" : {
       "localizations" : {
         "ru" : {
@@ -6447,6 +7295,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "推荐"
+          }
+        }
+      }
+    },
+    "Recommended launch options" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рекомендуемые параметры запуска"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推荐的启动选项"
           }
         }
       }
@@ -6499,6 +7363,22 @@
         }
       }
     },
+    "Recommended: use the game’s saved recommendation, otherwise Vulkan with %@." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рекомендуемый режим: по сохранённой рекомендации для игры, а если её нет — Vulkan с %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推荐：使用为游戏保存的推荐设置，否则使用 Vulkan 和 %@。"
+          }
+        }
+      }
+    },
     "Recorded sessions kept on this Mac: %lld." : {
       "localizations" : {
         "ru" : {
@@ -6527,6 +7407,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重做"
+          }
+        }
+      }
+    },
+    "Refresh Recommendation" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обновить рекомендацию"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷新推荐"
           }
         }
       }
@@ -6707,18 +7603,18 @@
         }
       }
     },
-    "Reports go to the developers' own Sentry server (sentry.fxgam.es). Turn this off any time in Settings > General, or for one run with --no-crash-reports / STEAMAC_SENTRY=0." : {
+    "Reports go to the developers' own Sentry server (sentry.fxgam.es). Turn this off any time in Settings > Help and Diagnostics, or for one run with --no-crash-reports / STEAMAC_SENTRY=0." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отчёты отправляются на собственный сервер Sentry разработчиков (sentry.fxgam.es). Отключить их можно в любое время в «Настройки» > «Основные» или на один запуск с помощью --no-crash-reports / STEAMAC_SENTRY=0."
+            "value" : "Отчёты отправляются на собственный сервер Sentry разработчиков (sentry.fxgam.es). Отключить их можно в любое время в «Настройки» > «Помощь и диагностика» или на один запуск с помощью --no-crash-reports / STEAMAC_SENTRY=0."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "报告会发送到开发者自己的 Sentry 服务器（sentry.fxgam.es）。可随时在“设置 > 通用”中关闭，或使用 --no-crash-reports / STEAMAC_SENTRY=0 为单次运行关闭。"
+            "value" : "报告会发送到开发者自己的 Sentry 服务器（sentry.fxgam.es）。可随时在“设置 > 帮助与诊断”中关闭，或使用 --no-crash-reports / STEAMAC_SENTRY=0 为单次运行关闭。"
           }
         }
       }
@@ -6784,6 +7680,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将所有 FX Steam Launcher 设置还原为默认值？"
+          }
+        }
+      }
+    },
+    "Reset game settings?" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбросить настройки игры?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要重置游戏设置吗？"
+          }
+        }
+      }
+    },
+    "Reset game settings…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбросить настройки игры…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置游戏设置…"
+          }
+        }
+      }
+    },
+    "Resolution" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешение"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分辨率"
           }
         }
       }
@@ -6864,6 +7808,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重启虚拟机以应用"
+          }
+        }
+      }
+    },
+    "Restart the VM to use GPTK." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перезапустите ВМ, чтобы использовать GPTK."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新启动虚拟机后才能使用 GPTK。"
           }
         }
       }
@@ -6970,6 +7930,22 @@
         }
       }
     },
+    "Restore automatic assignment" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Назначать автоматически"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复自动分配"
+          }
+        }
+      }
+    },
     "Resume" : {
       "comment" : "App menu: resume the suspended VM\nStatus menu: resume the whole VM after an in-memory suspend, not a paused game",
       "localizations" : {
@@ -7068,6 +8044,22 @@
         }
       }
     },
+    "Review launch options" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Посмотреть параметры запуска"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看启动选项"
+          }
+        }
+      }
+    },
     "Revoke" : {
       "localizations" : {
         "ru" : {
@@ -7117,6 +8109,22 @@
         }
       }
     },
+    "SSH opens a local port on your Mac and generates a password for steamos. Turning SSH off keeps the password." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH открывает локальный порт на Mac и создаёт пароль для steamos. После отключения SSH пароль сохраняется."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH 会在 Mac 上打开本地端口，并为 steamos 生成密码。关闭 SSH 后密码会保留。"
+          }
+        }
+      }
+    },
     "SSH port" : {
       "localizations" : {
         "ru" : {
@@ -7133,6 +8141,22 @@
         }
       }
     },
+    "SSH: 127.0.0.1:%@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH: 127.0.0.1:%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH：127.0.0.1:%@"
+          }
+        }
+      }
+    },
     "Safe (60 ms)" : {
       "localizations" : {
         "ru" : {
@@ -7145,6 +8169,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "稳定（60 毫秒）"
+          }
+        }
+      }
+    },
+    "Scale and Retina" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Масштаб и Retina"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缩放与 Retina"
+          }
+        }
+      }
+    },
+    "Search by game or Steam App ID" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поиск по названию игры или Steam App ID"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按游戏名称或 Steam App ID 搜索"
+          }
+        }
+      }
+    },
+    "Search settings" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поиск настроек"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索设置"
           }
         }
       }
@@ -7245,18 +8317,34 @@
         }
       }
     },
-    "Sessions already recorded on this Mac are included. You can rate games, turn sharing off for single games or altogether in Settings > Games." : {
+    "Sessions" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Уже записанные на этом Mac сессии тоже будут отправлены. Оценить игры, отключить отправку для отдельных игр или полностью можно в «Настройки > Игры»."
+            "value" : "Сеансы"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已在这台 Mac 上记录的会话也会一并发送。你可以在“设置 > 游戏”中为游戏评分，或为单个游戏或全部关闭共享。"
+            "value" : "会话次数"
+          }
+        }
+      }
+    },
+    "Sessions already recorded on this Mac are included. You can rate games, turn sharing off for single games or altogether in Settings > My Games." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Уже записанные на этом Mac сессии тоже будут отправлены. Оценить игры, отключить отправку для отдельных игр или полностью можно в «Настройки > Мои игры»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在这台 Mac 上记录的会话也会一并发送。你可以在“设置 > 我的游戏”中为游戏评分，或为单个游戏或全部关闭共享。"
           }
         }
       }
@@ -7357,6 +8445,22 @@
         }
       }
     },
+    "Settings" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройки"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置"
+          }
+        }
+      }
+    },
     "Settings…" : {
       "localizations" : {
         "ru" : {
@@ -7369,6 +8473,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "设置…"
+          }
+        }
+      }
+    },
+    "Shader cache" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кеш шейдеров"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "着色器缓存"
           }
         }
       }
@@ -7482,6 +8602,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "共享游戏统计？"
+          }
+        }
+      }
+    },
+    "Share this game" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Делиться статистикой этой игры"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享此游戏的统计数据"
           }
         }
       }
@@ -7925,6 +9061,22 @@
         }
       }
     },
+    "Start SteamOS in a window to stream games from this Mac." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтобы транслировать игры с этого Mac, запустите SteamOS в окне."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在窗口中启动 SteamOS 即可从这台 Mac 串流游戏。"
+          }
+        }
+      }
+    },
     "Start SteamOS to finish growing the home partition and filesystem." : {
       "localizations" : {
         "ru" : {
@@ -8070,6 +9222,38 @@
         }
       }
     },
+    "Statistics sharing" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обмен статистикой"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "统计数据共享"
+          }
+        }
+      }
+    },
+    "Statistics sharing is off for all games." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обмен статистикой выключен для всех игр."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有游戏的统计数据共享均已关闭。"
+          }
+        }
+      }
+    },
     "Status" : {
       "localizations" : {
         "ru" : {
@@ -8082,6 +9266,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "状态"
+          }
+        }
+      }
+    },
+    "Steam App ID" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam App ID"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 应用 ID"
           }
         }
       }
@@ -8182,22 +9382,6 @@
         }
       }
     },
-    "Steam UI and desktop" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Интерфейс Steam и рабочий стол"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Steam 界面和桌面"
-          }
-        }
-      }
-    },
     "Steam and SteamOS" : {
       "localizations" : {
         "ru" : {
@@ -8226,6 +9410,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Steam 客户端"
+          }
+        }
+      }
+    },
+    "Steam client and reset" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клиент Steam и сброс настроек"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 客户端与重置"
           }
         }
       }
@@ -8326,6 +9526,22 @@
         }
       }
     },
+    "SteamOS audio device" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Звуковое устройство SteamOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS 音频设备"
+          }
+        }
+      }
+    },
     "SteamOS branch" : {
       "localizations" : {
         "ru" : {
@@ -8338,6 +9554,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SteamOS 分支"
+          }
+        }
+      }
+    },
+    "SteamOS can write here. Its root user may also access other files your Mac account can read. Only share with a trusted SteamOS installation." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS сможет изменять файлы в этой папке. Пользователь root может получить доступ и к другим файлам вашей учётной записи Mac. Доверяйте доступ только проверенной SteamOS."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS 可写入此文件夹。其 root 用户还可能访问你的 Mac 账户可读取的其他文件。仅与受信任的 SteamOS 共享。"
           }
         }
       }
@@ -8472,6 +9704,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每次启动时，SteamOS 都会使用 Mac 的时区和 12/24 小时制，直到你在 SteamOS 或 Steam 中分别更改它们。"
+          }
+        }
+      }
+    },
+    "SteamOS has not enabled HID passthrough." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В SteamOS недоступна прямая передача HID."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS 未启用 HID 直通。"
           }
         }
       }
@@ -8878,6 +10126,22 @@
         }
       }
     },
+    "Storage" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Диски и папки"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存储"
+          }
+        }
+      }
+    },
     "Stream SteamOS and its games directly from this Mac. Off by default; only enabled hosts listen on the network." : {
       "localizations" : {
         "ru" : {
@@ -8890,22 +10154,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "直接从此 Mac 串流 SteamOS 及其游戏。默认关闭；仅在启用时监听网络。"
-          }
-        }
-      }
-    },
-    "Streaming" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Трансляция"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "串流"
           }
         }
       }
@@ -8965,18 +10213,18 @@
         }
       }
     },
-    "Suspend freezes SteamOS and the running game at once and keeps them in memory; click the Dock icon or Resume in the menu bar to continue where you left off. Suspended state is kept while FX Steam Launcher is running: quitting the app or restarting the Mac shuts SteamOS down." : {
+    "Suspend keeps SteamOS in memory. Quitting the launcher or restarting your Mac shuts SteamOS down." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Приостановка одновременно замораживает SteamOS и запущенную игру и сохраняет их в памяти; нажмите значок в Dock или «Возобновить» в строке меню, чтобы продолжить с места остановки. Приостановленное состояние сохраняется, пока работает FX Steam Launcher: при завершении приложения или перезапуске Mac SteamOS выключается."
+            "value" : "Приостановленная SteamOS остаётся в памяти. Выход из лаунчера или перезагрузка Mac выключит SteamOS."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "挂起会同时冻结 SteamOS 和正在运行的游戏，并将它们保留在内存中；点按程序坞图标或菜单栏中的“恢复”，即可从上次停止的位置继续。挂起状态仅在 FX Steam Launcher 运行期间保留：退出应用或重新启动 Mac 会关闭 SteamOS。"
+            "value" : "暂停会将 SteamOS 保留在内存中。退出启动器或重新启动 Mac 会关闭 SteamOS。"
           }
         }
       }
@@ -9041,6 +10289,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "切换后 Steam 和游戏将重建着色器缓存。"
+          }
+        }
+      }
+    },
+    "System" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Система"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统"
           }
         }
       }
@@ -9121,6 +10385,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 Mac 上拷贝的文本和图像可粘贴到 SteamOS（Ctrl+V），反之亦然；文本最大 1 MB，图像最大 16 MB。也支持桌面模式。"
+          }
+        }
+      }
+    },
+    "The DualSense HID device is unavailable." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HID-устройство DualSense недоступно."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DualSense 的 HID 设备不可用。"
           }
         }
       }
@@ -9655,6 +10935,22 @@
         }
       }
     },
+    "This also resets game profiles, mouse capture and the selected disk. The disk itself is not deleted." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Профили игр, захват мыши и выбор диска тоже сбросятся. Сам диск не удалится."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这也会重置游戏配置、鼠标捕获和磁盘选择。不会删除磁盘本身。"
+          }
+        }
+      }
+    },
     "This boot has no sound device." : {
       "localizations" : {
         "ru" : {
@@ -9838,18 +11134,50 @@
         }
       }
     },
-    "Turn on Share game statistics above to upload sessions and ratings" : {
+    "Turning off the network also disables SSH and Steam Remote Play." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Чтобы отправлять сеансы и оценки, включите «Делиться статистикой игр» выше"
+            "value" : "Без сети SSH и Steam Remote Play недоступны."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "开启上方的“共享游戏统计”才能上传会话和评分"
+            "value" : "关闭网络也会停用 SSH 和 Steam 远程畅玩。"
+          }
+        }
+      }
+    },
+    "Turning on sharing also sends sessions already recorded for games you share. Ratings are optional." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При включении обмена также отправляются уже записанные сеансы игр, которыми вы делитесь. Оценки необязательны."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用共享后，也会发送已记录的共享游戏会话。评分可选。"
+          }
+        }
+      }
+    },
+    "Unavailable" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Недоступно"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不可用"
           }
         }
       }
@@ -9866,22 +11194,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "撤销"
-          }
-        }
-      }
-    },
-    "Unknown game" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Неизвестная игра"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未知游戏"
           }
         }
       }
@@ -10091,6 +11403,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "用户"
+          }
+        }
+      }
+    },
+    "Using %@ instead of %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Используется %1$@ вместо %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 %1$@ 而非 %2$@"
           }
         }
       }
@@ -10336,6 +11664,22 @@
         }
       }
     },
+    "Votes: %lld" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Голосов: %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "评分人数：%lld"
+          }
+        }
+      }
+    },
     "Vulkan driver" : {
       "localizations" : {
         "ru" : {
@@ -10397,6 +11741,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请等待磁盘缩小完成。"
+          }
+        }
+      }
+    },
+    "Waiting for SteamOS" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ожидание SteamOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待 SteamOS"
           }
         }
       }
@@ -10627,18 +11987,19 @@
         }
       }
     },
-    "With KosmicKrisp, a draw whose shader is still compiling is left out of that frame instead of SteamOS waiting for it: no freezes, but an object or effect can be missing for a moment. Off: every draw waits, and a game's first run freezes while it compiles." : {
+    "With KosmicKrisp, objects or effects may briefly disappear while shaders compile." : {
+      "comment" : "Asynchronous shader compilation risk",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "С KosmicKrisp отрисовка, шейдер которой ещё компилируется, пропускается в этом кадре, а не ждёт его: игра не замирает, но объект или эффект может ненадолго пропасть. Если выключить, каждая отрисовка ждёт свой шейдер, и при первом запуске игра замирает на время компиляции."
+            "value" : "В KosmicKrisp при компиляции шейдеров объекты и эффекты могут ненадолго пропадать."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "使用 KosmicKrisp 时，着色器仍在编译的绘制会在该帧中跳过，SteamOS 不会等待它：画面不会卡住，但物体或效果可能短暂缺失。关闭后，每次绘制都会等待，游戏首次运行时会在编译期间卡住。"
+            "value" : "使用 KosmicKrisp 时，物体或效果可能会在编译着色器时短暂消失。"
           }
         }
       }
@@ -10788,18 +12149,18 @@
         }
       }
     },
-    "Your rating of a game, if you set one in Settings > Games." : {
+    "Your rating of a game, if you set one in Settings > My Games." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ваша оценка игры, если вы поставили её в «Настройки > Игры»."
+            "value" : "Ваша оценка игры, если вы поставили её в «Настройки > Мои игры»."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你对游戏的评分（如果你在“设置 > 游戏”中设置了）。"
+            "value" : "你对游戏的评分（如果你在“设置 > 我的游戏”中设置了）。"
           }
         }
       }
@@ -10849,22 +12210,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "另一个 SteamOS 磁盘正在使用下载缓存 %@ 创建：请等待创建完成或取消该操作"
-          }
-        }
-      }
-    },
-    "applies now" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "применяется сейчас"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "立即生效"
           }
         }
       }
@@ -11173,22 +12518,6 @@
         }
       }
     },
-    "last played %@" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "последний запуск %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上次游玩 %@"
-          }
-        }
-      }
-    },
     "memory unknown" : {
       "localizations" : {
         "ru" : {
@@ -11492,22 +12821,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已暂停"
-          }
-        }
-      }
-    },
-    "pointer follows the Mac cursor 1:1 (fixed)" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "указатель следует за курсором Mac 1:1 (фиксировано)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "指针与 Mac 光标 1:1 跟随（固定）"
           }
         }
       }

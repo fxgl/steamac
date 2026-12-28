@@ -19,7 +19,7 @@ every switch. The progress agent reports `focus desktop <w>x<h>` (the Plasma win
 keeps the relative pointer and maps it onto that window as gamescope scales it, and a boot straight
 into Desktop Mode (`steamos-session-select plasma-persistent`) reports `ready` when the desktop is up.
 
-**Keyboard layouts.** With Settings > General **Use the Mac's keyboard layouts in Desktop Mode** (on
+**Keyboard layouts.** With Settings → Launcher **Use the Mac's keyboard layouts in Desktop Mode** (on
 by default, applies now), Desktop Mode has the keyboard layouts enabled on the Mac, in the Input
 menu's order, and switches with the Mac's input source (Globe key, Control-Space). The launcher maps
 each to an XKB layout (`com.apple.keylayout.Russian` → `ru(mac)`, `RussianWin` → `ru(winkeys)`,

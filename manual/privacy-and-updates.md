@@ -8,8 +8,8 @@
 
 The launcher sends crash reports and a few errors to the developers' own Sentry server
 (`sentry.fxgam.es`, sentry-cocoa 9.30.0 SDK via SwiftPM). Enabled by default; disable it with the
-**Send crash reports and diagnostics** checkbox in Settings → General, or in the setup
-assistant's Set Up step (at first launch and from Settings → Advanced → Create New Disk…) (the “What is sent” link displays the list below). When disabled,
+**Send crash reports and diagnostics** checkbox in Settings → Help and Diagnostics, or in the setup
+assistant's Set Up step (at first launch and from Settings → SteamOS → Create New Disk…) (the “What is sent” link displays the list below). When disabled,
 the SDK does not start at all and makes no network connections (reports already saved on disk remain
 there and are not sent). For one launch: `--no-crash-reports` or `STEAMAC_SENTRY=0`.
 
@@ -118,7 +118,7 @@ Releases update themselves in the app (Sparkle); every other build checks GitHub
 offers the DMG. Both use the same window next to the VM window (not over it if there is room on screen;
 without taking focus — the keyboard and captured mouse remain with the VM), the app menu's **Check for
 Updates…** item (“Update Available: X.Y…” with a New badge once a version was found), and the **Check for
-updates at startup** checkbox in Settings → General (effective immediately).
+updates at startup** checkbox in Settings → Launcher (effective immediately).
 
 **In-app updates (releases).** A release (`dist.sh` puts the feed and its EdDSA public key into
 Info.plist) runs [Sparkle](https://sparkle-project.org) 2.10.1 (`Contents/Frameworks/Sparkle.framework`,
@@ -210,10 +210,10 @@ The service still accepts v1 (including previously saved sessions), storing its 
 Invalid v2 assignments are rejected with HTTP 400; valid ones are sorted by name, last duplicate wins.
 
 Every report is kept on this Mac (`~/Library/Application Support/es.fxgam.steamac/game-stats.json`,
-20 sessions per game) and listed in **Settings → Games**. Session reports and ratings are uploaded
+20 sessions per game) and listed in **Settings → My Games**. Session reports and ratings are uploaded
 only when **Share game statistics** is on. After the first game with a window, the launcher asks
 once in a window beside the VM window that does not take the keyboard or the captured mouse
-(**Share** / **Don't Share**); the switch in Settings → Games changes it at any time. While it is on,
+(**Share** / **Don't Share**); in **Settings → My Games**, expand **Statistics sharing** to change it at any time. While it is on,
 finished sessions and ratings go to the statistics service (`POST /v1/sessions`, `POST /v1/ratings`),
 sessions recorded earlier included. For a game whose **Share** box is off, no sessions are uploaded
 and the launcher requests withdrawal of any shared rating (`"rating": "none"`). The request omits
@@ -222,15 +222,17 @@ from older launchers too.
 
 Uploads go one at a time. On HTTP 400 or 413 the launcher stops retrying that report. If a rating
 change or withdrawal fails this way, the previous rating can still be public. Use **Retry Rating
-Change** in **Settings → Games** with global sharing on. You can leave the game's **Share** box
+Change** in the game’s card under **Settings → My Games**, with global sharing on. You can leave the game's **Share** box
 off to retry a withdrawal. Other failures are retried after 10 minutes, at the next session end
 or at the next boot.
 
-Recommendation lookups are separate from uploads. Opening **Settings → Games** never fetches
+Opening a game’s details requests player statistics only if both sharing switches are on. Otherwise **Compare with players** makes a one-time request without enabling sharing. Only the Steam App ID is sent for this comparison. The launcher matches the chip locally.
+
+At game launch, if global and per-game sharing are both on, the launcher requests a recommendation using the same Steam App ID and Mac hardware limits as a manual lookup. Opening **Settings → My Games** never fetches
 recommendations. Clicking **Get Recommendation** or **Retry** sends the game's Steam App ID and
 this Mac's RAM, GPU core count and performance core count to the statistics service, even if sharing
 is off. The answer's rating counts also feed that game's
-[Mac compatibility badge](settings.md#mac-compatibility-badge) until the tab is opened again; the
+[Mac compatibility badge](settings.md#mac-compatibility-badge) until the launcher quits; the
 badge sends nothing of its own and otherwise uses only your rating stored on this Mac.
 
 Privacy: no name, user or computer name, Steam account, files or arbitrary typed text (only the
@@ -248,15 +250,14 @@ RAM and performance cores each at most the given value; the API's `max_gpu_cores
 Mac's values (`?chip=…&gpu=…&ram=…&pcores=…`) and turns the filter on; the page remembers them.
 
 `GET /v1/games/<appid>` also returns `recommended` (or `null` if no profile qualifies).
-GPTK counts in statistics but not in profile recommendations: it requires selecting SteamMac D3DMetal in Steam.
+GPTK counts in statistics but is never recommended automatically: it requires a local Apple framework.
 It groups `(driver, gfx, env)` across all chips within the same My Mac filters, requiring at least
 two distinct installations across sessions or ratings and at least one “well” or “issues” rating: a
 window appearing is not evidence that the game plays (an error dialog opens one too, STEAMAC-C5);
 unknown graphics paths cannot win. Score = `(well + 0.5 × issues) / total ratings`; ties favor higher
 `launch_rate`, then lower `early_exit_rate`, with missing rates last and deterministic
 driver/graphics/env ordering after that. The result includes driver, graphics path, launch words,
-install/session counts, ratings, median average FPS and launch rate. The site and launcher show
-the recommendation, but it is never applied automatically.
+install/session counts, ratings, median average FPS and launch rate. Automatic can use the recommended graphics after the game exits. Launch options require **Apply**.
 
 Service: `services/game-stats` — a Cloudflare Worker with a D1 database (strict validation,
 idempotent session IDs, 30 POSTs per minute per address, a daily cap per install, aggregates

@@ -36,6 +36,10 @@ struct GPTK {
         return size != 0
     }()
 
+    static func restartReason(booted: Bool?) -> String? {
+        booted == false ? String(localized: "Restart the VM to use GPTK.") : nil
+    }
+
     var unavailableReason: String? {
         guard Self.validFramework(framework) else {
             return String(localized: "Choose a complete D3DMetal.framework from Apple’s Game Porting Toolkit.")

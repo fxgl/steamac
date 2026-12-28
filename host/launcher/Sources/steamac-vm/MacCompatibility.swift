@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// The Mac compatibility badge of a game in Settings > Games: one answer at a glance, built only from
-/// ratings the project already collects, never from Steam or other sources.
+/// The Mac compatibility badge on a game's page in Settings > My Games: one answer at a glance, built
+/// only from ratings the project already collects, never from Steam or other sources.
 ///
 /// Sources: the player's own rating on this Mac (game-stats.json: works offline and with sharing off)
-/// and, only after the player clicked Get Recommendation or Retry (GameRecommendations), the
-/// community ratings the statistics service returned for Macs that are not better than this one
-/// (`ratings` of GET /v1/games/<appid> with the My Mac filters). Nothing is fetched for the badge on
-/// its own. The rule (manual/settings.md, "Mac compatibility badge"):
+/// and the community ratings that came with a recommendation (GameRecommendations: Get Recommendation,
+/// or the start of a shared game) for Macs that are not better than this one (`ratings` of
+/// GET /v1/games/<appid> with the My Mac filters). Nothing is fetched for the badge on its own.
+/// The rule (manual/settings.md, "Mac compatibility badge"):
 ///  1. This Mac's rating, whatever others say: it comes from this very hardware and setup.
 ///  2. Any community rating (the service keeps one per install and game): the verdict the statistics
 ///     page shows for the same My Mac limits (docs/assets/games.js `verdict()`): the rating most
@@ -42,7 +42,7 @@ struct MacCompatibility: Equatable {
     /// The tooltip: which ratings the badge comes from.
     let reason: String
 
-    /// The rule above. `community` is nil until the player asked the service (and after the Games tab reopens).
+    /// The rule above. `community` is nil until this launcher run received a recommendation answer.
     static func tier(local: GameRating?, community: Ratings?) -> Tier {
         if let local { return tier(of: local) }
         guard let c = community, c.total > 0 else { return .notRated }

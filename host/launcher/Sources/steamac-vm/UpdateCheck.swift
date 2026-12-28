@@ -205,7 +205,7 @@ final class UpdateChecker {
             sparkle.checkInBackground()
             return
         }
-        guard LauncherSettings.shared.checkForUpdates else { log("update: startup check off (Settings > General)"); return }
+        guard LauncherSettings.shared.checkForUpdates else { log("update: startup check off (Settings > Launcher)"); return }
         let testURL = ProcessInfo.processInfo.environment[UpdateChecker.urlEnv].map { !$0.isEmpty } ?? false
         guard CrashReporting.buildKind != .development || testURL else {
             log("update: no startup check in development builds (menu Check for Updates… still works)")

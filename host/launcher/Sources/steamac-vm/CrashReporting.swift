@@ -232,7 +232,7 @@ enum CrashReporting {
             }
         }
         guard settings.sendCrashReports else {
-            log("crash reporting: off (Settings > General)")
+            log("crash reporting: off (Settings > Help and Diagnostics)")
             return
         }
         start()
@@ -297,7 +297,7 @@ enum CrashReporting {
     /// For reports: on / off and why.
     static var statusSummary: String {
         if let r = runOverride { return "off for this run (\(r))" }
-        return locked({ running }) ? "on" : "off (Settings > General)"
+        return locked({ running }) ? "on" : "off (Settings > Help and Diagnostics)"
     }
 
     /// Tags of this process plus, in the supervisor, the VM process's (run dir file); scrubbed
@@ -322,7 +322,7 @@ enum CrashReporting {
     /// in waitpid while a VM runs, so reports from the tap thread only check the setting.
     private static func followSetting() {
         guard configured, runOverride == nil, Thread.isMainThread else { return }
-        if settingAllows { start() } else { stop(reason: "Settings > General") }
+        if settingAllows { start() } else { stop(reason: "Settings > Help and Diagnostics") }
     }
 
     // MARK: tags

@@ -35,7 +35,9 @@ final class LauncherSettings: ObservableObject {
         case streamingHost
         // Advanced
         case cpus, memMiB, sshEnabled, sshPort, network, lanRemotePlay, diskImage, sharedFolder, sharedMount, sharedLibrary,
-             steamosBranch, steamClient, vulkanDriver, wmtr, wmtrLibrary, gptk, gptkFramework
+             steamosBranch, steamClient
+        // 3D
+        case gameEngine, vulkanDriver, wmtr, wmtrLibrary, gptk, gptkFramework
         // Shaders
         case shaderCacheGiB, asyncShaderCompile, shaderCompilesBackground
 
@@ -154,7 +156,7 @@ final class LauncherSettings: ObservableObject {
 
     /// Host Vulkan driver behind Venus: virglrenderer, in the VM process, opens its dylib
     /// (VKR_VULKAN_DRIVER, set by VM.start).
-    enum VulkanDriver: String, CaseIterable, Identifiable {
+    enum VulkanDriver: String, Codable, CaseIterable, Identifiable {
         /// MoltenVK with steamac's patches (host/moltenvk): every supported Mac; the default without KosmicKrisp.
         case moltenvk
         /// KosmicKrisp, Mesa's driver on Metal 4 (host/kosmickrisp): macOS 26 or newer, the default there.
@@ -176,8 +178,6 @@ final class LauncherSettings: ObservableObject {
             case .kosmickrisp: return String(localized: "Metal 4 · macOS 26+")
             }
         }
-
-        var title: String { String(localized: "\(name) · \(summary)") }
 
         var detail: String {
             let text: String
@@ -328,9 +328,11 @@ final class LauncherSettings: ObservableObject {
     private var bootSnapshot: [Key: String] = [:]
     private var loading = false
     @Published private(set) var profiles: [Int: GameProfile] = [:]
+    let recommendations = GameRecommendations()
     /// The effective boot driver, including a one-shot profile restart override.
     var bootedDriver: VulkanDriver?
     var bootedDXMT: Bool?
+    var bootedGPTK: Bool?
 
     // General
     @Published var showOverlay = true { didSet { save(.showOverlay, showOverlay) } }
@@ -429,6 +431,8 @@ final class LauncherSettings: ObservableObject {
     @Published var steamosBranch = "stable" { didSet { save(.steamosBranch, steamosBranch) } }
     /// Steam client of the next start (`steamac.steam_client=`).
     @Published var steamClient = SteamClient.deck { didSet { save(.steamClient, steamClient.rawValue) } }
+    /// nil follows per-title recommendations; this preference travels with profiles, not boot grants.
+    @Published var gameEngine: GuestGraphicsPath? { didSet { save(.gameEngine, gameEngine?.rawValue ?? "auto") } }
     /// Host Vulkan driver of the next start (VulkanDriver).
     @Published var vulkanDriver = VulkanDriver.preferred { didSet { save(.vulkanDriver, vulkanDriver.rawValue) } }
     /// Experimental wmtr context type (Wmtr) on the next start, and its executor library
@@ -539,7 +543,11 @@ final class LauncherSettings: ObservableObject {
             steamosBranch = "stable"
         }
         if let s = d.string(forKey: Key.steamClient.rawValue).flatMap(SteamClient.init(rawValue:)) { steamClient = s }
-        if let v = d.string(forKey: Key.vulkanDriver.rawValue).flatMap(VulkanDriver.init(rawValue:)) { vulkanDriver = v }
+        gameEngine = d.string(forKey: Key.gameEngine.rawValue).flatMap(GuestGraphicsPath.init(rawValue:))
+        if let v = d.string(forKey: Key.vulkanDriver.rawValue).flatMap(VulkanDriver.init(rawValue:)) {
+            vulkanDriver = v
+            if d.object(forKey: Key.gameEngine.rawValue) == nil { gameEngine = .vulkan }
+        }
         bool(.wmtr, &wmtr)
         string(.wmtrLibrary, &wmtrLibrary)
         bool(.gptk, &gptk)
@@ -630,6 +638,10 @@ final class LauncherSettings: ObservableObject {
         case .sharedLibrary: guard let b else { return false }; sharedLibrary = b
         case .steamosBranch: guard DiskCreator.branches.contains(text) else { return false }; steamosBranch = text
         case .steamClient: guard let v = SteamClient(rawValue: text) else { return false }; steamClient = v
+        case .gameEngine:
+            let engine = GuestGraphicsPath(rawValue: text)
+            guard engine != nil || text == "auto" else { return false }
+            gameEngine = engine
         case .vulkanDriver: guard let v = VulkanDriver(rawValue: text) else { return false }; vulkanDriver = v
         case .wmtr: guard let b else { return false }; wmtr = b
         case .wmtrLibrary: wmtrLibrary = text == "default" ? "" : text
@@ -641,6 +653,7 @@ final class LauncherSettings: ObservableObject {
 
     /// Restore every preference to its default (per-game entries included).
     func resetAll() {
+        recommendations.reset()
         for k in defaults.dictionaryRepresentation().keys
         where Key(rawValue: k) != nil || k.hasPrefix("autoCapture.") || k.hasPrefix("profile.") {
             defaults.removeObject(forKey: k)
@@ -673,6 +686,7 @@ final class LauncherSettings: ObservableObject {
         streamingHost = fresh.streamingHost
         diskImage = fresh.diskImage; sharedFolder = fresh.sharedFolder; sharedMount = fresh.sharedMount
         sharedLibrary = fresh.sharedLibrary; steamosBranch = fresh.steamosBranch; steamClient = fresh.steamClient
+        gameEngine = fresh.gameEngine
         vulkanDriver = fresh.vulkanDriver; wmtr = fresh.wmtr; wmtrLibrary = fresh.wmtrLibrary
         gptk = fresh.gptk; gptkFramework = fresh.gptkFramework
         loading = false
@@ -779,6 +793,7 @@ final class LauncherSettings: ObservableObject {
 
     /// Forget a game (name and per-game setting).
     func removeGame(_ appid: Int) {
+        recommendations.forget(appid)
         defaults.removeObject(forKey: "autoCapture.\(appid)")
         defaults.removeObject(forKey: "profile.\(appid)")
         var names = defaults.dictionary(forKey: Key.gameNames.rawValue) as? [String: String] ?? [:]

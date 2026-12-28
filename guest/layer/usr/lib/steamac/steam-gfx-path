@@ -1,19 +1,15 @@
 #!/bin/bash
 # steamac: graphics path for Proton games before Steam starts (ExecStartPre of steam.service: Steam is not running,
-# it rewrites config.vdf only when it exits). Kernel command line steamac.gfx=dxmt|vulkan, the launcher's Settings >
-# Advanced Allow DXMT.
-#   dxmt    steam-dxmt-tool builds the thin DXMT compatibility tools (symlinks into a stock Proton plus DXMT's
-#           files, no stock file written) whose payload the layer carries, then steam-compat-default maps the games
-#           whose profile selects DXMT to the best available one.
-#   vulkan  (or no steamac.gfx=, or no DXMT files) steam-compat-default removes its mappings.
-# Both: layers before the thin tools swapped DXMT into x86-64 Protons in place (DXVK's d3d11, dxgi, d3d10core, and
+# it rewrites config.vdf only when it exits). On a steamac.gfx=dxmt boot, steam-dxmt-tool builds thin
+# compatibility tools over stock Proton. The separate steam-compat-default hook maps games after staging.
+# On any boot, layers before the thin tools swapped DXMT into x86-64 Protons in place (DXVK's d3d11, dxgi, d3d10core, and
 # vkd3d-proton's d3d12, kept in $STATE/orig; winemetal next to Wine's builtins and in the prefix template; a
 # winemetal.dll placeholder in prefixes). That is undone here: Proton's own files go back byte for byte (from the
 # kept originals, else from the stock copies in $STATE/stock), the added files and placeholders go, and Proton
 # puts its DXVK back into each prefix. Idempotent.
 # Usage: steam-gfx-path
 # Test overrides: STEAMAC_CMDLINE, STEAMAC_STEAM_ROOT, STEAMAC_DXMT_DIR, STEAMAC_GFX_STATE,
-# STEAMAC_DXMT_TOOL and STEAMAC_COMPAT_DEFAULT (the helpers to run).
+# STEAMAC_DXMT_TOOL (the staging helper to run).
 set -uo pipefail
 
 CMDLINE=${STEAMAC_CMDLINE:-/proc/cmdline}
@@ -175,4 +171,3 @@ reconcile
 if [[ $mode == dxmt ]]; then
     "${STEAMAC_DXMT_TOOL:-$(dirname "$0")/steam-dxmt-tool}" || log "a DXMT tool update is deferred"
 fi
-"${STEAMAC_COMPAT_DEFAULT:-$(dirname "$0")/steam-compat-default}" "$mode" || log "compatibility tools left as they are"

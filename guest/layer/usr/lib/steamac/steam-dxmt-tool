@@ -183,16 +183,26 @@ def source_receipt(variant, source):
             "layout": {rel: sorted(p.name for p in (source / rel).iterdir()) for rel in ("",) + variant.real}}
 
 
-def available(variant, source, destination):
+def payload_receipt(variant, payload):
+    return {str(f.relative_to(payload)): digest(f) for f in payload_files(variant, payload)}
+
+
+def tool_files_present(variant, destination):
+    tool = destination / "tool"
+    paths = variant.required + ("run", MARK) + variant.winemetal_files()
+    paths += tuple("files/lib/wine/dxvk/" + variant.arch + "-windows/" + dll + ".dll" for dll in DXVK)
+    return (destination / "compatibilitytool.vdf").is_file() and all((tool / p).is_file() for p in paths)
+
+
+def available(variant, source, payload, destination):
     try:
-        receipt = json.loads((destination / RECEIPT).read_text())
-        if receipt.get("v") != RECEIPT_VERSION or receipt.get("variant") != variant.name \
-                or any(receipt.get(k) != v for k, v in source_receipt(variant, source.resolve()).items()):
+        if not managed(destination):
             return False
-        tool = destination / "tool"
-        paths = variant.required + ("run", MARK) + variant.winemetal_files()
-        paths += tuple("files/lib/wine/dxvk/" + variant.arch + "-windows/" + dll + ".dll" for dll in DXVK)
-        return (destination / "compatibilitytool.vdf").is_file() and all((tool / p).is_file() for p in paths)
+        receipt = json.loads((destination / RECEIPT).read_text())
+        return (receipt.get("v") == RECEIPT_VERSION and receipt.get("variant") == variant.name
+                and tool_files_present(variant, destination)
+                and all(receipt.get(k) == v for k, v in source_receipt(variant, source.resolve()).items())
+                and receipt.get("payload") == payload_receipt(variant, payload))
     except (OSError, ValueError, AttributeError):
         return False
 
@@ -264,14 +274,13 @@ def install(variant, source, payload, destination):
         remove_managed(destination)
         raise
     manifest = (source / "toolmanifest.vdf").read_text()
-    files = payload_files(variant, payload)
     receipt = {"v": RECEIPT_VERSION, "variant": variant.name, **stock,
-               "payload": {str(f.relative_to(payload)): digest(f) for f in files}}
+               "payload": payload_receipt(variant, payload)}
     existing = destination / RECEIPT
     if destination.exists():
         if not managed(destination):
             raise ValueError("refusing to replace an unmanaged compatibility tool: " + str(destination))
-        if existing.is_file() and json.loads(existing.read_text()) == receipt and available(variant, source, destination):
+        if existing.is_file() and json.loads(existing.read_text()) == receipt and tool_files_present(variant, destination):
             return False
         if in_use(destination):
             raise ValueError("close games using " + variant.display + " before updating it")
@@ -338,7 +347,8 @@ def main():
         if len(sys.argv) != 3 or sys.argv[2] not in VARIANTS:
             raise ValueError("usage: steam-dxmt-tool [--check " + "|".join(VARIANTS) + "]")
         variant = VARIANTS[sys.argv[2]]
-        sys.exit(0 if available(variant, *paths(variant)) else 1)
+        source, destination = paths(variant)
+        sys.exit(0 if available(variant, source, payload, destination) else 1)
     if len(sys.argv) != 1:
         raise ValueError("usage: steam-dxmt-tool [--check " + "|".join(VARIANTS) + "]")
     failed = False

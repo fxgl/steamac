@@ -8,7 +8,7 @@
 |---|---|
 | [Building from source](building.md) | Requirements, build scripts, creating the SteamOS disk, the DMG. |
 | [Using the launcher](using.md) | The app, uninstalling, languages, the Steam client, signing in. |
-| [Settings](settings.md) | Every tab of the Settings window and per-game profiles. |
+| [Settings](settings.md) | Settings sections, search, and per-game profiles. |
 | [Controllers](controllers.md) | Gamepads, DualSense passthrough, Steam Controller, mouse and keyboard. |
 | [Vulkan drivers](vulkan-drivers.md) | MoltenVK and KosmicKrisp: what each supports and how to switch. |
 | [Streaming and Remote Play](streaming.md) | LAN networking, Steam Remote Play and Moonlight. |

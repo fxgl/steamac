@@ -35,7 +35,7 @@ enum MetalHUD {
          "metal_hud_driver": driver.rawValue]
     }
 
-    static let crashWarning = String(localized: "Apple's Metal HUD can crash the VM with either MoltenVK or KosmicKrisp, even when the overlay is hidden. To measure guest display timing without the HUD, use Settings > General > Log frame-pacing statistics.")
+    static let crashWarning = String(localized: "Apple's Metal HUD can crash the VM with either MoltenVK or KosmicKrisp, even when the overlay is hidden. To measure guest display timing without the HUD, use Settings > Help and Diagnostics > Log frame-pacing statistics.")
     static let restartNote = String(localized: "Enabling requires a VM restart. Turning it off hides the overlay now; restart to unload Apple's HUD library.")
 
     @MainActor static func confirmEnable() -> Bool {

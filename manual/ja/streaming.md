@@ -7,7 +7,7 @@
 ## LAN ネットワークと Steam Remote Play
 
 通常のネットワークは gvproxy のユーザーモード NAT (SteamOS 内では `192.168.127.2`) を使います。LAN のブロードキャストは
-この NAT を越えません。**Settings → Advanced → LAN Remote Play** (次回起動時)、または
+この NAT を越えません。**Settings → Network and Streaming → LAN Remote Play** (次回起動時)、または
 `--lan-remote-play` で、ランチャー側の検出リレーと同じポート番号でのポート転送が有効になります:
 Mac からゲストへの UDP **27031–27036**、TCP **27036–27037** です。これは**デフォルトでオフ**です:
 有効にすると、SSH とは関係なく、Steam の Remote Play サービスが他のマシンに公開されます。
@@ -40,14 +40,14 @@ Mac の Steam クライアント自身が送る UDP 27036 のブロードキャ�
 
 ## Moonlight でのストリーミング
 
-**Settings → Streaming → Enable Moonlight streaming** で、内蔵の GameStream ホストが
+**Settings → Network and Streaming → Enable Moonlight streaming** で、内蔵の GameStream ホストが
 すぐに有効になります。これは**デフォルトでオフ**で、ウィンドウ表示の VM プロセスでのみ利用できます。信頼できるローカルネットワーク上の
 別のデバイスに [Moonlight](https://moonlight-stream.org/) をインストールし、
 macOS の **Local Network** へのアクセスと受信接続を許可して、Moonlight でこの Mac を選択します
 (または Mac の LAN アドレスを手動で追加します)。そのデバイスに表示される 4 桁の PIN を
 Mac のペアリングウィンドウに入力し、Moonlight で **SteamOS** を起動します。
 
-Streaming タブには、ホスト/セッションの状態と、ペアリング済みのデバイスとそのペアリング日が表示されます。
+**Moonlight** セクションには、ホスト/セッションの状態と、ペアリング済みのデバイスとそのペアリング日が表示されます。
 **Revoke** はデバイスのアクセス権を取り消し、現在のストリームを終了します。そのデバイスは再度ペアリングが必要です。
 **End stream** はアクセス権を取り消さずに現在のセッションを切断します。ストリーミングを無効にすると、
 待ち受けが閉じられ、セッションが終了します。VM のサスペンドや SteamOS のスリープでもストリーミングは止まり、
@@ -56,7 +56,7 @@ Streaming タブには、ホスト/セッションの状態と、ペアリング
 
 有効な間、Mac は TCP **47984, 47989** で待ち受け、セッション中は TCP **48010** / UDP
 **47998–48000** でも待ち受けます。Bonjour による検出には **_nvstream._tcp** を使います。これらの
-ポートをパブリックなインターネットに公開しないでください。これは **Advanced → LAN Remote Play** とは独立しており、
+ポートをパブリックなインターネットに公開しないでください。これは **Network and Streaming → LAN Remote Play** とは独立しており、
 Steam Link、ゲストの Steam Remote Play、仮想ディスプレイは必要ありません。
 
 ストリームに含まれるのは、表示中の DXMT ゲームレイヤーを含むゲストのディスプレイと、ゲストで再生される

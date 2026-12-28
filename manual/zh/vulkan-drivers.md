@@ -4,7 +4,7 @@
 
 ← [手册](README.md)
 
-Venus 背后的宿主 Vulkan 驱动在**设置 → 高级 → Vulkan 驱动**选择（下次启动生效），单次启动用 `--vulkan-driver moltenvk|kosmickrisp`。默认 Mac 与构建都有 KosmicKrisp 处用它
+Venus 背后的宿主 Vulkan 驱动在**设置 → 显示与图形 → 3D → MoltenVK / KosmicKrisp**选择（下次启动生效），单次启动用 `--vulkan-driver moltenvk|kosmickrisp`。默认 Mac 与构建都有 KosmicKrisp 处用它
 （macOS 26+、macOS 26+ 上构建），否则 MoltenVK；设置中选定则保持。virglrenderer
 运行时打开驱动（无 Vulkan loader）：启动器在虚拟机启动前设置 `VKR_VULKAN_DRIVER` 为
 `@rpath/libMoltenVK.dylib` 或 `@rpath/libvulkan_kosmickrisp.dylib`。启动覆盖层显示驱动（“Venus → KosmicKrisp”）；崩溃报告带 `vulkan_driver` 与驱动补丁版本。
@@ -47,7 +47,7 @@ VN_PERF=no_async_present,no_async_set_alloc bash -c 'exec "${@/launcher\/idTechL
 在 robustBufferAccess2 下，值在循环之后仍被使用的加载改为在赋值处清零，而不是在每次使用时套上引用循环内临时变量的边界检查（`use of undeclared identifier`，STEAMAC-CB/CF；`sentry-cb-robust-hoist.sh`）。
 每种不同的缓冲区/图像复制形态只记录一次（`[mvk-copy] shape`，每进程至多 128 种）；超出其 Metal 纹理或缓冲区范围的复制会记录日志并跳过，不再交给驱动（STEAMAC-5/D3/D4：编码纹理回读时在 AGX 内崩溃；具体是哪次复制尚不清楚；`REPRO_CASE=sentry-5-copy-range`）。
 
-**允许 DXMT（通过 Mac 的 Metal 运行 D3D11），实验性。** 设置 → 高级 →
+**允许 DXMT（通过 Mac 的 Metal 运行 D3D11），实验性。** 设置 → 显示与图形 → 3D → DXMT →
 **允许 DXMT（通过 Mac 的 Metal 运行 D3D11）**默认关闭，下次启动生效（单次启动用 `--wmtr-lib PATH` 或 `--no-wmtr`）。
 应用捆绑 `libwmtr_host.dylib`；客户机层包含 DXMT 的
 `{d3d11,dxgi,d3d10core,winemetal}.dll` 与 `winemetal.so`。若 macOS 无法提供 Metal drawable（例如图层尺寸为零或 drawable 超时），DXMT 会跳过该帧，而不是提交 `nil`（Metal 会因此断言并终止虚拟机，STEAMAC-98）；日志中有限次记录此事，渲染从下一个 drawable 继续。开启时，启动器提供 libkrun 的
@@ -55,7 +55,7 @@ wmtr virtio-gpu 上下文（补丁 0013，capset 30），并以 `steamac.gfx=dxm
 客户机的 `steam-dxmt-tool` 会在 Steam 启动前基于已安装的 Proton 构建轻量兼容工具：有可选 ARM64EC 载荷时，从 **Proton 11.0 (ARM64)** 构建 **SteamMac DXMT (ARM64EC)**；有 x86-64 载荷时，从 **Proton 10.0** 构建 **SteamMac DXMT (x86-64)**。ARM64EC 工具使用 DXMT 上游的 ARM64X DLL 与 AArch64 ELF 格式的 `winemetal.so`，让 Wine 与 DXMT 原生运行，FEX 只转换游戏的 x86-64 代码；x86-64 工具中 Wine 与 DXMT 均经 FEX 运行。每个轻量工具包含指向已安装 Proton 的符号链接、约 13 MB 的 DXMT 文件，以及私有前缀模板和需修复的条目，而不是完整的 1.9 GB 副本。不会写入任何原版 Proton 文件，因此在 Steam 中设为任意原版 Proton（包括 Proton 10.0）的游戏仍使用 DXVK，Proton 更新也直接通过链接生效。
 Proton 根据启动它时的路径确定自身目录，并在每次启动时把其 DXVK 组件复制到前缀中：工具中该位置上 DXMT 的 `d3d11`/`dxgi`/`d3d10core` 由此进入前缀；游戏改回 Steam 默认工具后，下次启动又会得到 DXVK。Wine 本身仍是原版；`winemetal` 通过 `WINEDLLPATH` 加载：Proton 11.0 从环境变量加入工具的 `dxmt/` 目录，而 Proton 10.0 自行把 `WINEDLLPATH` 设为工具自己的 `files/lib/wine`，因此 `winemetal` 放在那里，与指向原版内置库的链接并列。工具的 `run` 入口在游戏前缀中保留 `winemetal.dll` 条目，`files/lib/wine/.steamac-dxmt` 为游戏统计标记该工具。工具的 Proton 或载荷变化时，工具于 Steam 启动前重建；有游戏正在使用时推迟更新。源 Proton 被删除或不受支持时，托管工具不可用，映射会回退，而不会继续使用失效或不匹配的链接。即使原版 Proton 尚未首次运行，也会在私有前缀模板及需修复的条目中应用 SteamPipe 的空目录和只读权限修复（其他文件仅在需要修复权限时复制）。关闭后以 `steamac.gfx=vulkan` 启动。早期版本的层曾直接在 x86-64 Proton 中替换 DXMT；`steam-gfx-path` 会在每次启动时恢复这些 Proton 的原始文件。
 
-Steam 启动前，`steam-compat-default` **仅为配置中选择 DXMT 的游戏**写入单独的映射，优先级 250，且仅限启用 DXMT 的启动：有 ARM64EC 工具时指向它，否则指向 x86-64 工具。旧的仅 x86-64 载荷无法在 ARM64EC Wine 下初始化 winemetal；原生 PE DLL 与原生 Unix 库缺一不可。
+Steam 启动前，`steam-compat-default` **为默认或单独选择 DXMT 的游戏**写入单独的映射，优先级 250，且仅限启用 DXMT 的启动：有 ARM64EC 工具时指向它，否则指向 x86-64 工具。旧的仅 x86-64 载荷无法在 ARM64EC Wine 下初始化 winemetal；原生 PE DLL 与原生 Unix 库缺一不可。
 适用对象为未被用户指定兼容工具的已安装 Windows
 游戏（依据 `libraryfolders.vdf` 与 `appcache/appinfo.vdf`：类型为 game/demo/application，oslist 含 windows
 不含 linux）。其余游戏保持 Steam 默认工具 **Proton 11.0 ARM64**，使用 Venus 上的 DXVK/vkd3d-proton。
