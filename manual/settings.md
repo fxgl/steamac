@@ -25,11 +25,14 @@ over saved values, but only for that launch: the field displays “overridden by
 | Shaders | KosmicKrisp compilation indicator and progress, cache size and usage. **Clear** removes shaders last used by one game. **Clear Shader Cache…** removes all entries. If the launcher reports a failure, retry after other launchers finish writing. | **Compile shaders without stopping the game** |
 | Advanced | — | vCPU (`--cpus`), RAM (`--mem`), SSH enable/disable + port (`--ssh-port`, `--no-ssh`) and generated password, network (`--no-net`), disk image (`--disk`), Create New Disk…, Steam client (`--steam-client`, see [Steam client](using.md#steam-client)), Vulkan driver (`--vulkan-driver`, see [Vulkan drivers](vulkan-drivers.md#vulkan-drivers)), Allow DXMT (D3D11 on the Mac's Metal), experimental (`--wmtr-lib`, `--no-wmtr`, see [Vulkan drivers](vulkan-drivers.md#vulkan-drivers)), shared folder + mount point in SteamOS + use as a Steam library (`--share`, `--share-mount`, `--no-share`, `--share-library`, `--no-share-library`, see [Shared folder](clipboard-and-shared-folder.md#shared-folder)) |
 
-**Display → Frame generation** offers Off, 2×, 4× and 8× for supported SDR games using DXMT on
-macOS 26 or later. Restart the VM to apply the setting. MetalFX generates the midpoint.
-At 4× and 8×, VideoToolbox supplies the other intermediate frames at up to 1080p-equivalent input.
-Actual rates depend on game cadence, GPU headroom and the display refresh rate. The Metal
-Performance HUD reports presentation on the game layer and shows its Frame Interpolator section
+**Display → Frame generation** (off by default) shows a MetalFX frame between every two frames of an
+SDR game using DXMT on macOS 26 or later. Restart the VM to apply the setting. It works while the
+display refresh rate is at least twice the game's frame rate: up to 60 fps on a 120 Hz screen, up to
+30 fps on a 60 Hz one. Faster games are shown as they are. A real frame waits for the generated one
+before it, which adds about half a rendered frame of input lag. MetalFX takes GPU time, so a game that
+already uses the whole GPU renders fewer frames of its own. DXMT passes on only the finished
+picture, without depth or motion vectors, so fast motion and the game's interface can show artifacts.
+The Metal Performance HUD reports presentation on the game layer and shows its Frame Interpolator section
 when MetalFX is active. SteamAC’s game statistics continue to measure the game’s render rate.
 Frame generation pauses for VR and active streaming capture.
 

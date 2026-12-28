@@ -19,7 +19,6 @@ INC = -Iinclude -Isrc -I../host/vrhost/include -I../guest/vr/include -I$(WINEMET
 CFLAGS = -O2 -g -Wall -Wno-unused-function $(INC)
 FRAMEWORKS = -framework Foundation -framework Metal -framework MetalFX -framework QuartzCore -framework Cocoa \
              -framework CoreGraphics -framework ColorSync -framework CoreFoundation -framework IOSurface
-FRAMEGEN_FRAMEWORKS = -framework MetalFX -framework VideoToolbox -framework CoreMedia -framework CoreVideo
 LLVM_LIBS = -L$(LLVM)/lib -lLLVMPasses -lLLVMTarget -lLLVMObjCARCOpts -lLLVMCoroutines -lLLVMipo \
   -lLLVMInstrumentation -lLLVMVectorize -lLLVMLinker -lLLVMIRReader -lLLVMAsmParser -lLLVMFrontendOpenMP \
   -lLLVMScalarOpts -lLLVMInstCombine -lLLVMAggressiveInstCombine -lLLVMTransformUtils -lLLVMBitWriter \
@@ -62,7 +61,7 @@ $(OUT)/wmtr_store.o: $(STORE_INPUTS) | $(OUT)
 
 host: $(OUT)/libwmtr_host.dylib
 $(OUT)/libwmtr_host.dylib: $(OUT)/wmtr_host.o $(OUT)/wmtr_framegen.o $(OUT)/wmtr_vr.o $(OUT)/wmtr_store.o $(OUT)/winemetal_unix.o $(OUT)/cache.o $(AIRCONV)
-	$(CC) -dynamiclib -install_name @rpath/libwmtr_host.dylib -o $@ $^ $(LLVM_LIBS) $(FRAMEWORKS) $(FRAMEGEN_FRAMEWORKS) -lsqlite3
+	$(CC) -dynamiclib -install_name @rpath/libwmtr_host.dylib -o $@ $^ $(LLVM_LIBS) $(FRAMEWORKS) -lsqlite3
 	codesign -s - -f $@
 
 test: $(OUT)/wmtr_framegen_test $(OUT)/wmtr_loopback $(OUT)/wmtr_present_test $(OUT)/wmtr_spin_test $(OUT)/wmtr_lifetime_test $(OUT)/wmtr_dxmt_test $(OUT)/dxmt_test.metallib
@@ -75,9 +74,9 @@ test: $(OUT)/wmtr_framegen_test $(OUT)/wmtr_loopback $(OUT)/wmtr_present_test $(
 	./$(OUT)/wmtr_lifetime_test
 	./$(OUT)/wmtr_dxmt_test $(OUT)/dxmt_test.metallib
 $(OUT)/wmtr_framegen_test: tests/wmtr_framegen_test.m $(OUT)/wmtr_framegen.o
-	$(CC) $(CFLAGS) -fobjc-arc -o $@ $^ $(FRAMEWORKS) $(FRAMEGEN_FRAMEWORKS)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $^ $(FRAMEWORKS)
 $(OUT)/wmtr_lifetime_test: tests/wmtr_lifetime_test.m $(HOST_INPUTS) $(VR_INPUTS) $(STORE_INPUTS) $(OUT)/wmtr_framegen.o | $(OUT)
-	$(CC) $(CFLAGS) -o $@ tests/wmtr_lifetime_test.m src/wmtr_vr.m src/wmtr_store.m $(OUT)/wmtr_framegen.o -framework Foundation -framework Metal -framework Cocoa -framework QuartzCore -framework IOSurface $(FRAMEGEN_FRAMEWORKS)
+	$(CC) $(CFLAGS) -o $@ tests/wmtr_lifetime_test.m src/wmtr_vr.m src/wmtr_store.m $(OUT)/wmtr_framegen.o -framework Foundation -framework Metal -framework Cocoa -framework QuartzCore -framework IOSurface -framework MetalFX
 $(OUT)/wmtr_spin_test: tests/wmtr_spin_test.c include/wmtr_spin.h | $(OUT)
 	$(CC) -O2 -Wall $(INC) -o $@ tests/wmtr_spin_test.c -lpthread
 $(OUT)/wmtr_present_test: tests/wmtr_present_test.m $(OUT)/libwmtr_host.dylib
@@ -89,7 +88,7 @@ $(OUT)/wmtr_dxmt_test: tests/wmtr_dxmt_test.m tests/dxmt-shim/wineunixlib.h $(CL
 $(OUT)/dxmt_test.metallib: tests/dxmt_test.metal | $(OUT)
 	xcrun -sdk macosx metal -o $@ $<
 $(OUT)/wmtr_loopback: tests/wmtr_loopback.m $(HOST_INPUTS) $(VR_INPUTS) $(STORE_INPUTS) $(CLIENT_INPUTS) $(OUT)/wmtr_framegen.o | $(OUT)
-	$(CC) $(CFLAGS) -DWMTR_TESTING -o $@ tests/wmtr_loopback.m src/wmtr_host.m src/wmtr_vr.m src/wmtr_store.m src/wmtr_client.c $(OUT)/wmtr_framegen.o -framework Foundation -framework Metal -framework Cocoa -framework QuartzCore -framework IOSurface $(FRAMEGEN_FRAMEWORKS)
+	$(CC) $(CFLAGS) -DWMTR_TESTING -o $@ tests/wmtr_loopback.m src/wmtr_host.m src/wmtr_vr.m src/wmtr_store.m src/wmtr_client.c $(OUT)/wmtr_framegen.o -framework Foundation -framework Metal -framework Cocoa -framework QuartzCore -framework IOSurface -framework MetalFX
 
 # -mtls-dialect=gnu: newer GCC defaults to TLS descriptors, which need GLIBC_ABI_GNU2_TLS (absent in the
 # Steam Runtime's and the FEX rootfs's glibc), so the unixlib would not load

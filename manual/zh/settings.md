@@ -22,9 +22,10 @@
 | 着色器 | KosmicKrisp 编译进度提示、缓存大小和用量。**清除**会移除最后由该游戏使用的着色器。**清除着色器缓存…** 会移除所有条目。若清除失败，请等其他启动器写入完毕后重试。 | **编译着色器时不暂停游戏** |
 | 高级 | — | vCPU（`--cpus`）、内存（`--mem`）、SSH 开关 + 端口（`--ssh-port`、`--no-ssh`）与生成密码、网络（`--no-net`）、磁盘映像（`--disk`）、新建磁盘…、Steam 客户端（`--steam-client`，见[Steam 客户端](using.md#steam-客户端)）、Vulkan 驱动（`--vulkan-driver`，见[Vulkan 驱动](vulkan-drivers.md#vulkan-驱动)）、允许 DXMT（通过 Mac 的 Metal 运行 D3D11），实验性（`--wmtr-lib`、`--no-wmtr`，见[Vulkan 驱动](vulkan-drivers.md#vulkan-驱动)）、共享文件夹 + SteamOS 中的挂载点 + 用作 Steam 库（`--share`、`--share-mount`、`--no-share`、`--share-library`、`--no-share-library`，见[共享文件夹](clipboard-and-shared-folder.md#共享文件夹)） |
 
-**显示 → 帧生成**为 macOS 26 或更高版本上使用 DXMT 的 SDR 游戏提供关闭、2×、4× 和 8×。
-重启虚拟机后生效。MetalFX 生成正中间的一帧，4× 和 8× 的其他中间帧由 VideoToolbox 生成。
-实际倍率取决于游戏帧率、GPU 余量和显示器刷新率。Metal 性能 HUD 显示呈现帧率，并在 MetalFX
+**显示 → 帧生成**（默认关闭）在 macOS 26 或更高版本上，为使用 DXMT 的 SDR 游戏在每两帧之间显示一个
+MetalFX 生成的帧。重启虚拟机后生效。仅当显示器刷新率至少为游戏帧率的两倍时工作：120 Hz 屏幕上最高 60 fps，
+60 Hz 屏幕上最高 30 fps；更快的游戏按原样显示。真实帧要等它之前的生成帧显示完，因此输入延迟约增加半个渲染帧。
+MetalFX 会占用 GPU 时间，因此已占满 GPU 的游戏自身渲染的帧会减少。DXMT 只提供最终画面，没有深度和运动矢量，所以快速运动和游戏界面可能出现瑕疵。Metal 性能 HUD 显示呈现帧率，并在 MetalFX
 启用时显示 Frame Interpolator 区域。VR 和串流捕获期间暂停帧生成。
 
 **显示 → 全屏时使用刘海后方的区域**（默认关）将在下次进入全屏时生效。在带刘海的 MacBook 内建显示屏上，

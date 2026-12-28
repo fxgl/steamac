@@ -1,21 +1,19 @@
 #import <AppKit/AppKit.h>
 #import <MetalFX/MetalFX.h>
-#import <VideoToolbox/VideoToolbox.h>
 #import "wmtr_framegen.h"
 #include <assert.h>
 
 static void testCadence(void) {
-    assert(wmtr_framegen_factor(1, 1.0/15, 120) == 1);
-    assert(wmtr_framegen_factor(2, 1.0/60, 120) == 2);
-    assert(wmtr_framegen_factor(8, 1.0/60, 120) == 2);
-    assert(wmtr_framegen_factor(8, 1.0/30, 120) == 4);
-    assert(wmtr_framegen_factor(8, 1.0/15, 120) == 8);
-    assert(wmtr_framegen_factor(4, 1.0/120, 120) == 1);
-    assert(wmtr_framegen_factor(8, 0.4, 120) == 1);
-    assert(wmtr_framegen_factor(8, NAN, 120) == 1);
+    assert(wmtr_framegen_fits(1.0/30, 60));
+    assert(wmtr_framegen_fits(1.0/60, 120));
+    assert(!wmtr_framegen_fits(1.0/60, 60));
+    assert(!wmtr_framegen_fits(1.0/80, 120));
+    assert(!wmtr_framegen_fits(0.4, 120));
+    assert(!wmtr_framegen_fits(0, 120));
+    assert(!wmtr_framegen_fits(NAN, 120));
 }
 
-static void testWindow(unsigned factor) {
+static void testWindow(void) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 640, 360)
@@ -26,6 +24,7 @@ static void testWindow(unsigned factor) {
     CAMetalLayer *layer = [CAMetalLayer layer];
     layer.device = MTLCreateSystemDefaultDevice();
     layer.framebufferOnly = NO;
+    layer.displaySyncEnabled = NO; // as DXMT's presenter sets it
     layer.drawableSize = CGSizeMake(640, 360);
     layer.frame = view.bounds;
     view.layer = layer;
@@ -34,8 +33,8 @@ static void testWindow(unsigned factor) {
     wmtr_framegen_attach(layer, window);
     double rate = window.screen.maximumFramesPerSecond;
     if (rate <= 0) rate = 60;
-    // Give the batch time to complete on any display with at least 60 Hz.
-    const double interval = fmin(0.105, (factor + 1) / rate);
+    // Leave room for the generated frame on any display with at least 60 Hz.
+    const double interval = 3 / rate;
     id<MTLCommandQueue> gameQueue = [layer.device newCommandQueue];
     for (unsigned i = 0; i < 145; ++i) {
         @autoreleasepool {
@@ -74,15 +73,13 @@ static void testWindow(unsigned factor) {
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         testCadence();
-        if (argc < 2) return 0;
+        if (argc < 2 || strcmp(argv[1], "window")) return 0;
         if (@available(macOS 26, *)) {
             id<MTLDevice> device = MTLCreateSystemDefaultDevice();
             if (![MTLFXFrameInterpolatorDescriptor supportsDevice:device]) return 77;
-            unsigned factor = (unsigned)atoi(argv[1]);
-            if (factor > 2 && ![VTLowLatencyFrameInterpolationConfiguration isSupported]) return 77;
-            setenv("STEAMAC_FRAME_GENERATION", argv[1], 1);
+            setenv("STEAMAC_FRAME_GENERATION", "1", 1);
             setenv("WMTR_PRESENT_TRACE", "1", 1);
-            testWindow(factor);
+            testWindow();
             return 0;
         }
         return 77;

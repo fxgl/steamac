@@ -25,17 +25,11 @@ enum SettingsSelfTest {
             else { unsetenv("STEAMAC_DEFAULTS_DOMAIN") }
         }
         var failures: [String] = []
-        if settings.frameGeneration != .off { failures.append("frame generation: default must be off") }
+        if settings.frameGeneration { failures.append("frame generation: default must be off") }
         settings.noteBoot(overrides: [:], autoCapture: nil)
-        for mode in LauncherSettings.FrameGeneration.allCases.dropFirst() {
-            if !settings.set("frameGeneration", String(mode.rawValue)) || LauncherSettings().frameGeneration != mode {
-                failures.append("frame generation: failed to persist \(mode)")
-            }
-        }
-        if !settings.restartPending { failures.append("frame generation: restart not offered for a new mode") }
-        if settings.set("frameGeneration", "3") { failures.append("frame generation: accepted unsupported multiplier") }
-        settings.defaults.set(3, forKey: LauncherSettings.Key.frameGeneration.rawValue)
-        if LauncherSettings().frameGeneration != .off { failures.append("frame generation: invalid stored mode did not turn off") }
+        settings.frameGeneration = true
+        if !LauncherSettings().frameGeneration { failures.append("frame generation: not persisted") }
+        if !settings.restartPending { failures.append("frame generation: restart not offered") }
         return failures
     }
 

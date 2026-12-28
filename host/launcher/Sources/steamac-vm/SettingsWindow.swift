@@ -724,24 +724,10 @@ private struct DisplayTab: View {
                            now: true)
                 }
                 .disabled(!Renderer.superResolutionSupported && !settings.superResolution)
-                let modes = LauncherSettings.FrameGeneration.allCases
-                VStack(alignment: .leading, spacing: 5) {
+                Toggle(isOn: $settings.frameGeneration) {
                     Label2(title: "Frame generation",
-                           detail: String(localized: "SDR DXMT games on macOS 26 or later. 2× uses MetalFX. 4× and 8× use VideoToolbox and may fall back to a lower multiplier based on the screen’s refresh rate."),
+                           detail: String(localized: "MetalFX adds a frame between every two frames of SDR games on DXMT (macOS 26 or later). The screen's refresh rate must be at least twice the game's frame rate. Adds input lag."),
                            now: false, key: .frameGeneration)
-                    Slider(value: Binding(get: { Double(modes.firstIndex(of: settings.frameGeneration) ?? 0) },
-                                          set: { settings.frameGeneration = modes[Int($0.rounded())] }),
-                           in: 0...3, step: 1)
-                        .accessibilityLabel(Text("Frame generation"))
-                        .accessibilityValue(Text(verbatim: settings.frameGeneration.title))
-                    HStack {
-                        ForEach(modes, id: \.rawValue) { mode in
-                            if mode != modes.first { Spacer() }
-                            Text(verbatim: mode.title).foregroundStyle(.secondary)
-                        }
-                    }
-                    .font(.caption)
-                    .accessibilityHidden(true)
                 }
             }
         }

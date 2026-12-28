@@ -255,7 +255,7 @@ final class VM {
             setenv("STEAMAC_WMTR", "1", 1)
             setenv("STEAMAC_WMTR_LIB", lib, 1)
             setenv("WMTR_PRESENT", "overlay", 1)
-            setenv("STEAMAC_FRAME_GENERATION", String(LauncherSettings.shared.frameGeneration.rawValue), 1)
+            setenv("STEAMAC_FRAME_GENERATION", LauncherSettings.shared.frameGeneration ? "1" : "0", 1)
             // DXMT frames bypass scanout 0; read their presents for game stats.
             if let runDir = Supervisor.runDir { WmtrFrameFeed.start(in: runDir) }
             log("gpu: wmtr context type offered (experimental), executor \(lib)")

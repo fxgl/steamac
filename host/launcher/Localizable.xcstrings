@@ -1078,22 +1078,6 @@
         }
       }
     },
-    "SDR DXMT games on macOS 26 or later. 2× uses MetalFX. 4× and 8× use VideoToolbox and may fall back to a lower multiplier based on the screen’s refresh rate." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Для SDR-игр с DXMT на macOS 26 или новее. В режиме 2× используется MetalFX. В режимах 4× и 8× используется VideoToolbox, а множитель может снижаться с учётом частоты обновления экрана."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "适用于 macOS 26 或更高版本上的 SDR DXMT 游戏。2× 使用 MetalFX，4× 和 8× 使用 VideoToolbox。实际倍率可能随屏幕刷新率降低。"
-          }
-        }
-      }
-    },
     "Small" : {
       "localizations" : {
         "ru" : {
@@ -5066,6 +5050,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Metal 性能 HUD"
+          }
+        }
+      }
+    },
+    "MetalFX adds a frame between every two frames of SDR games on DXMT (macOS 26 or later). The screen's refresh rate must be at least twice the game's frame rate. Adds input lag." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MetalFX добавляет кадр между каждыми двумя кадрами SDR-игр с DXMT (macOS 26 или новее). Частота обновления экрана должна быть хотя бы вдвое выше частоты кадров игры. Увеличивает задержку ввода."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MetalFX 在使用 DXMT 的 SDR 游戏的每两帧之间插入一帧（macOS 26 或更高版本）。屏幕刷新率至少应为游戏帧率的两倍。会增加输入延迟。"
           }
         }
       }

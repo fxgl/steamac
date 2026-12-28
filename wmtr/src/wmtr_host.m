@@ -1108,6 +1108,7 @@ host_call(struct wmtr_host *h, uint16_t call, uint8_t *params, const struct wmtr
       return STATUS_SUCCESS;
     wmtr_framegen_trace(drawable, duration, NO);
   }
+  if (call == 67) wmtr_framegen_wait((CAMetalLayer *)((struct unixcall_generic_obj_obj_ret *)params)->handle);
   NTSTATUS st = f(params);
   if (st == STATUS_SUCCESS && call == 67 && !((struct unixcall_generic_obj_obj_ret *)params)->ret &&
       atomic_load_explicit(&h->missing_drawable_logs, memory_order_relaxed) < 4 &&

@@ -82,19 +82,6 @@ final class LauncherSettings: ObservableObject {
         var id: String { rawValue }
     }
 
-    enum FrameGeneration: Int, CaseIterable {
-        case off = 1, x2 = 2, x4 = 4, x8 = 8
-
-        var title: String {
-            switch self {
-            case .off: return String(localized: "Off")
-            case .x2: return "2×"
-            case .x4: return "4×"
-            case .x8: return "8×"
-            }
-        }
-    }
-
     enum Latency: String, CaseIterable, Identifiable {
         case low, normal, safe
         var id: String { rawValue }
@@ -390,7 +377,8 @@ final class LauncherSettings: ObservableObject {
     @Published var metalHUD = false { didSet { save(.metalHUD, metalHUD) } }
     /// MetalFX spatial upscaling of the guest picture to the window's pixel size (Renderer); applies now.
     @Published var superResolution = false { didSet { save(.superResolution, superResolution) } }
-    @Published var frameGeneration = FrameGeneration.off { didSet { save(.frameGeneration, frameGeneration.rawValue) } }
+    /// MetalFX frame interpolation of DXMT game layers (wmtr_framegen.m); read when the VM starts.
+    @Published var frameGeneration = false { didSet { save(.frameGeneration, frameGeneration) } }
     /// Full screen covers the strip beside and behind the camera housing (VMWindow); read each
     /// time the window enters full screen.
     @Published var fullscreenBehindNotch = false { didSet { save(.fullscreenBehindNotch, fullscreenBehindNotch) } }
@@ -519,7 +507,7 @@ final class LauncherSettings: ObservableObject {
         bool(.retinaResolution, &retinaResolution)
         bool(.metalHUD, &metalHUD)
         bool(.superResolution, &superResolution)
-        frameGeneration = FrameGeneration(rawValue: d.integer(forKey: Key.frameGeneration.rawValue)) ?? .off
+        bool(.frameGeneration, &frameGeneration)
         bool(.fullscreenBehindNotch, &fullscreenBehindNotch)
         if let height = d.object(forKey: Key.cursorSize.rawValue) as? Int,
            let size = CursorSize(rawValue: height) { cursorSize = size }
@@ -614,7 +602,7 @@ final class LauncherSettings: ObservableObject {
         case .retinaResolution: guard let b else { return false }; retinaResolution = b
         case .metalHUD: guard let b else { return false }; metalHUD = b
         case .superResolution: guard let b else { return false }; superResolution = b
-        case .frameGeneration: guard let i, let mode = FrameGeneration(rawValue: i) else { return false }; frameGeneration = mode
+        case .frameGeneration: guard let b else { return false }; frameGeneration = b
         case .fullscreenBehindNotch: guard let b else { return false }; fullscreenBehindNotch = b
         case .autoCaptureGames: guard let b else { return false }; autoCaptureGames = b
         case .cursorSize:
@@ -722,7 +710,7 @@ final class LauncherSettings: ObservableObject {
             .fixedWidthMM: dpiSource == .mm ? fixedWidthMM : 0, .fixedHeightMM: dpiSource == .mm ? fixedHeightMM : 0,
             .refreshRate: refreshRate, .windowWidth: windowWidth, .windowHeight: windowHeight,
             .windowSizePreset: windowSizePreset, .retinaResolution: retinaResolution, .metalHUD: metalHUD,
-            .frameGeneration: frameGeneration.rawValue,
+            .frameGeneration: frameGeneration,
             .cursorSize: cursorSize.rawValue,
             .soundEnabled: soundEnabled, .cpus: cpus, .memMiB: memMiB, .sshEnabled: sshEnabled, .sshPort: sshPort,
             .network: network, .lanRemotePlay: lanRemotePlay,
