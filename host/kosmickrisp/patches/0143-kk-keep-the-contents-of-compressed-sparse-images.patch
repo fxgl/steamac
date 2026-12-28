@@ -1,0 +1,306 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: keep the contents of block-compressed sparse images (#224)
+
+TRANSFER_DST usage becomes MTLTextureUsageShaderWrite, and a placement
+sparse texture in a BC format with it loses the copies into it: all 52 BC
+images of the reporter's test read back wrong (M3 Pro, macOS 27.2), and
+Forza Horizon 6 drew noise. 0079 has the same for depth. Leave the usage out:
+shaders cannot write such an image, and copies are blits.
+
+A texture whose level 0 is a single block still loses its smaller levels.
+Give it storage of its own; binding its page does nothing and unbinding it
+zeroes the layer.
+
+Both causes were found by Highball's 0003-compressed-texture-usage and
+0008-sparse-one-block-compressed-textures
+(github.com/gauthierpiarrette/highball-engine), reported by AsherAntrim.
+Needs 0142: the images are read-only now and mix with storage ones.
+
+REPRO_CASE=sparse-streaming.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/bridge/mtl_device.h b/src/kosmickrisp/bridge/mtl_device.h
+--- a/src/kosmickrisp/bridge/mtl_device.h
++++ b/src/kosmickrisp/bridge/mtl_device.h
+@@ -72,6 +72,12 @@
+ mtl_buffer *mtl_new_placement_sparse_buffer(mtl_device *device,
+                                             uint64_t size_B);
+ 
++/* Private resources with storage of their own, outside any heap. Metal
++ * zeroes the buffer. */
++mtl_texture *mtl_new_private_texture(mtl_device *device,
++                                     struct kk_image_layout *layout);
++mtl_buffer *mtl_new_private_buffer(mtl_device *device, uint64_t size_B);
++
+ /* Resource creation */
+ mtl_buffer *mtl_new_buffer_with_bytes_no_copy(mtl_device *device, void *ptr,
+                                               uint64_t size_B);
+diff --git a/src/kosmickrisp/bridge/mtl_device.m b/src/kosmickrisp/bridge/mtl_device.m
+--- a/src/kosmickrisp/bridge/mtl_device.m
++++ b/src/kosmickrisp/bridge/mtl_device.m
+@@ -383,6 +383,29 @@
+    }
+ }
+ 
++mtl_texture *
++mtl_new_private_texture(mtl_device *device, struct kk_image_layout *layout)
++{
++   @autoreleasepool {
++      id<MTLDevice> dev = (id<MTLDevice>)device;
++      MTLTextureDescriptor *descriptor = [mtl_new_texture_descriptor(layout) autorelease];
++      descriptor.resourceOptions = MTLResourceStorageModePrivate |
++                                   MTLResourceHazardTrackingModeUntracked;
++      return [dev newTextureWithDescriptor:descriptor];
++   }
++}
++
++mtl_buffer *
++mtl_new_private_buffer(mtl_device *device, uint64_t size_B)
++{
++   @autoreleasepool {
++      id<MTLDevice> dev = (id<MTLDevice>)device;
++      return [dev newBufferWithLength:size_B
++                              options:MTLResourceStorageModePrivate |
++                                      MTLResourceHazardTrackingModeUntracked];
++   }
++}
++
+ /* Resource creation */
+ mtl_buffer *
+ mtl_new_buffer_with_bytes_no_copy(mtl_device *device, void* ptr,
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_device.c b/src/kosmickrisp/bridge/stubs/mtl_device.c
+--- a/src/kosmickrisp/bridge/stubs/mtl_device.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_device.c
+@@ -175,6 +175,18 @@
+    return NULL;
+ }
+ 
++mtl_texture *
++mtl_new_private_texture(mtl_device *device, struct kk_image_layout *layout)
++{
++   return NULL;
++}
++
++mtl_buffer *
++mtl_new_private_buffer(mtl_device *device, uint64_t size_B)
++{
++   return NULL;
++}
++
+ /* Resource creation */
+ mtl_buffer *
+ mtl_new_buffer_with_bytes_no_copy(mtl_device *device, void *ptr,
+diff --git a/src/kosmickrisp/vulkan/kk_image.h b/src/kosmickrisp/vulkan/kk_image.h
+--- a/src/kosmickrisp/vulkan/kk_image.h
++++ b/src/kosmickrisp/vulkan/kk_image.h
+@@ -69,6 +69,8 @@
+    /* Tiles of each level below mtl_tail_level */
+    VkExtent3D level_tiles[KK_MAX_MIP_LEVELS];
+    uint64_t layer_pages;
++   /* The texture has storage of its own, see kk_sparse_image_needs_storage */
++   bool own_storage;
+ };
+ 
+ struct kk_image {
+diff --git a/src/kosmickrisp/vulkan/kk_image_layout.c b/src/kosmickrisp/vulkan/kk_image_layout.c
+--- a/src/kosmickrisp/vulkan/kk_image_layout.c
++++ b/src/kosmickrisp/vulkan/kk_image_layout.c
+@@ -298,9 +298,13 @@
+    /* Work around an M5 hardware bug where placement-sparse depth textures
+     * silently drop render-pass stores if ShaderWrite is enabled. This is safe
+     * to clear because depth formats lack storage-image support anyway.
++    *
++    * Block-compressed ones lose copies with it (#224). Nothing writes them
++    * but copies, which are blits: sparse images have no block texel views.
+     */
+    if ((image->create_flags & VK_IMAGE_CREATE_SPARSE_BINDING_BIT) &&
+-       util_format_is_depth_or_stencil(format))
++       (util_format_is_depth_or_stencil(format) ||
++        util_format_is_compressed(format)))
+       layout->usage &= ~MTL_TEXTURE_USAGE_SHADER_WRITE;
+ 
+    if (layout->linear) {
+diff --git a/src/kosmickrisp/vulkan/kk_queue.h b/src/kosmickrisp/vulkan/kk_queue.h
+--- a/src/kosmickrisp/vulkan/kk_queue.h
++++ b/src/kosmickrisp/vulkan/kk_queue.h
+@@ -81,6 +81,9 @@
+    struct {
+       mtl_buffer *flush_buffer;
+       struct kk_bo *flush_bo;
++      /* One zeroed block, created under lock at the first use
++       * (kk_sparse_zero_image) */
++      mtl_buffer *zero_block;
+       mtl_event *separator;
+       uint64_t separator_value;
+       simple_mtx_t lock;
+diff --git a/src/kosmickrisp/vulkan/kk_sparse.c b/src/kosmickrisp/vulkan/kk_sparse.c
+--- a/src/kosmickrisp/vulkan/kk_sparse.c
++++ b/src/kosmickrisp/vulkan/kk_sparse.c
+@@ -20,6 +20,7 @@
+ 
+ #include "util/format/u_format.h"
+ #include "util/list.h"
++#include "util/log.h"
+ #include "util/simple_mtx.h"
+ #include "util/u_atomic.h"
+ #include "util/u_dynarray.h"
+@@ -125,6 +126,22 @@
+    return true;
+ }
+ 
++/* Metal (macOS 27.2, M1 Max and M3 Pro) loses the smaller levels of a
++ * placement sparse texture whose level 0 is a single compressed block: copies
++ * to them are dropped or read back wrong (#224). Such a texture gets storage
++ * of its own, a few blocks per layer. The image still has its page of mip
++ * tail per layer to bind: a bind does nothing, an unbind zeroes the layer
++ * (residencyNonResidentStrict). The memory bound does not see its texels, so
++ * other images aliasing that memory do not either. */
++static bool
++kk_sparse_image_needs_storage(const struct kk_image_layout *layout)
++{
++   const enum pipe_format format = layout->format.pipe;
++   return util_format_is_compressed(format) && layout->levels > 1u &&
++          layout->width_px <= util_format_get_blockwidth(format) &&
++          layout->height_px <= util_format_get_blockheight(format);
++}
++
+ VkResult
+ kk_image_sparse_init(struct kk_device *dev, struct kk_image *image)
+ {
+@@ -134,13 +151,23 @@
+ 
+    assert(image->plane_count == 1);
+ 
+-   plane->mtl_handle = mtl_new_placement_sparse_texture(dev->mtl_handle, layout);
++   sparse->own_storage = kk_sparse_image_needs_storage(layout);
++   plane->mtl_handle =
++      sparse->own_storage
++         ? mtl_new_private_texture(dev->mtl_handle, layout)
++         : mtl_new_placement_sparse_texture(dev->mtl_handle, layout);
+    if (plane->mtl_handle == NULL)
+       return vk_error(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+ 
+    struct mtl_size tile = mtl_placement_sparse_tile_size(dev->mtl_handle, layout);
+    sparse->tile = (VkExtent3D){tile.x, tile.y, tile.z};
+ 
++   if (sparse->own_storage) {
++      /* All levels are the mip tail, one page per layer */
++      sparse->layer_pages = 1u;
++      return VK_SUCCESS;
++   }
++
+    const uint32_t levels = layout->levels;
+    sparse->mtl_tail_level =
+       MIN2(mtl_texture_get_first_mipmap_in_tail(plane->mtl_handle), levels);
+@@ -687,6 +714,11 @@
+          dev, queue->sparse.flush_buffer);
+       mtl_release(queue->sparse.flush_buffer);
+    }
++   if (queue->sparse.zero_block) {
++      kk_device_remove_allocation_from_residency_set(dev,
++                                                     queue->sparse.zero_block);
++      mtl_release(queue->sparse.zero_block);
++   }
+    if (queue->sparse.flush_bo)
+       kk_destroy_bo(dev, queue->sparse.flush_bo);
+    if (queue->sparse.separator)
+@@ -749,6 +781,79 @@
+ }
+ 
+ static void
++kk_sparse_zero_image_done(struct mtl_feedback_data *data)
++{
++   mtl_release(data->user_data);
++}
++
++/* Zeroes layers of an image with storage of its own
++ * (kk_sparse_image_needs_storage), ordered with the queue's other work like a
++ * mapping update. Every level is one block. */
++static void
++kk_sparse_zero_image(struct kk_queue *queue, const struct kk_image *image,
++                     uint32_t first_layer, uint32_t layer_count)
++{
++   struct kk_device *dev = kk_queue_device(queue);
++   const struct kk_image_layout *layout = &image->planes[0].layout;
++   const uint32_t block_B = util_format_get_blocksize(layout->format.pipe);
++
++   simple_mtx_lock(&queue->sparse.lock);
++   if (queue->sparse.zero_block == NULL) {
++      queue->sparse.zero_block = mtl_new_private_buffer(dev->mtl_handle, 16u);
++      if (queue->sparse.zero_block) {
++         kk_device_add_allocation_to_residency_set(dev,
++                                                   queue->sparse.zero_block);
++         kk_device_make_resources_resident(dev);
++      }
++   }
++   mtl_buffer *zero_block = queue->sparse.zero_block;
++   simple_mtx_unlock(&queue->sparse.lock);
++
++   mtl_command_allocator *allocator = mtl_new_command_allocator(dev->mtl_handle);
++   mtl_command_buffer *cmd_buf = mtl_new_command_buffer(dev->mtl_handle);
++   if (zero_block == NULL || allocator == NULL || cmd_buf == NULL) {
++      mesa_loge("kk: no memory to zero an unbound sparse image");
++      if (allocator)
++         mtl_release(allocator);
++      if (cmd_buf)
++         mtl_release(cmd_buf);
++      return;
++   }
++
++   assert(block_B <= 16u);
++   mtl_begin_command_buffer(cmd_buf, allocator);
++   mtl_compute_encoder *encoder = mtl_new_compute_command_encoder(cmd_buf);
++   mtl_barrier_after_queue_stages(encoder, MTL_STAGE_ALL, MTL_STAGE_ALL);
++   for (uint32_t layer = first_layer; layer < first_layer + layer_count;
++        ++layer) {
++      for (uint32_t level = 0u; level < layout->levels; ++level) {
++         struct mtl_buffer_image_copy copy = {
++            .image_size = {u_minify(layout->width_px, level),
++                           u_minify(layout->height_px, level), 1},
++            .buffer = zero_block,
++            .image = image->planes[0].mtl_handle,
++            .buffer_stride_B = block_B,
++            .buffer_2d_image_size_B = block_B,
++            .image_slice = layer,
++            .image_level = level,
++         };
++         mtl_copy_from_buffer_to_texture(encoder, &copy);
++      }
++   }
++   mtl_barrier_after_stages(encoder, MTL_STAGE_ALL, MTL_STAGE_ALL);
++   mtl_end_encoding(encoder);
++   mtl_release(encoder);
++   mtl_end_command_buffer(cmd_buf);
++
++   mtl_commit_options *options = mtl_new_commit_options();
++   mtl_commit_options_add_feedback_handler(options, kk_sparse_zero_image_done,
++                                           allocator, 0u);
++   mtl_command_queue_commit(queue->mtl_handle, &cmd_buf, 1u, options);
++   mtl_release(options);
++   mtl_release(cmd_buf);
++}
++
++static void
+ kk_sparse_bind_image_opaque(struct kk_queue *queue,
+                             const VkSparseImageOpaqueMemoryBindInfo *info,
+                             struct util_dynarray *mappings)
+@@ -756,6 +861,18 @@
+    VK_FROM_HANDLE(kk_image, image, info->image);
+    const struct kk_image_sparse *sparse = &image->sparse;
+ 
++   if (sparse->own_storage) {
++      /* A layer is a page */
++      for (uint32_t i = 0; i < info->bindCount; ++i) {
++         const VkSparseMemoryBind *bind = &info->pBinds[i];
++         if (bind->memory == VK_NULL_HANDLE)
++            kk_sparse_zero_image(
++               queue, image, bind->resourceOffset / KK_SPARSE_PAGE_SIZE_B,
++               DIV_ROUND_UP(bind->size, KK_SPARSE_PAGE_SIZE_B));
++      }
++      return;
++   }
++
+    for (uint32_t i = 0; i < info->bindCount; ++i) {
+       const VkSparseMemoryBind *bind = &info->pBinds[i];
+       VK_FROM_HANDLE(kk_device_memory, mem, bind->memory);

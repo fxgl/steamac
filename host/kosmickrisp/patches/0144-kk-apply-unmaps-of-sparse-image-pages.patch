@@ -1,0 +1,100 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: apply unmaps of sparse image pages
+
+Metal holds back unmaps until the queue maps a page of a resident resource
+(0030). kk_sparse_apply_unmaps did that for buffers only: a
+vkQueueBindSparse that just unbinds image pages left them reading their old
+memory, which may belong to another resource by then
+(residencyNonResidentStrict promises zero).
+
+Found on an M1 Max with macOS 27.2.1 by the test for #224: every RGBA8 image
+of it kept its texels after the unbind.
+
+REPRO_CASE=sparse-streaming.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_sparse.c b/src/kosmickrisp/vulkan/kk_sparse.c
+--- a/src/kosmickrisp/vulkan/kk_sparse.c
++++ b/src/kosmickrisp/vulkan/kk_sparse.c
+@@ -728,9 +728,9 @@
+ }
+ 
+ /* Metal (macOS 27.0.1, M1 Max) holds back unmaps of placement sparse buffer
+- * pages until the queue maps a page of a resident resource: unmapped pages
+- * kept reading and writing their old memory. Mapping the queue's resident one
+- * page buffer applies them. */
++ * and texture pages until the queue maps a page of a resident resource:
++ * unmapped pages kept reading and writing their old memory. Mapping the
++ * queue's resident one page buffer applies them. */
+ static void
+ kk_sparse_apply_unmaps(struct kk_queue *queue)
+ {
+@@ -853,11 +853,13 @@
+    mtl_release(cmd_buf);
+ }
+ 
+-static void
++/* Returns whether a page was unmapped, like kk_sparse_bind_image */
++static bool
+ kk_sparse_bind_image_opaque(struct kk_queue *queue,
+                             const VkSparseImageOpaqueMemoryBindInfo *info,
+                             struct util_dynarray *mappings)
+ {
++   bool unmapped = false;
+    VK_FROM_HANDLE(kk_image, image, info->image);
+    const struct kk_image_sparse *sparse = &image->sparse;
+ 
+@@ -870,7 +872,7 @@
+                queue, image, bind->resourceOffset / KK_SPARSE_PAGE_SIZE_B,
+                DIV_ROUND_UP(bind->size, KK_SPARSE_PAGE_SIZE_B));
+       }
+-      return;
++      return false;
+    }
+ 
+    for (uint32_t i = 0; i < info->bindCount; ++i) {
+@@ -897,13 +899,16 @@
+          util_dynarray_begin(mappings),
+          util_dynarray_num_elements(mappings,
+                                     struct mtl_sparse_texture_mapping));
++      unmapped |= mem == NULL;
+    }
++   return unmapped;
+ }
+ 
+-static void
++static bool
+ kk_sparse_bind_image(struct kk_queue *queue,
+                      const VkSparseImageMemoryBindInfo *info)
+ {
++   bool unmapped = false;
+    VK_FROM_HANDLE(kk_image, image, info->image);
+    const VkExtent3D tile = image->sparse.tile;
+ 
+@@ -927,7 +932,9 @@
+       };
+       kk_sparse_update_image(queue, image, kk_sparse_memory_heap(mem),
+                              &mapping, 1u);
++      unmapped |= mem == NULL;
+    }
++   return unmapped;
+ }
+ 
+ void
+@@ -949,12 +956,12 @@
+    struct util_dynarray mappings;
+    util_dynarray_init(&mappings, NULL);
+    for (uint32_t i = 0; i < submit->image_opaque_bind_count; ++i)
+-      kk_sparse_bind_image_opaque(queue, &submit->image_opaque_binds[i],
+-                                  &mappings);
++      unmapped |= kk_sparse_bind_image_opaque(
++         queue, &submit->image_opaque_binds[i], &mappings);
+    util_dynarray_fini(&mappings);
+ 
+    for (uint32_t i = 0; i < submit->image_bind_count; ++i)
+-      kk_sparse_bind_image(queue, &submit->image_binds[i]);
++      unmapped |= kk_sparse_bind_image(queue, &submit->image_binds[i]);
+ 
+    if (unmapped)
+       kk_sparse_apply_unmaps(queue);

@@ -16,6 +16,7 @@
 #   REPRO_CASE=fp16-denorm ...                          KK FP16 denormal properties + arithmetic only
 #   REPRO_CASE=tess-components ...                      direct + KK indirect tessellation invocation counts
 #   REPRO_CASE=indirect-count ...                       GPU-culled indexed indirect count draws, CS2 frame shape
+#   REPRO_CASE=sparse-streaming ...                     KK sparse BC contents + mixed sparse bind order only
 # 1. gamescope_cs.c: fetches gamescope 3.16.28 (pinned), compiles src/shaders/cs_*.comp with
 #    glslang like gamescope's meson build (glslangValidator -V) and creates every pipeline
 #    variant; cs_composite_blit must write the expected pixels from s_samplers[0] and from
@@ -217,6 +218,9 @@
 # Every draw below the count must run its own frame's command with the right gl_DrawID, none past it. Also with
 # command buffers recorded once and submitted every third frame, and with the draws in secondary command buffers.
 # On KosmicKrisp also the line command queue errors print of these commands (MESA_KK_DEBUG=cbs prints it too).
+# sparse_streaming.c (KosmicKrisp only, #224/#225): BC sparse images with TRANSFER_DST usage keep what is copied into
+# every level, down to images of one block, and read zero where unbound; bursts of sparse binds that mix read-only,
+# storage and BC images and residency buffers complete.
 # 25-27 print the capability they need and skip when the driver does not advertise it, so an honest
 # driver stays green; when it is advertised, the values must be right. REPRO_FORCE=1 skips the
 # capability check and makes the pipeline fail to compile, reproducing the game's failure on the host.
@@ -511,6 +515,18 @@ PY
 
 if [ "${REPRO_CASE:-}" = indirect-count ]; then
 	run_indirect_count
+	exit 0
+fi
+
+run_sparse_streaming() {
+	build sparse_streaming
+	"$work/sparse_streaming" contents
+	"$work/sparse_streaming" order
+}
+
+if [ "${REPRO_CASE:-}" = sparse-streaming ]; then
+	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
+	run_sparse_streaming
 	exit 0
 fi
 
@@ -1069,6 +1085,7 @@ if [ "$driver" = kosmickrisp ]; then
 	build sparse
 	"$work/sparse" "$gspv"
 	"$work/sparse" "$gspv" minmax-log
+	run_sparse_streaming
 
 	# Metal reports a non-resident attachment as a validation warning (not printed by default): log warnings,
 	# so the error assert mode fails on it, and fail on any such line it only logged.

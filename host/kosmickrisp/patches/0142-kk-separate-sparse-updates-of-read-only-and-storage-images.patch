@@ -1,0 +1,112 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: separate the mapping updates of read-only and storage sparse images (#225)
+
+A series of vkQueueBindSparse that mixes images with and without
+MTLTextureUsageShaderWrite hangs the Metal queue: the next command buffer
+never runs and the queue times out (reported on an M3 Pro, macOS 27.2, with
+RGBA8 and BC7 images; Forza Horizon 6 loses its device).
+
+0034 found that a texture's mapping update must not follow a buffer's that
+followed a texture's without an event signal and wait in between, and
+separates them. Storage images behave like the buffers there: treat them so.
+
+Found and first fixed by Highball's 0004-sparse-writable-texture-order
+(github.com/gauthierpiarrette/highball-engine), reported by AsherAntrim.
+
+REPRO_CASE=sparse-streaming.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_sparse.c b/src/kosmickrisp/vulkan/kk_sparse.c
+--- a/src/kosmickrisp/vulkan/kk_sparse.c
++++ b/src/kosmickrisp/vulkan/kk_sparse.c
+@@ -235,7 +235,11 @@
+  * or texture buffer that followed one of a texture, with no other operation
+  * on the queue in between. An event signal in between avoids the crash, but
+  * alone it let later buffer mapping updates overtake earlier ones (vkd3d-
+- * proton's remap stress lost unmaps); the queue also waits for it. */
++ * proton's remap stress lost unmaps); the queue also waits for it.
++ *
++ * Textures with ShaderWrite usage count as buffers here: a read-only texture
++ * mapped after a writable one that followed a read-only one hung the queue
++ * (kk_sparse_update_image). */
+ static void
+ kk_sparse_update_texture(struct kk_queue *queue, mtl_texture *texture,
+                          mtl_heap *heap,
+@@ -256,8 +260,9 @@
+    simple_mtx_unlock(&queue->sparse.lock);
+ }
+ 
++/* Texture buffers and writable textures */
+ static void
+-kk_sparse_update_texture_buffer(
++kk_sparse_update_writable_texture(
+    struct kk_queue *queue, mtl_texture *texture, mtl_heap *heap,
+    const struct mtl_sparse_texture_mapping *mappings, uint32_t count)
+ {
+@@ -269,6 +274,21 @@
+ }
+ 
+ static void
++kk_sparse_update_image(struct kk_queue *queue, const struct kk_image *image,
++                       mtl_heap *heap,
++                       const struct mtl_sparse_texture_mapping *mappings,
++                       uint32_t count)
++{
++   const struct kk_image_plane *plane = &image->planes[0];
++   if (plane->layout.usage & MTL_TEXTURE_USAGE_SHADER_WRITE)
++      kk_sparse_update_writable_texture(queue, plane->mtl_handle, heap,
++                                        mappings, count);
++   else
++      kk_sparse_update_texture(queue, plane->mtl_handle, heap, mappings,
++                               count);
++}
++
++static void
+ kk_sparse_update_buffer(struct kk_queue *queue, mtl_buffer *buffer,
+                         mtl_heap *heap,
+                         const struct mtl_sparse_buffer_mapping *mappings,
+@@ -500,9 +520,9 @@
+             .size = {n, 1, 1},
+             .heap_offset = pages[p].heap_page,
+          };
+-         kk_sparse_update_texture_buffer(&dev->queue,
+-                                         view->mtl_texel_buffer_handle,
+-                                         pages[p].heap, &mapping, 1u);
++         kk_sparse_update_writable_texture(&dev->queue,
++                                           view->mtl_texel_buffer_handle,
++                                           pages[p].heap, &mapping, 1u);
+          p += n;
+       }
+    }
+@@ -624,7 +644,7 @@
+             .size = {end - start, 1, 1},
+             .heap_offset = heap ? heap_first + (start - first) : 0u,
+          };
+-         kk_sparse_update_texture_buffer(
++         kk_sparse_update_writable_texture(
+             queue, view->mtl_texel_buffer_handle, heap, &view_mapping, 1u);
+       }
+       simple_mtx_unlock(&sparse->lock);
+@@ -755,8 +775,8 @@
+          p += mapping.size.x;
+       }
+ 
+-      kk_sparse_update_texture(
+-         queue, image->planes[0].mtl_handle, kk_sparse_memory_heap(mem),
++      kk_sparse_update_image(
++         queue, image, kk_sparse_memory_heap(mem),
+          util_dynarray_begin(mappings),
+          util_dynarray_num_elements(mappings,
+                                     struct mtl_sparse_texture_mapping));
+@@ -788,8 +808,8 @@
+          .slice = bind->subresource.arrayLayer,
+          .heap_offset = mem ? bind->memoryOffset / KK_SPARSE_PAGE_SIZE_B : 0u,
+       };
+-      kk_sparse_update_texture(queue, image->planes[0].mtl_handle,
+-                               kk_sparse_memory_heap(mem), &mapping, 1u);
++      kk_sparse_update_image(queue, image, kk_sparse_memory_heap(mem),
++                             &mapping, 1u);
+    }
+ }
+ 

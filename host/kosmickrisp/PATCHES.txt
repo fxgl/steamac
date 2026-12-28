@@ -587,3 +587,11 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              of command storage, 2.8 MB each instead of 350 KB). REPRO_CASE=provoking-last.
   0141       steamac: a render pass with a destroyed image view is left out instead of
              faulting (STEAMAC-ZF/ZG: DOOM (2016)). REPRO_CASE=sentry-bj.
+  0142       steamac (#225): sparse mapping updates of storage images are separated from those
+             of read-only ones like 0034's of buffers; Metal hung the queue.
+             REPRO_CASE=sparse-streaming.
+  0143       steamac (#224): block-compressed sparse images without ShaderWrite, which lost
+             the copies into them; ones whose level 0 is a single block get storage of their
+             own. REPRO_CASE=sparse-streaming.
+  0144       steamac: unbound sparse image pages read zero at once. Metal held back their
+             unmaps like 0030's of buffers. REPRO_CASE=sparse-streaming.
