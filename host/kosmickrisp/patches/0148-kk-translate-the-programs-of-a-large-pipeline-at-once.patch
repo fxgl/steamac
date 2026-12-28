@@ -1,0 +1,403 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: translate the programs of a large pipeline at once
+
+Counter-Strike 2 creates pipelines on its render thread in the middle of a
+match, with up to 0.6 MB of MSL a stage. The VS, the FS and, before Apple10,
+both again with min/max sampler emulation (0.1 s and more together) were
+translated one after another on the ring thread that also submits its frames:
+in the first 102 s of a match with a new driver, whose shader store is empty,
+frames were missing for 15.5 s in 24 pauses of up to 2.6 s.
+
+Four helper threads take the min/max variant and the FS of pipelines with
+2000 SSA values and more. The creating thread takes back what no helper
+started, so it never waits behind another pipeline. Not with an application's
+allocation callbacks, which only the calling thread may call.
+
+The MSL is the same: 3231 pipelines of Steam's CS2 archive.
+REPRO_CASE=pipeline-translate: 245 ms a pipeline before, 129 ms now (M1 Max).
+
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -1158,7 +1158,7 @@
+ 
+ static VkResult
+ kk_compile_shader(struct kk_device *dev, nir_shader *nir,
+-                  struct kk_shader *prev_stage,
++                  unsigned num_cull_distances,
+                   const struct vk_pipeline_robustness_state *robustness,
+                   const struct vk_graphics_pipeline_state *state,
+                   const VkAllocationCallbacks *pAllocator,
+@@ -1189,8 +1189,6 @@
+ 
+    gather_shader_info(shader, nir, state);
+ 
+-   unsigned num_cull_distances =
+-      prev_stage ? prev_stage->info.num_cull_distances : 0;
+    /* A GS lowers clip and cull distances on its rasterization VS instead; the
+     * stage feeding it has none after linking */
+    if (stage != MESA_SHADER_GEOMETRY)
+@@ -1331,7 +1329,7 @@
+    struct kk_shader *shader = NULL;
+    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
+    VkResult result =
+-      kk_compile_shader(dev, nir, NULL, &rs_none, NULL, alloc, &shader);
++      kk_compile_shader(dev, nir, 0, &rs_none, NULL, alloc, &shader);
+    if (result != VK_SUCCESS)
+       return result;
+ 
+@@ -2390,11 +2388,169 @@
+    return gs;
+ }
+ 
++/* A large program takes the CPU 50 ms and more to translate, and a pipeline
++ * has up to four: Counter-Strike 2's are up to 0.6 MB of MSL a stage, for the
++ * VS, the FS and both again with min/max emulation. It creates them in the
++ * middle of a match on its render thread, whose ring thread does nothing else
++ * meanwhile: frames took up to 2.6 s. So helper threads translate what the
++ * thread that creates the pipeline has not come to yet. It takes back a task
++ * no helper started, so it never waits behind another pipeline's. */
++#define KK_TRANSLATE_THREADS 4u
++/* Both stages' SSA values. Below, translating takes about as long as waking
++ * a thread is worth. */
++#define KK_TRANSLATE_LARGE   2000u
++
++struct kk_task {
++   struct list_head link;
++   void (*run)(void *data);
++   void *data;
++   enum {
++      KK_TASK_NONE,
++      KK_TASK_QUEUED,
++      KK_TASK_RUNNING,
++      KK_TASK_DONE,
++   } state;
++};
++
++static struct {
++   mtx_t mtx;
++   cnd_t work;
++   cnd_t done;
++   struct list_head tasks;
++   thrd_t threads[KK_TRANSLATE_THREADS];
++   uint32_t thread_count;
++   bool shutdown;
++} kk_translate;
++static once_flag kk_translate_once = ONCE_FLAG_INIT;
++
++static void
++kk_translate_init(void)
++{
++   mtx_init(&kk_translate.mtx, mtx_plain);
++   cnd_init(&kk_translate.work);
++   cnd_init(&kk_translate.done);
++   list_inithead(&kk_translate.tasks);
++}
++
++static int
++kk_translate_thread(UNUSED void *data)
++{
++   mtx_lock(&kk_translate.mtx);
++   while (!kk_translate.shutdown) {
++      if (list_is_empty(&kk_translate.tasks)) {
++         cnd_wait(&kk_translate.work, &kk_translate.mtx);
++         continue;
++      }
++      struct kk_task *task =
++         list_first_entry(&kk_translate.tasks, struct kk_task, link);
++      list_del(&task->link);
++      task->state = KK_TASK_RUNNING;
++      mtx_unlock(&kk_translate.mtx);
++      task->run(task->data);
++      mtx_lock(&kk_translate.mtx);
++      task->state = KK_TASK_DONE;
++      cnd_broadcast(&kk_translate.done);
++   }
++   mtx_unlock(&kk_translate.mtx);
++   return 0;
++}
++
++static void
++kk_task_start(struct kk_task *task, void (*run)(void *data), void *data)
++{
++   call_once(&kk_translate_once, kk_translate_init);
++   task->run = run;
++   task->data = data;
++   task->state = KK_TASK_QUEUED;
++   mtx_lock(&kk_translate.mtx);
++   while (kk_translate.thread_count < KK_TRANSLATE_THREADS &&
++          thrd_create(&kk_translate.threads[kk_translate.thread_count],
++                      kk_translate_thread, NULL) == thrd_success)
++      kk_translate.thread_count++;
++   list_addtail(&task->link, &kk_translate.tasks);
++   cnd_signal(&kk_translate.work);
++   mtx_unlock(&kk_translate.mtx);
++}
++
++/* The task has run when this returns, here if no helper came to it */
++static void
++kk_task_finish(struct kk_task *task)
++{
++   if (task->state == KK_TASK_NONE)
++      return;
++   mtx_lock(&kk_translate.mtx);
++   const bool here = task->state == KK_TASK_QUEUED;
++   if (here)
++      list_del(&task->link);
++   while (!here && task->state != KK_TASK_DONE)
++      cnd_wait(&kk_translate.done, &kk_translate.mtx);
++   mtx_unlock(&kk_translate.mtx);
++   if (here)
++      task->run(task->data);
++   task->state = KK_TASK_NONE;
++}
++
++/* No device is left to create pipelines */
++static void
++kk_translate_stop(void)
++{
++   call_once(&kk_translate_once, kk_translate_init);
++   mtx_lock(&kk_translate.mtx);
++   kk_translate.shutdown = true;
++   cnd_broadcast(&kk_translate.work);
++   mtx_unlock(&kk_translate.mtx);
++   for (uint32_t i = 0; i < kk_translate.thread_count; i++)
++      thrd_join(kk_translate.threads[i], NULL);
++   kk_translate.thread_count = 0;
++   kk_translate.shutdown = false;
++}
++
++/* Whether helpers may translate a pipeline's programs. An application's
++ * allocator may only be called from the thread that called Vulkan. */
++static bool
++kk_translate_in_parallel(const struct kk_device *dev,
++                         const VkAllocationCallbacks *pAllocator,
++                         nir_shader *const *nirs, uint32_t count)
++{
++   const PFN_vkAllocationFunction alloc =
++      pAllocator ? pAllocator->pfnAllocation : dev->vk.alloc.pfnAllocation;
++   if (alloc != vk_default_allocator()->pfnAllocation)
++      return false;
++   uint32_t values = 0u;
++   for (uint32_t i = 0u; i < count; ++i) {
++      nir_foreach_function_impl(impl, nirs[i])
++         values += impl->ssa_alloc;
++   }
++   return values >= KK_TRANSLATE_LARGE;
++}
++
++struct kk_fs_task {
++   struct kk_task task;
++   struct kk_device *dev;
++   nir_shader *nir;
++   unsigned num_cull_distances;
++   const struct vk_pipeline_robustness_state *robustness;
++   const struct vk_graphics_pipeline_state *state;
++   const VkAllocationCallbacks *pAllocator;
++   struct kk_shader *shader;
++   VkResult result;
++};
++
++static void
++kk_fs_task_run(void *data)
++{
++   struct kk_fs_task *t = data;
++   t->result = kk_compile_shader(t->dev, t->nir, t->num_cull_distances,
++                                 t->robustness, t->state, t->pAllocator,
++                                 &t->shader);
++}
++
+ /* Lowers, links and translates to MSL one program of a pipeline: shaders
+  * (with room for shader_count + 2, generated[] marks the stages KK added) get
+  * the stages, the VS or CS first. Takes ownership of nirs. minmax_sets gets
+  * the descriptor sets of samplers whose min/max emulation the program leaves
+- * to KK_FEAT_SAMPLER_MINMAX_DYNAMIC. */
++ * to KK_FEAT_SAMPLER_MINMAX_DYNAMIC; minmax_task starts if there are any and
++ * the program is large. */
+ static VkResult
+ kk_build_shaders(struct kk_device *dev, uint32_t shader_count,
+                  const struct vk_shader_compile_info *infos, nir_shader **nirs,
+@@ -2403,7 +2559,8 @@
+                  const VkAllocationCallbacks *pAllocator,
+                  struct kk_shader **shaders, bool *generated,
+                  uint32_t *total_out, uint32_t *minmax_sets,
+-                 bool *reported_missing_descriptor)
++                 bool *reported_missing_descriptor,
++                 struct kk_task *minmax_task)
+ {
+    VkResult result = VK_SUCCESS;
+    struct kk_physical_device *pdev = kk_device_physical(dev);
+@@ -2489,6 +2646,11 @@
+       }
+    }
+ 
++   const bool parallel =
++      kk_translate_in_parallel(dev, pAllocator, nir_shaders, total_shaders);
++   if (parallel && minmax_task && *minmax_sets)
++      kk_task_start(minmax_task, minmax_task->run, minmax_task->data);
++
+    /* Since we don't support GPL nor shader objects and Metal render pipelines
+     * require both vertex and fragment, we may need to provide a pass-through
+     * fragment. */
+@@ -2527,11 +2689,42 @@
+                                   nir_shaders[total_shaders - 2u]);
+    }
+ 
++   /* Translating a stage consumes its NIR */
++   unsigned num_cull_distances[shader_count + 2u];
++   for (uint32_t i = 0; i < total_shaders; i++)
++      num_cull_distances[i] =
++         i > 0 ? nir_shaders[i - 1]->info.cull_distance_array_size : 0;
++
++   if (parallel && total_shaders == 2 &&
++       nir_shaders[0]->info.stage == MESA_SHADER_VERTEX &&
++       nir_shaders[1]->info.stage == MESA_SHADER_FRAGMENT) {
++      struct kk_fs_task fs = {
++         .dev = dev,
++         .nir = nir_shaders[1],
++         .num_cull_distances = num_cull_distances[1],
++         .robustness = vertex_robustness,
++         .state = state,
++         .pAllocator = pAllocator,
++      };
++      kk_task_start(&fs.task, kk_fs_task_run, &fs);
++      result = kk_compile_shader(dev, nir_shaders[0], 0, vertex_robustness,
++                                 state, pAllocator, &shaders[0]);
++      kk_task_finish(&fs.task);
++      shaders[1] = fs.shader;
++      if (result != VK_SUCCESS || fs.result != VK_SUCCESS) {
++         if (result == VK_SUCCESS)
++            kk_shader_destroy(&dev->vk, shaders[0], pAllocator);
++         if (fs.result == VK_SUCCESS)
++            kk_shader_destroy(&dev->vk, shaders[1], pAllocator);
++         return result != VK_SUCCESS ? result : fs.result;
++      }
++      goto translated;
++   }
++
+    for (uint32_t i = 0; i < total_shaders; i++) {
+-      struct kk_shader *prev_stage = i > 0 ? shaders[i - 1] : NULL;
+       result =
+-         kk_compile_shader(dev, nir_shaders[i], prev_stage, vertex_robustness,
+-                           state, pAllocator, &shaders[i]);
++         kk_compile_shader(dev, nir_shaders[i], num_cull_distances[i],
++                           vertex_robustness, state, pAllocator, &shaders[i]);
+ 
+       if (result != VK_SUCCESS) {
+          /* Clean up all the shaders before this point */
+@@ -2546,6 +2739,7 @@
+       }
+    }
+ 
++translated:
+    /* Only a plain VS + FS can opt out of the indirect producer wait.
+     * Tessellation, GS (including XFB) and their generated kernels stay
+     * conservative. Both sampler variants use the same decision. */
+@@ -3114,6 +3308,7 @@
+    if (join) {
+       for (uint32_t i = 0; i < thread_count; i++)
+          thrd_join(threads[i], NULL);
++      kk_translate_stop();
+       mtx_lock(&kk_pool.mtx);
+       kk_pool.thread_count = 0;
+       kk_pool.shutdown = false;
+@@ -3350,6 +3545,34 @@
+    return vk_error(dev, VK_ERROR_INVALID_SHADER_NV);
+ }
+ 
++struct kk_minmax_task {
++   struct kk_task task;
++   struct kk_device *dev;
++   uint32_t shader_count;
++   const struct vk_shader_compile_info *infos;
++   nir_shader **nirs;
++   const struct vk_graphics_pipeline_state *state;
++   enum kk_feature_key features;
++   const VkAllocationCallbacks *pAllocator;
++   struct kk_shader **shaders;
++   bool *generated;
++   uint32_t total_shaders;
++   bool reported_missing_descriptor;
++   VkResult result;
++};
++
++static void
++kk_minmax_task_run(void *data)
++{
++   struct kk_minmax_task *t = data;
++   uint32_t unused_sets = 0u;
++   t->result = kk_build_shaders(
++      t->dev, t->shader_count, t->infos, t->nirs, t->state,
++      t->features | KK_FEAT_SAMPLER_MINMAX_DYNAMIC, t->pAllocator, t->shaders,
++      t->generated, &t->total_shaders, &unused_sets,
++      &t->reported_missing_descriptor, NULL);
++}
++
+ static VkResult
+ kk_compile_shaders_impl(struct vk_device *device, uint32_t shader_count,
+                    struct vk_shader_compile_info *infos,
+@@ -3383,15 +3606,37 @@
+    bool generated[shader_count + 2u];
+    uint32_t total_shaders = 0u, minmax_sets = 0u;
+    bool reported_missing_descriptor = false;
++   struct kk_shader *minmax_shaders[shader_count + 2u];
++   bool minmax_generated[shader_count + 2u];
++   struct kk_minmax_task mm = {
++      .task.run = kk_minmax_task_run,
++      .task.data = &mm,
++      .dev = dev,
++      .shader_count = shader_count,
++      .infos = infos,
++      .nirs = minmax_nirs,
++      .state = state,
++      .features = features,
++      .pAllocator = pAllocator,
++      .shaders = minmax_shaders,
++      .generated = minmax_generated,
++      /* The program without the emulation reports it */
++      .reported_missing_descriptor = true,
++   };
+    VkResult result =
+       kk_build_shaders(dev, shader_count, infos, nirs, state, features,
+                        pAllocator, shaders, generated, &total_shaders,
+-                       &minmax_sets, &reported_missing_descriptor);
+-   if (result != VK_SUCCESS || !minmax_sets) {
++                       &minmax_sets, &reported_missing_descriptor, &mm.task);
++   if (mm.task.state != KK_TASK_NONE)
++      kk_task_finish(&mm.task);
++   else if (result == VK_SUCCESS && minmax_sets)
++      kk_minmax_task_run(&mm);
++   else
+       for (uint32_t i = 0u; i < shader_count; ++i)
+          ralloc_free(minmax_nirs[i]);
+-   }
+    if (result != VK_SUCCESS) {
++      for (uint32_t i = 0u; mm.result == VK_SUCCESS && i < mm.total_shaders; ++i)
++         kk_shader_destroy(&dev->vk, minmax_shaders[i], pAllocator);
+       memset(shaders_out, 0, shader_count * sizeof(*shaders_out));
+       return result;
+    }
+@@ -3407,19 +3652,12 @@
+       kk_gather_program(dev, state, shaders, total_shaders);
+ 
+    if (minmax_sets) {
+-      struct kk_shader *minmax_shaders[shader_count + 2u];
+-      bool minmax_generated[shader_count + 2u];
+-      uint32_t minmax_total = 0u, unused_sets = 0u;
+-      result = kk_build_shaders(
+-         dev, shader_count, infos, minmax_nirs, state,
+-         features | KK_FEAT_SAMPLER_MINMAX_DYNAMIC, pAllocator, minmax_shaders,
+-         minmax_generated, &minmax_total, &unused_sets,
+-         &reported_missing_descriptor);
++      result = mm.result;
+       if (result == VK_SUCCESS) {
+          if (s->vk.stage != MESA_SHADER_COMPUTE)
+-            kk_gather_program(dev, state, minmax_shaders, minmax_total);
++            kk_gather_program(dev, state, minmax_shaders, mm.total_shaders);
+          /* The VS or CS has the program now */
+-         for (uint32_t i = 1; i < minmax_total; i++)
++         for (uint32_t i = 1; i < mm.total_shaders; i++)
+             kk_shader_destroy(&dev->vk, minmax_shaders[i], pAllocator);
+          s->minmax = minmax_shaders[0];
+          s->info.no_external_writes &= s->minmax->info.no_external_writes;

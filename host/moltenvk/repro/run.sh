@@ -19,6 +19,7 @@
 #   REPRO_CASE=sparse-streaming ...                     KK sparse BC contents + mixed sparse bind order only
 #   REPRO_CASE=pipeline-memory ...                      KK heap of 64 pipelines sharing a fragment shader only
 #   REPRO_CASE=cmd-buffer-memory ...                    KK heap of 4096 command buffers + replay of a long one only
+#   REPRO_CASE=pipeline-translate ...                   KK creation time of pipelines with large shaders only
 # 1. gamescope_cs.c: fetches gamescope 3.16.28 (pinned), compiles src/shaders/cs_*.comp with
 #    glslang like gamescope's meson build (glslangValidator -V) and creates every pipeline
 #    variant; cs_composite_blit must write the expected pixels from s_samplers[0] and from
@@ -556,6 +557,23 @@ PY
 if [ "${REPRO_CASE:-}" = pipeline-memory ]; then
 	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
 	run_pipeline_memory
+	exit 0
+fi
+
+run_pipeline_translate() {
+	ptspv=$work/pipeline-translate-spv
+	mkdir -p "$ptspv"
+	for s in vert frag; do
+		python3 "$here/shaders/pipeline_translate/generate.py" "$s" > "$ptspv/large.$s"
+		glslangValidator -V --quiet "$ptspv/large.$s" -o "$ptspv/$s.spv"
+	done
+	build pipeline_translate
+	MESA_SHADER_CACHE_DISABLE=1 "$work/pipeline_translate" "$ptspv"
+}
+
+if [ "${REPRO_CASE:-}" = pipeline-translate ]; then
+	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
+	run_pipeline_translate
 	exit 0
 fi
 
@@ -1128,6 +1146,7 @@ if [ "$driver" = kosmickrisp ]; then
 	run_sparse_streaming
 	run_pipeline_memory
 	run_cmd_buffer_memory
+	run_pipeline_translate
 
 	# Metal reports a non-resident attachment as a validation warning (not printed by default): log warnings,
 	# so the error assert mode fails on it, and fail on any such line it only logged.

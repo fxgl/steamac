@@ -1,0 +1,401 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: release the Metal objects of unused command pools
+
+A game records its loading on command pools of threads that then sleep.
+Trimming a pool takes a vkBeginCommandBuffer on it (0133), and a pool whose
+last recordings were never reset does not count as idle (0118). Counter-Strike
+2 left 340 free allocators, 460 MB, in 130 pools for the whole match.
+
+The pools in use now release the Metal objects of those that recorded nothing
+for five seconds, from another thread: a pool's lists have a lock, and they
+are only touched while no recording of it is between Begin and End. Releasing
+a Metal command buffer returns its storage to its allocator, which nothing may
+encode with then (STEAMAC-N2/N3).
+
+At most a millisecond every 100 ms: releasing a pool at once took up to 39 ms
+on the thread that records the frame.
+
+CS2 match, live allocators: 390-430 before, 35-50 now.
+REPRO_CASE=command-allocator (REPRO_ALLOCATOR_UNUSED): 24 allocators of three
+unused pools before, 2 now.
+
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -46,7 +46,7 @@
+  * Return the complete recording, its allocators included, so pool trim can
+  * actually free the heaps. */
+ void
+-kk_cmd_buffer_release_metal(struct kk_cmd_buffer *cmd)
++kk_cmd_buffer_release_metal_locked(struct kk_cmd_buffer *cmd)
+ {
+    if (!cmd->metal.cmd_buf)
+       return;
+@@ -61,14 +61,25 @@
+       kk_cmd_pool_return_allocator(pool, cmd->metal.pre_gfx.allocator, seq);
+       cmd->metal.pre_gfx.allocator = NULL;
+    }
+-   if (list_is_linked(&cmd->metal.ended))
++   if (list_is_linked(&cmd->metal.ended)) {
+       list_del(&cmd->metal.ended);
++      pool->metal.num_ended--;
++   }
+    cmd->metal.commit_seq = 0u;
+    util_dynarray_foreach(&cmd->metal.cmd_bufs, mtl_command_buffer *, cmd_buf)
+       kk_cmd_pool_return_cmd_buf(pool, *cmd_buf);
+    util_dynarray_clear(&cmd->metal.cmd_bufs);
+    cmd->metal.cmd_buf = NULL;
+-   kk_cmd_pool_drop_recording(pool);
++   kk_cmd_pool_drop_recording_locked(pool);
++}
++
++static void
++kk_cmd_buffer_release_metal(struct kk_cmd_buffer *cmd)
++{
++   struct kk_cmd_pool *pool = kk_cmd_buffer_pool(cmd);
++   simple_mtx_lock(&pool->metal.lock);
++   kk_cmd_buffer_release_metal_locked(cmd);
++   simple_mtx_unlock(&pool->metal.lock);
+ }
+ 
+ static void
+@@ -223,7 +234,7 @@
+    if (cmd->vk.level == VK_COMMAND_BUFFER_LEVEL_SECONDARY)
+       kk_cmd_buffer_release_metal(cmd);
+    else
+-      list_addtail(&cmd->metal.ended, &kk_cmd_buffer_pool(cmd)->metal.ended);
++      kk_cmd_pool_end_recording(kk_cmd_buffer_pool(cmd), cmd);
+ }
+ 
+ static void
+@@ -388,6 +399,7 @@
+    cmd->metal.pre_gfx.encoder_count = 0;
+    mtl_begin_command_buffer(cmd->metal.cmd_buf, cmd->metal.allocator);
+    kk_cmd_pool_trim_surplus(pool);
++   kk_cmd_pool_sweep();
+ 
+    return VK_SUCCESS;
+ 
+@@ -396,7 +408,9 @@
+    cmd->metal.cmd_buf = NULL;
+ fail_cmd:
+    cmd->vk.state = MESA_VK_COMMAND_BUFFER_STATE_INVALID;
+-   kk_cmd_pool_drop_recording(pool);
++   simple_mtx_lock(&pool->metal.lock);
++   kk_cmd_pool_drop_recording_locked(pool);
++   simple_mtx_unlock(&pool->metal.lock);
+    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ }
+ 
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -382,7 +382,8 @@
+ 
+ /* Returns an ended recording's Metal command buffers and allocators to its
+  * pool, which reuses the allocators once the commit, if any, retired. */
+-void kk_cmd_buffer_release_metal(struct kk_cmd_buffer *cmd);
++/* The pool's metal.lock held */
++void kk_cmd_buffer_release_metal_locked(struct kk_cmd_buffer *cmd);
+ 
+ VK_DEFINE_HANDLE_CASTS(kk_cmd_buffer, vk.base, VkCommandBuffer,
+                        VK_OBJECT_TYPE_COMMAND_BUFFER)
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+@@ -14,8 +14,14 @@
+ 
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+ 
++#include "util/os_time.h"
+ #include "util/u_atomic.h"
+ #include "vk_common_entrypoints.h"
++
++/* Every pool of the process, whatever its device (kk_cmd_pool_sweep). Taken
++ * before a pool's lock. */
++static simple_mtx_t cmd_pools_lock = SIMPLE_MTX_INITIALIZER;
++static struct list_head cmd_pools = {&cmd_pools, &cmd_pools};
+ 
+ static VkResult
+ kk_cmd_bo_create(struct kk_cmd_pool *pool, struct kk_cmd_bo **bo_out)
+@@ -118,6 +124,19 @@
+    return mtl_new_command_allocator(dev->mtl_handle);
+ }
+ 
++static void
++kk_cmd_pool_retire_recordings_locked(struct kk_cmd_pool *pool)
++{
++   struct kk_device *dev = kk_cmd_pool_device(pool);
++
++   list_for_each_entry_safe(struct kk_cmd_buffer, cmd, &pool->metal.ended,
++                            metal.ended) {
++      const uint64_t seq = p_atomic_read(&cmd->metal.commit_seq);
++      if (seq && kk_queue_commit_retired(&dev->queue, seq))
++         kk_cmd_buffer_release_metal_locked(cmd);
++   }
++}
++
+ /* A recording is committed at most once: a resubmission replays it into
+  * another one (rerecord_and_commit_cmd_buffer). Its Metal objects are free
+  * once that commit retired. CS2 keeps thousands of completed command buffers,
+@@ -126,14 +145,9 @@
+ void
+ kk_cmd_pool_retire_recordings(struct kk_cmd_pool *pool)
+ {
+-   struct kk_device *dev = kk_cmd_pool_device(pool);
+-
+-   list_for_each_entry_safe(struct kk_cmd_buffer, cmd, &pool->metal.ended,
+-                            metal.ended) {
+-      const uint64_t seq = p_atomic_read(&cmd->metal.commit_seq);
+-      if (seq && kk_queue_commit_retired(&dev->queue, seq))
+-         kk_cmd_buffer_release_metal(cmd);
+-   }
++   simple_mtx_lock(&pool->metal.lock);
++   kk_cmd_pool_retire_recordings_locked(pool);
++   simple_mtx_unlock(&pool->metal.lock);
+ }
+ 
+ /* A burst of recordings in flight leaves its allocators in the pool, and
+@@ -238,7 +252,10 @@
+    pool->metal.free_allocators = UTIL_DYNARRAY_INIT;
+    pool->metal.free_cmd_bufs = UTIL_DYNARRAY_INIT;
+    list_inithead(&pool->metal.ended);
++   simple_mtx_init(&pool->metal.lock, mtx_plain);
++   pool->metal.last_begin_ns = 0;
+    pool->metal.recordings = 0;
++   pool->metal.num_ended = 0;
+    pool->metal.begins = 0;
+    pool->metal.min_allocators = UINT32_MAX;
+    pool->metal.min_cmd_bufs = UINT32_MAX;
+@@ -247,6 +264,10 @@
+    list_inithead(&pool->free_bos);
+    pool->num_free_bos = 0;
+ 
++   simple_mtx_lock(&cmd_pools_lock);
++   list_addtail(&pool->link, &cmd_pools);
++   simple_mtx_unlock(&cmd_pools_lock);
++
+    *pCmdPool = kk_cmd_pool_to_handle(pool);
+ 
+    return VK_SUCCESS;
+@@ -254,8 +275,9 @@
+ 
+ /* A pool can retain an entire loading burst after the last recording is
+  * reset. Keep a shared allowance for idle pools, not one per guest thread
+- * or device. Pool access is externally synchronized; only the total is
+- * shared. Never evict from another thread's pool. */
++ * or device. Going over it evicts from the pool that turned idle; other
++ * pools' objects only go once nothing used them for a while
++ * (kk_cmd_pool_sweep). */
+ #define KK_IDLE_COMMAND_BYTES (256ull << 20)
+ static uint64_t idle_command_bytes;
+ 
+@@ -268,8 +290,9 @@
+    }
+ }
+ 
+-static void
+-kk_cmd_pool_release_mtl_objects(struct kk_cmd_pool *pool)
++/* pool->metal.lock held */
++static void
++kk_cmd_pool_release_mtl_objects_locked(struct kk_cmd_pool *pool)
+ {
+    util_dynarray_foreach(&pool->metal.free_cmd_bufs, mtl_command_buffer *,
+                          cmd_buf) {
+@@ -287,15 +310,102 @@
+    util_dynarray_clear(&pool->metal.free_allocators);
+ }
+ 
++static void
++kk_cmd_pool_release_mtl_objects(struct kk_cmd_pool *pool)
++{
++   simple_mtx_lock(&pool->metal.lock);
++   kk_cmd_pool_release_mtl_objects_locked(pool);
++   simple_mtx_unlock(&pool->metal.lock);
++}
++
++/* A game records its loading on pools of threads that then sleep, or that it
++ * never uses again: CS2 left 340 free allocators, 460 MB, in 130 of them for
++ * the whole match. Trimming a pool takes a vkBeginCommandBuffer on it, and a
++ * pool whose last recordings were never reset does not even count as idle.
++ * So the pools in use release the Metal objects of those that recorded
++ * nothing for KK_CMD_POOL_UNUSED_NS.
++ *
++ * Only while no recording of the pool is between Begin and End, and with the
++ * lock held throughout: releasing a Metal command buffer returns its storage
++ * to its allocator, which nothing may encode with then (STEAMAC-N2/N3).
++ *
++ * This is a thread that records a frame, and releasing a pool's allocators at
++ * once took up to 39 ms: after KK_CMD_POOL_SWEEP_BUDGET_NS the rest waits for
++ * the next sweep. */
++#define KK_CMD_POOL_UNUSED_NS       (5ll * 1000 * 1000 * 1000)
++#define KK_CMD_POOL_SWEEP_NS        (100ll * 1000 * 1000)
++#define KK_CMD_POOL_SWEEP_BUDGET_NS (1000ll * 1000)
++
++/* pool->metal.lock held, nothing encodes. Whether objects are left. */
++static bool
++kk_cmd_pool_release_some(struct kk_cmd_pool *pool, int64_t deadline)
++{
++   /* The command buffers first, they keep their allocator alive */
++   while (util_dynarray_num_elements(&pool->metal.free_cmd_bufs,
++                                     mtl_command_buffer *)) {
++      if (os_time_get_nano() >= deadline)
++         return true;
++      mtl_release(util_dynarray_pop(&pool->metal.free_cmd_bufs,
++                                    mtl_command_buffer *));
++   }
++   kk_cmd_pool_uncharge(pool);
++   while (util_dynarray_num_elements(&pool->metal.free_allocators,
++                                     struct kk_cmd_allocator)) {
++      if (os_time_get_nano() >= deadline)
++         return true;
++      mtl_release(util_dynarray_pop_ptr(&pool->metal.free_allocators,
++                                        struct kk_cmd_allocator)->handle);
++   }
++   return false;
++}
++
++void
++kk_cmd_pool_sweep(void)
++{
++   static int64_t last_sweep_ns;
++   const int64_t now = os_time_get_nano();
++   const int64_t last = p_atomic_read(&last_sweep_ns);
++   if (now - last < KK_CMD_POOL_SWEEP_NS ||
++       p_atomic_cmpxchg(&last_sweep_ns, last, now) != last)
++      return;
++
++   simple_mtx_lock(&cmd_pools_lock);
++   bool more = false;
++   list_for_each_entry(struct kk_cmd_pool, pool, &cmd_pools, link) {
++      simple_mtx_lock(&pool->metal.lock);
++      if (now - pool->metal.last_begin_ns >= KK_CMD_POOL_UNUSED_NS &&
++          pool->metal.num_ended == pool->metal.recordings) {
++         kk_cmd_pool_retire_recordings_locked(pool);
++         more = kk_cmd_pool_release_some(pool, now + KK_CMD_POOL_SWEEP_BUDGET_NS);
++      }
++      simple_mtx_unlock(&pool->metal.lock);
++      if (more)
++         break;
++   }
++   simple_mtx_unlock(&cmd_pools_lock);
++}
++
+ void
+ kk_cmd_pool_begin_recording(struct kk_cmd_pool *pool)
+ {
++   simple_mtx_lock(&pool->metal.lock);
+    if (pool->metal.recordings++ == 0)
+       kk_cmd_pool_uncharge(pool);
+-}
+-
+-void
+-kk_cmd_pool_drop_recording(struct kk_cmd_pool *pool)
++   pool->metal.last_begin_ns = os_time_get_nano();
++   simple_mtx_unlock(&pool->metal.lock);
++}
++
++void
++kk_cmd_pool_end_recording(struct kk_cmd_pool *pool, struct kk_cmd_buffer *cmd)
++{
++   simple_mtx_lock(&pool->metal.lock);
++   list_addtail(&cmd->metal.ended, &pool->metal.ended);
++   pool->metal.num_ended++;
++   simple_mtx_unlock(&pool->metal.lock);
++}
++
++void
++kk_cmd_pool_drop_recording_locked(struct kk_cmd_pool *pool)
+ {
+    assert(pool->metal.recordings > 0);
+    if (--pool->metal.recordings)
+@@ -309,7 +419,7 @@
+    }
+    pool->metal.idle_bytes = bytes;
+    if (bytes && p_atomic_add_return(&idle_command_bytes, bytes) > KK_IDLE_COMMAND_BYTES)
+-      kk_cmd_pool_release_mtl_objects(pool);
++      kk_cmd_pool_release_mtl_objects_locked(pool);
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -321,12 +431,18 @@
+ 
+    if (!pool)
+       return;
++
++   /* Waits for a sweep that is looking at the pool */
++   simple_mtx_lock(&cmd_pools_lock);
++   list_del(&pool->link);
++   simple_mtx_unlock(&cmd_pools_lock);
+ 
+    vk_command_pool_finish(&pool->vk);
+    kk_cmd_pool_destroy_bos(pool);
+    kk_cmd_pool_release_mtl_objects(pool);
+    util_dynarray_fini(&pool->metal.free_allocators);
+    util_dynarray_fini(&pool->metal.free_cmd_bufs);
++   simple_mtx_destroy(&pool->metal.lock);
+    vk_free2(&device->vk.alloc, pAllocator, pool);
+ }
+ 
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.h
+@@ -12,6 +12,7 @@
+ 
+ #include "vk_command_pool.h"
+ 
++#include "util/simple_mtx.h"
+ #include "util/u_dynarray.h"
+ 
+ #define KK_CMD_BO_SIZE     (1024 * 128)
+@@ -32,14 +33,25 @@
+    struct list_head link;
+ };
+ 
++struct kk_cmd_buffer;
++
+ struct kk_cmd_pool {
+    struct vk_command_pool vk;
++
++   /** Link in the process' list of pools (kk_cmd_pool_sweep) */
++   struct list_head link;
+ 
+    /** List of kk_cmd_bo */
+    struct list_head free_bos;
+    uint32_t num_free_bos;
+ 
+    struct {
++      /* Another thread releases the Metal objects of a pool that is not in
++       * use (kk_cmd_pool_sweep), only while no recording is between Begin and
++       * End. Those that are own the pool's lists without the lock. Guards the
++       * lists otherwise, `recordings`, `ended` and last_begin_ns. */
++      simple_mtx_t lock;
++      int64_t last_begin_ns;
+       /* struct kk_cmd_allocator. A recording owns its allocators until its
+        * commit retired, it is reset or freed, so siblings never encode into
+        * one that a commit returns storage to. */
+@@ -47,8 +59,9 @@
+       struct util_dynarray free_cmd_bufs;
+       /* Ended recordings that own Metal objects (kk_cmd_buffer::metal.ended) */
+       struct list_head ended;
+-      /* From Begin until the Metal objects return. */
+-      uint32_t recordings;
++      /* From Begin until the Metal objects return, and those of them that
++       * ended */
++      uint32_t recordings, num_ended;
+       /* Fewest free allocators and command buffers during the last `begins`
+        * recordings: the pool did without them (kk_cmd_pool_trim_surplus) */
+       uint32_t begins, min_allocators, min_cmd_bufs;
+@@ -71,9 +84,13 @@
+ void kk_cmd_pool_free_bo_list(struct kk_cmd_pool *pool, struct list_head *bos);
+ 
+ void kk_cmd_pool_begin_recording(struct kk_cmd_pool *pool);
+-void kk_cmd_pool_drop_recording(struct kk_cmd_pool *pool);
++void kk_cmd_pool_end_recording(struct kk_cmd_pool *pool,
++                               struct kk_cmd_buffer *cmd);
++/* pool->metal.lock held */
++void kk_cmd_pool_drop_recording_locked(struct kk_cmd_pool *pool);
+ void kk_cmd_pool_retire_recordings(struct kk_cmd_pool *pool);
+ void kk_cmd_pool_trim_surplus(struct kk_cmd_pool *pool);
++void kk_cmd_pool_sweep(void);
+ 
+ mtl_command_allocator *kk_cmd_pool_get_allocator(struct kk_cmd_pool *pool);
+ void kk_cmd_pool_return_allocator(struct kk_cmd_pool *pool,

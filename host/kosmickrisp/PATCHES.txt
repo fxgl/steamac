@@ -601,3 +601,9 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0146       steamac: a command buffer's list of commands for replays starts with 2 KiB and
              grows, instead of 64 KiB from the start (Counter-Strike 2: 4100 command
              buffers, 320 MiB). REPRO_CASE=cmd-buffer-memory.
+  0147       steamac: pools in use release the Metal command allocators of pools that recorded
+             nothing for five seconds, a millisecond at a time (Counter-Strike 2 left 460 MB in
+             130 pools of its loading). REPRO_CASE=command-allocator.
+  0148       steamac: helper threads translate the FS and the min/max sampler variant of large
+             pipelines at the same time as the VS (Counter-Strike 2 creates them during a match:
+             pauses of up to 2.6 s). REPRO_CASE=pipeline-translate.

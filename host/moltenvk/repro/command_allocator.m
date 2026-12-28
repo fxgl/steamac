@@ -7,7 +7,8 @@
  * IOGPU's accounting; releasing the allocator aborted in
  * -[IOGPUMetalDeviceShmemPool dealloc].
  * CS2 (REPRO_ALLOCATOR_KEPT): completed command buffers that are not reset,
- * and secondary ones, must not keep an allocator each.
+ * and secondary ones, must not keep an allocator each. Nor must the pools of
+ * a loading burst that nothing records with any more (REPRO_ALLOCATOR_UNUSED).
  */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -355,6 +356,95 @@ static void kept_recordings(void)
         KEPT, primaries, total, burst, after);
 }
 
+/* CS2 left 340 free allocators (460 MB) in 130 pools that recorded its
+ * loading. Recording with another pool has to get them released, whether the
+ * recordings were reset or not, but not what an unsubmitted one needs. */
+static pthread_mutex_t queue_lock = PTHREAD_MUTEX_INITIALIZER;
+static void *use_pool(void *arg)
+{
+    unsigned seed = (unsigned)(uintptr_t)arg;
+    VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT };
+    VkCommandPool pool; CK(vkCreateCommandPool(dev, &pci, NULL, &pool));
+    VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 4 };
+    VkCommandBuffer cmd[4]; CK(vkAllocateCommandBuffers(dev, &ai, cmd));
+    VkFenceCreateInfo fci = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    VkFence fence; CK(vkCreateFence(dev, &fci, NULL, &fence));
+    VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+    for (unsigned i = 0; i < 150; i++) {
+        for (unsigned c = 0; c < 4; c++) {
+            CK(vkBeginCommandBuffer(cmd[c], &bi));
+            for (unsigned p = rand_r(&seed) % 8; p; p--)
+                vkCmdFillBuffer(cmd[c], buffer, 2048 + 4 * (seed % 256), 4, i);
+            CK(vkEndCommandBuffer(cmd[c]));
+            if (seed & 64) usleep(seed % 200);
+        }
+        VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 3, .pCommandBuffers = cmd };
+        pthread_mutex_lock(&queue_lock);
+        CK(vkQueueSubmit(queue, 1, &si, fence));
+        pthread_mutex_unlock(&queue_lock);
+        CK(vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX));
+        CK(vkResetFences(dev, 1, &fence));
+        if (seed & 32) CK(vkResetCommandPool(dev, pool, 0));
+        if (seed & 128) usleep(seed % 500);
+    }
+    vkDestroyFence(dev, fence, NULL);
+    vkDestroyCommandPool(dev, pool, NULL);
+    return NULL;
+}
+static void unused_pools(void)
+{
+    enum { POOLS = 3, BURST = 8 };
+    VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT };
+    VkCommandPool pool[POOLS], busy;
+    VkCommandBuffer cmd[POOLS][BURST], other;
+    VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = BURST };
+    const unsigned long base = live_allocators();
+    for (unsigned p = 0; p < POOLS; p++) {
+        CK(vkCreateCommandPool(dev, &pci, NULL, &pool[p]));
+        ai.commandPool = pool[p];
+        CK(vkAllocateCommandBuffers(dev, &ai, cmd[p]));
+        for (unsigned i = 0; i < BURST; i++) record(cmd[p][i], 0, p * BURST + i, 500 + p * BURST + i);
+    }
+    const unsigned long burst = live_allocators() - base;
+    REQUIRE(burst >= POOLS * BURST, "recordings share an allocator");
+    /* Pool 0 is never reset, 1 is, 2 has a recording to submit later */
+    for (unsigned p = 0; p < POOLS; p++)
+        for (unsigned i = p == 2; i < BURST; i++)
+            submit(cmd[p][i], p * BURST + i, 500 + p * BURST + i, i % 2);
+    CK(vkResetCommandPool(dev, pool[1], 0));
+    CK(vkCreateCommandPool(dev, &pci, NULL, &busy));
+    ai.commandPool = busy; ai.commandBufferCount = 1;
+    CK(vkAllocateCommandBuffers(dev, &ai, &other));
+    for (unsigned i = 0; i < 400; i++) {
+        record(other, 0, 100, 900 + i);
+        submit(other, 100, 900 + i, true);
+        usleep(20000);
+    }
+    const unsigned long after = live_allocators() - base;
+    fprintf(stderr, "command_allocator: %u pools with %lu allocators, %lu once unused\n", POOLS, burst, after);
+    /* The unsubmitted recording's and the busy pool's */
+    REQUIRE(after <= 4, "pools that nothing records with keep their allocators");
+    submit(cmd[2][0], 2 * BURST, 500 + 2 * BURST, true);
+    for (unsigned p = 0; p < POOLS; p++) {
+        const uint32_t slot = p * BURST + 1;
+        if (p == 1) record(cmd[p][1], 0, slot, 500 + slot); /* the others replay */
+        mapped[slot] = 0;
+        submit(cmd[p][1], slot, 500 + slot, p);
+    }
+    pthread_t thread[4];
+    for (uintptr_t i = 0; i < 4; i++) REQUIRE(!pthread_create(&thread[i], NULL, use_pool, (void *)(i + 1)), "pthread_create");
+    for (unsigned i = 0; i < 4; i++) pthread_join(thread[i], NULL);
+    CK(vkDeviceWaitIdle(dev));
+    for (unsigned p = 0; p < POOLS; p++) vkDestroyCommandPool(dev, pool[p], NULL);
+    vkDestroyCommandPool(dev, busy, NULL);
+    printf("OK command_allocator: %u unused pools, %lu -> %lu allocators\n", POOLS, burst, after);
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -402,6 +492,10 @@ int main(void)
         }
         if (getenv("REPRO_ALLOCATOR_KEPT")) {
             kept_recordings();
+            goto cleanup;
+        }
+        if (getenv("REPRO_ALLOCATOR_UNUSED")) {
+            unused_pools();
             goto cleanup;
         }
         if (getenv("REPRO_ALLOCATOR_RACE")) {
