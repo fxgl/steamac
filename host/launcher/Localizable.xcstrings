@@ -157,6 +157,22 @@
         }
       }
     },
+    "%@ GB left. When it is full, SteamOS cannot save games. Free up space on the Mac." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Осталось %@ ГБ. Когда место кончится, SteamOS не сможет сохранять игры. Освободите место на Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剩余 %@ GB。磁盘写满后，SteamOS 将无法保存游戏。请释放 Mac 上的空间。"
+          }
+        }
+      }
+    },
     "%@ MB · %@ MB/s" : {
       "localizations" : {
         "en" : {
@@ -10736,6 +10752,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的 Mac 内存不足"
+          }
+        }
+      }
+    },
+    "Your Mac is running out of disk space" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На Mac заканчивается место"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Mac 磁盘空间不足"
+          }
+        }
+      }
+    },
+    "Your Mac's disk is almost full" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Диск Mac почти заполнен"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Mac 磁盘几乎已满"
           }
         }
       }
