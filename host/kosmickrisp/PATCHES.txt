@@ -634,3 +634,8 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              attachment, wait for their programs: an application may draw them only once, and
              what was left out was missing for good (Black Mesa on 1.14.0: a menu without text).
              REPRO_CASE=pipeline-async.
+  0155       steamac: preserve the exact bit pattern of float NaN constants (mesa!47835).
+             A shader can bitcast an integer mask (asfloat(-1) = 0xffffffff) through a
+             float constant; MSL's NAN literal lost its payload and broke Division 2's
+             terrain vertex virtual-texture lookup (vertical curtain walls).
+             REPRO_CASE=nan-const (f32 payloads/sNaN/-0/bitmask, f16).

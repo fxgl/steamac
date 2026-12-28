@@ -1,0 +1,18 @@
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) readonly buffer In { vec4 src; };
+layout(set = 0, binding = 1, std430) writeonly buffer Out { vec4 dst[3]; };
+void main() {
+    float a = src.x * 0.5;
+    float b = src.w + 1.0;
+    float c = src.y * 0.25;
+    bool cond = floatBitsToUint(src.x) != 0u;
+    float mask_f = cond ? uintBitsToFloat(0xffffffffu) : 0.0;
+    uint mask = floatBitsToUint(mask_f) & floatBitsToUint(src.x);
+    dst[0] = vec4(a, uintBitsToFloat(0x7fc12345u),
+                  uintBitsToFloat(0xffffffffu), b);
+    dst[1] = vec4(uintBitsToFloat(0xffc00001u), c,
+                  uintBitsToFloat(0x7fd54321u), uintBitsToFloat(0x80000000u));
+    dst[2] = vec4(uintBitsToFloat(0x7f800001u), uintBitsToFloat(0xff800001u),
+                  uintBitsToFloat(mask), 0.0);
+}

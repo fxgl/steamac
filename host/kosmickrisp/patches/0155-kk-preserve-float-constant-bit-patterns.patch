@@ -1,0 +1,40 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: preserve exact bit patterns of float NaN constants
+
+NIR can carry a float constant whose bits are an integer bitmask, for
+example uintBitsToFloat(0xffffffff) later bitcast back to uint.
+msl_type_inference printed every NaN as MSL's (NAN) literal, which does
+not preserve the payload; the mask became 0x7fc00000. Division 2's
+terrain vertex shader masks virtual-texture coordinate bits with
+0xffffffff; the corrupted mask broke its height/UV lookup and produced
+vertical curtain walls.
+
+Emit NaN constants from their raw bits with as_type<float>(uint(0x...u))
+and as_type<half>(ushort(0x...u)) for 16-bit constants, leaving finite
+constants unchanged.
+
+Repro: REPRO_CASE=nan-const (host/moltenvk/repro/nan_const.c) stores a
+vec4 with quiet NaN payloads and checks the exact stored words; it fails
+on the unpatched driver and passes with this change.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/compiler/msl_type_inference.c b/src/kosmickrisp/compiler/msl_type_inference.c
+--- a/src/kosmickrisp/compiler/msl_type_inference.c
++++ b/src/kosmickrisp/compiler/msl_type_inference.c
+@@ -776,7 +776,14 @@
+       } else if (v == -INFINITY) {
+          P(ctx, "(-INFINITY");
+       } else if (isnan(v)) {
+-         P(ctx, "(NAN");
++         /* NIR may carry an integer bitmask in a float NaN. */
++         uint32_t bits = nir_src_comp_as_uint(*src, comp);
++         assert(src->ssa->bit_size == 16 || src->ssa->bit_size == 32);
++         if (src->ssa->bit_size == 16) {
++            P(ctx, "as_type<half>(ushort(0x%04xu)", bits);
++         } else {
++            P(ctx, "as_type<float>(uint(0x%08xu)", bits);
++         }
+       } else {
+          /* Building the types explicitly is required since the MSL compiler is
+           * too dumb to understand that "max(as_type<int>(t53), -2147483648)" is
