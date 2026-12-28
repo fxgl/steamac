@@ -118,7 +118,7 @@ built=$work/build/src/kosmickrisp/vulkan/libvulkan_kosmickrisp.dylib
 # Name every regression so a missing or empty suite fails the build.
 PATH="$clc/bin:$work/venv/bin:$PATH" MACOSX_DEPLOYMENT_TARGET=26.0 meson test -C "$work/build" \
 	--suite steamac --num-processes 1 --print-errorlogs \
-	util_queue_finish nir_object_ids compile_queue queue_history
+	util_queue_finish nir_object_ids compile_queue queue_history msl_text
 
 # --- stage
 stage=$work/stage

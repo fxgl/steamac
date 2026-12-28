@@ -595,3 +595,6 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              own. REPRO_CASE=sparse-streaming.
   0144       steamac: unbound sparse image pages read zero at once. Metal held back their
              unmaps like 0030's of buffers. REPRO_CASE=sparse-streaming.
+  0145       steamac (#226): equal MSL texts are one copy in the process. A graphics program
+             keeps its stages' texts: Counter-Strike 2's held 1752 MiB, 314 MiB of it
+             distinct. REPRO_CASE=pipeline-memory, Meson test msl_text.

@@ -1,0 +1,361 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: keep one copy of each MSL text (#226)
+
+The vertex shader of a graphics program keeps the MSL of all its stages, for
+its pipeline cache entry and for compiles after creation. Games combine few
+shaders into many pipelines, so the same texts are held over and over: in a
+launcher's shader store, Counter-Strike 2's 6238 programs have 1752 MiB of
+MSL, 314 MiB of it distinct (other games and Steam: 1.5 to 3.5 times).
+Forza Horizon 6 reached 10 GB of heap with 12,300 programs.
+
+Share equal texts in the process with a reference count, found by their
+blake3. The Metal library cache names its libraries by that digest and no
+longer computes it for every compile.
+
+Highball's 0002-msl-source-sharing (github.com/gauthierpiarrette/
+highball-engine) does the same by string; its effect on Forza was reported by
+AsherAntrim.
+
+64 pipelines with one fragment shader: heap +38.0 MiB before, +2.2 MiB now.
+REPRO_CASE=pipeline-memory, Meson test msl_text.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/meson.build b/src/kosmickrisp/meson.build
+--- a/src/kosmickrisp/meson.build
++++ b/src/kosmickrisp/meson.build
+@@ -18,17 +18,22 @@
+ )
+ 
+ steamac_tests = get_option('steamac-tests')
++steamac_test_sources = {
++  'compile_queue' : files('vulkan/kk_compile_queue.c'),
++  'msl_text' : files('vulkan/kk_msl_text.c'),
++}
+ if steamac_tests != ''
+   foreach name, deps : {
+     'util_queue_finish' : [idep_mesautil],
+     'nir_object_ids' : [idep_nir],
+     'compile_queue' : [],
+     'queue_history' : [],
++    'msl_text' : [idep_mesautil],
+   }
+     regression = executable(
+       name,
+       steamac_tests / (name + '.c'),
+-      name == 'compile_queue' ? files('vulkan/kk_compile_queue.c') : [],
++      steamac_test_sources.get(name, []),
+       include_directories : [inc_include, inc_src, include_directories('vulkan')],
+       dependencies : deps,
+       c_args : name == 'queue_history' ? ['-Wall', '-Wextra', '-Werror'] : [],
+diff --git a/src/kosmickrisp/vulkan/kk_msl_text.c b/src/kosmickrisp/vulkan/kk_msl_text.c
+new file mode 100644
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_msl_text.c
+@@ -0,0 +1,126 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "kk_msl_text.h"
++
++#include "util/set.h"
++#include "util/simple_mtx.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++struct kk_msl_text {
++   blake3_hash digest;
++   /* Under `lock` */
++   uint32_t references;
++   size_t length;
++   char code[];
++};
++
++/* Protects the table and every text's references. Texts are created and
++ * destroyed by the guest contexts' threads and the compile pool's. */
++static simple_mtx_t lock = SIMPLE_MTX_INITIALIZER;
++/* struct kk_msl_text by digest, NULL while there are none */
++static struct set *texts;
++
++static struct kk_msl_text *
++kk_msl_text_of(const char *text)
++{
++   return (struct kk_msl_text *)(text - offsetof(struct kk_msl_text, code));
++}
++
++static uint32_t
++kk_msl_text_hash(const void *key)
++{
++   uint32_t hash;
++   memcpy(&hash, ((const struct kk_msl_text *)key)->digest, sizeof(hash));
++   return hash;
++}
++
++static bool
++kk_msl_text_equal(const void *a, const void *b)
++{
++   return memcmp(((const struct kk_msl_text *)a)->digest,
++                 ((const struct kk_msl_text *)b)->digest,
++                 sizeof(blake3_hash)) == 0;
++}
++
++const char *
++kk_msl_text_get(const char *code, size_t length)
++{
++   struct kk_msl_text key;
++   _mesa_blake3_compute(code, length, key.digest);
++
++   simple_mtx_lock(&lock);
++   struct kk_msl_text *text = NULL;
++   struct set_entry *entry = texts ? _mesa_set_search(texts, &key) : NULL;
++   if (entry != NULL) {
++      text = (struct kk_msl_text *)entry->key;
++      text->references++;
++      simple_mtx_unlock(&lock);
++      return text->code;
++   }
++
++   if (texts == NULL)
++      texts = _mesa_set_create(NULL, kk_msl_text_hash, kk_msl_text_equal);
++   if (texts != NULL)
++      text = malloc(sizeof(*text) + length + 1u);
++   if (text != NULL) {
++      memcpy(text->digest, key.digest, sizeof(text->digest));
++      text->references = 1u;
++      text->length = length;
++      memcpy(text->code, code, length);
++      text->code[length] = '\0';
++      if (_mesa_set_add(texts, text) == NULL) {
++         free(text);
++         text = NULL;
++      }
++   }
++   simple_mtx_unlock(&lock);
++   return text ? text->code : NULL;
++}
++
++const char *
++kk_msl_text_ref(const char *text)
++{
++   if (text == NULL)
++      return NULL;
++   simple_mtx_lock(&lock);
++   kk_msl_text_of(text)->references++;
++   simple_mtx_unlock(&lock);
++   return text;
++}
++
++void
++kk_msl_text_unref(const char *_text)
++{
++   if (_text == NULL)
++      return;
++   struct kk_msl_text *text = kk_msl_text_of(_text);
++   simple_mtx_lock(&lock);
++   const bool last = --text->references == 0u;
++   if (last) {
++      _mesa_set_remove_key(texts, text);
++      if (texts->entries == 0u) {
++         _mesa_set_destroy(texts, NULL);
++         texts = NULL;
++      }
++   }
++   simple_mtx_unlock(&lock);
++   if (last)
++      free(text);
++}
++
++size_t
++kk_msl_text_length(const char *text)
++{
++   return text ? kk_msl_text_of(text)->length : 0u;
++}
++
++const uint8_t *
++kk_msl_text_digest(const char *text)
++{
++   return kk_msl_text_of(text)->digest;
++}
+diff --git a/src/kosmickrisp/vulkan/kk_msl_text.h b/src/kosmickrisp/vulkan/kk_msl_text.h
+new file mode 100644
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_msl_text.h
+@@ -0,0 +1,32 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef KK_MSL_TEXT_H
++#define KK_MSL_TEXT_H 1
++
++#include "util/mesa-blake3.h"
++
++#include <stddef.h>
++
++/* MSL sources, one copy of each in the process. A graphics program keeps the
++ * text of all its stages for its pipeline cache entry and for compiling later
++ * (kk_msl_copy), and games combine few shaders into many pipelines: Counter-
++ * Strike 2's 6238 programs hold 1752 MiB of MSL, 314 MiB of it distinct.
++ *
++ * A text is a NUL-terminated const char * from kk_msl_text_get, with a
++ * reference; NULL stands for no text in the other functions. Thread-safe. */
++
++/* The text equal to code[0, length), which is copied if it is a new one. NULL
++ * without memory. */
++const char *kk_msl_text_get(const char *code, size_t length);
++
++const char *kk_msl_text_ref(const char *text);
++void kk_msl_text_unref(const char *text);
++
++size_t kk_msl_text_length(const char *text);
++/* The blake3 of the text without its NUL (BLAKE3_OUT_LEN bytes) */
++const uint8_t *kk_msl_text_digest(const char *text);
++
++#endif
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -14,6 +14,7 @@
+ #include "kk_device.h"
+ #include "kk_format.h"
+ #include "kk_image.h"
++#include "kk_msl_text.h"
+ #include "kk_nir_lower_vbo.h"
+ #include "kk_physical_device.h"
+ #include "kk_sampler.h"
+@@ -962,20 +963,20 @@
+       u_foreach_bit(i, shader->info.vs.additional_stages_bits) {
+          struct msl_compile_data *data = &shader->msl_data[i];
+          ralloc_free((void *)data->entrypoint_name);
+-         ralloc_free((void *)data->code);
++         kk_msl_text_unref(data->code);
+       }
+    }
+ 
+    struct msl_compile_data *data = &shader->msl_data[shader->info.stage];
+    ralloc_free((void *)data->entrypoint_name);
+-   ralloc_free((void *)data->code);
++   kk_msl_text_unref(data->code);
+ 
+    ralloc_free((void *)shader->gs_main.entrypoint_name);
+-   ralloc_free((void *)shader->gs_main.code);
++   kk_msl_text_unref(shader->gs_main.code);
+    ralloc_free((void *)shader->gs_count.entrypoint_name);
+-   ralloc_free((void *)shader->gs_count.code);
++   kk_msl_text_unref(shader->gs_count.code);
+    ralloc_free((void *)shader->pre_gs.entrypoint_name);
+-   ralloc_free((void *)shader->pre_gs.code);
++   kk_msl_text_unref(shader->pre_gs.code);
+ 
+    if (shader->minmax)
+       kk_shader_destroy(vk_dev, shader->minmax, pAllocator);
+@@ -1131,7 +1132,9 @@
+       }
+    }
+ 
+-   data->code = nir_to_msl(nir, &translate_options);
++   char *code = nir_to_msl(nir, &translate_options);
++   data->code = kk_msl_text_get(code, strlen(code));
++   ralloc_free(code);
+    const char *entrypoint_name = nir_shader_get_entrypoint(nir)->function->name;
+ 
+    /* We need to steal so it doesn't get destroyed with the nir. Needs to happen
+@@ -1792,7 +1795,7 @@
+ kk_get_msl_library(struct kk_device *device, const char *source,
+                    blake3_hash source_digest)
+ {
+-   _mesa_blake3_compute(source, strlen(source), source_digest);
++   memcpy(source_digest, kk_msl_text_digest(source), sizeof(blake3_hash));
+ 
+    struct kk_msl_library_key *key = malloc(sizeof(*key));
+    if (key == NULL)
+@@ -1967,7 +1970,7 @@
+ static void
+ kk_msl_copy(struct msl_compile_data *dst, const struct msl_compile_data *src)
+ {
+-   dst->code = ralloc_strdup(NULL, src->code);
++   dst->code = kk_msl_text_ref(src->code);
+    dst->entrypoint_name = ralloc_strdup(NULL, src->entrypoint_name);
+ }
+ 
+@@ -2799,16 +2802,12 @@
+    if (cached != 0)
+       return cached;
+    size_t bytes = 0;
+-   for (unsigned i = 0; i < MESA_SHADER_STAGES; i++) {
+-      if (s->msl_data[i].code != NULL)
+-         bytes += strlen(s->msl_data[i].code);
+-   }
++   for (unsigned i = 0; i < MESA_SHADER_STAGES; i++)
++      bytes += kk_msl_text_length(s->msl_data[i].code);
+    const struct msl_compile_data *extra[] = {&s->gs_main, &s->gs_count,
+                                              &s->pre_gs};
+-   for (unsigned i = 0; i < ARRAY_SIZE(extra); i++) {
+-      if (extra[i]->code != NULL)
+-         bytes += strlen(extra[i]->code);
+-   }
++   for (unsigned i = 0; i < ARRAY_SIZE(extra); i++)
++      bytes += kk_msl_text_length(extra[i]->code);
+    cached = (uint32_t)MIN2(MAX2(bytes, (size_t)1), (size_t)UINT32_MAX);
+    p_atomic_set(&s->msl_bytes, cached);
+    return cached;
+@@ -3511,7 +3510,7 @@
+ kk_msl_serialize(const struct msl_compile_data *data, struct blob *blob)
+ {
+    uint32_t entrypoint_length = strlen(data->entrypoint_name) + 1;
+-   uint32_t code_length = strlen(data->code) + 1;
++   uint32_t code_length = kk_msl_text_length(data->code) + 1;
+    blob_write_uint32(blob, entrypoint_length);
+    blob_write_uint32(blob, code_length);
+    blob_write_bytes(blob, data->entrypoint_name, entrypoint_length);
+@@ -3559,17 +3558,14 @@
+    if (data->entrypoint_name == NULL)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
+-   data->code = ralloc_array(NULL, char, code_length);
+-   if (data->code == NULL)
+-      return VK_ERROR_OUT_OF_HOST_MEMORY;
+-
+    blob_copy_bytes(blob, (void *)data->entrypoint_name, entrypoint_length);
+-   blob_copy_bytes(blob, (void *)data->code, code_length);
++   const char *code = blob_read_bytes(blob, code_length);
+ 
+-   if (blob->overrun)
++   if (blob->overrun || code_length == 0u || code[code_length - 1u] != '\0')
+       return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
+ 
+-   return VK_SUCCESS;
++   data->code = kk_msl_text_get(code, code_length - 1u);
++   return data->code ? VK_SUCCESS : VK_ERROR_OUT_OF_HOST_MEMORY;
+ }
+ 
+ /* Reads the MSL of a program whose info is set */
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -152,7 +152,8 @@
+ };
+ 
+ struct msl_compile_data {
+-   char *code;
++   /* A reference of kk_msl_text.h, or NULL */
++   const char *code;
+    char *entrypoint_name;
+ };
+ 
+diff --git a/src/kosmickrisp/vulkan/meson.build b/src/kosmickrisp/vulkan/meson.build
+--- a/src/kosmickrisp/vulkan/meson.build
++++ b/src/kosmickrisp/vulkan/meson.build
+@@ -69,6 +69,8 @@
+   'kk_cmd_pool.c',
+   'kk_compile_queue.h',
+   'kk_compile_queue.c',
++  'kk_msl_text.h',
++  'kk_msl_text.c',
+   'kk_debug.h',
+   'kk_debug.c',
+   'kk_descriptor_set_layout.h',

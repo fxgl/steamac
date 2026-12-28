@@ -17,6 +17,7 @@
 #   REPRO_CASE=tess-components ...                      direct + KK indirect tessellation invocation counts
 #   REPRO_CASE=indirect-count ...                       GPU-culled indexed indirect count draws, CS2 frame shape
 #   REPRO_CASE=sparse-streaming ...                     KK sparse BC contents + mixed sparse bind order only
+#   REPRO_CASE=pipeline-memory ...                      KK heap of 64 pipelines sharing a fragment shader only
 # 1. gamescope_cs.c: fetches gamescope 3.16.28 (pinned), compiles src/shaders/cs_*.comp with
 #    glslang like gamescope's meson build (glslangValidator -V) and creates every pipeline
 #    variant; cs_composite_blit must write the expected pixels from s_samplers[0] and from
@@ -221,6 +222,8 @@
 # sparse_streaming.c (KosmicKrisp only, #224/#225): BC sparse images with TRANSFER_DST usage keep what is copied into
 # every level, down to images of one block, and read zero where unbound; bursts of sparse binds that mix read-only,
 # storage and BC images and residency buffers complete.
+# pipeline_memory.c (KosmicKrisp only, #226): 64 pipelines with one large fragment shader hold its MSL about once,
+# draw with their own vertex shaders and give the heap back when destroyed.
 # 25-27 print the capability they need and skip when the driver does not advertise it, so an honest
 # driver stays green; when it is advertised, the values must be right. REPRO_FORCE=1 skips the
 # capability check and makes the pipeline fail to compile, reproducing the game's failure on the host.
@@ -527,6 +530,29 @@ run_sparse_streaming() {
 if [ "${REPRO_CASE:-}" = sparse-streaming ]; then
 	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
 	run_sparse_streaming
+	exit 0
+fi
+
+run_pipeline_memory() {
+	pmspv=$work/pipeline-memory-spv
+	mkdir -p "$pmspv"
+	glslangValidator -V --quiet "$here/shaders/pipeline_memory/pipeline_memory.vert" -o "$pmspv/pipeline_memory.vert.spv"
+	python3 - > "$pmspv/pipeline_memory.frag" <<'PY'
+print('#version 450\nlayout(location = 0) in vec4 v;\nlayout(location = 0) out vec4 color;\nvoid main()\n{\n\tvec4 c = v;')
+for i in range(300):
+    print(f'\tc = c.yzxw * {1 + i / 4096:.6f} + '
+          f'vec4(c.x * {i % 7 + 1}.0, {i}.0 - c.y, c.z / (abs(c.x) + {i + 1}.0), 0.0) * 0.001;')
+print('\tcolor = vec4(c.xyz, v.w);\n}')
+PY
+	glslangValidator -V --quiet "$pmspv/pipeline_memory.frag" -o "$pmspv/pipeline_memory.frag.spv"
+	build pipeline_memory
+	# Without Metal's validation layer, whose own allocations would count
+	MESA_SHADER_CACHE_DISABLE=1 MTL_DEBUG_LAYER=0 "$work/pipeline_memory" "$pmspv"
+}
+
+if [ "${REPRO_CASE:-}" = pipeline-memory ]; then
+	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
+	run_pipeline_memory
 	exit 0
 fi
 
@@ -1086,6 +1112,7 @@ if [ "$driver" = kosmickrisp ]; then
 	"$work/sparse" "$gspv"
 	"$work/sparse" "$gspv" minmax-log
 	run_sparse_streaming
+	run_pipeline_memory
 
 	# Metal reports a non-resident attachment as a validation warning (not printed by default): log warnings,
 	# so the error assert mode fails on it, and fail on any such line it only logged.
