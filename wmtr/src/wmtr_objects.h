@@ -93,7 +93,13 @@ static int object_field(struct object_walk *w, obj_handle_t *field) {
     if (e->value != value) {
       w->h->object_count++;
       e->value = value; e->refs = e->pool_refs = 0; e->plain = w->call == 108; e->queue = w->call == 9;
-      e->open_encoder = w->call == 30 || w->call == 31 || w->call == 32 || w->call == 129;
+      e->open_encoder = 0; e->peer = 0;
+    }
+    if (w->call == 30 || w->call == 31 || w->call == 32 || w->call == 129) {
+      uint64_t cb = *(uint64_t *)w->base; /* the receiver */
+      e->open_encoder = 1; e->peer = cb;
+      struct object_entry *b = object_find(w->h, cb, 0);
+      if (b) b->peer = value;
     }
     e->refs++;
     switch (w->call) {
@@ -120,6 +126,14 @@ static int object_field(struct object_walk *w, obj_handle_t *field) {
 static void object_encoder_ended(struct wmtr_host *h, uint64_t value) {
   struct object_entry *e = value ? object_find(h, value, 0) : NULL;
   if (e) e->open_encoder = 0;
+}
+/* The encoder still open on a command buffer, 0 if none (object_lock held). Both entries must name each
+ * other: Metal reuses the addresses of released encoders and command buffers. */
+static uint64_t object_open_encoder(struct wmtr_host *h, uint64_t cb) {
+  struct object_entry *b = object_find(h, cb, 0);
+  if (!b || !b->peer) return 0;
+  struct object_entry *e = object_find(h, b->peer, 0);
+  return e && e->open_encoder && e->peer == cb ? e->value : 0;
 }
 /* The client is gone (destroy): Metal aborts the process when an encoder is released without
  * endEncoding (STEAMAC-6Z/70, VRChat quitting on DXMT), so end every encoder still open first. */

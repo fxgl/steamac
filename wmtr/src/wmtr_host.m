@@ -126,7 +126,8 @@ extern void wmtr_test_present_release_view(void *, uint64_t);
 
 struct pool_state;
 /* open_encoder: an encoder (calls 30/31/32/129) whose endEncoding (33) has not run yet; queue: from call 9 */
-struct object_entry { uint64_t value; uint32_t refs, pool_refs; uint8_t plain, open_encoder, queue; };
+/* peer: an encoder's command buffer, a command buffer's last encoder */
+struct object_entry { uint64_t value, peer; uint32_t refs, pool_refs; uint8_t plain, open_encoder, queue; };
 struct wmtr_host {
   struct wmtr_ring *ring;
   uint8_t *data;
@@ -990,6 +991,21 @@ host_call(struct wmtr_host *h, uint16_t call, uint8_t *params, const struct wmtr
       __atomic_store_n(&h->faulted, 1, __ATOMIC_RELEASE);
       return STATUS_INVALID_PARAMETER;
     }
+    /* So does a second encoder while the first is open (STEAMAC-ZB, Overwatch: "A command encoder is
+     * already encoding to this command buffer" aborted the VM). */
+    pthread_mutex_lock(&h->object_lock);
+    uint64_t open = object_open_encoder(h, (uint64_t)(uintptr_t)cb);
+    pthread_mutex_unlock(&h->object_lock);
+    if (open) {
+      LOG(0, "call %u slot %u: encoder requested on buffer %llx while its encoder %llx is open; losing context\n",
+          call, r->h.slot, (unsigned long long)(uintptr_t)cb, (unsigned long long)open);
+      int off = call == 30 ? offsetof(struct unixcall_generic_obj_obj_ret, ret) :
+                call == 129 ? offsetof(struct unixcall_mtlcommandbuffer_blitcommandencoderwithsamplebuffers, ret) :
+                offsetof(struct unixcall_generic_obj_uint64_obj_ret, ret);
+      memset(params + off, 0, 8);
+      __atomic_store_n(&h->faulted, 1, __ATOMIC_RELEASE);
+      return STATUS_INVALID_PARAMETER;
+    }
   }
   switch (call) {
   case 0: /* NSObject_retain */
@@ -1092,6 +1108,14 @@ host_call(struct wmtr_host *h, uint16_t call, uint8_t *params, const struct wmtr
     if (vr) wmtr_vr_note_signal(vr, ((struct unixcall_generic_obj_obj_uint64_noret *)params)->arg0,
                                 ((struct unixcall_generic_obj_obj_uint64_noret *)params)->arg1);
     break;
+  }
+  case 113: { /* serialize without a path: DXMT's unix side reads it unchecked (STEAMAC-Z9/ZA, Overwatch) */
+    struct unixcall_mtlbinaryarchive_serialize *p = (void *)params;
+    if (p->url.ptr) break;
+    LOG(0, "call 113 slot %u: archive %llx serialized without a path; refusing call\n", r->h.slot,
+        (unsigned long long)p->archive);
+    p->ret_error = 0;
+    return STATUS_INVALID_PARAMETER;
   }
   case 146: /* WMTVRSubmit: the executor's VR exporter (not DXMT's unix side, which has no VR host) */
     return wmtr_vr_submit(atomic_load(&h->vr), &((struct unixcall_wmtvr_submit *)params)->info);
