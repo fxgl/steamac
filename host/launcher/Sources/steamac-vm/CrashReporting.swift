@@ -116,6 +116,9 @@ enum CrashReporting {
     nonisolated(unsafe) private static var lastEvent: String?
     /// Supervisor: host memory pressure while the VM runs.
     private static let memoryWatch = MemoryWatch()
+    /// KosmicKrisp's line about its largest recording, usually long before the kernel kills the VM
+    /// for it: by then the breadcrumbs no longer hold it (STEAMAC-P4).
+    nonisolated(unsafe) private static var commandStorage: String?
 
     private static func locked<T>(_ body: () -> T) -> T {
         lock.lock()
@@ -554,6 +557,7 @@ enum CrashReporting {
         locked {
             runDir = dir
             lineScanner.resetExitDiagnostics()
+            commandStorage = nil
         }
         let run = locked { tags["run"] } ?? String(format: "%08x", arc4random())
         env[runIdEnv] = run
@@ -671,8 +675,10 @@ enum CrashReporting {
             exitTags["memory_pressure"] = host.pressure
             exitTags["memory_pressure_max"] = pressure.maxLevel
             if let pct = host.availablePercent { exitTags["host_mem_available_pct"] = String(pct) }
+            var extra = ["memory_history": memoryWatch.recentSamples()]
+            extra["command_storage"] = locked { commandStorage }
             report(.vmKilled, key: exit.killReason, message: lines.joined(separator: "\n"), level: .warning, tags: exitTags,
-                   extra: ["memory_history": memoryWatch.recentSamples()])
+                   extra: extra)
         } else {
             let lastError = last.map { ": \($0)" } ?? ""
             var key = signal != 0 ? signalName(signal) : "status \(exit.status)"
@@ -795,6 +801,7 @@ enum CrashReporting {
         guard locked({ running }) else { return }
         if !line.hasPrefix(LineScanner.mslPrefix) { SentrySDK.addBreadcrumb(breadcrumb(for: line)) }
         let (found, serial, newLoss) = locked {
+            if line.contains("kk: command storage ") { commandStorage = line }
             let previous = lineScanner.metalSerial
             let findings = lineScanner.feed(line)
             return (findings, lineScanner.pendingSerial, previous == nil ? lineScanner.metalSerial : nil)
