@@ -10,6 +10,12 @@ BOOL fx_framegen_fits(double inputInterval, double refreshHz) {
         inputInterval * refreshHz * 1.04 >= 2;
 }
 
+// SDR swap chains: 8 bits a channel, and 10 bits, Unreal Engine's default on D3D11.
+static BOOL supportedFormat(MTLPixelFormat format) {
+    return format == MTLPixelFormatBGRA8Unorm || format == MTLPixelFormatRGB10A2Unorm ||
+        format == MTLPixelFormatBGR10A2Unorm;
+}
+
 static id<MTLTexture> texture(id<MTLDevice> device, MTLPixelFormat format, NSUInteger width,
                              NSUInteger height, MTLTextureUsage usage) {
     MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
@@ -127,7 +133,7 @@ API_AVAILABLE(macos(26.0))
     NSUInteger width = image ? image.width : layer.drawableSize.width;
     NSUInteger height = image ? image.height : layer.drawableSize.height;
     if (atomic_load(&detached) || layer.hidden || layer.framebufferOnly || layer.wantsExtendedDynamicRangeContent ||
-        layer.pixelFormat != MTLPixelFormatBGRA8Unorm || width < 128 || height < 128 ||
+        !supportedFormat(layer.pixelFormat) || width < 128 || height < 128 ||
         (image && (image.device != buffer.device || image.pixelFormat != layer.pixelFormat))) return NO;
     double now = CACurrentMediaTime(), interval = now - lastSubmit;
     lastSubmit = now;
@@ -136,7 +142,7 @@ API_AVAILABLE(macos(26.0))
     // No room for generated frames: leave the present to the game's own path.
     if (submitInterval > 0 && !fx_framegen_fits(period, atomic_load(&refreshHz))) return NO;
     if (![self takeSlot]) return NO;
-    id<MTLTexture> snapshot = [self snapshotForWidth:width height:height];
+    id<MTLTexture> snapshot = [self snapshotForFormat:layer.pixelFormat width:width height:height];
     if (!snapshot || (image && !copyTexture(buffer, image, snapshot))) {
         [self releaseSlot];
         return NO;
@@ -157,10 +163,10 @@ API_AVAILABLE(macos(26.0))
     return YES;
 }
 
-- (id<MTLTexture>)snapshotForWidth:(NSUInteger)width height:(NSUInteger)height {
+- (id<MTLTexture>)snapshotForFormat:(MTLPixelFormat)format width:(NSUInteger)width height:(NSUInteger)height {
     id<MTLTexture> current = snapshots[snapshotIndex];
-    if (!current || current.width != width || current.height != height) {
-        current = texture(queue.device, MTLPixelFormatBGRA8Unorm, width, height,
+    if (!current || current.width != width || current.height != height || current.pixelFormat != format) {
+        current = texture(queue.device, format, width, height,
                           MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget);
         snapshots[snapshotIndex] = current;
     }
@@ -174,7 +180,8 @@ API_AVAILABLE(macos(26.0))
 }
 
 - (BOOL)prepareMetalFX:(id<MTLTexture>)current buffer:(id<MTLCommandBuffer>)buffer {
-    if (interpolator && midpoint.width == current.width && midpoint.height == current.height) return YES;
+    if (interpolator && midpoint.width == current.width && midpoint.height == current.height &&
+        midpoint.pixelFormat == current.pixelFormat) return YES;
     interpolator = nil;
     metalFXFrames = 0;
     MTLFXFrameInterpolatorDescriptor *d = [MTLFXFrameInterpolatorDescriptor new];
@@ -254,7 +261,8 @@ API_AVAILABLE(macos(26.0))
          duration:(double)duration revision:(unsigned)ticket presented:(void (^)(double))presented {
     double interval = time - previousTime;
     BOOL continuous = previous && previousRevision == ticket && interval > 0 && interval <= 0.125 &&
-        previous.width == current.width && previous.height == current.height;
+        previous.width == current.width && previous.height == current.height &&
+        previous.pixelFormat == current.pixelFormat;
     if (!continuous) metalFXFrames = 0;
     // The generated frame goes out as soon as the game's vsync interval (duration) allows, the real one half a
     // frame later.

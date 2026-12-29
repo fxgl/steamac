@@ -13,7 +13,7 @@ static void testCadence(void) {
     assert(!fx_framegen_fits(NAN, 120));
 }
 
-static void testWindow(BOOL scanout) {
+static void testWindow(BOOL scanout, MTLPixelFormat format) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 640, 360)
@@ -24,6 +24,7 @@ static void testWindow(BOOL scanout) {
     CAMetalLayer *layer = [CAMetalLayer layer];
     layer.device = MTLCreateSystemDefaultDevice();
     layer.framebufferOnly = NO;
+    layer.pixelFormat = format;
     layer.displaySyncEnabled = scanout;
     layer.drawableSize = CGSizeMake(640, 360);
     layer.frame = view.bounds;
@@ -105,7 +106,9 @@ int main(int argc, const char *argv[]) {
             id<MTLDevice> device = MTLCreateSystemDefaultDevice();
             if (![MTLFXFrameInterpolatorDescriptor supportsDevice:device]) return 77;
             setenv("WMTR_PRESENT_TRACE", "1", 1);
-            testWindow(!strcmp(argv[1], "scanout"));
+            testWindow(!strcmp(argv[1], "scanout"), MTLPixelFormatBGRA8Unorm);
+            // Unreal Engine's D3D11 swap chain (Boltgun): it was refused, and nothing said so
+            if (!strcmp(argv[1], "window")) testWindow(NO, MTLPixelFormatRGB10A2Unorm);
             return 0;
         }
         return 77;
