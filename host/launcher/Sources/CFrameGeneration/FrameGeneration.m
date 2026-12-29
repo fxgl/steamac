@@ -72,7 +72,8 @@ API_AVAILABLE(macos(26.0))
     atomic_bool paced; // the frames can be interpolated: hold the game to the cap
     double nextStart;  // the cap's schedule, of the one thread that waits for it
     atomic_uint ready; // finished by the GPU and waiting for the worker
-    atomic_uint submissions, generatedFrames, realFrames; // since the last status
+    atomic_uint submissions;                 // since the last status
+    atomic_uint generatedFrames, realFrames; // and the ones the system has shown
     atomic_int refusal; // FXFrameGenState
     double statusTime;
     atomic_uint refreshHz;
@@ -426,12 +427,14 @@ API_AVAILABLE(macos(26.0))
     // these as display presents. Guest frame accounting stays tied to the game's command buffer.
     fx_framegen_trace(drawable, 0, generated);
     if (presented) [drawable addPresentedHandler:^(id<MTLDrawable> shown) { presented(shown.presentedTime); }];
+    [drawable addPresentedHandler:^(id<MTLDrawable> shown) { // zero: the system dropped it
+        if (shown.presentedTime > 0) atomic_fetch_add(generated ? &self->generatedFrames : &self->realFrames, 1);
+    }];
     @synchronized (self) {
         if (atomic_load(&revision) != ticket) return;
         [buffer presentDrawable:drawable];
         [self commit:buffer];
     }
-    atomic_fetch_add(generated ? &generatedFrames : &realFrames, 1);
 }
 
 - (void)showFrame:(id<MTLTexture>)current layer:(CAMetalLayer *)layer time:(double)time period:(double)period
@@ -442,16 +445,18 @@ API_AVAILABLE(macos(26.0))
         previous.pixelFormat == current.pixelFormat;
     if (!continuous) metalFXFrames = 0;
     // The generated frame goes out as soon as the game's vsync interval (duration) allows, the real one half a
-    // frame later.
+    // frame later. A frame that has to wait for the one before it is behind: a fifth less between them until it has
+    // caught up. At the full interval the worker kept pace with the game but never got back to it: after its first hitch
+    // the next frame was always waiting, and none was generated any more.
     // On a busy GPU the screen gives its drawables back too slowly for twice the frames. The game's own come first:
     // with the next one already waiting, this one goes out at once and alone.
     BOOL made = continuous && [self generateMidpoint:current interval:interval];
     if (made && atomic_load(&ready) == 0) {
-        double start = fmax(CACurrentMediaTime(), lastShown + duration / 2);
+        double now = CACurrentMediaTime(), start = fmax(now, lastShown + 0.4 * duration);
         [self present:midpoint layer:layer time:start generated:YES revision:ticket presented:nil];
-        lastShown = start + period / 2;
+        lastShown = start + (start > now ? 0.4 : 0.5) * period;
     } else {
-        lastShown = fmax(CACurrentMediaTime(), lastShown + duration);
+        lastShown = fmax(CACurrentMediaTime(), lastShown + 0.8 * duration);
     }
     [self present:current layer:layer time:lastShown generated:NO revision:ticket presented:presented];
     previous = current;

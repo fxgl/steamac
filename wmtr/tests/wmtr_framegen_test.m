@@ -188,8 +188,9 @@ static double busyRate(BOOL generate) {
 }
 
 // A DXMT game that could draw 90 fps (Boltgun): it takes its drawable early and keeps it until the GPU has drawn the
-// frame, up to three frames ahead. Held to 60, the screen must still get 120.
-static void testLoadedGame(void) {
+// frame, up to three frames ahead. Held to 60, the screen must still get 120. With vsync the worker spaces the frames
+// itself: after a hitch it must catch up, not stay a frame behind for good.
+static void testLoadedGame(double vsync) {
     NSWindow *window;
     CAMetalLayer *layer = testLayer(&window, MTLPixelFormatRGB10A2Unorm);
     double cap = fx_framegen_cap(window.screen.maximumFramesPerSecond);
@@ -202,7 +203,7 @@ static void testLoadedGame(void) {
     dispatch_semaphore_t ahead = dispatch_semaphore_create(3);
     BOOL counted = NO;
     unsigned n = 0;
-    for (double start = CACurrentMediaTime(), now; (now = CACurrentMediaTime()) < start + 3;) @autoreleasepool {
+    for (double start = CACurrentMediaTime(), now; (now = CACurrentMediaTime()) < start + 5;) @autoreleasepool {
         if (!counted && now > start + 1) { counted = YES; atomic_store(&made, 0); atomic_store(&real, 0); }
         dispatch_semaphore_wait(ahead, DISPATCH_TIME_FOREVER);
         id<FXFramePresenting> generator = fx_framegen_for_layer(layer);
@@ -210,16 +211,20 @@ static void testLoadedGame(void) {
         id<CAMetalDrawable> drawable = [generator nextFrame:layer] ?: [layer nextDrawable];
         assert(drawable);
         id<MTLCommandBuffer> cb = work();
+        if (vsync && n % 60 == 59) for (int i = 0; i < 2; ++i) [work() commit]; // too short to fill the queue
         [Scene.shared draw:sceneFrame(n++, 12) into:drawable.texture buffer:cb];
-        if (![generator submitDrawable:drawable buffer:cb duration:0 bypass:NO]) [cb presentDrawable:drawable];
+        if (![generator submitDrawable:drawable buffer:cb duration:vsync bypass:NO]) [cb presentDrawable:drawable];
         [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { dispatch_semaphore_signal(ahead); }];
         [cb commit];
         [[NSRunLoop currentRunLoop] runUntilDate:NSDate.date];
     }
     onPresent = nil;
-    double reals = atomic_load(&real) / 2.0, generated = atomic_load(&made) / 2.0;
-    fprintf(stderr, "loaded game: %.0f real and %.0f generated frames a second\n", reals, generated);
-    assert(reals > cap * 0.8 && generated > cap * 0.8);
+    double shown = fx_framegen_status(layer).shown; // what the system says it put on the screen
+    double reals = atomic_load(&real) / 4.0, generated = atomic_load(&made) / 4.0;
+    fprintf(stderr, "loaded game%s: %.0f real and %.0f generated frames a second, %.0f on the screen\n",
+        vsync ? " with vsync and hitches" : "", reals, generated, shown);
+    if (window.occlusionState & NSWindowOcclusionStateVisible) assert(shown > cap * 1.5);
+    assert(reals > cap * 0.75 && generated > cap * 0.75);
     [window orderOut:nil];
 }
 
@@ -696,7 +701,7 @@ int main(int argc, const char *argv[]) {
         if (@available(macOS 26, *)) {
             id<MTLDevice> device = MTLCreateSystemDefaultDevice();
             if (![MTLFXFrameInterpolatorDescriptor supportsDevice:device]) return 77;
-            if ([mode isEqual:@"loaded"]) { testLoadedGame(); return 0; }
+            if ([mode isEqual:@"loaded"]) { testLoadedGame(1 / 59.94); return 0; }
             if ([mode isEqual:@"watch"]) { watch(); return 0; }
             if ([mode isEqual:@"artifacts"]) {
                 if (argc < 3) { fprintf(stderr, "usage: artifacts DIR [bgra8|rgb10|pq|float]\n"); return 2; }
@@ -717,7 +722,8 @@ int main(int argc, const char *argv[]) {
             testFastGame();
             testUnevenGame();
             testBusyGame();
-            testLoadedGame();
+            testLoadedGame(0);
+            testLoadedGame(1 / 59.94);
             testStandIn();
             testRefusedFormat();
             return 0;
