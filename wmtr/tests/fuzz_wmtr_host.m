@@ -4,11 +4,10 @@
  * calls that dereference guest handles by design (raw Metal object pointers: the trust boundary of
  * fxgl/steamac#14) are mapped to a plain call, so a report here is a decoding bug, not the handle model.
  * Build (Homebrew LLVM; Apple clang has no libFuzzer), from wmtr/:
- *   make DXMT="$DXMT" build/wmtr_framegen.o
  *   clang -g -O1 -fsanitize=fuzzer,address,undefined -ObjC -Iinclude -Isrc -I../host/vrhost/include \
  *     -I../guest/vr/include -I$DXMT/src/winemetal -I$DXMT/src/airconv tests/fuzz_wmtr_host.m src/wmtr_host.m \
  *     src/wmtr_vr.m src/wmtr_store.m -framework Foundation -framework Metal -framework Cocoa -framework QuartzCore \
- *     build/wmtr_framegen.o -framework IOSurface -framework MetalFX -o fuzz_wmtr_host
+ *     -I../host/launcher/Sources/CFrameGeneration/include -framework IOSurface -o fuzz_wmtr_host
  * (Homebrew LLVM 23 with lld: add -fno-objc-msgsend-class-selector-stubs.)
  * Run with ASAN_OPTIONS=allow_user_segv_handler=0 (the executor's fault containment would hide ASan's reports). */
 #import <Foundation/Foundation.h>

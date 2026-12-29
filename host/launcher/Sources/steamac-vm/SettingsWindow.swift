@@ -616,15 +616,16 @@ private struct DiagnosticsTab: View {
 
 // MARK: - Display
 
-private struct FrameGenerationToggle: View {
+struct FrameGenerationToggle: View {
     @EnvironmentObject var settings: LauncherSettings
+    static let detail = Renderer.frameGenerationSupported
+        ? String(localized: "MetalFX inserts one frame between SDR game frames on all engines. The display needs at least twice the game’s frame rate. Adds input lag. Override this in each game’s settings.")
+        : String(localized: "MetalFX frame generation requires macOS 26 or later and a supported GPU.")
 
     var body: some View {
         Toggle(isOn: $settings.frameGeneration) {
             Label2(title: "Frame generation", systemImage: "film.stack",
-                   detail: Renderer.frameGenerationSupported
-                       ? String(localized: "MetalFX adds a frame between every two frames of SDR games on DXMT (macOS 26 or later). The screen's refresh rate must be at least twice the game's frame rate. Adds input lag.")
-                       : String(localized: "MetalFX frame generation requires macOS 26 or later and a supported GPU."),
+                   detail: Self.detail,
                    key: .frameGeneration, important: !Renderer.frameGenerationSupported)
         }
         .disabled(!Renderer.frameGenerationSupported && !settings.frameGeneration)
@@ -2045,7 +2046,6 @@ struct EngineSettingsPage: View {
             Label2(title: "Allow DXMT (D3D11 on the Mac's Metal)", systemImage: "bolt",
                    detail: GameProfile.securityText, key: .wmtr, experimental: true)
         }
-        FrameGenerationToggle()
         if settings.wmtr {
             let status = wmtrStatus
             VStack(alignment: .leading, spacing: 6) {

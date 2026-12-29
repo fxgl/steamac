@@ -1,5 +1,6 @@
 import AppKit
 import CKrun
+import CFrameGeneration
 import Foundation
 import ImageIO
 
@@ -198,6 +199,63 @@ enum SelfTest {
                         }
                         try PNG.write(bgrxLike: Data(bytes), width: dw, height: dh,
                                       format: UInt32(KRUN_RESOURCE_FORMAT_B_G_R_A), to: "\(outDir)/selftest-\(name)-window.png")
+                    }
+                }
+                // With generation enabled, exercise scanout on the real window without a
+                // DXMT executor. WMTR_PRESENT_TRACE records actual drawable presentation times.
+                if i == 0, Renderer.frameGenerationSupported, let view = presenter.view,
+                   DispatchQueue.main.sync(execute: {
+                       guard let settings = view.controller?.settings else { return false }
+                       return settings.frameGenerationEnabled(for: 42) && settings.frameGenerationEnabled(for: 43)
+                   }) {
+                    DispatchQueue.main.sync {
+                        guard let wc = view.controller else { return }
+                        let visible = wc.window.occlusionState.contains(.visible)
+                        log("selftest: interpolation routing, window visible=\(visible)")
+                        wc.guestFocusChanged(.game(42))
+                        let first = fx_framegen_for_layer(view.metalLayer)
+                        wc.guestFocusChanged(.game(43))
+                        if view.frameGenerationGame != 43 || view.frameGenerationTarget !== view.metalLayer
+                            || (visible && (first == nil || first === fx_framegen_for_layer(view.metalLayer)))
+                            || (!visible && (first != nil || renderer.generatingFrames)) {
+                            failures.append("unexpected interpolation state after game switch")
+                        }
+                        wc.gamePaused(43)
+                        if renderer.generatingFrames || view.frameGenerationTarget != nil {
+                            failures.append("paused game still interpolating")
+                        }
+                        wc.gamePaused(nil)
+                        let game = CAMetalLayer()
+                        game.device = renderer.device
+                        view.metalLayer.addSublayer(game)
+                        view.setValue(true, forKey: "gameLayersVisible")
+                        if renderer.generatingFrames || view.frameGenerationTarget !== game
+                            || (fx_framegen_for_layer(game) != nil) != visible {
+                            failures.append("DXMT did not replace scanout interpolation")
+                        }
+                        view.streamCaptureActive = true
+                        if fx_framegen_for_layer(game) != nil || view.frameGenerationTarget != nil {
+                            failures.append("streaming DXMT still interpolating")
+                        }
+                        game.removeFromSuperlayer()
+                        view.setValue(true, forKey: "gameLayersVisible")
+                        if renderer.generatingFrames || view.frameGenerationTarget != nil {
+                            failures.append("streaming scanout still interpolating")
+                        }
+                        view.streamCaptureActive = false
+                        if renderer.generatingFrames != visible || view.frameGenerationTarget !== view.metalLayer {
+                            failures.append("incorrect scanout state after streaming")
+                        }
+                    }
+                    for n in 0..<40 {
+                        try present(w, h, fmt, square: n % 2 == 0, damage: sq)
+                        Thread.sleep(forTimeInterval: 0.045)
+                    }
+                    DispatchQueue.main.sync {
+                        view.controller?.guestFocusChanged(.steam)
+                        if renderer.generatingFrames || view.frameGenerationTarget != nil {
+                            failures.append("Steam still interpolating")
+                        }
                     }
                 }
                 log("selftest: \(name) \(w)x\(h) ok=\(failures.isEmpty)")

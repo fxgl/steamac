@@ -305,6 +305,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         subscriptions.append(settings.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self else { return }
             if self.captured && self.mouseMode == .auto && !self.clickCaptures { self.releasePointer() }
+            self.updateFrameGeneration()
             self.updateTitle()
         })
         // Only injected when enabled at boot; hiding an injected HUD cannot unload its handlers.
@@ -377,6 +378,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     /// runs again.
     var holdGuestSize = false {
         didSet {
+            updateFrameGeneration()
             if oldValue && !holdGuestSize {
                 if restoreStreamDisplay { endStreamDisplay() } else { scheduleGuestResize() }
             }
@@ -770,6 +772,7 @@ final class WindowController: NSObject, NSWindowDelegate {
 
     private func updateStallGate() {
         let suppressed = overlay.shown || bootOrShutdown
+        updateFrameGeneration()
         stall?.suppressed = suppressed
         compiles?.suppressed = suppressed
     }
@@ -794,6 +797,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     }
 
     private func updateNoPictureGate() {
+        updateFrameGeneration()
         guard let noPicture else { return }
         noPicture.ready = progress.map { $0.state.phase == .running } ?? false
         noPicture.gameFocused = focusedGame != nil
@@ -990,6 +994,12 @@ final class WindowController: NSObject, NSWindowDelegate {
         case .tablet: return false
         case .auto: return focusedGame.map { settings.autoCapture(for: $0) } ?? false
         }
+    }
+
+    private func updateFrameGeneration() {
+        let blocked = holdGuestSize || guestAsleep || pausedGame != nil || bootOrShutdown || overlay.shown
+        let game = blocked ? nil : focusedGame.flatMap { settings.frameGenerationEnabled(for: $0) ? $0 : nil }
+        if view.frameGenerationGame != game { view.frameGenerationGame = game }
     }
 
     func guestFocusChanged(_ f: GuestFocus) {

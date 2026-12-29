@@ -15,6 +15,7 @@ let package = Package(
     ],
     targets: [
         .systemLibrary(name: "CKrun", path: "Sources/CKrun"),
+        .target(name: "CFrameGeneration", cSettings: [.unsafeFlags(["-fobjc-arc"])]),
         // zstd decoder (sources fetched by fetch-zstd.sh into Sources/CZstd/zstd, included by czstd.c).
         .target(name: "CZstd", path: "Sources/CZstd", exclude: ["zstd"]),
         // ENet for the Moonlight host's control stream (fetch-enet.sh: sources into Sources/CEnet/enet,
@@ -44,7 +45,7 @@ let package = Package(
         .target(name: "CStackSample", path: "Sources/CStackSample"),
         .executableTarget(
             name: "steamac-vm",
-            dependencies: ["CKrun", "CZstd", "CEnet", "CNanors", "CLaunchLogo", "CStackSample", .product(name: "Sentry", package: "sentry-cocoa"),
+            dependencies: ["CKrun", "CFrameGeneration", "CZstd", "CEnet", "CNanors", "CLaunchLogo", "CStackSample", .product(name: "Sentry", package: "sentry-cocoa"),
                            .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/steamac-vm",
             linkerSettings: [

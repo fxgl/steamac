@@ -333,7 +333,7 @@ private struct GameDetails: View {
                             back()
                         }
                     } message: {
-                        Text("Forgets the saved name, engine, recommendation, launch options and mouse override. Sessions, rating, sharing and shaders are kept.")
+                        Text("Resets the name, engine, recommendation, launch options, frame generation and mouse capture. Sessions, rating, sharing and shaders are kept.")
                     }
             }
         }
@@ -341,6 +341,21 @@ private struct GameDetails: View {
     }
 
     @ViewBuilder private var gameControls: some View {
+        Picker(selection: Binding(
+            get: { settings.profile(for: game.appid).frameGeneration },
+            set: { value in
+                var profile = settings.profile(for: game.appid)
+                profile.frameGeneration = value
+                settings.setProfile(profile, for: game.appid)
+            })) {
+            Text(settings.frameGeneration ? LocalizedStringKey("Default (On)") : "Default (Off)").tag(nil as Bool?)
+            Text("On").tag(true as Bool?).disabled(!Renderer.frameGenerationSupported)
+            Text("Off").tag(false as Bool?)
+        } label: {
+            Label { Text("Frame generation") } icon: { SettingsGlyph(name: "film.stack") }
+        }
+        .disabled(!Renderer.frameGenerationSupported && settings.profile(for: game.appid).frameGeneration == nil)
+        .help(FrameGenerationToggle.detail)
         Picker(selection: Binding(
             get: { settings.override(for: game.appid) },
             set: { settings.setAutoCapture($0, for: game.appid) })) {

@@ -60,7 +60,8 @@ struct GameProfile: Codable, Equatable {
     var env = ""
     // Only graphics are eligible for automatic use. Never cache or apply remote launch words here.
     var recommended: GameGraphics?
-    var isDefault: Bool { gfx == nil && driver == nil && env.isEmpty && recommended == nil }
+    var frameGeneration: Bool?
+    var isDefault: Bool { gfx == nil && driver == nil && env.isEmpty && recommended == nil && frameGeneration == nil }
     /// Before the unified picker, a profile could set only a driver.
     var selectedEngine: GuestGraphicsPath? { gfx ?? (driver == nil ? nil : .vulkan) }
 
@@ -75,6 +76,7 @@ struct GameProfile: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         gfx = try c.decodeIfPresent(String.self, forKey: .gfx).flatMap(GuestGraphicsPath.init(rawValue:))
         recommended = try c.decodeIfPresent(GameGraphics.self, forKey: .recommended)
+        frameGeneration = try c.decodeIfPresent(Bool.self, forKey: .frameGeneration)
         driver = try c.decodeIfPresent(String.self, forKey: .driver)
         env = try c.decodeIfPresent(String.self, forKey: .env) ?? ""
     }
@@ -316,6 +318,7 @@ final class GameProfileController {
     private let restart: () -> Void
     private var subscription: AnyCancellable?
     private var agentUp = false
+    private var lastSentPayload: Data?
     private var promptedPayload: String?
     private var offeredGames: Set<Int> = []
     private var alert: NSAlert?
@@ -352,8 +355,8 @@ final class GameProfileController {
         send()
     }
     private func send() {
-        guard agentUp, let data = settings.profilePayload() else { return }
-        port.send("profiles " + data.base64EncodedString())
+        guard agentUp, let data = settings.profilePayload(), data != lastSentPayload else { return }
+        if port.send("profiles " + data.base64EncodedString()) { lastSentPayload = data }
     }
     private func acknowledged(_ hash: String, pending: Bool) {
         guard pending, hash != promptedPayload, alert == nil, prompt == nil, window() != nil else { return }

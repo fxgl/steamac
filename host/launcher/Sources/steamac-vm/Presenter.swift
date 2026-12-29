@@ -1,4 +1,5 @@
 import AppKit
+import CFrameGeneration
 import Foundation
 import Metal
 import QuartzCore
@@ -29,7 +30,10 @@ final class Presenter: DisplaySink {
     // DisplaySink (GPU thread)
     func scanoutConfigured(_ s: Scanout, changed: Bool) {
         guard s.id == 0, changed, let g = s.geometry else { return }
-        DispatchQueue.main.async { [weak self] in self?.onScanoutResize?(g.width, g.height) }
+        DispatchQueue.main.async { [weak self] in
+            if let view = self?.view, view.renderer.generatingFrames { fx_framegen_invalidate(view.metalLayer) }
+            self?.onScanoutResize?(g.width, g.height)
+        }
     }
 
     /// A guest mode switch is disable_scanout (x2) followed by configure_scanout 10-80 ms later:
@@ -88,7 +92,32 @@ final class VMView: NSView {
     var onStreamChange: (() -> Void)?
     private var streamLayerPolicies: [CAMetalLayer: Bool] = [:]
     @objc dynamic var streamCaptureActive = false {
-        didSet { updateStreamLayers() }
+        didSet {
+            updateStreamLayers()
+            updateFrameGeneration()
+        }
+    }
+
+    var frameGenerationGame: Int? { didSet { updateFrameGeneration() } }
+    private weak var generatingLayer: CAMetalLayer?
+
+    // Vulkan and Neptune/GPTK present through Gamescope. A visible DXMT overlay
+    // replaces that picture: never interpolate the underlying desktop too.
+    var frameGenerationTarget: CAMetalLayer? {
+        guard gameLayersVisible, frameGenerationGame != nil, !streamCaptureActive else { return nil }
+        return activeGameLayer ?? metalLayer
+    }
+
+    @objc private func updateFrameGeneration() {
+        let target = window?.occlusionState.contains(.visible) == true ? frameGenerationTarget : nil
+        if let old = generatingLayer, old !== target { fx_framegen_configure(old, nil, 0) }
+        if let target, let game = frameGenerationGame {
+            fx_framegen_configure(target, window, game)
+            generatingLayer = fx_framegen_for_layer(target) != nil ? target : nil
+        } else {
+            generatingLayer = nil
+        }
+        renderer.generationGame = generatingLayer === metalLayer ? frameGenerationGame : nil
     }
 
     private func updateStreamLayers() {
@@ -237,7 +266,10 @@ final class VMView: NSView {
         displayDiagnosticTimer = nil
         let nc = NotificationCenter.default
         nc.removeObserver(self)
+        updateFrameGeneration()
         guard let window else { return }
+        nc.addObserver(self, selector: #selector(updateFrameGeneration),
+                       name: NSWindow.didChangeOcclusionStateNotification, object: window)
         nc.addObserver(self, selector: #selector(displayConfigurationChanged(_:)),
                        name: NSWindow.didChangeScreenNotification, object: window)
         nc.addObserver(self, selector: #selector(displayConfigurationChanged(_:)),
@@ -435,8 +467,8 @@ final class VMView: NSView {
         onStreamChange?()
     }
 
-    /// `flushedAt`: the guest flush time of a new frame (perf stats), 0 for a plain redraw.
-    func redraw(flushedAt: CFTimeInterval = 0) {
+    /// Nil for a plain redraw; zero is a new frame with perf stats off.
+    func redraw(flushedAt: CFTimeInterval? = nil) {
         renderer.draw(to: metalLayer, flushedAt: flushedAt)
         updateCursorLayer()
     }
@@ -448,6 +480,7 @@ final class VMView: NSView {
         didSet {
             Self.applyGameLayers(visible: gameLayersVisible, in: metalLayer)
             updateStreamLayers()
+            updateFrameGeneration()
             Self.applyHUD(metalHUD, gameVisible: gameLayersVisible, main: metalLayer, mainAttached: hudAttached)
             let tracking = gameLayersVisible && activeGameLayer != nil
             if cursorTracking != tracking {

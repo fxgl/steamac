@@ -3160,6 +3160,22 @@
         }
       }
     },
+    "Default (On)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "По умолчанию (вкл.)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认（开启）"
+          }
+        }
+      }
+    },
     "Default 3D engine" : {
       "localizations" : {
         "ru" : {
@@ -4263,18 +4279,18 @@
         }
       }
     },
-    "Forgets the saved name, engine, recommendation, launch options and mouse override. Sessions, rating, sharing and shaders are kept." : {
+    "Resets the name, engine, recommendation, launch options, frame generation and mouse capture. Sessions, rating, sharing and shaders are kept." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Лаунчер забудет сохранённое название, движок, рекомендацию, параметры запуска и настройку мыши. Сеансы, оценка, настройки обмена статистикой и шейдеры сохранятся."
+            "value" : "Сбросятся название, движок, рекомендация, параметры запуска, генерация кадров и захват мыши. Сеансы, оценка, настройки обмена статистикой и шейдеры сохранятся."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将忘记保存的名称、引擎、推荐、启动选项和鼠标设置。保留会话、评价、共享设置和着色器。"
+            "value" : "重置名称、引擎、推荐、启动选项、帧生成和鼠标捕获设置。保留会话、评价、共享设置和着色器。"
           }
         }
       }
@@ -5793,18 +5809,18 @@
         }
       }
     },
-    "MetalFX adds a frame between every two frames of SDR games on DXMT (macOS 26 or later). The screen's refresh rate must be at least twice the game's frame rate. Adds input lag." : {
+    "MetalFX inserts one frame between SDR game frames on all engines. The display needs at least twice the game’s frame rate. Adds input lag. Override this in each game’s settings." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "MetalFX добавляет кадр между каждыми двумя кадрами SDR-игр с DXMT (macOS 26 или новее). Частота обновления экрана должна быть хотя бы вдвое выше частоты кадров игры. Увеличивает задержку ввода."
+            "value" : "MetalFX вставляет промежуточный кадр в SDR-играх на любом движке. Частота экрана должна быть хотя бы вдвое выше частоты кадров игры. Задержка ввода увеличится. В карточке игры можно задать своё значение."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "MetalFX 在使用 DXMT 的 SDR 游戏的每两帧之间插入一帧（macOS 26 或更高版本）。屏幕刷新率至少应为游戏帧率的两倍。会增加输入延迟。"
+            "value" : "MetalFX 在所有引擎的 SDR 游戏中每两帧之间插入一帧。屏幕刷新率至少应为游戏帧率的两倍。会增加输入延迟。可在每个游戏的设置中单独更改。"
           }
         }
       }

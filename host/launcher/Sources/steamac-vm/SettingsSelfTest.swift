@@ -29,7 +29,28 @@ enum SettingsSelfTest {
         settings.noteBoot(overrides: [:], autoCapture: nil)
         settings.frameGeneration = true
         if !LauncherSettings().frameGeneration { failures.append("frame generation: not persisted") }
-        if !settings.restartPending { failures.append("frame generation: restart not offered") }
+        if settings.restartPending { failures.append("frame generation: restart offered for a live change") }
+        let payload = settings.profilePayload()
+        var profile = GameProfile()
+        profile.frameGeneration = false
+        settings.setProfile(profile, for: 42)
+        profile.frameGeneration = true
+        settings.setProfile(profile, for: 43)
+        let saved = LauncherSettings()
+        if saved.frameGenerationEnabled(for: 42) || !saved.frameGenerationEnabled(for: 44) {
+            failures.append("frame generation: failed to override On or inherit the default")
+        }
+        saved.frameGeneration = false
+        if !saved.frameGenerationEnabled(for: 43) || saved.frameGenerationEnabled(for: 44)
+            || saved.profilePayload() != payload || saved.wmtr || saved.gptk {
+            failures.append("frame generation: failed to override Off independently of guest graphics")
+        }
+        saved.selectEngine(.moltenvk, for: 43)
+        if saved.profile(for: 43).frameGeneration != true { failures.append("frame generation: engine change lost override") }
+        saved.removeGame(43)
+        if LauncherSettings().frameGenerationEnabled(for: 43) { failures.append("frame generation: reset lost inheritance") }
+        let legacy = try? JSONDecoder().decode(GameProfile.self, from: Data(#"{"env":"DXVK_HUD=1"}"#.utf8))
+        if legacy?.env != "DXVK_HUD=1" || legacy?.frameGeneration != nil { failures.append("frame generation: legacy profile") }
         return failures
     }
     /// dyld applied libsteamac_voucher_guard to this process (issue #212): without it nothing
@@ -448,7 +469,11 @@ enum SettingsSelfTest {
             }
         }
         let permissions = (settings.wmtr, settings.gptk)
-        for (query, engine) in [("dxmt", EngineChoice.dxmt), ("gptk", .gptk), ("Frame generation", .dxmt)] {
+        for query in ["Frame generation", "MetalFX 2x"] {
+            SettingsSearchResult.matches(query).first?.open(in: context)
+            if context.tab != .display || context.enginePage != nil { failures.append("search: \(query) did not open Display") }
+        }
+        for (query, engine) in [("dxmt", EngineChoice.dxmt), ("gptk", .gptk)] {
             SettingsSearchResult.matches(query).first?.open(in: context)
             if context.tab != .graphics || context.enginePage != engine || permissions != (settings.wmtr, settings.gptk) {
                 failures.append("search: \(query) did not open its page without changing access")

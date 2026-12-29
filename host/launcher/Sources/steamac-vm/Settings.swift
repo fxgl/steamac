@@ -44,7 +44,7 @@ final class LauncherSettings: ObservableObject {
         var nextStart: Bool {
             switch self {
             case .openFullscreen, .dpiSource, .fixedDPI, .fixedWidthMM, .fixedHeightMM, .refreshRate,
-                 .windowWidth, .windowHeight, .windowSizePreset, .retinaResolution, .metalHUD, .frameGeneration,
+                 .windowWidth, .windowHeight, .windowSizePreset, .retinaResolution, .metalHUD,
                  .soundEnabled, .cpus, .memMiB, .sshEnabled,
                  .sshPort, .network, .lanRemotePlay,
                  .diskImage, .sharedFolder, .sharedMount, .sharedLibrary, .steamClient, .followMacTime, .vulkanDriver, .wmtr, .wmtrLibrary,
@@ -379,7 +379,7 @@ final class LauncherSettings: ObservableObject {
     @Published var metalHUD = false { didSet { save(.metalHUD, metalHUD) } }
     /// MetalFX spatial upscaling of the guest picture to the window's pixel size (Renderer); applies now.
     @Published var superResolution = false { didSet { save(.superResolution, superResolution) } }
-    /// MetalFX frame interpolation of DXMT game layers (wmtr_framegen.m); read when the VM starts.
+    /// Host-only default for the focused game; a game profile may override it.
     @Published var frameGeneration = false { didSet { save(.frameGeneration, frameGeneration) } }
     /// Full screen covers the strip beside and behind the camera housing (VMWindow); read each
     /// time the window enters full screen.
@@ -724,7 +724,6 @@ final class LauncherSettings: ObservableObject {
             .fixedWidthMM: dpiSource == .mm ? fixedWidthMM : 0, .fixedHeightMM: dpiSource == .mm ? fixedHeightMM : 0,
             .refreshRate: refreshRate, .windowWidth: windowWidth, .windowHeight: windowHeight,
             .windowSizePreset: windowSizePreset, .retinaResolution: retinaResolution, .metalHUD: metalHUD,
-            .frameGeneration: frameGeneration,
             .cursorSize: cursorSize.rawValue,
             .soundEnabled: soundEnabled, .cpus: cpus, .memMiB: memMiB, .sshEnabled: sshEnabled, .sshPort: sshPort,
             .network: network, .lanRemotePlay: lanRemotePlay,
@@ -752,6 +751,10 @@ final class LauncherSettings: ObservableObject {
     // MARK: per-game profiles
 
     func profile(for appid: Int) -> GameProfile { profiles[appid] ?? GameProfile() }
+
+    func frameGenerationEnabled(for appid: Int) -> Bool {
+        profiles[appid]?.frameGeneration ?? frameGeneration
+    }
 
     func setProfile(_ profile: GameProfile, for appid: Int) {
         guard appid > 0 else { return }

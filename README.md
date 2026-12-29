@@ -54,7 +54,7 @@ Updates install from inside the app (**Check for Updates…** in the app menu).
 - Two Vulkan drivers: **KosmicKrisp** (Metal 4, macOS 26+, the default there) and **MoltenVK** (Metal 3).
 - **DXMT** (Direct3D 11 straight to Metal, experimental): off by default; after
   **Settings → 3D → DXMT → Allow DXMT** a per-game profile can select it.
-- [MetalFX frame generation](manual/settings.md#dxmt) can double the displayed frame rate of SDR DXMT games on macOS 26 or later.
+- [MetalFX frame generation](manual/settings.md#metalfx) works with all four engines on supported Macs running macOS 26 or later. Set it globally or per game.
 - [GPTK (D3D11/12)](manual/settings.md#gptk) is off by default. **Settings → 3D → GPTK → Allow GPTK**
   uses your copy of Apple’s `D3DMetal.framework`. Choose **GPTK** per game in **Settings → Games**.
 
