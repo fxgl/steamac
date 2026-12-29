@@ -207,17 +207,25 @@ def entries(f):
 
 def write_whitelist(target, files):
     """Writes the pipelines of files not recorded by Windows programs alone, as an archive of empty
-    entries (--on-disk-replay-whitelist). Prints how many are kept, of how many."""
+    entries (--on-disk-replay-whitelist). Prints how many are kept, of how many: 0 of 0, and no
+    archive, if no Windows program recorded any (Counter-Strike 2: sorting its 1.8 million takes
+    17 s and 1 GiB)."""
     windows, pipelines, recorded_by = set(), set(), {}
+    for path in files:
+        with open(path, "rb", buffering=1 << 16) as f:
+            for tag, key, payload in entries(f):
+                if tag == APPLICATION_INFO:
+                    name = (payload().get("applicationInfo") or {}).get("applicationName") or ""
+                    if name.lower().endswith(".exe"):
+                        windows.add(key)
+    if not windows:
+        print(0, 0)
+        return
     for path in files:
         with open(path, "rb", buffering=1 << 16) as f:
             for tag, key, payload in entries(f):
                 if tag in PIPELINES:
                     pipelines.add((tag, key))
-                elif tag == APPLICATION_INFO:
-                    name = (payload().get("applicationInfo") or {}).get("applicationName") or ""
-                    if name.lower().endswith(".exe"):
-                        windows.add(key)
                 elif tag == APPLICATION_LINK:
                     link = payload()["link"]
                     if link["tag"] in PIPELINES:
@@ -245,6 +253,8 @@ def whitelist(appid, files):
         kept, total = map(int, result.stdout.split())
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         log(f"{appid}: replaying everything, its archives cannot be sorted ({e})")
+        return None
+    if not total:
         return None
     log(f"{appid}: no Windows program installed, {kept} of {total} pipelines are left")
     return target, kept

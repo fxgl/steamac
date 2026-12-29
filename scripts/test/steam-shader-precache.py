@@ -272,6 +272,14 @@ class PrecacheTests(unittest.TestCase):
         self.assertTrue(precache.run_once(precache.load_state()))
         self.assertEqual(len(self.replayed()), 1)
 
+    def test_a_native_title_no_windows_program_recorded_is_replayed_whole(self):
+        self.archive("362890", {"bms_linux": [2, 3], "": [4]})
+        self.install("362890", "bms_linux", depot=12)
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertNotIn("whitelist", self.replayed()[-1])
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertEqual(len(self.replayed()), 1)
+
     def test_a_title_with_a_windows_program_is_replayed_whole(self):
         self.archive("362890", {"bms.exe": [1], "bms_linux": [2]})
         self.install("362890", "Bms.EXE", depot=13)
