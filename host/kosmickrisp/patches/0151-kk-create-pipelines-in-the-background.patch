@@ -1,0 +1,2290 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: create pipelines in the background
+
+Translating a large pipeline takes 0.1 s and more, on the ring thread that also
+submits the frames: Counter-Strike 2 creates them during a match. Reusable
+command buffers and the first 2 ms of a frame waited for Metal compiles too.
+
+vkCreate*Pipelines copies the create info and returns a placeholder. Helper
+threads (kk_task.c, those of 0148) create the pipeline. A draw or dispatch
+before that is left out, as with a program that still compiles, and like now
+not if that would lose data for good (kk_cmd_may_leave_out). The draw budget is
+0 by default (MESA_KK_COMPILE_WAIT_MS). Created in the call: before the first
+submission, library, capture and fail-on-compile flags, application allocators
+and unknown structures. Shader modules, pipeline caches and render passes are
+reference counted for it. MESA_KK_ASYNC_DRAWS=0 is as before.
+
+What a frame lacks comes first all the way:
+- raising a pipeline that is being translated had no effect, and its program
+  was queued behind the ones nobody needed
+- the pre-cache's subtasks were urgent
+- helpers may wait for room in the compile queue: one stays free
+- a program frames no longer ask for stayed urgent; it goes back after 1 s
+- while frames need programs, two workers take no others
+- under a memory warning, four workers instead of two for them
+
+CS2 with nothing compiled, 7 minutes: no pause over 0.28 s (1.12.1: five over
+0.5 s, up to 2.24 s). REPRO_CASE=pipeline-async, compile_queue.c, task_queue.c.
+
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/meson.build
++++ b/src/kosmickrisp/meson.build
+@@ -21,6 +21,7 @@
+ steamac_test_sources = {
+   'compile_queue' : files('vulkan/kk_compile_queue.c'),
+   'msl_text' : files('vulkan/kk_msl_text.c'),
++  'task_queue' : files('vulkan/kk_task.c'),
+ }
+ if steamac_tests != ''
+   foreach name, deps : {
+@@ -29,6 +30,7 @@
+     'compile_queue' : [],
+     'queue_history' : [],
+     'msl_text' : [idep_mesautil],
++    'task_queue' : [idep_mesautil],
+   }
+     regression = executable(
+       name,
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -161,7 +161,12 @@
+    KK_DIRTY_OCCLUSION = BITFIELD_BIT(1),
+ };
+ 
++struct kk_deferred_pipeline;
++
+ struct kk_graphics_state {
++   /* The pipeline bound last, while it is still being created: draws use
++    * kk_cmd_has_gfx_pipeline before the shaders */
++   struct kk_deferred_pipeline *deferred;
+    struct kk_rendering_state render;
+    struct kk_descriptor_state descriptors;
+    struct kk_per_draw_data per_draw_data;
+@@ -238,6 +243,7 @@
+ };
+ 
+ struct kk_compute_state {
++   struct kk_deferred_pipeline *deferred;
+    struct kk_descriptor_state descriptors;
+ };
+ 
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -11,6 +11,7 @@
+ #include "kk_descriptor_set_layout.h"
+ #include "kk_device.h"
+ #include "kk_entrypoints.h"
++#include "kk_pipeline.h"
+ #include "kk_shader.h"
+ 
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+@@ -87,6 +88,8 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (!kk_cmd_has_compute_pipeline(cmd))
++      return;
+ 
+    struct kk_descriptor_state *desc = &cmd->state.cs.descriptors;
+    desc->root_dirty |= desc->root.cs.base_group[0] != baseGroupX;
+@@ -141,6 +144,8 @@
+                            const VkDispatchIndirect2InfoKHR *pInfo)
+ {
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (!kk_cmd_has_compute_pipeline(cmd))
++      return;
+ 
+    struct kk_descriptor_state *desc = &cmd->state.cs.descriptors;
+    desc->root_dirty |= desc->root.cs.base_group[0] != 0;
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -14,6 +14,7 @@
+ #include "kk_format.h"
+ #include "kk_image_view.h"
+ #include "kk_physical_device.h"
++#include "kk_pipeline.h"
+ #include "kk_query_pool.h"
+ 
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+@@ -2765,6 +2766,8 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (!kk_cmd_has_gfx_pipeline(cmd))
++      return;
+ 
+    const struct vk_dynamic_graphics_state *dyn =
+       &cmd->vk.dynamic_graphics_state;
+@@ -2799,6 +2802,8 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (!kk_cmd_has_gfx_pipeline(cmd))
++      return;
+ 
+    const struct vk_dynamic_graphics_state *dyn =
+       &cmd->vk.dynamic_graphics_state;
+@@ -2853,6 +2858,8 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (!kk_cmd_has_gfx_pipeline(cmd))
++      return;
+ 
+    const struct vk_dynamic_graphics_state *dyn =
+       &cmd->vk.dynamic_graphics_state;
+@@ -2893,6 +2900,8 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (!kk_cmd_has_gfx_pipeline(cmd))
++      return;
+ 
+    const struct vk_dynamic_graphics_state *dyn =
+       &cmd->vk.dynamic_graphics_state;
+@@ -2950,6 +2959,8 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (!kk_cmd_has_gfx_pipeline(cmd))
++      return;
+ 
+    const struct vk_dynamic_graphics_state *dyn =
+       &cmd->vk.dynamic_graphics_state;
+@@ -2979,6 +2990,8 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (!kk_cmd_has_gfx_pipeline(cmd))
++      return;
+ 
+    const struct vk_dynamic_graphics_state *dyn =
+       &cmd->vk.dynamic_graphics_state;
+@@ -3011,6 +3024,8 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (!kk_cmd_has_gfx_pipeline(cmd))
++      return;
+ 
+    const struct vk_dynamic_graphics_state *dyn =
+       &cmd->vk.dynamic_graphics_state;
+@@ -3042,6 +3057,8 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (!kk_cmd_has_gfx_pipeline(cmd))
++      return;
+ 
+    const struct vk_dynamic_graphics_state *dyn =
+       &cmd->vk.dynamic_graphics_state;
+@@ -3164,6 +3181,8 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (!kk_cmd_has_gfx_pipeline(cmd))
++      return;
+ 
+    const struct vk_dynamic_graphics_state *dyn =
+       &cmd->vk.dynamic_graphics_state;
+--- a/src/kosmickrisp/vulkan/kk_cmd_meta.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+@@ -70,6 +70,7 @@
+    struct vk_sample_locations_state _dynamic_sl;
+    struct vk_dynamic_graphics_state dynamic;
+    struct kk_shader *shaders[MESA_SHADER_STAGES];
++   struct kk_deferred_pipeline *deferred;
+    struct {
+       union {
+          struct {
+@@ -106,6 +107,7 @@
+       for (uint32_t stage = 0u; stage < MESA_SHADER_COMPUTE; ++stage) {
+          save->shaders[stage] = cmd->state.shaders[stage];
+       }
++      save->deferred = cmd->state.gfx.deferred;
+ 
+       save->pipeline.gfx.sample_count = cmd->state.gfx.pipeline_sample_count;
+       save->pipeline.gfx.ds = cmd->state.gfx.depth_stencil_state;
+@@ -121,6 +123,7 @@
+    } else {
+       save->shaders[MESA_SHADER_COMPUTE] =
+          cmd->state.shaders[MESA_SHADER_COMPUTE];
++      save->deferred = cmd->state.cs.deferred;
+    }
+ 
+    save->cond_render = cmd->state.cond_render;
+@@ -190,6 +193,7 @@
+       for (uint32_t stage = 0u; stage < MESA_SHADER_COMPUTE; ++stage) {
+          cmd->state.shaders[stage] = save->shaders[stage];
+       }
++      cmd->state.gfx.deferred = save->deferred;
+       cmd->state.dirty_shaders |= BITFIELD_MASK(MESA_SHADER_COMPUTE);
+ 
+       if (cmd->state.gfx.is_depth_stencil_dynamic)
+@@ -208,6 +212,7 @@
+       desc->root_dirty = true;
+    } else {
+       kk_cmd_bind_compute_shader(cmd, save->shaders[MESA_SHADER_COMPUTE]);
++      cmd->state.cs.deferred = save->deferred;
+    }
+ 
+    cmd->state.cond_render = save->cond_render;
+--- a/src/kosmickrisp/vulkan/kk_compile_queue.c
++++ b/src/kosmickrisp/vulkan/kk_compile_queue.c
+@@ -105,6 +105,7 @@
+    sched->age_ns = age_ns > 0 ? age_ns : 1;
+    sched->active_ns = active_ns;
+    sched->next_seq = 0;
++   sched->urgent_ns = 0;
+ }
+ 
+ void
+@@ -184,6 +185,7 @@
+    item->msl_bytes = msl_bytes;
+    item->queued_ns = now;
+    item->needed_ns = 0;
++   item->wanted_ns = 0;
+    item->level = KK_COMPILE_NORMAL;
+    item->key = kk_compile_key(sched, msl_bytes, now);
+    item->seq = sched->next_seq++;
+@@ -198,6 +200,8 @@
+                         struct kk_compile_item *item, uint32_t msl_bytes,
+                         int64_t now)
+ {
++   sched->urgent_ns = now;
++   item->wanted_ns = now;
+    if (item->queued && item->level == KK_COMPILE_URGENT)
+       return true;
+ 
+@@ -255,9 +259,27 @@
+    return 3;
+ }
+ 
++/* Moves programs no frame asks for any more behind those they still do. Only
++ * what would be picked next: the others wait anyway. */
++static void
++source_settle(const struct kk_compile_sched *sched,
++              struct kk_compile_source *src, int64_t now)
++{
++   struct kk_compile_heap *urgent = &src->heap[KK_COMPILE_URGENT];
++   struct kk_compile_heap *normal = &src->heap[KK_COMPILE_NORMAL];
++   while (urgent->count != 0) {
++      struct kk_compile_item *item = urgent->items[0];
++      if (now - item->wanted_ns <= KK_COMPILE_WANTED_NS || !heap_reserve(normal))
++         return;
++      heap_remove(urgent, 0);
++      item->level = KK_COMPILE_NORMAL;
++      heap_push(normal, item);
++   }
++}
++
+ struct kk_compile_item *
+ kk_compile_sched_pick(struct kk_compile_sched *sched, int64_t now,
+-                      struct kk_compile_source **src_out)
++                      bool only_urgent, struct kk_compile_source **src_out)
+ {
+    struct kk_compile_source *best_src = NULL;
+    struct kk_compile_item *best = NULL;
+@@ -265,8 +287,9 @@
+ 
+    list_for_each_entry(struct kk_compile_source, src, &sched->sources, link) {
+       struct kk_compile_item *top;
++      source_settle(sched, src, now);
+       const unsigned rank = source_rank(sched, src, now, &top);
+-      if (top == NULL)
++      if (top == NULL || (only_urgent && rank != 0))
+          continue;
+       if (best == NULL || rank < best_rank ||
+           (rank == best_rank && item_before(top, best))) {
+--- a/src/kosmickrisp/vulkan/kk_compile_queue.h
++++ b/src/kosmickrisp/vulkan/kk_compile_queue.h
+@@ -18,7 +18,9 @@
+  * pre-cache replaying Steam's archives) is a source with one min-heap per
+  * level; a free worker takes the best program of all of them:
+  *   1. URGENT: a draw or dispatch of a frame needed it and was left out (or
+- *      waits); it stays urgent until it is compiled;
++ *      waits). It stays urgent while frames ask for it: one that none has asked
++ *      for in KK_COMPILE_WANTED_NS (the camera turned away) goes back to NORMAL
++ *      until the next one does, with the place of its first need;
+  *   2. NORMAL programs of a source that submitted work within active_ns (what
+  *      is on screen);
+  *   3. NORMAL programs of the other sources (Steam behind a game, the
+@@ -40,6 +42,8 @@
+    KK_COMPILE_LEVELS = 2,
+ };
+ 
++#define KK_COMPILE_WANTED_NS 1000000000ll
++
+ /* Embedded in a program (kk_shader::compile_item) */
+ struct kk_compile_item {
+    double key;
+@@ -48,6 +52,8 @@
+    /* When it was first queued, and first needed by a frame (0: never) */
+    int64_t queued_ns;
+    int64_t needed_ns;
++   /* When a frame needed it last */
++   int64_t wanted_ns;
+    uint32_t msl_bytes;
+    /* Position in heap[level] of its source while queued */
+    uint32_t index;
+@@ -76,6 +82,8 @@
+    int64_t age_ns;
+    int64_t active_ns;
+    uint64_t next_seq;
++   /* When a frame needed a program last, 0: none did */
++   int64_t urgent_ns;
+ };
+ 
+ void kk_compile_sched_init(struct kk_compile_sched *sched, int64_t epoch_ns,
+@@ -109,7 +117,7 @@
+                             int64_t now);
+ /* A frame needs the program: it moves to URGENT, keyed by when it was first
+  * needed, or is queued there if it was not queued (msl_bytes is used then).
+- * An urgent program keeps its place. false without memory: it stays where it
++ * An urgent program keeps its place. Call it for every frame that needs one. false without memory: it stays where it
+  * was. */
+ bool kk_compile_sched_urgent(struct kk_compile_sched *sched,
+                              struct kk_compile_source *src,
+@@ -119,9 +127,10 @@
+ void kk_compile_sched_remove(struct kk_compile_source *src,
+                              struct kk_compile_item *item);
+ /* Takes the program to compile next off its heap and returns it with its
+- * source, or NULL when nothing is queued */
++ * source, or NULL when nothing is queued, or nothing URGENT if only that is
++ * asked for */
+ struct kk_compile_item *kk_compile_sched_pick(struct kk_compile_sched *sched,
+-                                              int64_t now,
++                                              int64_t now, bool only_urgent,
+                                               struct kk_compile_source **src);
+ 
+ /* Grows the heaps (realloc; the arrays are released with free): tests
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -17,6 +17,7 @@
+ #include "kk_instance.h"
+ #include "kk_physical_device.h"
+ #include "kk_shader.h"
++#include "kk_task.h"
+ 
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+ #include "kosmickrisp/bridge/mtl_device.h"
+@@ -525,6 +526,9 @@
+ 
+    kk_device_note_lifecycle(dev, false);
+ 
++   /* Pipelines still being created in the background use all of it */
++   kk_task_drain(dev);
++
+    /* End capture before we start releasing resources. Otherwise, Metal capture
+     * may run into issues. */
+    if (pdev->settings.gpu_capture_enabled) {
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -169,11 +169,12 @@
+    uint32_t compile_pending;
+    /* Being compiled: the device waits for them when it is destroyed */
+    uint32_t compile_running;
+-   /* How long the draws of one one-time-submit command buffer may wait in all
+-    * for programs still compiling (kk_cmd_shader_pipeline): past it a draw is
+-    * not encoded and its program compiles at the head of the queue. 0 waits
+-    * as long as each compile takes. MESA_KK_COMPILE_WAIT_MS (default 2),
+-    * MESA_KK_ASYNC_DRAWS=0 for 0. */
++   /* Pipelines are created in the background (kk_pipeline.c), and draws whose
++    * pipeline or program is not there yet are left out
++    * (kk_cmd_may_leave_out). MESA_KK_ASYNC_DRAWS=0: no. */
++   bool async_draws;
++   /* How long the draws of one command buffer may wait in all for programs
++    * still compiling before that. MESA_KK_COMPILE_WAIT_MS (default 0). */
+    int64_t draw_compile_budget_ns;
+    /* Dispatches are left out like draws (MESA_KK_ASYNC_DISPATCHES=0: no) */
+    bool async_dispatches;
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_pipeline.c
+@@ -0,0 +1,841 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ *
++ * Pipelines created in the background.
++ *
++ * A game creates pipelines on its render thread in the middle of a level, and
++ * a ring thread under virglrenderer executes that between the same game's
++ * submissions. SPIR-V to NIR, reading a shader cache entry, translating to MSL
++ * and waiting for room in the compile queue took Counter-Strike 2's frames up
++ * to 2.6 s at a time. Its draws are left out while Metal compiles a program
++ * anyway (kk_cmd_may_leave_out), so vkCreate*Pipelines returns a stand-in and
++ * a helper thread (kk_task.h) creates the pipeline proper with a copy of the
++ * create info. What the application may destroy right after the call (shader
++ * modules, layout, render pass, pipeline cache) is kept alive by references.
++ *
++ * A stand-in that is not done when it is bound is remembered in the command
++ * buffer and bound by the first draw or dispatch that finds it done.
++ *
++ * With MESA_KK_ASYNC_DRAWS=0 every pipeline is created in the call.
++ */
++
++#include "kk_pipeline.h"
++
++#include "kk_debug.h"
++#include "kk_device.h"
++#include "kk_entrypoints.h"
++#include "kk_shader.h"
++#include "kk_task.h"
++
++#include "compiler/spirv/spirv.h"
++#include "util/os_time.h"
++#include "util/ralloc.h"
++#include "vk_alloc.h"
++#include "vk_common_entrypoints.h"
++#include "vk_enum_to_str.h"
++#include "vk_pipeline.h"
++#include "vk_pipeline_cache.h"
++#include "vk_pipeline_layout.h"
++#include "vk_render_pass.h"
++#include "vk_shader_module.h"
++#include "vk_util.h"
++
++/* Creation waits again past this many: a bound for a title that creates its
++ * pipelines faster than they translate */
++#define KK_DEFERRED_MAX       4096u
++#define KK_DEFERRED_MAX_BYTES (256ull << 20)
++
++static uint32_t deferred_count;
++static uint64_t deferred_bytes;
++
++struct kk_deferred_pipeline {
++   struct vk_pipeline vk;
++   struct kk_task task;
++   struct kk_device *dev;
++
++   /* What to create, until it is: NULL afterwards. The task frees it while a
++    * command buffer may look at the shaders. */
++   simple_mtx_t lock;
++   void *mem;
++   VkGraphicsPipelineCreateInfo *gfx;
++   VkComputePipelineCreateInfo *cs;
++   struct vk_pipeline_cache *cache;
++   struct vk_pipeline_layout *layout;
++   struct vk_render_pass *pass;
++   struct vk_shader_module *modules[MESA_SHADER_MESH_STAGES];
++   uint32_t module_count;
++   uint64_t bytes;
++   /* Of kk_deferred_may_write */
++   bool scanned, may_write;
++
++   /* VK_NULL_HANDLE if creating it failed. Read once ready is set. */
++   VkPipeline pipeline;
++   bool ready;
++};
++
++/* --- copies of create infos ---------------------------------------------- */
++
++struct kk_copy {
++   void *mem;
++   uint64_t code_bytes;
++   /* A structure that is not known here: the pipeline is created in the call */
++   VkStructureType unknown;
++};
++
++static void *
++copy_array(struct kk_copy *c, const void *src, size_t count, size_t size)
++{
++   return src != NULL && count != 0 ? ralloc_memdup(c->mem, src, count * size)
++                                    : NULL;
++}
++#define COPY_ARRAY(c, field, count)                                            \
++   (field) = copy_array(c, field, count, sizeof(*(field)))
++
++static const void *
++copy_pnext(struct kk_copy *c, const void *pNext)
++{
++   VkBaseOutStructure *first = NULL, **last = &first;
++
++   for (const VkBaseInStructure *s = pNext; s != NULL; s = s->pNext) {
++      size_t size;
++      switch ((unsigned)s->sType) {
++#define KNOWN(TYPE, type)                                                      \
++   case VK_STRUCTURE_TYPE_##TYPE: size = sizeof(type); break
++      KNOWN(PIPELINE_RENDERING_CREATE_INFO, VkPipelineRenderingCreateInfo);
++      KNOWN(PIPELINE_CREATE_FLAGS_2_CREATE_INFO,
++            VkPipelineCreateFlags2CreateInfo);
++      KNOWN(PIPELINE_ROBUSTNESS_CREATE_INFO, VkPipelineRobustnessCreateInfo);
++      KNOWN(RENDERING_ATTACHMENT_LOCATION_INFO,
++            VkRenderingAttachmentLocationInfo);
++      KNOWN(RENDERING_INPUT_ATTACHMENT_INDEX_INFO,
++            VkRenderingInputAttachmentIndexInfo);
++      KNOWN(CUSTOM_RESOLVE_CREATE_INFO_EXT, VkCustomResolveCreateInfoEXT);
++      KNOWN(SHADER_MODULE_CREATE_INFO, VkShaderModuleCreateInfo);
++      KNOWN(PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO,
++            VkPipelineShaderStageRequiredSubgroupSizeCreateInfo);
++      KNOWN(PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO,
++            VkPipelineVertexInputDivisorStateCreateInfo);
++      KNOWN(PIPELINE_TESSELLATION_DOMAIN_ORIGIN_STATE_CREATE_INFO,
++            VkPipelineTessellationDomainOriginStateCreateInfo);
++      KNOWN(PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT,
++            VkPipelineViewportDepthClipControlCreateInfoEXT);
++      KNOWN(PIPELINE_RASTERIZATION_LINE_STATE_CREATE_INFO,
++            VkPipelineRasterizationLineStateCreateInfo);
++      KNOWN(PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT,
++            VkPipelineRasterizationProvokingVertexStateCreateInfoEXT);
++      KNOWN(PIPELINE_RASTERIZATION_DEPTH_CLIP_STATE_CREATE_INFO_EXT,
++            VkPipelineRasterizationDepthClipStateCreateInfoEXT);
++      KNOWN(PIPELINE_RASTERIZATION_STATE_STREAM_CREATE_INFO_EXT,
++            VkPipelineRasterizationStateStreamCreateInfoEXT);
++      KNOWN(PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT,
++            VkPipelineSampleLocationsStateCreateInfoEXT);
++      KNOWN(PIPELINE_COLOR_BLEND_ADVANCED_STATE_CREATE_INFO_EXT,
++            VkPipelineColorBlendAdvancedStateCreateInfoEXT);
++      KNOWN(PIPELINE_COLOR_WRITE_CREATE_INFO_EXT,
++            VkPipelineColorWriteCreateInfoEXT);
++#undef KNOWN
++      case VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO:
++         /* Filled in by the call (kk_no_feedback) */
++      case VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT:
++         continue;
++      default:
++         c->unknown = s->sType;
++         return NULL;
++      }
++
++      VkBaseOutStructure *copy = ralloc_memdup(c->mem, s, size);
++      copy->pNext = NULL;
++      *last = copy;
++      last = &copy->pNext;
++
++      switch ((unsigned)s->sType) {
++      case VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO: {
++         VkPipelineRenderingCreateInfo *i = (void *)copy;
++         COPY_ARRAY(c, i->pColorAttachmentFormats, i->colorAttachmentCount);
++         break;
++      }
++      case VK_STRUCTURE_TYPE_CUSTOM_RESOLVE_CREATE_INFO_EXT: {
++         VkCustomResolveCreateInfoEXT *i = (void *)copy;
++         COPY_ARRAY(c, i->pColorAttachmentFormats, i->colorAttachmentCount);
++         break;
++      }
++      case VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_LOCATION_INFO: {
++         VkRenderingAttachmentLocationInfo *i = (void *)copy;
++         COPY_ARRAY(c, i->pColorAttachmentLocations, i->colorAttachmentCount);
++         break;
++      }
++      case VK_STRUCTURE_TYPE_RENDERING_INPUT_ATTACHMENT_INDEX_INFO: {
++         VkRenderingInputAttachmentIndexInfo *i = (void *)copy;
++         COPY_ARRAY(c, i->pColorAttachmentInputIndices,
++                    i->colorAttachmentCount);
++         COPY_ARRAY(c, i->pDepthInputAttachmentIndex, 1u);
++         COPY_ARRAY(c, i->pStencilInputAttachmentIndex, 1u);
++         break;
++      }
++      case VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO: {
++         VkShaderModuleCreateInfo *i = (void *)copy;
++         i->pCode = copy_array(c, i->pCode, 1u, i->codeSize);
++         c->code_bytes += i->codeSize;
++         break;
++      }
++      case VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO: {
++         VkPipelineVertexInputDivisorStateCreateInfo *i = (void *)copy;
++         COPY_ARRAY(c, i->pVertexBindingDivisors, i->vertexBindingDivisorCount);
++         break;
++      }
++      case VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT: {
++         VkPipelineSampleLocationsStateCreateInfoEXT *i = (void *)copy;
++         VkSampleLocationsInfoEXT *l = &i->sampleLocationsInfo;
++         if (i->sampleLocationsEnable)
++            COPY_ARRAY(c, l->pSampleLocations, l->sampleLocationsCount);
++         else
++            l->pSampleLocations = NULL;
++         break;
++      }
++      case VK_STRUCTURE_TYPE_PIPELINE_COLOR_WRITE_CREATE_INFO_EXT: {
++         VkPipelineColorWriteCreateInfoEXT *i = (void *)copy;
++         COPY_ARRAY(c, i->pColorWriteEnables, i->attachmentCount);
++         break;
++      }
++      default:
++         break;
++      }
++   }
++   return first;
++}
++
++static void
++copy_stage(struct kk_copy *c, struct kk_deferred_pipeline *d,
++           VkPipelineShaderStageCreateInfo *stage)
++{
++   VK_FROM_HANDLE(vk_shader_module, module, stage->module);
++   if (module != NULL) {
++      d->modules[d->module_count++] = vk_shader_module_ref(module);
++      c->code_bytes += module->size;
++   }
++   stage->pNext = copy_pnext(c, stage->pNext);
++   stage->pName = ralloc_strdup(c->mem, stage->pName);
++   if (stage->pSpecializationInfo != NULL) {
++      VkSpecializationInfo *spec =
++         copy_array(c, stage->pSpecializationInfo, 1u, sizeof(*spec));
++      COPY_ARRAY(c, spec->pMapEntries, spec->mapEntryCount);
++      spec->pData = copy_array(c, spec->pData, 1u, spec->dataSize);
++      stage->pSpecializationInfo = spec;
++   }
++}
++
++static bool
++has_dynamic(const VkPipelineDynamicStateCreateInfo *dynamic, VkDynamicState s)
++{
++   for (uint32_t i = 0; dynamic != NULL && i < dynamic->dynamicStateCount; i++) {
++      if (dynamic->pDynamicStates[i] == s)
++         return true;
++   }
++   return false;
++}
++
++/* Pointers the application may leave dangling are not followed: the states
++ * vk_graphics_pipeline_state_fill does not look at either. */
++static void
++copy_graphics(struct kk_copy *c, struct kk_deferred_pipeline *d,
++              const VkGraphicsPipelineCreateInfo *info)
++{
++   VkGraphicsPipelineCreateInfo *i = ralloc_memdup(c->mem, info, sizeof(*info));
++   d->gfx = i;
++   i->basePipelineHandle = VK_NULL_HANDLE;
++   i->basePipelineIndex = -1;
++   i->flags &= ~VK_PIPELINE_CREATE_DERIVATIVE_BIT;
++   i->pNext = copy_pnext(c, i->pNext);
++
++   VkPipelineShaderStageCreateInfo *stages =
++      copy_array(c, i->pStages, i->stageCount, sizeof(*stages));
++   i->pStages = stages;
++   VkShaderStageFlags stage_mask = 0;
++   for (uint32_t s = 0; s < i->stageCount; s++) {
++      copy_stage(c, d, &stages[s]);
++      stage_mask |= stages[s].stage;
++   }
++
++#define COPY_STATE(type, field)                                                \
++   type *field = NULL;                                                         \
++   if (i->p##field) {                                                          \
++      field = ralloc_memdup(c->mem, i->p##field, sizeof(type));                \
++      field->pNext = copy_pnext(c, field->pNext);                              \
++      i->p##field = field;                                                     \
++   }
++   COPY_STATE(VkPipelineDynamicStateCreateInfo, DynamicState);
++   if (DynamicState)
++      COPY_ARRAY(c, DynamicState->pDynamicStates,
++                 DynamicState->dynamicStateCount);
++   COPY_STATE(VkPipelineRasterizationStateCreateInfo, RasterizationState);
++
++   if (has_dynamic(DynamicState, VK_DYNAMIC_STATE_VERTEX_INPUT_EXT))
++      i->pVertexInputState = NULL;
++   COPY_STATE(VkPipelineVertexInputStateCreateInfo, VertexInputState);
++   if (VertexInputState) {
++      COPY_ARRAY(c, VertexInputState->pVertexBindingDescriptions,
++                 VertexInputState->vertexBindingDescriptionCount);
++      COPY_ARRAY(c, VertexInputState->pVertexAttributeDescriptions,
++                 VertexInputState->vertexAttributeDescriptionCount);
++   }
++   COPY_STATE(VkPipelineInputAssemblyStateCreateInfo, InputAssemblyState);
++
++   if (!(stage_mask & (VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT |
++                       VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT)))
++      i->pTessellationState = NULL;
++   COPY_STATE(VkPipelineTessellationStateCreateInfo, TessellationState);
++
++   if (RasterizationState && RasterizationState->rasterizerDiscardEnable &&
++       !has_dynamic(DynamicState, VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE)) {
++      i->pViewportState = NULL;
++      i->pMultisampleState = NULL;
++      i->pDepthStencilState = NULL;
++      i->pColorBlendState = NULL;
++   }
++   COPY_STATE(VkPipelineViewportStateCreateInfo, ViewportState);
++   if (ViewportState) {
++      if (has_dynamic(DynamicState, VK_DYNAMIC_STATE_VIEWPORT) ||
++          has_dynamic(DynamicState, VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT))
++         ViewportState->pViewports = NULL;
++      if (has_dynamic(DynamicState, VK_DYNAMIC_STATE_SCISSOR) ||
++          has_dynamic(DynamicState, VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT))
++         ViewportState->pScissors = NULL;
++      COPY_ARRAY(c, ViewportState->pViewports, ViewportState->viewportCount);
++      COPY_ARRAY(c, ViewportState->pScissors, ViewportState->scissorCount);
++   }
++   COPY_STATE(VkPipelineMultisampleStateCreateInfo, MultisampleState);
++   if (MultisampleState) {
++      if (has_dynamic(DynamicState, VK_DYNAMIC_STATE_SAMPLE_MASK_EXT))
++         MultisampleState->pSampleMask = NULL;
++      COPY_ARRAY(c, MultisampleState->pSampleMask,
++                 DIV_ROUND_UP(MAX2(MultisampleState->rasterizationSamples, 1),
++                              32));
++   }
++   COPY_STATE(VkPipelineDepthStencilStateCreateInfo, DepthStencilState);
++   COPY_STATE(VkPipelineColorBlendStateCreateInfo, ColorBlendState);
++   if (ColorBlendState) {
++      if (has_dynamic(DynamicState, VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT) &&
++          has_dynamic(DynamicState,
++                      VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT) &&
++          has_dynamic(DynamicState, VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT))
++         ColorBlendState->pAttachments = NULL;
++      COPY_ARRAY(c, ColorBlendState->pAttachments,
++                 ColorBlendState->attachmentCount);
++   }
++#undef COPY_STATE
++}
++
++/* --- creation ------------------------------------------------------------ */
++
++/* d->lock held, or nothing else knows d */
++static void
++kk_deferred_drop_inputs(struct kk_deferred_pipeline *d)
++{
++   struct vk_device *vk = &d->dev->vk;
++   for (uint32_t i = 0; i < d->module_count; i++)
++      vk_shader_module_unref(vk, d->modules[i], NULL);
++   d->module_count = 0;
++   if (d->layout != NULL)
++      vk_pipeline_layout_unref(vk, d->layout);
++   if (d->pass != NULL)
++      vk_render_pass_unref(vk, d->pass, NULL);
++   if (d->cache != NULL)
++      vk_pipeline_cache_unref(d->cache, NULL);
++   ralloc_free(d->mem);
++   d->mem = NULL;
++}
++
++static void
++kk_deferred_run(void *data)
++{
++   struct kk_deferred_pipeline *d = data;
++   VkDevice dev = kk_device_to_handle(d->dev);
++   VkPipelineCache cache = vk_pipeline_cache_to_handle(d->cache);
++   VkPipeline pipeline = VK_NULL_HANDLE;
++
++   const VkResult result =
++      d->gfx != NULL ? vk_common_CreateGraphicsPipelines(dev, cache, 1, d->gfx,
++                                                         NULL, &pipeline)
++                     : vk_common_CreateComputePipelines(dev, cache, 1, d->cs,
++                                                        NULL, &pipeline);
++   if (result != VK_SUCCESS) {
++      mesa_loge("kk: a %s pipeline created in the background failed: %d; its "
++                "%s are left out",
++                d->gfx != NULL ? "graphics" : "compute", result,
++                d->gfx != NULL ? "draws" : "dispatches");
++      pipeline = VK_NULL_HANDLE;
++   }
++
++   simple_mtx_lock(&d->lock);
++   kk_deferred_drop_inputs(d);
++   simple_mtx_unlock(&d->lock);
++   p_atomic_dec(&deferred_count);
++   p_atomic_add(&deferred_bytes, -d->bytes);
++   kk_compile_note_deferred(d->dev, false);
++
++   d->pipeline = pipeline;
++   p_atomic_set(&d->ready, true);
++}
++
++static void
++kk_deferred_free(void *data)
++{
++   struct kk_deferred_pipeline *d = data;
++   struct vk_device *vk = &d->dev->vk;
++
++   /* Dropped before it ran (kk_task_drain) */
++   if (d->mem != NULL) {
++      kk_deferred_drop_inputs(d);
++      p_atomic_dec(&deferred_count);
++      p_atomic_add(&deferred_bytes, -d->bytes);
++      kk_compile_note_deferred(d->dev, false);
++   }
++   if (d->pipeline != VK_NULL_HANDLE)
++      vk_common_DestroyPipeline(vk_device_to_handle(vk), d->pipeline, NULL);
++   simple_mtx_destroy(&d->lock);
++   vk_pipeline_free(vk, NULL, &d->vk);
++}
++
++static struct kk_deferred_pipeline *
++kk_deferred_from_vk(struct vk_pipeline *pipeline)
++{
++   return container_of(pipeline, struct kk_deferred_pipeline, vk);
++}
++
++/* Not cancelled: the shader pre-cache and games destroy pipelines right after
++ * creating them, for the shader cache entries. */
++static void
++kk_deferred_destroy(UNUSED struct vk_device *device,
++                    struct vk_pipeline *pipeline,
++                    UNUSED const VkAllocationCallbacks *pAllocator)
++{
++   kk_task_release(&kk_deferred_from_vk(pipeline)->task, kk_deferred_free);
++}
++
++static void
++kk_deferred_cmd_bind(struct vk_command_buffer *vk_cmd,
++                     struct vk_pipeline *pipeline)
++{
++   struct kk_cmd_buffer *cmd = container_of(vk_cmd, struct kk_cmd_buffer, vk);
++   struct kk_deferred_pipeline *d = kk_deferred_from_vk(pipeline);
++
++   if (p_atomic_read(&d->ready) && d->pipeline != VK_NULL_HANDLE) {
++      VK_FROM_HANDLE(vk_pipeline, real, d->pipeline);
++      real->ops->cmd_bind(vk_cmd, real);
++   } else if (pipeline->bind_point == VK_PIPELINE_BIND_POINT_COMPUTE) {
++      cmd->state.cs.deferred = d;
++   } else {
++      cmd->state.gfx.deferred = d;
++   }
++}
++
++/* For tools, which wait */
++static struct vk_pipeline *
++kk_deferred_wait(struct vk_pipeline *pipeline)
++{
++   struct kk_deferred_pipeline *d = kk_deferred_from_vk(pipeline);
++   if (!p_atomic_read(&d->ready))
++      kk_task_finish(&d->task);
++   return vk_pipeline_from_handle(d->pipeline);
++}
++
++static struct vk_shader *
++kk_deferred_get_shader(struct vk_pipeline *pipeline, mesa_shader_stage stage)
++{
++   struct vk_pipeline *real = kk_deferred_wait(pipeline);
++   return real != NULL ? vk_pipeline_get_shader(real, stage) : NULL;
++}
++
++static VkResult
++kk_deferred_get_executable_properties(
++   struct vk_device *device, struct vk_pipeline *pipeline, uint32_t *count,
++   VkPipelineExecutablePropertiesKHR *properties)
++{
++   struct vk_pipeline *real = kk_deferred_wait(pipeline);
++   if (real != NULL)
++      return real->ops->get_executable_properties(device, real, count,
++                                                  properties);
++   *count = 0;
++   return VK_SUCCESS;
++}
++
++static VkResult
++kk_deferred_get_executable_statistics(
++   struct vk_device *device, struct vk_pipeline *pipeline, uint32_t index,
++   uint32_t *count, VkPipelineExecutableStatisticKHR *statistics)
++{
++   struct vk_pipeline *real = kk_deferred_wait(pipeline);
++   if (real != NULL)
++      return real->ops->get_executable_statistics(device, real, index, count,
++                                                  statistics);
++   *count = 0;
++   return VK_SUCCESS;
++}
++
++static VkResult
++kk_deferred_get_internal_representations(
++   struct vk_device *device, struct vk_pipeline *pipeline, uint32_t index,
++   uint32_t *count,
++   VkPipelineExecutableInternalRepresentationKHR *representations)
++{
++   struct vk_pipeline *real = kk_deferred_wait(pipeline);
++   if (real != NULL)
++      return real->ops->get_internal_representations(device, real, index, count,
++                                                     representations);
++   *count = 0;
++   return VK_SUCCESS;
++}
++
++static const struct vk_pipeline_ops kk_deferred_pipeline_ops = {
++   .destroy = kk_deferred_destroy,
++   .get_executable_properties = kk_deferred_get_executable_properties,
++   .get_executable_statistics = kk_deferred_get_executable_statistics,
++   .get_internal_representations = kk_deferred_get_internal_representations,
++   .cmd_bind = kk_deferred_cmd_bind,
++   .get_shader = kk_deferred_get_shader,
++};
++
++static bool
++kk_default_alloc(const VkAllocationCallbacks *alloc)
++{
++   return alloc->pfnAllocation == vk_default_allocator()->pfnAllocation;
++}
++
++static const char *
++kk_stage_not_deferrable(const VkPipelineShaderStageCreateInfo *stage)
++{
++   VK_FROM_HANDLE(vk_shader_module, module, stage->module);
++   /* The driver's own, whose commands cannot do without it */
++   if ((module != NULL && module->nir != NULL) ||
++       vk_find_struct_const(stage->pNext,
++                            PIPELINE_SHADER_STAGE_NIR_CREATE_INFO_MESA))
++      return "driver shader";
++   return module != NULL && module->custom_alloc ? "application allocator"
++                                                 : NULL;
++}
++
++/* Why a pipeline has to be created in the call, or NULL */
++static const char *
++kk_not_deferrable(struct kk_device *dev, struct vk_pipeline_cache *cache,
++                  const VkGraphicsPipelineCreateInfo *gfx,
++                  const VkComputePipelineCreateInfo *cs,
++                  const VkAllocationCallbacks *pAllocator)
++{
++   if (!dev->async_draws)
++      return "async off";
++   /* Nothing of the device is on screen. The shader pre-cache never submits:
++    * it goes as fast as it creates, and leaves once it created them all. */
++   if (p_atomic_read(&dev->compile_source.last_submit_ns) == 0)
++      return "nothing submitted yet";
++   if (pAllocator != NULL || !kk_default_alloc(&dev->vk.alloc) ||
++       (cache != NULL && cache->custom_alloc))
++      return "application allocator";
++
++   const VkPipelineCreateFlags2KHR flags =
++      gfx != NULL ? vk_graphics_pipeline_create_flags(gfx)
++                  : vk_compute_pipeline_create_flags(cs);
++   if (flags & (VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR |
++                VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT_KHR |
++                VK_PIPELINE_CREATE_2_CAPTURE_STATISTICS_BIT_KHR |
++                VK_PIPELINE_CREATE_2_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR))
++      return "create flags";
++
++   if (cs != NULL)
++      return kk_stage_not_deferrable(&cs->stage);
++   VK_FROM_HANDLE(vk_render_pass, pass, gfx->renderPass);
++   if (pass != NULL && pass->custom_alloc)
++      return "application allocator";
++   if (gfx->stageCount > MESA_SHADER_MESH_STAGES)
++      return "stages";
++   for (uint32_t i = 0; i < gfx->stageCount; i++) {
++      const char *why = kk_stage_not_deferrable(&gfx->pStages[i]);
++      if (why != NULL)
++         return why;
++   }
++   return NULL;
++}
++
++/* A pipeline that does not exist yet has no feedback to give */
++static void
++kk_no_feedback(const void *pNext)
++{
++   const VkPipelineCreationFeedbackCreateInfo *info =
++      vk_find_struct_const(pNext, PIPELINE_CREATION_FEEDBACK_CREATE_INFO);
++   if (info == NULL)
++      return;
++   memset(info->pPipelineCreationFeedback, 0,
++          sizeof(*info->pPipelineCreationFeedback));
++   for (uint32_t i = 0; i < info->pipelineStageCreationFeedbackCount; i++)
++      memset(&info->pPipelineStageCreationFeedbacks[i], 0,
++             sizeof(info->pPipelineStageCreationFeedbacks[i]));
++}
++
++/* VK_NULL_HANDLE when the pipeline has to be created in the call */
++static VkPipeline
++kk_defer_pipeline(struct kk_device *dev, struct vk_pipeline_cache *cache,
++                  const VkGraphicsPipelineCreateInfo *gfx,
++                  const VkComputePipelineCreateInfo *cs,
++                  const VkAllocationCallbacks *pAllocator)
++{
++   const char *why = kk_not_deferrable(dev, cache, gfx, cs, pAllocator);
++   if (why == NULL && (p_atomic_read(&deferred_count) >= KK_DEFERRED_MAX ||
++                       p_atomic_read(&deferred_bytes) >= KK_DEFERRED_MAX_BYTES))
++      why = "too many in the background";
++   if (why != NULL) {
++      if (KK_DEBUG(COMPILES) && dev->async_draws)
++         mesa_logi("kk: pipeline created in the call: %s", why);
++      return VK_NULL_HANDLE;
++   }
++
++   struct kk_deferred_pipeline *d = vk_pipeline_zalloc(
++      &dev->vk, &kk_deferred_pipeline_ops,
++      gfx != NULL ? VK_PIPELINE_BIND_POINT_GRAPHICS
++                  : VK_PIPELINE_BIND_POINT_COMPUTE,
++      gfx != NULL ? vk_graphics_pipeline_create_flags(gfx)
++                  : vk_compute_pipeline_create_flags(cs),
++      NULL, sizeof(*d));
++   if (d == NULL)
++      return VK_NULL_HANDLE;
++   d->dev = dev;
++   simple_mtx_init(&d->lock, mtx_plain);
++   d->mem = ralloc_context(NULL);
++
++   struct kk_copy copy = {.mem = d->mem};
++   VK_FROM_HANDLE(vk_pipeline_layout, layout,
++                  gfx != NULL ? gfx->layout : cs->layout);
++   if (gfx != NULL) {
++      copy_graphics(&copy, d, gfx);
++      VK_FROM_HANDLE(vk_render_pass, pass, gfx->renderPass);
++      if (pass != NULL)
++         d->pass = vk_render_pass_ref(pass);
++      for (uint32_t i = 0; i < gfx->stageCount; i++)
++         d->vk.stages |= gfx->pStages[i].stage;
++   } else {
++      d->cs = ralloc_memdup(d->mem, cs, sizeof(*cs));
++      d->cs->basePipelineHandle = VK_NULL_HANDLE;
++      d->cs->basePipelineIndex = -1;
++      d->cs->flags &= ~VK_PIPELINE_CREATE_DERIVATIVE_BIT;
++      d->cs->pNext = copy_pnext(&copy, d->cs->pNext);
++      copy_stage(&copy, d, &d->cs->stage);
++      d->vk.stages = VK_SHADER_STAGE_COMPUTE_BIT;
++   }
++   if (layout != NULL)
++      d->layout = vk_pipeline_layout_ref(layout);
++   /* Only the application may use a cache it synchronizes itself; the device's
++    * serves then */
++   if (cache != NULL &&
++       !(cache->flags & VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT))
++      d->cache = vk_pipeline_cache_ref(cache);
++
++   if (copy.unknown) {
++      mesa_logw_once("kk: pipelines with %s are created in the call",
++                     vk_StructureType_to_str(copy.unknown));
++      kk_deferred_drop_inputs(d);
++      simple_mtx_destroy(&d->lock);
++      vk_pipeline_free(&dev->vk, NULL, &d->vk);
++      return VK_NULL_HANDLE;
++   }
++
++   kk_no_feedback(gfx != NULL ? gfx->pNext : cs->pNext);
++   d->bytes = copy.code_bytes;
++   p_atomic_inc(&deferred_count);
++   p_atomic_add(&deferred_bytes, d->bytes);
++   kk_compile_note_deferred(dev, true);
++   kk_task_start(&d->task, kk_deferred_run, d, dev, false);
++   return vk_pipeline_to_handle(&d->vk);
++}
++
++/* Both follow vk_common_Create*Pipelines on errors */
++#define KK_CREATE_PIPELINES(create, get_flags, gfx, cs)                        \
++   VK_FROM_HANDLE(kk_device, dev, device);                                     \
++   VK_FROM_HANDLE(vk_pipeline_cache, cache, pipelineCache);                    \
++   VkResult first = VK_SUCCESS;                                                \
++   memset(pPipelines, 0, createInfoCount * sizeof(*pPipelines));               \
++   for (uint32_t i = 0; i < createInfoCount; i++) {                            \
++      pPipelines[i] = kk_defer_pipeline(dev, cache, gfx, cs, pAllocator);      \
++      if (pPipelines[i] != VK_NULL_HANDLE)                                     \
++         continue;                                                             \
++      const VkResult result = create(device, pipelineCache, 1,                 \
++                                     &pCreateInfos[i], pAllocator,             \
++                                     &pPipelines[i]);                          \
++      if (result == VK_SUCCESS)                                                \
++         continue;                                                             \
++      if (first == VK_SUCCESS)                                                 \
++         first = result;                                                       \
++      if (result != VK_PIPELINE_COMPILE_REQUIRED ||                            \
++          (get_flags(&pCreateInfos[i]) &                                       \
++           VK_PIPELINE_CREATE_2_EARLY_RETURN_ON_FAILURE_BIT_KHR))              \
++         return result;                                                        \
++   }                                                                           \
++   return first
++
++VKAPI_ATTR VkResult VKAPI_CALL
++kk_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pipelineCache,
++                           uint32_t createInfoCount,
++                           const VkGraphicsPipelineCreateInfo *pCreateInfos,
++                           const VkAllocationCallbacks *pAllocator,
++                           VkPipeline *pPipelines)
++{
++   KK_CREATE_PIPELINES(vk_common_CreateGraphicsPipelines,
++                       vk_graphics_pipeline_create_flags, &pCreateInfos[i],
++                       NULL);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++kk_CreateComputePipelines(VkDevice device, VkPipelineCache pipelineCache,
++                          uint32_t createInfoCount,
++                          const VkComputePipelineCreateInfo *pCreateInfos,
++                          const VkAllocationCallbacks *pAllocator,
++                          VkPipeline *pPipelines)
++{
++   KK_CREATE_PIPELINES(vk_common_CreateComputePipelines,
++                       vk_compute_pipeline_create_flags, NULL,
++                       &pCreateInfos[i]);
++}
++
++/* --- recording ----------------------------------------------------------- */
++
++/* Whether SPIR-V has an instruction that writes memory other invocations or
++ * commands see. Errs on yes: also for code that is never reached. */
++static bool
++kk_spirv_may_write(const uint32_t *words, size_t count)
++{
++   if (count < 5u)
++      return true;
++   const uint32_t bound = words[3];
++   /* Storage class + 1 of pointer types and of the ids of those types */
++   uint16_t *classes = calloc(bound, sizeof(*classes));
++   if (classes == NULL)
++      return true;
++
++   bool writes = false;
++   for (size_t i = 5u; i < count && !writes;) {
++      const uint32_t *w = &words[i];
++      const SpvOp op = w[0] & SpvOpCodeMask;
++      const uint32_t length = w[0] >> SpvWordCountShift;
++      if (length == 0u || i + length > count) {
++         writes = true;
++         break;
++      }
++      i += length;
++
++      switch (op) {
++      case SpvOpTypePointer:
++      case SpvOpTypeUntypedPointerKHR:
++         if (length >= 3u && w[1] < bound)
++            classes[w[1]] = w[2] + 1u;
++         continue;
++      case SpvOpStore:
++      case SpvOpCopyMemory:
++      case SpvOpCopyMemorySized: {
++         const uint32_t class = w[1] < bound ? classes[w[1]] : 0u;
++         writes = class != SpvStorageClassFunction + 1u &&
++                  class != SpvStorageClassPrivate + 1u &&
++                  class != SpvStorageClassOutput + 1u &&
++                  class != SpvStorageClassWorkgroup + 1u;
++         continue;
++      }
++      /* What makes pointers. One made by anything else has no class and counts
++       * as memory. */
++      case SpvOpVariable:
++      case SpvOpUntypedVariableKHR:
++      case SpvOpAccessChain:
++      case SpvOpInBoundsAccessChain:
++      case SpvOpPtrAccessChain:
++      case SpvOpInBoundsPtrAccessChain:
++      case SpvOpFunctionParameter:
++      case SpvOpFunctionCall:
++      case SpvOpCopyObject:
++      case SpvOpSelect:
++      case SpvOpPhi:
++      case SpvOpLoad:
++         if (length >= 3u && w[1] < bound && w[2] < bound)
++            classes[w[2]] = classes[w[1]];
++         continue;
++      case SpvOpImageWrite:
++      case SpvOpAtomicFlagTestAndSet:
++      case SpvOpAtomicFlagClear:
++      case SpvOpAtomicFMinEXT:
++      case SpvOpAtomicFMaxEXT:
++      case SpvOpAtomicFAddEXT:
++         writes = true;
++         continue;
++      default:
++         writes = op >= SpvOpAtomicStore && op <= SpvOpAtomicXor;
++         continue;
++      }
++   }
++   free(classes);
++   return writes;
++}
++
++/* Before the final NIR says so (kk_shader_info::no_external_writes) */
++static bool
++kk_deferred_may_write(struct kk_deferred_pipeline *d)
++{
++   simple_mtx_lock(&d->lock);
++   if (!d->scanned && d->mem != NULL) {
++      const uint32_t count = d->gfx != NULL ? d->gfx->stageCount : 1u;
++      const VkPipelineShaderStageCreateInfo *stages =
++         d->gfx != NULL ? d->gfx->pStages : &d->cs->stage;
++      for (uint32_t i = 0; i < count && !d->may_write; i++) {
++         VK_FROM_HANDLE(vk_shader_module, module, stages[i].module);
++         const VkShaderModuleCreateInfo *info =
++            vk_find_struct_const(stages[i].pNext, SHADER_MODULE_CREATE_INFO);
++         /* A stage that runs as compute writes what the next one reads */
++         d->may_write =
++            (stages[i].stage & ~(VK_SHADER_STAGE_VERTEX_BIT |
++                                 VK_SHADER_STAGE_FRAGMENT_BIT)) ||
++            (module != NULL
++                ? kk_spirv_may_write((const uint32_t *)module->data,
++                                     module->size / 4u)
++                : info == NULL ||
++                     kk_spirv_may_write(info->pCode, info->codeSize / 4u));
++      }
++      d->scanned = true;
++   }
++   /* Created meanwhile: the caller finds it done */
++   const bool may_write = !d->scanned || d->may_write;
++   simple_mtx_unlock(&d->lock);
++   return may_write;
++}
++
++bool
++kk_cmd_bind_deferred(struct kk_cmd_buffer *cmd, VkPipelineBindPoint bind_point)
++{
++   const bool compute = bind_point == VK_PIPELINE_BIND_POINT_COMPUTE;
++   struct kk_deferred_pipeline *d =
++      compute ? cmd->state.cs.deferred : cmd->state.gfx.deferred;
++
++   if (!p_atomic_read(&d->ready)) {
++      const struct kk_descriptor_state *desc =
++         kk_get_descriptors_state(cmd, bind_point);
++      const bool producer = desc->indirect_sets && kk_deferred_may_write(d);
++      if (kk_cmd_may_leave_out(cmd, compute, producer)) {
++         kk_task_raise(&d->task);
++         kk_cb_record_count(compute ? &cmd->record.skipped_dispatches
++                                    : &cmd->record.skipped_draws);
++         if (KK_DEBUG(COMPILES))
++            mesa_logi("kk: %s skipped: its pipeline is still being created",
++                      compute ? "dispatch" : "draw");
++         return false;
++      }
++
++      const int64_t start = os_time_get_nano();
++      kk_task_finish(&d->task);
++      const double ms = (os_time_get_nano() - start) / 1e6;
++      if (KK_DEBUG(COMPILES) && ms >= 5.0)
++         mesa_logi("kk: %s waited %.1f ms for its pipeline (%s)",
++                   compute ? "dispatch" : "draw", ms,
++                   kk_cmd_wait_reason(cmd, compute, producer));
++   }
++
++   if (d->pipeline == VK_NULL_HANDLE)
++      return false;
++   VK_FROM_HANDLE(vk_pipeline, real, d->pipeline);
++   /* Clears deferred (kk_cmd_bind_shaders). Dynamic state set since the bind
++    * stays: a pipeline only sets the state it has. */
++   real->ops->cmd_bind(&cmd->vk, real);
++   return true;
++}
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_pipeline.h
+@@ -0,0 +1,31 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef KK_PIPELINE_H
++#define KK_PIPELINE_H
++
++#include "kk_cmd_buffer.h"
++
++/* The pipeline bound to bind_point was still being created when it was bound:
++ * binds it now, or returns false if the draw or dispatch is left out. */
++bool kk_cmd_bind_deferred(struct kk_cmd_buffer *cmd,
++                          VkPipelineBindPoint bind_point);
++
++/* First thing in every draw and dispatch, before it looks at the shaders */
++static inline bool
++kk_cmd_has_gfx_pipeline(struct kk_cmd_buffer *cmd)
++{
++   return likely(cmd->state.gfx.deferred == NULL) ||
++          kk_cmd_bind_deferred(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
++}
++
++static inline bool
++kk_cmd_has_compute_pipeline(struct kk_cmd_buffer *cmd)
++{
++   return likely(cmd->state.cs.deferred == NULL) ||
++          kk_cmd_bind_deferred(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
++}
++
++#endif /* KK_PIPELINE_H */
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -17,7 +17,9 @@
+ #include "kk_msl_text.h"
+ #include "kk_nir_lower_vbo.h"
+ #include "kk_physical_device.h"
++#include "kk_pipeline.h"
+ #include "kk_sampler.h"
++#include "kk_task.h"
+ 
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+ #include "kosmickrisp/bridge/ns_process_info.h"
+@@ -2390,120 +2392,11 @@
+ 
+ /* A large program takes the CPU 50 ms and more to translate, and a pipeline
+  * has up to four: Counter-Strike 2's are up to 0.6 MB of MSL a stage, for the
+- * VS, the FS and both again with min/max emulation. It creates them in the
+- * middle of a match on its render thread, whose ring thread does nothing else
+- * meanwhile: frames took up to 2.6 s. So helper threads translate what the
+- * thread that creates the pipeline has not come to yet. It takes back a task
+- * no helper started, so it never waits behind another pipeline's. */
+-#define KK_TRANSLATE_THREADS 4u
+-/* Both stages' SSA values. Below, translating takes about as long as waking
+- * a thread is worth. */
+-#define KK_TRANSLATE_LARGE   2000u
+-
+-struct kk_task {
+-   struct list_head link;
+-   void (*run)(void *data);
+-   void *data;
+-   enum {
+-      KK_TASK_NONE,
+-      KK_TASK_QUEUED,
+-      KK_TASK_RUNNING,
+-      KK_TASK_DONE,
+-   } state;
+-};
+-
+-static struct {
+-   mtx_t mtx;
+-   cnd_t work;
+-   cnd_t done;
+-   struct list_head tasks;
+-   thrd_t threads[KK_TRANSLATE_THREADS];
+-   uint32_t thread_count;
+-   bool shutdown;
+-} kk_translate;
+-static once_flag kk_translate_once = ONCE_FLAG_INIT;
+-
+-static void
+-kk_translate_init(void)
+-{
+-   mtx_init(&kk_translate.mtx, mtx_plain);
+-   cnd_init(&kk_translate.work);
+-   cnd_init(&kk_translate.done);
+-   list_inithead(&kk_translate.tasks);
+-}
+-
+-static int
+-kk_translate_thread(UNUSED void *data)
+-{
+-   mtx_lock(&kk_translate.mtx);
+-   while (!kk_translate.shutdown) {
+-      if (list_is_empty(&kk_translate.tasks)) {
+-         cnd_wait(&kk_translate.work, &kk_translate.mtx);
+-         continue;
+-      }
+-      struct kk_task *task =
+-         list_first_entry(&kk_translate.tasks, struct kk_task, link);
+-      list_del(&task->link);
+-      task->state = KK_TASK_RUNNING;
+-      mtx_unlock(&kk_translate.mtx);
+-      task->run(task->data);
+-      mtx_lock(&kk_translate.mtx);
+-      task->state = KK_TASK_DONE;
+-      cnd_broadcast(&kk_translate.done);
+-   }
+-   mtx_unlock(&kk_translate.mtx);
+-   return 0;
+-}
+-
+-static void
+-kk_task_start(struct kk_task *task, void (*run)(void *data), void *data)
+-{
+-   call_once(&kk_translate_once, kk_translate_init);
+-   task->run = run;
+-   task->data = data;
+-   task->state = KK_TASK_QUEUED;
+-   mtx_lock(&kk_translate.mtx);
+-   while (kk_translate.thread_count < KK_TRANSLATE_THREADS &&
+-          thrd_create(&kk_translate.threads[kk_translate.thread_count],
+-                      kk_translate_thread, NULL) == thrd_success)
+-      kk_translate.thread_count++;
+-   list_addtail(&task->link, &kk_translate.tasks);
+-   cnd_signal(&kk_translate.work);
+-   mtx_unlock(&kk_translate.mtx);
+-}
+-
+-/* The task has run when this returns, here if no helper came to it */
+-static void
+-kk_task_finish(struct kk_task *task)
+-{
+-   if (task->state == KK_TASK_NONE)
+-      return;
+-   mtx_lock(&kk_translate.mtx);
+-   const bool here = task->state == KK_TASK_QUEUED;
+-   if (here)
+-      list_del(&task->link);
+-   while (!here && task->state != KK_TASK_DONE)
+-      cnd_wait(&kk_translate.done, &kk_translate.mtx);
+-   mtx_unlock(&kk_translate.mtx);
+-   if (here)
+-      task->run(task->data);
+-   task->state = KK_TASK_NONE;
+-}
+-
+-/* No device is left to create pipelines */
+-static void
+-kk_translate_stop(void)
+-{
+-   call_once(&kk_translate_once, kk_translate_init);
+-   mtx_lock(&kk_translate.mtx);
+-   kk_translate.shutdown = true;
+-   cnd_broadcast(&kk_translate.work);
+-   mtx_unlock(&kk_translate.mtx);
+-   for (uint32_t i = 0; i < kk_translate.thread_count; i++)
+-      thrd_join(kk_translate.threads[i], NULL);
+-   kk_translate.thread_count = 0;
+-   kk_translate.shutdown = false;
+-}
++ * VS, the FS and both again with min/max emulation. Helper threads (kk_task.h)
++ * translate what the thread that creates the pipeline has not come to yet.
++ * Both stages' SSA values; below, translating takes about as long as waking a
++ * thread is worth. */
++#define KK_TRANSLATE_LARGE 2000u
+ 
+ /* Whether helpers may translate a pipeline's programs. An application's
+  * allocator may only be called from the thread that called Vulkan. */
+@@ -2535,6 +2428,16 @@
+    struct kk_shader *shader;
+    VkResult result;
+ };
++
++/* Whether what this thread translates is for a frame: a pipeline created in
++ * the background once a draw was left out for it, one created in the call if
++ * the device is on screen (not Steam's shader pre-cache) */
++static bool
++kk_pipeline_urgent(struct kk_device *dev)
++{
++   return kk_task_urgent(
++      p_atomic_read(&dev->compile_source.last_submit_ns) != 0);
++}
+ 
+ static void
+ kk_fs_task_run(void *data)
+@@ -2649,7 +2552,8 @@
+    const bool parallel =
+       kk_translate_in_parallel(dev, pAllocator, nir_shaders, total_shaders);
+    if (parallel && minmax_task && *minmax_sets)
+-      kk_task_start(minmax_task, minmax_task->run, minmax_task->data);
++      kk_task_start(minmax_task, minmax_task->run, minmax_task->data, dev,
++                    kk_pipeline_urgent(dev));
+ 
+    /* Since we don't support GPL nor shader objects and Metal render pipelines
+     * require both vertex and fragment, we may need to provide a pass-through
+@@ -2706,7 +2610,8 @@
+          .state = state,
+          .pAllocator = pAllocator,
+       };
+-      kk_task_start(&fs.task, kk_fs_task_run, &fs);
++      kk_task_start(&fs.task, kk_fs_task_run, &fs, dev,
++                    kk_pipeline_urgent(dev));
+       result = kk_compile_shader(dev, nir_shaders[0], 0, vertex_robustness,
+                                  state, pAllocator, &shaders[0]);
+       kk_task_finish(&fs.task);
+@@ -2844,6 +2749,8 @@
+ #define KK_COMPILE_MAX_THREADS 64
+ /* Enough to keep the workers busy (kk_compile_background) */
+ #define KK_COMPILE_AHEAD 32u
++/* Frames that needed programs this recently will need more */
++#define KK_COMPILE_NEEDED_NS 30000000000ll
+ 
+ static struct {
+    mtx_t mtx;
+@@ -2860,6 +2767,8 @@
+    bool joining;
+    uint32_t pressure;
+    uint32_t running_count;
++   /* Of those, programs no frame needed when a worker took them */
++   uint32_t running_normal;
+    uint64_t queued_bytes;
+    uint64_t running_bytes;
+    /* The part of both held by large programs (kk_compile_is_large) */
+@@ -2902,6 +2811,17 @@
+    p_atomic_dec(&kk_process_compiles_pending);
+ }
+ 
++void
++kk_compile_note_deferred(struct kk_device *dev, bool added)
++{
++   mtx_lock(&kk_pool.mtx);
++   if (added)
++      kk_compile_counted_added(dev);
++   else
++      kk_compile_counted_dropped(dev);
++   mtx_unlock(&kk_pool.mtx);
++}
++
+ static uint64_t
+ kk_compile_total_locked(void)
+ {
+@@ -2987,6 +2907,29 @@
+    if (kk_pool.pressure == 0)
+       return kk_pool.thread_count;
+    return MIN2(kk_pool.thread_count, kk_pool.pressure == 1 ? 2u : 1u);
++}
++
++/* Workers that may run for what a frame lacks: the picture stays incomplete
++ * until they are done, so a warning leaves them some more than the others. */
++static uint32_t
++kk_compile_urgent_limit_locked(void)
++{
++   return kk_pool.pressure == 1 ? MIN2(kk_pool.thread_count, 4u)
++                                : kk_compile_worker_limit_locked();
++}
++
++/* Metal takes seconds for a large program and cannot be interrupted. While
++ * frames keep needing programs, those nobody needed yet leave some workers
++ * alone. */
++static bool
++kk_compile_only_urgent_locked(int64_t now)
++{
++   if (kk_pool.sched.urgent_ns == 0 ||
++       now - kk_pool.sched.urgent_ns > KK_COMPILE_NEEDED_NS)
++      return false;
++   const uint32_t limit = kk_compile_worker_limit_locked();
++   const uint32_t reserved = limit >= 6u ? 2u : limit >= 2u ? 1u : 0u;
++   return kk_pool.running_normal + reserved >= limit;
+ }
+ 
+ /* The MSL of all of a program's stages: what its compile costs
+@@ -3088,8 +3031,13 @@
+    while (!kk_pool.shutdown) {
+       struct kk_compile_source *src = NULL;
+       struct kk_compile_item *item = NULL;
+-      if (kk_pool.running_count < kk_compile_worker_limit_locked())
+-         item = kk_compile_sched_pick(&kk_pool.sched, os_time_get_nano(), &src);
++      const int64_t now = os_time_get_nano();
++      if (kk_pool.running_count < kk_compile_urgent_limit_locked())
++         item = kk_compile_sched_pick(
++            &kk_pool.sched, now,
++            kk_pool.running_count >= kk_compile_worker_limit_locked() ||
++               kk_compile_only_urgent_locked(now),
++            &src);
+       if (item == NULL) {
+          cnd_wait(&kk_pool.work, &kk_pool.mtx);
+          continue;
+@@ -3098,8 +3046,13 @@
+       struct kk_shader *s = container_of(item, struct kk_shader, compile_item);
+       struct kk_device *dev =
+          container_of(src, struct kk_device, compile_source);
++      const bool normal = item->level == KK_COMPILE_NORMAL;
++      kk_pool.running_normal += normal;
+       kk_compile_run_locked(dev, s, kk_compile_cost(item->msl_bytes), true,
+                             "a worker");
++      kk_pool.running_normal -= normal;
++      /* It may have been the one that kept a free worker from the next */
++      cnd_signal(&kk_pool.work);
+    }
+    mtx_unlock(&kk_pool.mtx);
+    return 0;
+@@ -3143,9 +3096,9 @@
+ {
+    call_once(&kk_pool_once, kk_compile_pool_once);
+    mtx_lock(&kk_pool.mtx);
+-   const uint32_t previous = kk_compile_worker_limit_locked();
++   const uint32_t previous = kk_compile_urgent_limit_locked();
+    kk_pool.pressure = level;
+-   if (kk_compile_worker_limit_locked() > previous)
++   if (kk_compile_urgent_limit_locked() > previous)
+       cnd_broadcast(&kk_pool.work);
+    mtx_unlock(&kk_pool.mtx);
+ }
+@@ -3231,9 +3184,10 @@
+     * not in Metal's caches compiles for 50-750 ms (M4 Max; mostly the MSL
+     * front end). Waiting for it at the draw stalls the ring thread under
+     * virglrenderer's submission lock, so every guest context freezes with
+-    * the game, a frame per new program. Draws wait a little in case it comes
+-    * from the caches (well under a millisecond), then are left out while it
+-    * compiles. Needs the pool: without workers nothing would compile it.
++    * the game, a frame per new program. Draws are left out while it compiles
++    * (MESA_KK_COMPILE_WAIT_MS lets those of a command buffer wait that long in
++    * all first). Needs the pool: without workers nothing would compile it. The
++    * pipeline itself is created in the background too (kk_pipeline.c).
+     *
+     * Dispatches too: DXVK creates a title's compute pipelines with its
+     * shaders, and their programs (UE4's: MSL up to 1.2 MB, 0.6-3 s to
+@@ -3248,17 +3202,18 @@
+    if (workers) {
+       const char *async = getenv("MESA_KK_ASYNC_DRAWS");
+       const char *wait = getenv("MESA_KK_COMPILE_WAIT_MS");
+-      const int64_t ms = wait != NULL ? MAX2(atoi(wait), 0) : 2;
++      dev->async_draws = !(async != NULL && strcmp(async, "0") == 0);
+       dev->draw_compile_budget_ns =
+-         async != NULL && strcmp(async, "0") == 0 ? 0 : ms * 1000000ll;
++         wait != NULL ? MAX2(atoi(wait), 0) * 1000000ll : 0;
+       const char *dispatches = getenv("MESA_KK_ASYNC_DISPATCHES");
+-      dev->async_dispatches = dev->draw_compile_budget_ns != 0 &&
++      dev->async_dispatches = dev->async_draws &&
+                               !(dispatches != NULL && strcmp(dispatches, "0") == 0);
+       if (KK_DEBUG(COMPILES))
+          mesa_logi("kk: draws wait for compiling programs %s%s",
+-                   dev->draw_compile_budget_ns != 0
++                   !dev->async_draws ? "until they are compiled"
++                   : dev->draw_compile_budget_ns != 0
+                       ? "up to the command buffer's budget, then skip"
+-                      : "until they are compiled",
++                      : "not at all and skip",
+                    dev->async_dispatches ? " (dispatches too, after a render pass)"
+                                          : "");
+    }
+@@ -3341,7 +3296,7 @@
+    if (join) {
+       for (uint32_t i = 0; i < thread_count; i++)
+          thrd_join(threads[i], NULL);
+-      kk_translate_stop();
++      kk_task_pool_stop();
+       mtx_lock(&kk_pool.mtx);
+       kk_pool.thread_count = 0;
+       kk_pool.shutdown = false;
+@@ -3379,14 +3334,22 @@
+    mtx_lock(&kk_pool.mtx);
+    while (kk_pool.thread_count != 0 && !s->compile_queued &&
+           !s->compile_running && !s->compile_done) {
++      /* Draws were left out for this pipeline while it was translated: it does
++       * not start over behind the programs nobody needed, nor wait for them */
++      const bool urgent = kk_task_urgent(false);
+       if (kk_compile_background(dev) &&
+           kk_compile_background_pending_locked() >= KK_COMPILE_AHEAD) {
+          cnd_wait(&kk_pool.done, &kk_pool.mtx);
+          continue;
+       }
+-      if (kk_compile_admit_locked(cost, false)) {
+-         if (kk_compile_sched_queue(&kk_pool.sched, &dev->compile_source,
+-                                    &s->compile_item, bytes, os_time_get_nano()))
++      if (urgent || kk_compile_admit_locked(cost, false)) {
++         const int64_t now = os_time_get_nano();
++         if (urgent ? kk_compile_sched_urgent(&kk_pool.sched,
++                                              &dev->compile_source,
++                                              &s->compile_item, bytes, now)
++                    : kk_compile_sched_queue(&kk_pool.sched,
++                                             &dev->compile_source,
++                                             &s->compile_item, bytes, now))
+             kk_compile_queued_locked(dev, s, cost);
+          break;
+       }
+@@ -3415,11 +3378,10 @@
+    for (int64_t now = start; !s->compile_done; now = os_time_get_nano()) {
+       const bool queued = s->compile_item.queued;
+       if (!s->compile_running &&
+-          (queued ? s->compile_item.level != KK_COMPILE_URGENT
+-                  : kk_compile_admit_locked(cost, true))) {
++          (queued || kk_compile_admit_locked(cost, true))) {
+          if (kk_pool.thread_count != 0 &&
+              kk_compile_sched_urgent(&kk_pool.sched, &dev->compile_source,
+-                                     &s->compile_item, bytes, start)) {
++                                     &s->compile_item, bytes, now)) {
+             if (!queued)
+                kk_compile_queued_locked(dev, s, cost);
+          } else if (!queued) {
+@@ -3681,7 +3643,7 @@
+       kk_build_shaders(dev, shader_count, infos, nirs, state, features,
+                        pAllocator, shaders, generated, &total_shaders,
+                        &minmax_sets, &reported_missing_descriptor, &mm.task);
+-   if (mm.task.state != KK_TASK_NONE)
++   if (kk_task_started(&mm.task))
+       kk_task_finish(&mm.task);
+    else if (result == VK_SUCCESS && minmax_sets)
+       kk_minmax_task_run(&mm);
+@@ -3968,6 +3930,37 @@
+    cmd->state.shaders[MESA_SHADER_COMPUTE] = shader;
+ }
+ 
++/* Whether a draw or dispatch whose program is not there yet may be left out.
++ * Reusable command buffers too: Metal's are one time use, so every later
++ * submission of one is recorded again from its command queue (kk_queue_submit)
++ * and has the draw once its program is there. Not:
++ * - the driver's own work: a fill or copy left out loses its data for good
++ * - a possible indirect producer: later GPU commands read their size from what
++ *   it writes, and hang the GPU with whatever is there instead. A program that
++ *   writes no memory cannot be one
++ * - dispatches of a command buffer that has not rendered: readbacks, uploads
++ *   and gamescope's composite are consumed whole, once. */
++bool
++kk_cmd_may_leave_out(struct kk_cmd_buffer *cmd, bool compute,
++                     bool producer)
++{
++   const struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   return dev->async_draws && !cmd->meta_depth && !producer &&
++          (!compute || (dev->async_dispatches && cmd->rendered));
++}
++
++/* Why kk_cmd_may_leave_out said no */
++const char *
++kk_cmd_wait_reason(struct kk_cmd_buffer *cmd, bool compute, bool producer)
++{
++   const struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   return !dev->async_draws ? "async off"
++          : cmd->meta_depth ? "meta"
++          : compute && !dev->async_dispatches ? "async dispatches off"
++          : producer ? "possible indirect producer"
++                     : "before rendering";
++}
++
+ /* The program of a pipeline (its VS or CS) a draw or dispatch with the
+  * descriptor sets of desc uses: the minmax program while one of the sets its
+  * samplers come from holds a reduction sampler (kk_compile_programs). An
+@@ -3982,6 +3975,10 @@
+                        const struct kk_descriptor_state *desc)
+ {
+    struct kk_shader *program = shader;
++   /* Check the whole program, not set aliases: a read-only one cannot be
++    * a producer, even when a set is updated after binding. */
++   const bool producer = desc->indirect_sets && !cmd->meta_depth &&
++                         !shader->info.no_external_writes;
+ 
+    /* Which program this draw uses is only meaningful when the pipeline has
+     * two: the plain one and the sampler min/max emulating one. */
+@@ -4032,18 +4029,8 @@
+          mesa_logi("kk: %s program of a pipeline compiled on first use",
+                    program != shader ? "min/max emulating" : "plain");
+       VkResult result;
+-      /* Never skip the driver's own work. A fill/update may initialize a
+-       * counter read by the very next dispatch. Only application shaders
+-       * of one-time frames get the compile budget (kk_compile_pool_init).
+-       * A storage descriptor of an indirect buffer may produce a later
+-       * GPU command. A barrier cannot make up for a skipped producer.
+-       * A read-only program cannot be that producer, even when a set is
+-       * updated after binding. Check the whole program, not set aliases. */
+-      const bool producer = desc->indirect_sets && !shader->info.no_external_writes;
+-      if (dev->draw_compile_budget_ns != 0 && cmd->one_time_submit &&
+-          !cmd->replay && !cmd->meta_depth && !producer &&
+-          (shader->info.stage != MESA_SHADER_COMPUTE ||
+-           (dev->async_dispatches && cmd->rendered))) {
++      if (kk_cmd_may_leave_out(cmd, shader->info.stage == MESA_SHADER_COMPUTE,
++                               producer)) {
+          result = kk_compile_wait_budget(dev, program, &cmd->compile_budget_ns);
+          if (result == VK_NOT_READY) {
+             kk_cb_record_count(shader->info.stage == MESA_SHADER_COMPUTE
+@@ -4066,11 +4053,8 @@
+             mesa_logi("kk: %s waited %.1f ms for its program (%s, %s, start=%" PRId64 " ns)",
+                       shader->info.stage == MESA_SHADER_COMPUTE ? "dispatch" : "draw",
+                       ms, worker ? "a worker compiled it" : "compiled here",
+-                      !dev->draw_compile_budget_ns ? "async off" :
+-                      !cmd->one_time_submit ? "reusable command buffer" :
+-                      cmd->replay ? "replay" : cmd->meta_depth ? "meta" :
+-                      producer ? "possible indirect producer" :
+-                      !dev->async_dispatches ? "async dispatches off" : "before rendering",
++                      kk_cmd_wait_reason(cmd, shader->info.stage == MESA_SHADER_COMPUTE,
++                                         producer),
+                       start);
+       }
+       if (result != VK_SUCCESS) {
+@@ -4133,6 +4117,11 @@
+    for (uint32_t i = 0; i < stage_count; i++) {
+       struct kk_shader *shader = container_of(shaders[i], struct kk_shader, vk);
+ 
++      if (stages[i] == MESA_SHADER_COMPUTE)
++         cmd->state.cs.deferred = NULL;
++      else
++         cmd->state.gfx.deferred = NULL;
++
+       if (stages[i] == MESA_SHADER_COMPUTE || stages[i] == MESA_SHADER_KERNEL)
+          kk_cmd_bind_compute_shader(cmd, shader);
+       else
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -209,6 +209,14 @@
+ void kk_compile_pool_init(struct kk_device *dev);
+ void kk_compile_pool_finish(struct kk_device *dev);
+ 
++/* Counts a pipeline that is created in the background (kk_pipeline.c) with the
++ * programs the launcher shows as compiling */
++void kk_compile_note_deferred(struct kk_device *dev, bool added);
++
++bool kk_cmd_may_leave_out(struct kk_cmd_buffer *cmd, bool compute,
++                          bool producer);
++const char *kk_cmd_wait_reason(struct kk_cmd_buffer *cmd, bool compute, bool producer);
++
+ /* Queues a program's compilation (idempotent) and waits for it. Waiting on a
+  * program that is queued or was never queued compiles it right there. */
+ void kk_compile_enqueue(struct kk_device *dev, struct kk_shader *s);
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_task.c
+@@ -0,0 +1,208 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "kk_task.h"
++
++#include <unistd.h>
++
++#include "c11/threads.h"
++#include "util/macros.h"
++#include "util/u_atomic.h"
++
++#define KK_TASK_MAX_THREADS 8u
++
++static struct {
++   mtx_t mtx;
++   cnd_t work;
++   cnd_t done;
++   struct list_head urgent;
++   struct list_head queued;
++   thrd_t threads[KK_TASK_MAX_THREADS];
++   /* What each thread runs, or frees after running it */
++   const void *owners[KK_TASK_MAX_THREADS];
++   uint32_t thread_count;
++   uint32_t thread_limit;
++   /* Threads in tasks that were not urgent when they started */
++   uint32_t running_queued;
++   bool shutdown;
++} pool;
++static once_flag pool_once = ONCE_FLAG_INIT;
++
++/* What this thread runs */
++static thread_local struct kk_task *current;
++
++static void
++pool_init(void)
++{
++   mtx_init(&pool.mtx, mtx_plain);
++   cnd_init(&pool.work);
++   cnd_init(&pool.done);
++   list_inithead(&pool.urgent);
++   list_inithead(&pool.queued);
++   /* Half the cores: a frame and the Metal compiles need theirs too */
++   pool.thread_limit =
++      CLAMP(sysconf(_SC_NPROCESSORS_ONLN) / 2, 2, (long)KK_TASK_MAX_THREADS);
++}
++
++/* pool.mtx held, released meanwhile. The task may be gone afterwards. */
++static void
++run_locked(struct kk_task *task)
++{
++   list_del(&task->link);
++   task->state = KK_TASK_RUNNING;
++   mtx_unlock(&pool.mtx);
++   struct kk_task *outer = current;
++   current = task;
++   task->run(task->data);
++   current = outer;
++   mtx_lock(&pool.mtx);
++   task->state = KK_TASK_DONE;
++   void (*release)(void *data) = task->release;
++   void *data = task->data;
++   cnd_broadcast(&pool.done);
++   if (release) {
++      mtx_unlock(&pool.mtx);
++      release(data);
++      mtx_lock(&pool.mtx);
++   }
++}
++
++static int
++thread_main(void *data)
++{
++   const void **owner = data;
++   mtx_lock(&pool.mtx);
++   while (!pool.shutdown) {
++      /* One thread stays free for what a frame needs: the others may all be in
++       * large pipelines, or wait for room in the compile queue */
++      const bool urgent = !list_is_empty(&pool.urgent);
++      if (!urgent && (list_is_empty(&pool.queued) ||
++                      (pool.running_queued + 1u >= pool.thread_count &&
++                       pool.thread_count > 1u))) {
++         cnd_wait(&pool.work, &pool.mtx);
++         continue;
++      }
++      struct kk_task *task = list_first_entry(
++         urgent ? &pool.urgent : &pool.queued, struct kk_task, link);
++      *owner = task->owner;
++      pool.running_queued += !urgent;
++      run_locked(task);
++      pool.running_queued -= !urgent;
++      *owner = NULL;
++      if (!list_is_empty(&pool.queued))
++         cnd_signal(&pool.work);
++      cnd_broadcast(&pool.done);
++   }
++   mtx_unlock(&pool.mtx);
++   return 0;
++}
++
++void
++kk_task_start(struct kk_task *task, void (*run)(void *data), void *data,
++              const void *owner, bool urgent)
++{
++   call_once(&pool_once, pool_init);
++   task->run = run;
++   task->release = NULL;
++   task->data = data;
++   task->owner = owner;
++   task->urgent = urgent;
++   task->state = KK_TASK_QUEUED;
++   mtx_lock(&pool.mtx);
++   while (pool.thread_count < pool.thread_limit &&
++          thrd_create(&pool.threads[pool.thread_count], thread_main,
++                      &pool.owners[pool.thread_count]) == thrd_success)
++      pool.thread_count++;
++   list_addtail(&task->link, urgent ? &pool.urgent : &pool.queued);
++   cnd_broadcast(&pool.work);
++   mtx_unlock(&pool.mtx);
++}
++
++void
++kk_task_raise(struct kk_task *task)
++{
++   if (p_atomic_read(&task->urgent))
++      return;
++   mtx_lock(&pool.mtx);
++   if (task->state == KK_TASK_QUEUED) {
++      list_del(&task->link);
++      list_addtail(&task->link, &pool.urgent);
++      cnd_broadcast(&pool.work);
++   }
++   /* Also while it runs: what it queues next is urgent (kk_task_urgent) */
++   p_atomic_set(&task->urgent, true);
++   mtx_unlock(&pool.mtx);
++}
++
++bool
++kk_task_urgent(bool otherwise)
++{
++   return current != NULL ? p_atomic_read(&current->urgent) : otherwise;
++}
++
++void
++kk_task_finish(struct kk_task *task)
++{
++   mtx_lock(&pool.mtx);
++   if (task->state == KK_TASK_QUEUED)
++      run_locked(task);
++   while (task->state != KK_TASK_DONE)
++      cnd_wait(&pool.done, &pool.mtx);
++   mtx_unlock(&pool.mtx);
++}
++
++void
++kk_task_release(struct kk_task *task, void (*release)(void *data))
++{
++   mtx_lock(&pool.mtx);
++   const bool done = task->state == KK_TASK_DONE;
++   if (!done)
++      task->release = release;
++   mtx_unlock(&pool.mtx);
++   if (done)
++      release(task->data);
++}
++
++static void
++drop_queued_locked(struct list_head *list, const void *owner)
++{
++   list_for_each_entry_safe(struct kk_task, task, list, link) {
++      if (task->owner != owner)
++         continue;
++      list_del(&task->link);
++      task->state = KK_TASK_DONE;
++      if (task->release)
++         task->release(task->data);
++   }
++}
++
++void
++kk_task_drain(const void *owner)
++{
++   call_once(&pool_once, pool_init);
++   mtx_lock(&pool.mtx);
++   drop_queued_locked(&pool.urgent, owner);
++   drop_queued_locked(&pool.queued, owner);
++   for (uint32_t i = 0; i < pool.thread_count; i++) {
++      while (pool.owners[i] == owner)
++         cnd_wait(&pool.done, &pool.mtx);
++   }
++   /* What those started for themselves they finished */
++   mtx_unlock(&pool.mtx);
++}
++
++void
++kk_task_pool_stop(void)
++{
++   call_once(&pool_once, pool_init);
++   mtx_lock(&pool.mtx);
++   pool.shutdown = true;
++   cnd_broadcast(&pool.work);
++   mtx_unlock(&pool.mtx);
++   for (uint32_t i = 0; i < pool.thread_count; i++)
++      thrd_join(pool.threads[i], NULL);
++   pool.thread_count = 0;
++   pool.shutdown = false;
++}
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_task.h
+@@ -0,0 +1,64 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef KK_TASK_H
++#define KK_TASK_H
++
++#include <stdbool.h>
++
++#include "util/list.h"
++
++/* CPU work of pipeline creation on helper threads, shared by every device of
++ * the process: whole pipelines (kk_pipeline.c) and the programs of a large one
++ * (kk_shader.c). A thread that needs a task no helper started runs it itself,
++ * so it never waits behind others'. */
++struct kk_task {
++   struct list_head link;
++   void (*run)(void *data);
++   void (*release)(void *data);
++   void *data;
++   /* Device, for kk_task_drain */
++   const void *owner;
++   enum {
++      KK_TASK_NONE,
++      KK_TASK_QUEUED,
++      KK_TASK_RUNNING,
++      KK_TASK_DONE,
++   } state;
++   bool urgent;
++};
++
++void kk_task_start(struct kk_task *task, void (*run)(void *data), void *data,
++                   const void *owner, bool urgent);
++
++/* For the thread that may have started it */
++static inline bool
++kk_task_started(const struct kk_task *task)
++{
++   return task->run != NULL && task->owner != NULL;
++}
++
++/* A frame needs it: before the tasks that are not urgent. Does not wait. */
++void kk_task_raise(struct kk_task *task);
++
++/* Whether a frame needs what the calling thread works on: the urgency of the
++ * task it runs, or otherwise if it runs none */
++bool kk_task_urgent(bool otherwise);
++
++/* The task has run when this returns */
++void kk_task_finish(struct kk_task *task);
++
++/* Calls release(data) once the task has run, on whichever thread that is.
++ * Does not wait. */
++void kk_task_release(struct kk_task *task, void (*release)(void *data));
++
++/* The device goes: its queued tasks are dropped (released ones freed), its
++ * running ones waited for */
++void kk_task_drain(const void *owner);
++
++/* No device is left: stops the threads, the driver may be unloaded next */
++void kk_task_pool_stop(void);
++
++#endif /* KK_TASK_H */
+--- a/src/kosmickrisp/vulkan/meson.build
++++ b/src/kosmickrisp/vulkan/meson.build
+@@ -109,6 +109,8 @@
+   'kk_query_pool.c',
+   'kk_query_table.h',
+   'kk_query_table.c',
++  'kk_pipeline.h',
++  'kk_pipeline.c',
+   'kk_queue.h',
+   'kk_queue.c',
+   'kk_sampler.h',
+@@ -119,6 +121,8 @@
+   'kk_shader_store.c',
+   'kk_sparse.h',
+   'kk_sparse.c',
++  'kk_task.h',
++  'kk_task.c',
+   'kk_sync.h',
+   'kk_sync.c',
+   'kk_wsi.h',
+--- a/src/vulkan/runtime/vk_pipeline_cache.c
++++ b/src/vulkan/runtime/vk_pipeline_cache.c
+@@ -707,6 +707,8 @@
+    if (cache == NULL)
+       return NULL;
+ 
++   cache->ref_cnt = 1;
++   cache->custom_alloc = pAllocator != NULL;
+    cache->flags = pCreateInfo->flags;
+    cache->weak_ref = info->weak_ref;
+ #ifndef ENABLE_SHADER_CACHE
+@@ -755,6 +757,14 @@
+ }
+ 
+ void
++vk_pipeline_cache_unref(struct vk_pipeline_cache *cache,
++                        const VkAllocationCallbacks *pAllocator)
++{
++   if (p_atomic_dec_zero(&cache->ref_cnt))
++      vk_pipeline_cache_destroy(cache, pAllocator);
++}
++
++void
+ vk_pipeline_cache_destroy(struct vk_pipeline_cache *cache,
+                           const VkAllocationCallbacks *pAllocator)
+ {
+@@ -805,7 +815,7 @@
+       return;
+ 
+    assert(cache->base.device == vk_device_from_handle(device));
+-   vk_pipeline_cache_destroy(cache, pAllocator);
++   vk_pipeline_cache_unref(cache, pAllocator);
+ }
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
+--- a/src/vulkan/runtime/vk_pipeline_cache.h
++++ b/src/vulkan/runtime/vk_pipeline_cache.h
+@@ -27,6 +27,7 @@
+ #include "vk_util.h"
+ 
+ #include "util/simple_mtx.h"
++#include "util/u_atomic.h"
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -151,6 +152,11 @@
+ struct vk_pipeline_cache {
+    struct vk_object_base base;
+ 
++   /* Drivers that create pipelines in the background keep a cache alive past
++    * vkDestroyPipelineCache, unless it has allocation callbacks of its own */
++   uint32_t ref_cnt;
++   bool custom_alloc;
++
+    /* pCreateInfo::flags */
+    VkPipelineCacheCreateFlags flags;
+    bool weak_ref;
+@@ -169,6 +175,17 @@
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(vk_pipeline_cache, base, VkPipelineCache,
+                                VK_OBJECT_TYPE_PIPELINE_CACHE)
++
++static inline struct vk_pipeline_cache *
++vk_pipeline_cache_ref(struct vk_pipeline_cache *cache)
++{
++   p_atomic_inc(&cache->ref_cnt);
++   return cache;
++}
++
++void
++vk_pipeline_cache_unref(struct vk_pipeline_cache *cache,
++                        const VkAllocationCallbacks *pAllocator);
+ 
+ struct vk_pipeline_cache_create_info {
+    /* The pCreateInfo for this pipeline cache, if any.
+--- a/src/vulkan/runtime/vk_render_pass.c
++++ b/src/vulkan/runtime/vk_render_pass.c
+@@ -499,6 +499,8 @@
+                               VK_OBJECT_TYPE_RENDER_PASS))
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
++   pass->ref_cnt = 1;
++   pass->custom_alloc = pAllocator != NULL;
+    pass->attachment_count = pCreateInfo->attachmentCount;
+    pass->attachments = attachments;
+    pass->subpass_count = pCreateInfo->subpassCount;
+@@ -1286,7 +1288,15 @@
+    if (!pass)
+       return;
+ 
+-   vk_object_free(device, pAllocator, pass);
++   vk_render_pass_unref(device, pass, pAllocator);
++}
++
++void
++vk_render_pass_unref(struct vk_device *device, struct vk_render_pass *pass,
++                     const VkAllocationCallbacks *pAllocator)
++{
++   if (p_atomic_dec_zero(&pass->ref_cnt))
++      vk_object_free(device, pAllocator, pass);
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+--- a/src/vulkan/runtime/vk_render_pass.h
++++ b/src/vulkan/runtime/vk_render_pass.h
+@@ -27,6 +27,8 @@
+ #include "vk_limits.h"
+ #include "vk_object.h"
+ 
++#include "util/u_atomic.h"
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+@@ -262,6 +264,12 @@
+ struct vk_render_pass {
+    struct vk_object_base base;
+ 
++   /** Drivers that create pipelines in the background keep a render pass
++    * alive past vkDestroyRenderPass, unless it has allocation callbacks of
++    * its own */
++   uint32_t ref_cnt;
++   bool custom_alloc;
++
+    /** True if this render pass uses multiview
+     *
+     * This is true if all subpasses have viewMask != 0.
+@@ -295,6 +303,16 @@
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(vk_render_pass, base, VkRenderPass,
+                                VK_OBJECT_TYPE_RENDER_PASS);
++
++static inline struct vk_render_pass *
++vk_render_pass_ref(struct vk_render_pass *pass)
++{
++   p_atomic_inc(&pass->ref_cnt);
++   return pass;
++}
++
++void vk_render_pass_unref(struct vk_device *device, struct vk_render_pass *pass,
++                          const VkAllocationCallbacks *pAllocator);
+ 
+ /** Returns the VkPipelineRenderingCreateInfo for a graphics pipeline
+  *
+--- a/src/vulkan/runtime/vk_shader_module.c
++++ b/src/vulkan/runtime/vk_shader_module.c
+@@ -38,6 +38,8 @@
+    vk_object_base_init(device, &module->base, VK_OBJECT_TYPE_SHADER_MODULE);
+ 
+    module->nir = NULL;
++   module->ref_cnt = 1;
++   module->custom_alloc = false;
+ 
+    module->size = create_info->codeSize;
+    memcpy(module->data, create_info->pCode, module->size);
+@@ -70,6 +72,7 @@
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
+     vk_shader_module_init(device, module, pCreateInfo);
++    module->custom_alloc = pAllocator != NULL;
+ 
+     *pShaderModule = vk_shader_module_to_handle(module);
+ 
+@@ -116,7 +119,16 @@
+     */
+    assert(module->nir == NULL);
+ 
+-   vk_object_free(device, pAllocator, module);
++   vk_shader_module_unref(device, module, pAllocator);
++}
++
++void
++vk_shader_module_unref(struct vk_device *device,
++                       struct vk_shader_module *module,
++                       const VkAllocationCallbacks *pAllocator)
++{
++   if (p_atomic_dec_zero(&module->ref_cnt))
++      vk_object_free(device, pAllocator, module);
+ }
+ 
+ #define SPIR_V_MAGIC_NUMBER 0x07230203
+--- a/src/vulkan/runtime/vk_shader_module.h
++++ b/src/vulkan/runtime/vk_shader_module.h
+@@ -29,6 +29,7 @@
+ #include "util/mesa-blake3.h"
+ #include "compiler/shader_enums.h"
+ #include "vk_object.h"
++#include "util/u_atomic.h"
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -41,6 +42,11 @@
+ struct vk_shader_module {
+    struct vk_object_base base;
+    struct nir_shader *nir;
++   /* Drivers that create pipelines in the background keep modules alive
++    * past vkDestroyShaderModule */
++   uint32_t ref_cnt;
++   /* Allocated with callbacks of its own: goes with vkDestroyShaderModule */
++   bool custom_alloc;
+    blake3_hash hash;
+    uint32_t size;
+    char data[0];
+@@ -54,6 +60,17 @@
+ void vk_shader_module_init(struct vk_device *device,
+                            struct vk_shader_module *module,
+                            const VkShaderModuleCreateInfo *create_info);
++
++static inline struct vk_shader_module *
++vk_shader_module_ref(struct vk_shader_module *module)
++{
++   p_atomic_inc(&module->ref_cnt);
++   return module;
++}
++
++void vk_shader_module_unref(struct vk_device *device,
++                            struct vk_shader_module *module,
++                            const VkAllocationCallbacks *pAllocator);
+ 
+ void vk_shader_module_hash(const VkShaderModuleCreateInfo *create_info,
+                            blake3_hash hash);

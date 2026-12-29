@@ -1,0 +1,125 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: compile the program draws use, not the other one
+
+Before Apple10 a pipeline that samples through descriptor sets has two
+programs: a plain one, and one that emulates samplers with a min/max
+reduction. One-time-submit command buffers use the second whatever the set
+holds if the set can be updated after it is bound, and DXVK's samplers are in
+such a set. Pipeline creation queued the first. Boltgun (M1 Max) compiled 237 s
+of programs at their first draws, 2 s of those had been queued in advance, and
+what was drawn with them was missing until then.
+
+Queue the program that will be used, and keep the choice with the cached
+pipeline, whose set layouts are unknown when it is read.
+
+VK_EXT_sampler_filter_minmax enables what the Vulkan 1.2 feature does.
+Fossilize enables extensions only, so the shader pre-cache built pipelines
+without the emulation: all 213 programs of a Boltgun level had been replayed,
+none of them could be used.
+
+REPRO_CASE=pipeline-async.
+
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -387,6 +387,12 @@
+    if (result != VK_SUCCESS)
+       goto fail_alloc;
+ 
++   /* The extension enables what the Vulkan 1.2 feature does. Fossilize enables
++    * extensions only: the programs it pre-compiles lacked the emulation the
++    * title's have (kk_make_feature_key). */
++   if (dev->vk.enabled_extensions.EXT_sampler_filter_minmax)
++      dev->vk.enabled_features.samplerFilterMinmax = true;
++
+    dev->vk.shader_ops = &kk_device_shader_ops;
+    dev->mtl_handle = pdev->mtl_dev_handle;
+    dev->vk.command_buffer_ops = &kk_cmd_buffer_ops;
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -3465,8 +3465,10 @@
+  * Pipelines compile the other program when they are created, unless a set of
+  * one of those sets' layouts already got a reduction sampler (descriptor
+  * heaps: vkd3d-proton's sampler heap is then bound with every draw; for
+- * pipelines read from a pipeline cache, any set); the program not compiled at
+- * creation is compiled on first use. Both programs' MSL is built at creation,
++ * pipelines read from a pipeline cache, any set), or can get one after it is
++ * bound (DXVK's sampler heap: one-time-submit command buffers then use the
++ * minmax program whatever the set holds). The program not compiled at creation
++ * is compiled on first use: a frame lacks what it draws until then. Both programs' MSL is built at creation,
+  * but only the predicted program is queued for Metal compilation. */
+ static bool
+ kk_minmax_layouts_used(uint32_t minmax_sets, uint32_t set_layout_count,
+@@ -3478,6 +3480,20 @@
+       if (set_layouts[s] != NULL &&
+           p_atomic_read(
+              &vk_to_kk_descriptor_set_layout(set_layouts[s])->reduction_samplers))
++         return true;
++   }
++   return false;
++}
++
++/* Whether one of the sets can get a reduction sampler after it is bound */
++static bool
++kk_minmax_layouts_uab(uint32_t minmax_sets, uint32_t set_layout_count,
++                      struct vk_descriptor_set_layout *const *set_layouts)
++{
++   for (uint32_t s = 0; s < MIN2(set_layout_count, KK_MAX_SETS); s++) {
++      if ((minmax_sets & BITFIELD_BIT(s)) && set_layouts[s] != NULL &&
++          (vk_to_kk_descriptor_set_layout(set_layouts[s])->flags &
++           VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT))
+          return true;
+    }
+    return false;
+@@ -3648,6 +3664,9 @@
+     */
+    struct kk_shader *s = shaders[0];
+    s->info.minmax_sets = minmax_sets;
++   s->info.minmax_uab =
++      kk_minmax_layouts_uab(minmax_sets, infos[0].set_layout_count,
++                            infos[0].set_layouts);
+    if (s->vk.stage != MESA_SHADER_COMPUTE)
+       kk_gather_program(dev, state, shaders, total_shaders);
+ 
+@@ -3670,8 +3689,9 @@
+       kk_create_ds_state(dev, s);
+       const bool minmax_first =
+          s->minmax != NULL &&
+-         kk_minmax_layouts_used(minmax_sets, infos[0].set_layout_count,
+-                               infos[0].set_layouts);
++         (s->info.minmax_uab ||
++          kk_minmax_layouts_used(minmax_sets, infos[0].set_layout_count,
++                                infos[0].set_layouts));
+       if (minmax_first && KK_DEBUG(MINMAX))
+          mesa_logi("kk: min/max emulating program of a pipeline compiled at "
+                    "creation (a set has a reduction sampler)");
+@@ -3878,12 +3898,14 @@
+          goto fail;
+    }
+ 
+-   /* Without set layouts, predict minmax once any set got a reduction sampler.
++   /* Without set layouts, predict minmax once any set got a reduction sampler,
++    * or if the pipeline that was cached used a set updated after binding.
+     * The other program is never queued and compiles at its first use. */
+    if (info.stage == MESA_SHADER_COMPUTE || info.stage == MESA_SHADER_VERTEX) {
+       kk_create_ds_state(dev, shader);
+       const bool minmax_first =
+-         shader->minmax != NULL && p_atomic_read(&dev->reduction_sampler_sets);
++         shader->minmax != NULL &&
++         (info.minmax_uab || p_atomic_read(&dev->reduction_sampler_sets));
+       if (minmax_first && KK_DEBUG(MINMAX))
+          mesa_logi("kk: min/max emulating program of a pipeline compiled at "
+                    "creation (a set has a reduction sampler)");
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -62,6 +62,9 @@
+    /* VS or CS with a minmax program: descriptor sets whose reduction samplers
+     * need it (kk_compile_programs) */
+    uint32_t minmax_sets;
++   /* One of those sets can be updated after it is bound: draws use the minmax
++    * program from the start (kk_cmd_shader_pipeline) */
++   bool minmax_uab;
+ 
+    union {
+       /* Vertex shader is the pipeline, store all relevant data here. */

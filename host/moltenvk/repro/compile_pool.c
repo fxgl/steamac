@@ -11,7 +11,8 @@
  *   indirect     a cold producer replaces an indirect count of one with two. A warm consumer
  *                must write both output slots in the same one-time-submit frame.
  *   draws        an indirect buffer bound as storage must not serialize read-only draws.
- *                A fragment shader that writes it must run even in the first frame.
+ *                A fragment shader that writes it must run even in the first frame. A reusable
+ *                command buffer leaves draws out as well; submitted again, it must have them all.
  *   teardown     300 programs created and destroyed at once, then the device destroyed while they are
  *                queued or compiling: destruction must return and nothing may compile into it afterwards
  *   restart      a device created after the last one went (the pool stopped and starts again)
@@ -20,6 +21,8 @@
  *   background   a device that never submits (the shader pre-cache) compiles 120 programs: the launcher's
  *                counters of what the screen waits for (steamac_kk_compile_activity_on_screen) never see
  *                them, the process-wide ones (steamac_kk_compile_activity) see all of them
+ *   precache     such a device destroyed right after creating 200 programs: all of them are compiled, and
+ *                creating them kept no more than 32 waiting
  *   flood        (argument "flood", run with MESA_KK_COMPILE_QUEUE_MIB=1; STEAMAC-P4/MQ) such a device
  *                creates and destroys 2000 programs as fast as it can: creation waits for the pool, so at
  *                most about 1 MiB of programs is queued at once, and every program still compiles
@@ -496,17 +499,26 @@ case_draws(void)
 			.imageExtent = { 4, 4, 1 } };
 		vkCmdCopyImageToBuffer(cmd, c.image, bar.newLayout, c.buf, 1, &copy);
 		CK(vkEndCommandBuffer(cmd));
-		submit_wait(&c, cmd);
-		unsigned skipped = 0;
-		for (unsigned i = 0; i < 16; i++) {
-			uint32_t got = c.map[4 + i], want = (0x00123456 ^ prog_seed(11, i)) | 0xff000000;
-			if (i != 15 && !got)
-				skipped++;
-			else if (got != want)
-				failed = 1;
-		}
-		printf("     frame %u: skipped %u/15 readers, producer wrote %u\n", frame, skipped, c.map[1]);
-		failed |= (frame ? skipped != 0 : skipped == 0) || c.map[1] != 2;
+		unsigned submissions = 0, skipped, first = 0;
+		do {
+			c.map[1] = 1;
+			submit_wait(&c, cmd);
+			skipped = 0;
+			for (unsigned i = 0; i < 16; i++) {
+				uint32_t got = c.map[4 + i], want = (0x00123456 ^ prog_seed(11, i)) | 0xff000000;
+				if (i != 15 && !got)
+					skipped++;
+				else if (got != want)
+					failed = 1;
+			}
+			failed |= c.map[1] != 2;
+			if (!submissions)
+				first = skipped;
+			usleep(10000);
+		} while (frame && skipped && ++submissions < 3000);
+		printf("     frame %u: skipped %u/15 readers, producer wrote %u; %u left out after %u more submissions\n",
+			frame, first, c.map[1], skipped, submissions);
+		failed |= frame ? skipped != 0 : first == 0;
 	}
 	for (unsigned i = 0; i < 16; i++)
 		vkDestroyPipeline(c.dev, pipes[i], NULL);
@@ -603,6 +615,27 @@ case_background(uint32_t base, uint32_t count)
 	return failed;
 }
 
+/* The pre-cache goes once it created a title's pipelines: they are compiled by then, or the title starts without them */
+static int
+case_precache(uint32_t base, uint32_t count)
+{
+	struct ctx c;
+	uint32_t pending, peak = 0;
+	uint64_t done0, done;
+	activity(&pending, &done0);
+	ctx_init(&c, 4, 0);
+	for (uint32_t i = 0; i < count; i++) {
+		vkDestroyPipeline(c.dev, create_pipeline(&c, prog_n(base, i) + 40, prog_seed(base, i)), NULL);
+		activity(&pending, &done);
+		peak = pending > peak ? pending : peak;
+	}
+	ctx_finish(&c);
+	activity(&pending, &done);
+	printf("     pre-cache: %llu of %u programs compiled when its device is destroyed, up to %u queued at once\n",
+	       (unsigned long long)(done - done0), count, peak);
+	return done - done0 != count || peak > 40;
+}
+
 /* STEAMAC-P4/MQ: the pre-cache's created-and-destroyed programs stayed queued without bound */
 static int
 case_flood(uint32_t base, uint32_t count)
@@ -696,6 +729,8 @@ case_memory(void)
 	pthread_mutex_lock(&producer_start);
 	for (unsigned i = 0; i < 2; i++) {
 		ctx_init(&p[i].ctx, 4, 0);
+		/* On screen: one that is not creates no more than 32 programs ahead */
+		CK(vkQueueSubmit(p[i].ctx.queue, 1, &(VkSubmitInfo){ VK_STRUCTURE_TYPE_SUBMIT_INFO }, VK_NULL_HANDLE));
 		if (pthread_create(&threads[i], NULL, thread_memory_producer, &p[i])) {
 			printf("FAIL creating compile producer thread\n");
 			exit(1);
@@ -1017,6 +1052,7 @@ main(int argc, char **argv)
 	/* Alone in the process (the pool restarts for it): nothing else compiles meanwhile */
 	find_counters();
 	report("a device that never submits is not on screen", case_background(8, 120));
+	report("a device that never submits leaves nothing uncompiled", case_precache(17, 200));
 
 	vkDestroyInstance(inst, NULL);
 	return failures != 0;

@@ -4,7 +4,9 @@
  *   - cheapest first at the same time; aging: a large program is overtaken only until it has waited
  *     8 aging units more than a 256x smaller one (ties go in queue order);
  *   - urgent (a frame needs it) before everything; urgent ones by first need, not last; needing an urgent
- *     program again keeps its place; an unqueued program becomes urgent directly;
+ *     program again keeps its place; an unqueued program becomes urgent directly; one that no frame asked
+ *     for in the last second goes behind those they still ask for, until they ask again; workers that
+ *     are kept free for frames get urgent programs only;
  *   - devices that submitted within the active window before idle ones, at the boundary too; an idle
  *     device's urgent program before an active device's ordinary one; the best program over all devices;
  *   - removing (a thread compiles it itself) from the middle, the top and the end; a picked program can
@@ -68,11 +70,13 @@ teardown(unsigned nsrc)
    }
 }
 
+static bool only_urgent;
+
 static struct prog *
 pick(int64_t now)
 {
    struct kk_compile_source *src = NULL;
-   struct kk_compile_item *item = kk_compile_sched_pick(&sched, now, &src);
+   struct kk_compile_item *item = kk_compile_sched_pick(&sched, now, only_urgent, &src);
    if (item == NULL)
       return NULL;
    struct prog *p = (struct prog *)((char *)item - offsetof(struct prog, item));
@@ -102,7 +106,7 @@ test_empty(void)
 {
    setup(2);
    struct kk_compile_source *src = &srcs[0];
-   CHECK(kk_compile_sched_pick(&sched, 0, &src) == NULL, "picked from empty heaps");
+   CHECK(kk_compile_sched_pick(&sched, 0, false, &src) == NULL, "picked from empty heaps");
    CHECK(src == NULL, "source set without a program");
    teardown(2);
 }
@@ -223,6 +227,45 @@ test_urgent(void)
    CHECK(pick_id(600 * MS) == 7, "urgent: cheaper first at the same need time");
    CHECK(pick_id(600 * MS) == 6, "urgent: then the expensive one");
    teardown(1);
+}
+
+static void
+test_wanted(void)
+{
+   const int64_t W = KK_COMPILE_WANTED_NS;
+   setup(2);
+   struct prog away, seen, other;
+   queue(&away, 1, 0, 64, 0); /* needed first and cheapest, but the camera turned away */
+   queue(&seen, 2, 0, 1u << 20, 0);
+   queue(&other, 3, 1, 1u << 20, 0);
+   kk_compile_sched_urgent(&sched, &srcs[0], &away.item, 0, 10 * MS);
+   kk_compile_sched_urgent(&sched, &srcs[0], &seen.item, 0, 20 * MS);
+   for (int64_t t = 20 * MS; t <= 10 * MS + W + MS; t += 16 * MS)
+      kk_compile_sched_urgent(&sched, &srcs[0], &seen.item, 0, t);
+   int64_t now = 10 * MS + W + MS;
+   srcs[0].last_submit_ns = now;
+   only_urgent = true;
+   CHECK(pick_id(now) == 2, "what a frame no longer asks for went first");
+   CHECK(pick_id(now) == -1, "a worker kept for frames took something else");
+   CHECK(away.item.queued && away.item.level == KK_COMPILE_NORMAL, "the program is not queued any more");
+   CHECK(away.item.needed_ns == 10 * MS, "its first need is lost");
+
+   /* asked for again: urgent, with the place of its first need */
+   queue(&seen, 2, 0, 64, now);
+   kk_compile_sched_urgent(&sched, &srcs[0], &seen.item, 0, now);
+   kk_compile_sched_urgent(&sched, &srcs[0], &away.item, 0, now + MS);
+   CHECK(pick_id(now + MS) == 1, "asked for again, but behind a later need");
+   CHECK(pick_id(now + MS) == 2, "then the other one");
+   only_urgent = false;
+   CHECK(pick_id(now + MS) == 3, "a worker for everything takes the rest");
+
+   /* exactly W old is still wanted */
+   queue(&away, 1, 0, 64, now);
+   queue(&seen, 2, 0, 1u << 20, now);
+   kk_compile_sched_urgent(&sched, &srcs[0], &seen.item, 0, now);
+   CHECK(pick_id(now + W) == 2, "dropped at the boundary");
+   CHECK(pick_id(now + W) == 1, "the cheap ordinary one");
+   teardown(2);
 }
 
 static void
@@ -434,7 +477,7 @@ test_many(void)
 static unsigned
 model_rank(const struct prog *p, int64_t now)
 {
-   if (p->item.level == KK_COMPILE_URGENT)
+   if (p->item.level == KK_COMPILE_URGENT && now - p->item.wanted_ns <= KK_COMPILE_WANTED_NS)
       return 0;
    const int64_t s = srcs[p->src].last_submit_ns;
    return s != 0 && now - s <= ACTIVE ? 1 : 2;
@@ -514,7 +557,11 @@ test_random_against_model(void)
                want_rank = r;
             }
          }
+         only_urgent = (seed >> 12) % 4 == 0;
+         if (only_urgent && want_rank != 0)
+            want = NULL;
          struct prog *got = pick(now);
+         only_urgent = false;
          if (got != want) {
             CHECK(0, "op %d: picked %d, model %d", op, got ? got->id : -1, want ? want->id : -1);
             mismatches++;
@@ -539,6 +586,7 @@ main(void)
    test_cheapest_first();
    test_aging();
    test_urgent();
+   test_wanted();
    test_active_devices();
    test_remove();
    test_device_teardown();

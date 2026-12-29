@@ -1,0 +1,936 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: leave out indirect producers with their consumers
+
+A dispatch or draw that may write indirect arguments was waited for (0121).
+Unreal's GPU particles are that: the first frames of a Boltgun level took 5.1
+and 3.9 s for seven programs.
+
+Leave it out together with the indirect draws and dispatches that read what it
+would have written. Descriptor sets remember which indirect buffers their
+storage descriptors cover. The ranges of a program that was left out stay
+marked until it runs, and memory is not touched, so nothing runs with missing
+or stale arguments.
+
+Still waited for: sets that may change after they are bound or are copied, more
+than 16 buffers in one, a device that is not rendering frames, and applications
+that submit command buffers in another order than they began them (CS2), whose
+consumers may be recorded first. REPRO_CASE=pipeline-async.
+
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/vulkan/kk_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_buffer.c
+@@ -92,6 +92,10 @@
+ 
+    if (buffer->metal.handle)
+       mtl_release(buffer->metal.handle);
++
++   if (buffer->vk.usage & VK_BUFFER_USAGE_2_INDIRECT_BUFFER_BIT)
++      kk_stale_args_buffer_destroyed(dev, buffer->vk.device_address,
++                                     buffer->vk.size);
+ 
+    vk_buffer_destroy(&dev->vk, pAllocator, &buffer->vk);
+ }
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -37,6 +37,8 @@
+    struct kk_cmd_pool *pool = kk_cmd_buffer_pool(cmd);
+ 
+    for (unsigned i = 0; i < KK_MAX_SETS; i++) {
++      if (desc->push[i] != NULL)
++         free(desc->push[i]->args);
+       vk_free(&pool->vk.alloc, desc->push[i]);
+       desc->push[i] = NULL;
+    }
+@@ -385,6 +387,10 @@
+       pBeginInfo->flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    cmd->compile_budget_ns = kk_cmd_buffer_device(cmd)->draw_compile_budget_ns;
+    cmd->rendered = false;
++   cmd->drew = false;
++   cmd->dispatched = false;
++   cmd->order =
++      p_atomic_inc_return(&kk_cmd_buffer_device(cmd)->stale_args.next_order);
+    cmd->skip_render_pass = false;
+    cmd->replay = false;
+    memset(&cmd->record, 0, sizeof(cmd->record));
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -167,6 +167,8 @@
+    /* The pipeline bound last, while it is still being created: draws use
+     * kk_cmd_has_gfx_pipeline before the shaders */
+    struct kk_deferred_pipeline *deferred;
++   /* Stands for the bound pipeline in kk_stale_args */
++   uintptr_t owner;
+    struct kk_rendering_state render;
+    struct kk_descriptor_state descriptors;
+    struct kk_per_draw_data per_draw_data;
+@@ -244,6 +246,7 @@
+ 
+ struct kk_compute_state {
+    struct kk_deferred_pipeline *deferred;
++   uintptr_t owner;
+    struct kk_descriptor_state descriptors;
+ };
+ 
+@@ -367,6 +370,10 @@
+    uint8_t meta_depth;
+    /* Only application render passes make this a frame. */
+    bool rendered;
++   /* The application drew, dispatched (or that was left out) */
++   bool drew, dispatched;
++   /* The how many-th of the device to begin (kk_stale_args_submit) */
++   uint64_t order;
+    /* In a render pass with an attachment that no longer exists: it did not
+     * begin, its draws and clears are dropped (kk_CmdBeginRenderPass2) */
+    bool skip_render_pass;
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -144,6 +144,10 @@
+                            const VkDispatchIndirect2InfoKHR *pInfo)
+ {
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (kk_cmd_args_missing(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
++                           pInfo->addressRange.address,
++                           sizeof(VkDispatchIndirectCommand)))
++      return;
+    if (!kk_cmd_has_compute_pipeline(cmd))
+       return;
+ 
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -2959,6 +2959,11 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (kk_cmd_args_missing(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
++                           pInfo->addressRange.address,
++                           (pInfo->drawCount - 1ull) * pInfo->addressRange.stride +
++                              sizeof(VkDrawIndirectCommand)))
++      return;
+    if (!kk_cmd_has_gfx_pipeline(cmd))
+       return;
+ 
+@@ -2990,6 +2995,11 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (kk_cmd_args_missing(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
++                           pInfo->addressRange.address,
++                           (pInfo->drawCount - 1ull) * pInfo->addressRange.stride +
++                              sizeof(VkDrawIndexedIndirectCommand)))
++      return;
+    if (!kk_cmd_has_gfx_pipeline(cmd))
+       return;
+ 
+@@ -3024,6 +3034,15 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (kk_cmd_args_missing(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
++                           pInfo->countAddressRange.address,
++                           sizeof(uint32_t)))
++      return;
++   if (kk_cmd_args_missing(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
++                           pInfo->addressRange.address,
++                           (pInfo->maxDrawCount - 1ull) * pInfo->addressRange.stride +
++                              sizeof(VkDrawIndirectCommand)))
++      return;
+    if (!kk_cmd_has_gfx_pipeline(cmd))
+       return;
+ 
+@@ -3057,6 +3076,15 @@
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   if (kk_cmd_args_missing(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
++                           pInfo->countAddressRange.address,
++                           sizeof(uint32_t)))
++      return;
++   if (kk_cmd_args_missing(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
++                           pInfo->addressRange.address,
++                           (pInfo->maxDrawCount - 1ull) * pInfo->addressRange.stride +
++                              sizeof(VkDrawIndexedIndirectCommand)))
++      return;
+    if (!kk_cmd_has_gfx_pipeline(cmd))
+       return;
+ 
+--- a/src/kosmickrisp/vulkan/kk_cmd_meta.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+@@ -71,6 +71,7 @@
+    struct vk_dynamic_graphics_state dynamic;
+    struct kk_shader *shaders[MESA_SHADER_STAGES];
+    struct kk_deferred_pipeline *deferred;
++   uintptr_t owner;
+    struct {
+       union {
+          struct {
+@@ -108,6 +109,7 @@
+          save->shaders[stage] = cmd->state.shaders[stage];
+       }
+       save->deferred = cmd->state.gfx.deferred;
++      save->owner = cmd->state.gfx.owner;
+ 
+       save->pipeline.gfx.sample_count = cmd->state.gfx.pipeline_sample_count;
+       save->pipeline.gfx.ds = cmd->state.gfx.depth_stencil_state;
+@@ -124,6 +126,7 @@
+       save->shaders[MESA_SHADER_COMPUTE] =
+          cmd->state.shaders[MESA_SHADER_COMPUTE];
+       save->deferred = cmd->state.cs.deferred;
++      save->owner = cmd->state.cs.owner;
+    }
+ 
+    save->cond_render = cmd->state.cond_render;
+@@ -194,6 +197,7 @@
+          cmd->state.shaders[stage] = save->shaders[stage];
+       }
+       cmd->state.gfx.deferred = save->deferred;
++      cmd->state.gfx.owner = save->owner;
+       cmd->state.dirty_shaders |= BITFIELD_MASK(MESA_SHADER_COMPUTE);
+ 
+       if (cmd->state.gfx.is_depth_stencil_dynamic)
+@@ -213,6 +217,7 @@
+    } else {
+       kk_cmd_bind_compute_shader(cmd, save->shaders[MESA_SHADER_COMPUTE]);
+       cmd->state.cs.deferred = save->deferred;
++      cmd->state.cs.owner = save->owner;
+    }
+ 
+    cmd->state.cond_render = save->cond_render;
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.c
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+@@ -225,13 +225,53 @@
+           type == VK_DESCRIPTOR_TYPE_MUTABLE_EXT;
+ }
+ 
++/* range is what the descriptor covers; NULL if a dynamic offset moves it */
+ static void
+ note_indirect_storage(struct kk_descriptor_set *set, uint32_t binding,
+-                      const struct vk_buffer *buffer)
+-{
+-   if (buffer && (buffer->usage & VK_BUFFER_USAGE_2_INDIRECT_BUFFER_BIT) &&
+-       may_write_buffer(set->layout->binding[binding].type))
+-      p_atomic_set(&set->indirect_storage, true);
++                      uint32_t elem, const struct vk_buffer *buffer,
++                      const struct kk_addr_range *range)
++{
++   const struct kk_descriptor_set_binding_layout *layout =
++      &set->layout->binding[binding];
++   if (!may_write_buffer(layout->type))
++      return;
++
++   struct kk_arg_ranges *args = set->args;
++   const bool indirect =
++      buffer && (buffer->usage & VK_BUFFER_USAGE_2_INDIRECT_BUFFER_BIT);
++   /* Written while others read the set: only the flag is kept, from the start */
++   if (layout->flags & VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT) {
++      assert(set->indirect_storage);
++      return;
++   }
++
++   if (likely(!indirect && args == NULL))
++      return;
++   for (uint32_t i = 0; args != NULL && i < args->count; i++) {
++      if (args->ranges[i].binding == binding && args->ranges[i].elem == elem) {
++         args->ranges[i] = args->ranges[--args->count];
++         break;
++      }
++   }
++   if (!indirect)
++      return;
++
++   if (args == NULL && !set->indirect_storage)
++      set->args = args = calloc(1, sizeof(*args));
++   p_atomic_set(&set->indirect_storage, true);
++   if (args == NULL)
++      return;
++   if (args->count == KK_MAX_ARG_RANGES) {
++      args->unknown = true;
++      return;
++   }
++   const uint64_t start = range ? range->addr : buffer->device_address;
++   args->ranges[args->count++] = (struct kk_arg_range){
++      .start = start,
++      .end = range ? start + range->range : start + buffer->size,
++      .binding = binding,
++      .elem = elem,
++   };
+ }
+ 
+ static void
+@@ -240,11 +280,12 @@
+                   uint32_t elem)
+ {
+    VK_FROM_HANDLE(kk_buffer, buffer, info->buffer);
+-   note_indirect_storage(set, binding, buffer ? &buffer->vk : NULL);
+ 
+    const struct kk_addr_range addr_range =
+       kk_buffer_addr_range(buffer, info->offset, info->range);
+    assert(addr_range.range <= UINT32_MAX);
++   note_indirect_storage(set, binding, elem, buffer ? &buffer->vk : NULL,
++                         &addr_range);
+ 
+    const struct kk_buffer_address desc = {
+       .base_addr = addr_range.addr,
+@@ -259,7 +300,7 @@
+                           uint32_t binding, uint32_t elem)
+ {
+    VK_FROM_HANDLE(kk_buffer, buffer, info->buffer);
+-   note_indirect_storage(set, binding, buffer ? &buffer->vk : NULL);
++   note_indirect_storage(set, binding, elem, buffer ? &buffer->vk : NULL, NULL);
+    const struct kk_descriptor_set_binding_layout *binding_layout =
+       &set->layout->binding[binding];
+ 
+@@ -284,8 +325,17 @@
+    /* Views of formats no texture buffer backs have no texture
+     * (kk_CreateBufferView): null descriptors */
+    VK_FROM_HANDLE(kk_buffer_view, view, bufferView);
+-   if (view != NULL && view->mtl_texel_buffer_handle != NULL) {
+-      note_indirect_storage(set, binding, view->vk.buffer);
++   const bool texels = view != NULL && view->mtl_texel_buffer_handle != NULL;
++   struct kk_addr_range range = {};
++   if (texels) {
++      range = (struct kk_addr_range){
++         .addr = view->vk.buffer->device_address + view->vk.offset,
++         .range = view->vk.range,
++      };
++   }
++   note_indirect_storage(set, binding, elem, texels ? view->vk.buffer : NULL,
++                         &range);
++   if (texels) {
+       desc.image_gpu_resource_id = view->texel_buffer_gpu_id;
+       desc.texel_offset = view->texel_offset;
+       desc.residency_gpu_resource_id = view->residency_gpu_id;
+@@ -401,8 +451,12 @@
+       }
+ 
+       if (may_write_buffer(src_binding_layout->type) &&
+-          p_atomic_read(&src->indirect_storage))
++          p_atomic_read(&src->indirect_storage)) {
+          p_atomic_set(&dst->indirect_storage, true);
++         /* What was copied is not looked for: programs are waited for */
++         if (dst->args != NULL)
++            dst->args->unknown = true;
++      }
+ 
+       /* Copied reduction samplers count for the destination too. Mutable
+        * descriptors can't be told apart: count one if the source has any. */
+@@ -452,6 +506,8 @@
+       .layout = push_set->layout,
+       .size = sizeof(push_set->data),
+       .mapped_ptr = push_set->data,
++      .indirect_storage = push_set->indirect_storage,
++      .args = push_set->args,
+    };
+ 
+    for (uint32_t w = 0; w < write_count; w++) {
+@@ -500,7 +556,8 @@
+       }
+    }
+    push_set->reduction_samplers += set.reduction_samplers;
+-   push_set->indirect_storage |= set.indirect_storage;
++   push_set->indirect_storage = set.indirect_storage;
++   push_set->args = set.args;
+ }
+ 
+ static void kk_descriptor_pool_free(struct kk_descriptor_pool *pool,
+@@ -522,6 +579,7 @@
+    if (set->size > 0)
+       kk_descriptor_pool_free(pool, set->addr, set->size);
+    vk_descriptor_set_layout_unref(&dev->vk, &set->layout->vk);
++   free(set->args);
+ 
+    vk_object_free(&dev->vk, NULL, set);
+ }
+@@ -917,8 +975,11 @@
+       .layout = layout,
+       .size = sizeof(push_set->data),
+       .mapped_ptr = push_set->data,
++      .indirect_storage = push_set->indirect_storage,
++      .args = push_set->args,
+    };
+    kk_descriptor_set_write_template(&tmp_set, template, data);
+    push_set->reduction_samplers += tmp_set.reduction_samplers;
+-   push_set->indirect_storage |= tmp_set.indirect_storage;
+-}
++   push_set->indirect_storage = tmp_set.indirect_storage;
++   push_set->args = tmp_set.args;
++}
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.h
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.h
+@@ -12,6 +12,7 @@
+ 
+ #include "kk_descriptor_types.h"
+ #include "kk_device.h"
++#include "kk_stale_args.h"
+ 
+ #include "vk_descriptor_update_template.h"
+ #include "vk_object.h"
+@@ -54,6 +55,8 @@
+    /* May contain writable indirect arguments. Sticky across partial writes
+     * and descriptor copies, like reduction_samplers. */
+    bool indirect_storage;
++   /* Where: NULL if indirect_storage is not set, or if that is not known */
++   struct kk_arg_ranges *args;
+ 
+    struct kk_buffer_address dynamic_buffers[];
+ };
+@@ -76,6 +79,7 @@
+    /* As kk_descriptor_set::reduction_samplers */
+    uint32_t reduction_samplers;
+    bool indirect_storage;
++   struct kk_arg_ranges *args;
+ };
+ 
+ void kk_push_descriptor_set_update(struct kk_push_descriptor_set *push_set,
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -414,6 +414,7 @@
+    }
+    /* Programs are compiled by a pool of threads, not on the ring thread */
+    kk_compile_pool_init(dev);
++   kk_stale_args_init(dev);
+ 
+    /* Create a new Metal pipeline compiler for the device */
+    dev->mtl_compiler_handle = kk_acquire_compiler(dev);
+@@ -504,6 +505,7 @@
+ fail_compiler:
+    kk_release_compiler(dev);
+ fail_init:
++   kk_stale_args_finish(dev);
+    kk_compile_pool_finish(dev);
+    kk_metal_caches_finish(dev);
+ fail_device:
+@@ -565,6 +567,7 @@
+    /* Drain the compile queue first: a worker still running inserts into both
+     * tables below (nothing may compile into a shader being destroyed
+     * afterwards either) and the compiler goes away last. */
++   kk_stale_args_finish(dev);
+    kk_compile_pool_finish(dev);
+ 
+    /* The compiled Metal objects the tables still hold go with the device */
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -14,6 +14,7 @@
+ 
+ #include "kk_query_table.h"
+ #include "kk_queue.h"
++#include "kk_stale_args.h"
+ 
+ #include "kosmickrisp/bridge/mtl_types.h"
+ 
+@@ -176,6 +177,7 @@
+    /* How long the draws of one command buffer may wait in all for programs
+     * still compiling before that. MESA_KK_COMPILE_WAIT_MS (default 0). */
+    int64_t draw_compile_budget_ns;
++   struct kk_stale_args stale_args;
+    /* Dispatches are left out like draws (MESA_KK_ASYNC_DISPATCHES=0: no) */
+    bool async_dispatches;
+ 
+--- a/src/kosmickrisp/vulkan/kk_pipeline.c
++++ b/src/kosmickrisp/vulkan/kk_pipeline.c
+@@ -428,6 +428,11 @@
+    } else {
+       cmd->state.gfx.deferred = d;
+    }
++   /* The same before and after it is created */
++   if (pipeline->bind_point == VK_PIPELINE_BIND_POINT_COMPUTE)
++      cmd->state.cs.owner = (uintptr_t)d;
++   else
++      cmd->state.gfx.owner = (uintptr_t)d;
+ }
+ 
+ /* For tools, which wait */
+@@ -813,6 +818,8 @@
+          kk_get_descriptors_state(cmd, bind_point);
+       const bool producer = desc->indirect_sets && kk_deferred_may_write(d);
+       if (kk_cmd_may_leave_out(cmd, compute, producer)) {
++         if (producer)
++            kk_stale_args_add(cmd, desc, (uintptr_t)d);
+          kk_task_raise(&d->task);
+          kk_cb_record_count(compute ? &cmd->record.skipped_dispatches
+                                     : &cmd->record.skipped_draws);
+@@ -837,5 +844,39 @@
+    /* Clears deferred (kk_cmd_bind_shaders). Dynamic state set since the bind
+     * stays: a pipeline only sets the state it has. */
+    real->ops->cmd_bind(&cmd->vk, real);
++   if (compute)
++      cmd->state.cs.owner = (uintptr_t)d;
++   else
++      cmd->state.gfx.owner = (uintptr_t)d;
+    return true;
+ }
++
++bool
++kk_cmd_args_missing(struct kk_cmd_buffer *cmd, VkPipelineBindPoint bind_point,
++                    uint64_t addr, uint64_t size)
++{
++   if (cmd->meta_depth ||
++       !kk_stale_args_overlap(kk_cmd_buffer_device(cmd), addr, size))
++      return false;
++
++   /* So are the arguments this one would write */
++   const bool compute = bind_point == VK_PIPELINE_BIND_POINT_COMPUTE;
++   const struct kk_descriptor_state *desc =
++      kk_get_descriptors_state(cmd, bind_point);
++   struct kk_deferred_pipeline *d =
++      compute ? cmd->state.cs.deferred : cmd->state.gfx.deferred;
++   const struct kk_shader *shader =
++      cmd->state.shaders[compute ? MESA_SHADER_COMPUTE : MESA_SHADER_VERTEX];
++   if (desc->indirect_sets &&
++       (d != NULL ? kk_deferred_may_write(d)
++                  : shader != NULL && !shader->info.no_external_writes))
++      kk_stale_args_add(cmd, desc,
++                        compute ? cmd->state.cs.owner : cmd->state.gfx.owner);
++
++   kk_cb_record_count(compute ? &cmd->record.skipped_dispatches
++                              : &cmd->record.skipped_draws);
++   if (KK_DEBUG(COMPILES))
++      mesa_logi("kk: %s skipped: what writes its arguments was",
++                compute ? "dispatch" : "draw");
++   return true;
++}
+--- a/src/kosmickrisp/vulkan/kk_pipeline.h
++++ b/src/kosmickrisp/vulkan/kk_pipeline.h
+@@ -13,10 +13,17 @@
+ bool kk_cmd_bind_deferred(struct kk_cmd_buffer *cmd,
+                           VkPipelineBindPoint bind_point);
+ 
++/* Whether to leave out an indirect draw or dispatch: what writes its arguments
++ * at addr was (struct kk_stale_args) */
++bool kk_cmd_args_missing(struct kk_cmd_buffer *cmd,
++                         VkPipelineBindPoint bind_point, uint64_t addr,
++                         uint64_t size);
++
+ /* First thing in every draw and dispatch, before it looks at the shaders */
+ static inline bool
+ kk_cmd_has_gfx_pipeline(struct kk_cmd_buffer *cmd)
+ {
++   cmd->drew |= !cmd->meta_depth;
+    return likely(cmd->state.gfx.deferred == NULL) ||
+           kk_cmd_bind_deferred(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
+ }
+@@ -24,6 +31,7 @@
+ static inline bool
+ kk_cmd_has_compute_pipeline(struct kk_cmd_buffer *cmd)
+ {
++   cmd->dispatched |= !cmd->meta_depth;
+    return likely(cmd->state.cs.deferred == NULL) ||
+           kk_cmd_bind_deferred(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
+ }
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -786,6 +786,8 @@
+       struct kk_cmd_buffer *cmd_buffer =
+          container_of(submit->command_buffers[i], struct kk_cmd_buffer, vk);
+ 
++      kk_stale_args_submit(dev, cmd_buffer);
++
+       if (cmd_buffer->drawable) {
+          mtl_command_queue_wait_for_drawable(queue->mtl_handle,
+                                              cmd_buffer->drawable);
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -3935,18 +3935,27 @@
+  * submission of one is recorded again from its command queue (kk_queue_submit)
+  * and has the draw once its program is there. Not:
+  * - the driver's own work: a fill or copy left out loses its data for good
+- * - a possible indirect producer: later GPU commands read their size from what
+- *   it writes, and hang the GPU with whatever is there instead. A program that
+- *   writes no memory cannot be one
+- * - dispatches of a command buffer that has not rendered: readbacks, uploads
+- *   and gamescope's composite are consumed whole, once. */
++ * - a possible indirect producer (a program that writes no memory cannot be
++ *   one), unless the later GPU commands that read their size from what it
++ *   writes can be left out with it (kk_stale_args.h). They hang the GPU with
++ *   whatever is there instead
++ * - other dispatches of a command buffer that has not rendered: readbacks,
++ *   uploads and gamescope's composite are consumed whole, once. What writes
++ *   the arguments of GPU commands in between frames is part of one */
+ bool
+ kk_cmd_may_leave_out(struct kk_cmd_buffer *cmd, bool compute,
+                      bool producer)
+ {
+    const struct kk_device *dev = kk_cmd_buffer_device(cmd);
+-   return dev->async_draws && !cmd->meta_depth && !producer &&
+-          (!compute || (dev->async_dispatches && cmd->rendered));
++   if (!dev->async_draws || cmd->meta_depth ||
++       (compute && !dev->async_dispatches))
++      return false;
++   if (producer)
++      return kk_stale_args_known(
++         cmd, kk_get_descriptors_state(
++                 cmd, compute ? VK_PIPELINE_BIND_POINT_COMPUTE
++                              : VK_PIPELINE_BIND_POINT_GRAPHICS));
++   return !compute || cmd->rendered;
+ }
+ 
+ /* Why kk_cmd_may_leave_out said no */
+@@ -3957,8 +3966,13 @@
+    return !dev->async_draws ? "async off"
+           : cmd->meta_depth ? "meta"
+           : compute && !dev->async_dispatches ? "async dispatches off"
+-          : producer ? "possible indirect producer"
+-                     : "before rendering";
++          : !producer ? "before rendering"
++          : p_atomic_read(&dev->stale_args.unordered)
++             ? "possible indirect producer, frames out of order"
++          : p_atomic_read(&dev->stale_args.rendered) <
++                KK_STALE_ARGS_MIN_RENDERED
++             ? "possible indirect producer, not in frames"
++             : "possible indirect producer, unknown buffers";
+ }
+ 
+ /* The program of a pipeline (its VS or CS) a draw or dispatch with the
+@@ -3979,6 +3993,9 @@
+     * a producer, even when a set is updated after binding. */
+    const bool producer = desc->indirect_sets && !cmd->meta_depth &&
+                          !shader->info.no_external_writes;
++   const uintptr_t owner = shader->info.stage == MESA_SHADER_COMPUTE
++                              ? cmd->state.cs.owner
++                              : cmd->state.gfx.owner;
+ 
+    /* Which program this draw uses is only meaningful when the pipeline has
+     * two: the plain one and the sampler min/max emulating one. */
+@@ -4036,6 +4053,8 @@
+             kk_cb_record_count(shader->info.stage == MESA_SHADER_COMPUTE
+                                   ? &cmd->record.skipped_dispatches
+                                   : &cmd->record.skipped_draws);
++            if (producer)
++               kk_stale_args_add(cmd, desc, owner);
+             if (KK_DEBUG(COMPILES))
+                mesa_logi("kk: %s skipped: its program is still compiling",
+                          shader->info.stage == MESA_SHADER_COMPUTE ? "dispatch"
+@@ -4067,6 +4086,8 @@
+          program = other;
+       }
+    }
++   if (producer)
++      kk_stale_args_written(cmd, desc, owner);
+    return &program->pipeline;
+ }
+ 
+@@ -4117,10 +4138,14 @@
+    for (uint32_t i = 0; i < stage_count; i++) {
+       struct kk_shader *shader = container_of(shaders[i], struct kk_shader, vk);
+ 
+-      if (stages[i] == MESA_SHADER_COMPUTE)
++      if (stages[i] == MESA_SHADER_COMPUTE) {
+          cmd->state.cs.deferred = NULL;
+-      else
++         cmd->state.cs.owner = (uintptr_t)shader;
++      } else {
+          cmd->state.gfx.deferred = NULL;
++         if (stages[i] == MESA_SHADER_VERTEX)
++            cmd->state.gfx.owner = (uintptr_t)shader;
++      }
+ 
+       if (stages[i] == MESA_SHADER_COMPUTE || stages[i] == MESA_SHADER_KERNEL)
+          kk_cmd_bind_compute_shader(cmd, shader);
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_stale_args.c
+@@ -0,0 +1,215 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "kk_stale_args.h"
++
++#include "kk_cmd_buffer.h"
++#include "kk_descriptor_set.h"
++#include "kk_debug.h"
++#include "kk_device.h"
++
++#include "util/log.h"
++#include "util/os_time.h"
++
++#define KK_MAX_STALE_ARGS 1024u
++
++/* An application that rendered this recently is in the middle of its frames */
++#define KK_STALE_ARGS_FRAMES_NS 1000000000ll
++
++/* A program that runs again on other memory (the application renamed its
++ * buffer) does not come back for memory it was left out on this long ago */
++#define KK_STALE_ARGS_RENAMED_NS 1000000000ll
++
++struct kk_stale_range {
++   uint64_t start, end;
++   uintptr_t owner;
++   int64_t since_ns;
++};
++
++void
++kk_stale_args_init(struct kk_device *dev)
++{
++   simple_mtx_init(&dev->stale_args.lock, mtx_plain);
++   dev->stale_args.entries = UTIL_DYNARRAY_INIT;
++}
++
++void
++kk_stale_args_finish(struct kk_device *dev)
++{
++   util_dynarray_fini(&dev->stale_args.entries);
++   simple_mtx_destroy(&dev->stale_args.lock);
++}
++
++static const struct kk_arg_ranges *
++kk_bound_ranges(const struct kk_descriptor_state *desc, uint32_t s)
++{
++   return desc->sets[s]   ? desc->sets[s]->args
++          : desc->push[s] ? desc->push[s]->args
++                          : NULL;
++}
++
++bool
++kk_stale_args_known(struct kk_cmd_buffer *cmd,
++                    const struct kk_descriptor_state *desc)
++{
++   struct kk_stale_args *stale = &kk_cmd_buffer_device(cmd)->stale_args;
++   if (p_atomic_read(&stale->unordered) ||
++       p_atomic_read(&stale->rendered) < KK_STALE_ARGS_MIN_RENDERED ||
++       p_atomic_read(&stale->count) >= KK_MAX_STALE_ARGS ||
++       os_time_get_nano() - p_atomic_read(&stale->rendered_ns) >
++          KK_STALE_ARGS_FRAMES_NS)
++      return false;
++
++   u_foreach_bit(s, desc->indirect_sets) {
++      const struct kk_arg_ranges *args = kk_bound_ranges(desc, s);
++      if (args == NULL || args->unknown)
++         return false;
++   }
++   return true;
++}
++
++void
++kk_stale_args_add(struct kk_cmd_buffer *cmd,
++                  const struct kk_descriptor_state *desc, uintptr_t owner)
++{
++   struct kk_stale_args *stale = &kk_cmd_buffer_device(cmd)->stale_args;
++   const int64_t now = os_time_get_nano();
++
++   simple_mtx_lock(&stale->lock);
++   u_foreach_bit(s, desc->indirect_sets) {
++      const struct kk_arg_ranges *args = kk_bound_ranges(desc, s);
++      for (uint32_t i = 0; args != NULL && i < args->count; i++) {
++         struct kk_stale_range *found = NULL;
++         util_dynarray_foreach(&stale->entries, struct kk_stale_range, it) {
++            if (it->owner == owner && it->start == args->ranges[i].start &&
++                it->end == args->ranges[i].end) {
++               found = it;
++               break;
++            }
++         }
++         if (found != NULL) {
++            found->since_ns = now;
++         } else {
++            const struct kk_stale_range range = {
++               .start = args->ranges[i].start,
++               .end = args->ranges[i].end,
++               .owner = owner,
++               .since_ns = now,
++            };
++            util_dynarray_append(&stale->entries, range);
++         }
++      }
++   }
++   p_atomic_set(&stale->count, util_dynarray_num_elements(
++                                  &stale->entries, struct kk_stale_range));
++   simple_mtx_unlock(&stale->lock);
++}
++
++static void
++kk_stale_args_remove(struct kk_stale_args *stale, struct kk_stale_range *it)
++{
++   *it = util_dynarray_pop(&stale->entries, struct kk_stale_range);
++}
++
++void
++kk_stale_args_written(struct kk_cmd_buffer *cmd,
++                      const struct kk_descriptor_state *desc, uintptr_t owner)
++{
++   struct kk_stale_args *stale = &kk_cmd_buffer_device(cmd)->stale_args;
++   if (likely(!p_atomic_read(&stale->count)))
++      return;
++
++   const int64_t now = os_time_get_nano();
++   simple_mtx_lock(&stale->lock);
++   /* Backwards: a removed entry is replaced by the last one */
++   for (uint32_t n = util_dynarray_num_elements(&stale->entries,
++                                                struct kk_stale_range);
++        n-- > 0;) {
++      struct kk_stale_range *it =
++         util_dynarray_element(&stale->entries, struct kk_stale_range, n);
++      if (it->owner != owner)
++         continue;
++      bool written = now - it->since_ns > KK_STALE_ARGS_RENAMED_NS;
++      u_foreach_bit(s, desc->indirect_sets) {
++         const struct kk_arg_ranges *args = kk_bound_ranges(desc, s);
++         for (uint32_t i = 0; args != NULL && i < args->count; i++)
++            written |= args->ranges[i].start < it->end &&
++                       it->start < args->ranges[i].end;
++      }
++      if (written)
++         kk_stale_args_remove(stale, it);
++   }
++   p_atomic_set(&stale->count, util_dynarray_num_elements(
++                                  &stale->entries, struct kk_stale_range));
++   simple_mtx_unlock(&stale->lock);
++}
++
++bool
++kk_stale_args_overlap(struct kk_device *dev, uint64_t addr, uint64_t size)
++{
++   struct kk_stale_args *stale = &dev->stale_args;
++   if (likely(!p_atomic_read(&stale->count)))
++      return false;
++
++   bool overlap = false;
++   simple_mtx_lock(&stale->lock);
++   util_dynarray_foreach(&stale->entries, struct kk_stale_range, it)
++      overlap |= addr < it->end && it->start < addr + size;
++   simple_mtx_unlock(&stale->lock);
++   return overlap;
++}
++
++void
++kk_stale_args_buffer_destroyed(struct kk_device *dev, uint64_t addr,
++                               uint64_t size)
++{
++   struct kk_stale_args *stale = &dev->stale_args;
++   if (likely(!p_atomic_read(&stale->count)))
++      return;
++
++   simple_mtx_lock(&stale->lock);
++   for (uint32_t n = util_dynarray_num_elements(&stale->entries,
++                                                struct kk_stale_range);
++        n-- > 0;) {
++      struct kk_stale_range *it =
++         util_dynarray_element(&stale->entries, struct kk_stale_range, n);
++      if (addr < it->end && it->start < addr + size)
++         kk_stale_args_remove(stale, it);
++   }
++   p_atomic_set(&stale->count, util_dynarray_num_elements(
++                                  &stale->entries, struct kk_stale_range));
++   simple_mtx_unlock(&stale->lock);
++}
++
++/* What reads the arguments has to be recorded after what writes them, or it
++ * is recorded before anyone knows that they are missing. An application that
++ * records frames on several threads may submit them in another order than it
++ * began them: its programs are waited for (kk_stale_args_known). Command
++ * buffers without a draw or dispatch do not count: DXVK begins one for clears
++ * and uploads in the middle of the frame it is submitted before. */
++void
++kk_stale_args_submit(struct kk_device *dev, struct kk_cmd_buffer *cmd)
++{
++   struct kk_stale_args *stale = &dev->stale_args;
++   /* Submitted again: recorded again now, after all that was submitted */
++   if (cmd->submitted || !(cmd->drew || cmd->dispatched))
++      return;
++
++   simple_mtx_lock(&stale->lock);
++   if (cmd->order < stale->last_order && !stale->unordered) {
++      if (KK_DEBUG(COMPILES))
++         mesa_logi("kk: command buffers submitted out of order (%" PRIu64
++                   " after %" PRIu64 ", drew=%d dispatched=%d)", cmd->order,
++                   stale->last_order, cmd->drew, cmd->dispatched);
++      p_atomic_set(&stale->unordered, true);
++   }
++   stale->last_order = MAX2(stale->last_order, cmd->order);
++   if (cmd->drew) {
++      if (stale->rendered < KK_STALE_ARGS_MIN_RENDERED)
++         p_atomic_inc(&stale->rendered);
++      p_atomic_set(&stale->rendered_ns, os_time_get_nano());
++   }
++   simple_mtx_unlock(&stale->lock);
++}
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_stale_args.h
+@@ -0,0 +1,76 @@
++/*
++ * Copyright 2026 steamac
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef KK_STALE_ARGS_H
++#define KK_STALE_ARGS_H
++
++#include "kk_private.h"
++
++#include "util/simple_mtx.h"
++#include "util/u_dynarray.h"
++
++struct kk_cmd_buffer;
++struct kk_descriptor_state;
++struct kk_device;
++
++/* Buffers of indirect usage the storage descriptors of a set point to, by
++ * slot: what a program with the set bound may write arguments to */
++#define KK_MAX_ARG_RANGES 16u
++
++struct kk_arg_ranges {
++   uint32_t count;
++   /* More buffers than ranges, or written after the set is bound */
++   bool unknown;
++   struct kk_arg_range {
++      uint64_t start, end;
++      uint32_t binding, elem;
++   } ranges[KK_MAX_ARG_RANGES];
++};
++
++/* Command buffers with rendering seen in order before the order is trusted */
++#define KK_STALE_ARGS_MIN_RENDERED 64u
++
++/* Memory that lacks the arguments of a program that was left out because it
++ * is still being compiled (kk_cmd_may_leave_out). Commands that read their
++ * size from it are left out too, until the program has run. */
++struct kk_stale_args {
++   simple_mtx_t lock;
++   struct util_dynarray entries;
++   /* Of entries, read without the lock */
++   uint32_t count;
++
++   /* Command buffers in the order they began (kk_stale_args_submit) */
++   uint64_t next_order;
++   uint64_t last_order;
++   uint32_t rendered;
++   /* When one that rendered was submitted last */
++   int64_t rendered_ns;
++   bool unordered;
++};
++
++void kk_stale_args_init(struct kk_device *dev);
++void kk_stale_args_finish(struct kk_device *dev);
++
++/* Whether everything that reads what the bound program writes can be found
++ * and left out with it */
++bool kk_stale_args_known(struct kk_cmd_buffer *cmd,
++                         const struct kk_descriptor_state *desc);
++
++/* The program owner stands for was left out / is recorded with desc bound */
++void kk_stale_args_add(struct kk_cmd_buffer *cmd,
++                       const struct kk_descriptor_state *desc, uintptr_t owner);
++void kk_stale_args_written(struct kk_cmd_buffer *cmd,
++                           const struct kk_descriptor_state *desc,
++                           uintptr_t owner);
++
++/* Whether arguments at addr are missing */
++bool kk_stale_args_overlap(struct kk_device *dev, uint64_t addr, uint64_t size);
++
++void kk_stale_args_buffer_destroyed(struct kk_device *dev, uint64_t addr,
++                                    uint64_t size);
++
++void kk_stale_args_submit(struct kk_device *dev, struct kk_cmd_buffer *cmd);
++
++#endif /* KK_STALE_ARGS_H */
+--- a/src/kosmickrisp/vulkan/meson.build
++++ b/src/kosmickrisp/vulkan/meson.build
+@@ -121,6 +121,8 @@
+   'kk_shader_store.c',
+   'kk_sparse.h',
+   'kk_sparse.c',
++  'kk_stale_args.h',
++  'kk_stale_args.c',
+   'kk_task.h',
+   'kk_task.c',
+   'kk_sync.h',

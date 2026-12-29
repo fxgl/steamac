@@ -1,0 +1,79 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: compile a pre-cached title before its device goes
+
+Creating a pipeline queues its program. The shader pre-cache creates a title's
+pipelines and exits, and a device that is destroyed drops its queue: 16 of 200
+programs were compiled in compile_pool.c, and Boltgun's 801 pipelines were
+"replayed" in 2 s. The title then started without them.
+
+A device that has not submitted anything creates no faster than the workers
+compile once 32 programs wait, and its destruction waits for the rest. The
+replay of Boltgun takes 60-77 s now, and that of CS2's 3231 pipelines 171 s.
+
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -2842,6 +2842,8 @@
+ #define KK_COMPILE_AGE_NS 500000000ll
+ #define KK_COMPILE_ACTIVE_NS 1000000000ll
+ #define KK_COMPILE_MAX_THREADS 64
++/* Enough to keep the workers busy (kk_compile_background) */
++#define KK_COMPILE_AHEAD 32u
+ 
+ static struct {
+    mtx_t mtx;
+@@ -3262,10 +3264,41 @@
+    }
+ }
+ 
++/* A device that has not submitted yet: a title before its first frame, or the
++ * shader pre-cache, which creates a title's pipelines, shows nothing, and goes.
++ * Its programs have to be compiled by then: the queue of a device that goes is
++ * dropped, and the title starts without them (Boltgun: 801 pipelines replayed
++ * in 2 s, and 161 programs missing from the first frame of a level, some for
++ * 30 s). So it creates no faster than the workers compile once it is
++ * KK_COMPILE_AHEAD programs ahead, and its destruction waits for those. */
++static bool
++kk_compile_background(const struct kk_device *dev)
++{
++   return p_atomic_read(&dev->compile_source.last_submit_ns) == 0;
++}
++
++/* Programs of such devices queued or being compiled */
++static uint32_t
++kk_compile_background_pending_locked(void)
++{
++   uint32_t n = 0;
++   list_for_each_entry(struct kk_compile_source, src, &kk_pool.sched.sources,
++                       link) {
++      const struct kk_device *dev =
++         container_of(src, struct kk_device, compile_source);
++      if (kk_compile_background(dev))
++         n += dev->compile_pending;
++   }
++   return n;
++}
++
+ void
+ kk_compile_pool_finish(struct kk_device *dev)
+ {
+    mtx_lock(&kk_pool.mtx);
++   while (kk_compile_background(dev) && dev->compile_pending != 0 &&
++          kk_pool.thread_count != 0)
++      cnd_wait(&kk_pool.done, &kk_pool.mtx);
+    /* Nothing may compile into the device's tables once it goes: its queued
+     * programs are dropped (destroyed ones freed; the others would compile at a
+     * first use, which cannot come any more) and its running compiles waited
+@@ -3346,6 +3379,11 @@
+    mtx_lock(&kk_pool.mtx);
+    while (kk_pool.thread_count != 0 && !s->compile_queued &&
+           !s->compile_running && !s->compile_done) {
++      if (kk_compile_background(dev) &&
++          kk_compile_background_pending_locked() >= KK_COMPILE_AHEAD) {
++         cnd_wait(&kk_pool.done, &kk_pool.mtx);
++         continue;
++      }
+       if (kk_compile_admit_locked(cost, false)) {
+          if (kk_compile_sched_queue(&kk_pool.sched, &dev->compile_source,
+                                     &s->compile_item, bytes, os_time_get_nano()))

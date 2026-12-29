@@ -607,3 +607,23 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0148       steamac: helper threads translate the FS and the min/max sampler variant of large
              pipelines at the same time as the VS (Counter-Strike 2 creates them during a match:
              pauses of up to 2.6 s). REPRO_CASE=pipeline-translate.
+  0149       steamac: before Apple10, pipelines whose samplers are in a set that can be updated
+             after it is bound (DXVK) queue their min/max emulating program, the one draws use,
+             instead of the plain one; the choice is cached with the pipeline.
+             VK_EXT_sampler_filter_minmax enables the emulation as the 1.2 feature does, so
+             Fossilize's replays build the programs the title uses. REPRO_CASE=pipeline-async.
+  0150       steamac: a device that has not submitted yet (the shader pre-cache) creates no more
+             than 32 programs ahead of the compile workers, and its destruction waits for them;
+             they were dropped (16 of 200 compiled). REPRO_CASE=compile-pool.
+  0151       steamac: vkCreate*Pipelines returns a placeholder, helper threads (kk_task.c) create
+             the pipeline; draws and dispatches are left out until then, also of reusable command
+             buffers, and wait 0 ms by default (MESA_KK_COMPILE_WAIT_MS). What a frame lacks keeps
+             its urgency from translation to the Metal compile, loses it after 1 s without use,
+             and has two workers to itself (four instead of two workers under a memory warning).
+             MESA_KK_ASYNC_DRAWS=0 creates in the call and waits. REPRO_CASE=pipeline-async,
+             test/compile_queue.c, test/task_queue.c.
+  0152       steamac: a program that may write indirect arguments is left out together with the
+             indirect draws and dispatches that read them (kk_stale_args.c) instead of waited for
+             (0121; Boltgun: 5 s in the first frame of a level). Waits as before for sets updated
+             after binding and for applications that submit command buffers out of order.
+             REPRO_CASE=pipeline-async.
