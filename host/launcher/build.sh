@@ -112,7 +112,8 @@ fi
 
 codesign --force --sign - --entitlements "$HERE/steamac-vm.entitlements" "$tmp"
 mv -f "$tmp" "$OUT/steamac-vm"
-# Bundle.main of the bare dev binary resolves its .lproj directories next to it.
+# Bundle.main of the bare dev binary resolves resources next to it.
+cp "$HERE/ShortcutBadge.png" "$OUT/"
 for lproj in "$HERE/.build/l10n"/*.lproj; do
     rm -rf "$OUT/$(basename "$lproj")"
     cp -R "$lproj" "$OUT/"

@@ -241,6 +241,22 @@ enum AppBundle {
         log("---- \(stamp) FX Steam Launcher started (pid \(getpid()), \(Bundle.main.bundlePath))")
     }
 
+    @MainActor
+    static func shortcutFailed(_ id: Int, interrupted: Bool = false) {
+        let game = LauncherSettings.shared.gameName(id) ?? String(localized: "game \(String(id))")
+        let detail = interrupted
+            ? String(localized: "SteamOS stopped before Steam could open the game. Open FX Steam Launcher, wait for Steam to start, then try the shortcut again.")
+            : String(localized: "SteamOS is already running, but the open session didn’t confirm the request. Open the game from your Steam library, or quit that session and try the shortcut again.")
+        log("shortcut: \(id): \(detail)")
+        alertIfLaunchedFromFinder("Could not start \(game)", detail)
+    }
+
+    @MainActor
+    static func diskInUse(_ error: DiskLock.InUse, game: Int?) {
+        if let game { shortcutFailed(game) }
+        else { alertIfLaunchedFromFinder("SteamOS is already running", error.localizedDescription) }
+    }
+
     /// A launch error the user must see: an alert when launched from Finder / `open` (the log is not
     /// on screen; a shell launch has the message on stderr).
     @MainActor

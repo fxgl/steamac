@@ -259,7 +259,17 @@ private struct GameDetails: View {
             HStack(spacing: 12) {
                 Button(action: back) { Label("My Games", systemImage: "chevron.left") }
                     .keyboardShortcut("[", modifiers: .command)
-                Text(verbatim: game.title).font(.title2.weight(.semibold)).lineLimit(1).help(game.title)
+                if GameSessionTracker.isSteamApp(game.appid) {
+                    GameShortcutIcon(appid: game.appid, title: game.title, icons: context.gameIcons)
+                        .frame(width: 42, height: 42)
+                        .help("Drag this icon to the Dock, the desktop or a Finder folder to create a game shortcut.")
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: game.title).font(.title2.weight(.semibold)).lineLimit(1).help(game.title)
+                    if GameSessionTracker.isSteamApp(game.appid) {
+                        Text("Drag the icon to create a shortcut").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 MacCompatibilityBadge(compatibility: MacCompatibility(
                     local: game.rating, sessions: game.totalSessions, community: recommendations.community[game.appid]))
                 Spacer()

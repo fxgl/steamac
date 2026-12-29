@@ -267,6 +267,10 @@ ratings and sharing, mouse capture (Default/Auto/Off), and shader cache usage. U
 find **Launch options**. Resetting the profile forgets the saved name and options,
 not sessions, rating, sharing or shaders. Clear the game's shaders separately.
 
+Drag the icon beside the game title between apps in the Dock, or to the desktop or a Finder folder.
+Click the shortcut in the Dock or double-click it in Finder. FX Steam Launcher starts or resumes SteamOS if needed and asks Steam
+to launch the game with its current settings. If Steam has no cached artwork, the icon shows initials.
+
 **Launch options** are space-separated
 `NAME=value` words placed before `%command%`, not arbitrary shell commands. The whole string is
 limited to 256 characters. Names use the prefixes `VKD3D_`, `DXVK_`, `PROTON_`, `WINE_`, `MESA_`,

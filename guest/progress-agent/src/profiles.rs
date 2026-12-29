@@ -6,11 +6,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 
-use crate::{codec, port::Port};
+use crate::{appname, codec, game_icon, port::Port};
+
+enum Reply {
+    Profiles(String),
+    GameIcon(String),
+}
 
 pub struct Requests {
     tx: mpsc::Sender<(String, String)>,
-    replies: mpsc::Receiver<String>,
+    replies: mpsc::Receiver<Reply>,
     wake_r: RawFd,
 }
 
@@ -26,14 +31,15 @@ impl Requests {
         std::thread::spawn(move || {
             for (verb, arg) in requests {
                 let result = match verb.as_str() {
-                    "profiles" => apply(&arg).map(Some),
+                    "profiles" => apply(&arg).map(|line| Some(Reply::Profiles(line))),
+                    "game-icon" => Ok(game_icon::reply(&appname::steam_root(), &arg).map(Reply::GameIcon)),
                     "launch" if valid_appid(&arg) => detached("steam", &[&format!("steam://rungameid/{arg}")]).map(|_| None),
                     "restart-steam" if arg.is_empty() => detached("systemctl", &["--user", "restart", "steam.service"]).map(|_| None),
                     _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "bad request")),
                 };
                 match result {
-                    Ok(Some(line)) => {
-                        let _ = reply.send(line);
+                    Ok(Some(response)) => {
+                        let _ = reply.send(response);
                         unsafe { libc::write(wake, b"x".as_ptr().cast(), 1) };
                     }
                     Ok(None) => {}
@@ -54,7 +60,12 @@ impl Requests {
     pub fn pump(&self, port: &mut Port) {
         let mut bytes = [0u8; 64];
         while unsafe { libc::read(self.wake_r, bytes.as_mut_ptr().cast(), bytes.len()) } > 0 {}
-        for reply in self.replies.try_iter() { port.send(&reply); }
+        for reply in self.replies.try_iter() {
+            match reply {
+                Reply::Profiles(line) => port.send(&line),
+                Reply::GameIcon(line) => port.send_quiet(&line),
+            }
+        }
     }
 }
 

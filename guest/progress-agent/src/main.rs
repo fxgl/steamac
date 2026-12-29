@@ -13,6 +13,8 @@
 //!   shutdown <poweroff|reboot>    session torn down by a system shutdown
 //!   game <appid> <name>           display name from the appmanifest, once per app id and
 //!                                 boot, after its first `game-start` or `focus game`
+//!   game-icon <appid> <base64>    local Steam cache art (JPEG or PNG, up to 256 KiB raw);
+//!                                 only sent if found
 //!   focus steam [<w>x<h>] | focus game <appid> [<w>x<h>] | focus desktop [<w>x<h>]
 //!                                 gamescope's focused app (GAMESCOPE_FOCUSED_APP; 0 and
 //!                                 769 = Steam UI) and the size of the surface the cursor
@@ -55,7 +57,7 @@
 //! independent of reclaim); `freeze-game <appid>` /
 //! `thaw-game` / `still-background` (freeze.rs: pause the focused game while the
 //! launcher is in the background); `profiles <base64-json>`, `launch <appid>`,
-//! `restart-steam` (profiles.rs: serialized background worker);
+//! `restart-steam`, `game-icon <appid>` (profiles.rs: serialized background worker);
 //! `fps-limit <n>` (focus.rs: gamescope's limiter while the launcher generates frames, 0 = off);
 //! `keyboard-layout <index> <layout[(variant)]>...` (keyboard.rs: latest-only worker);
 //! `cursor-track 1|0` enables/disables cursor X work (default off); enable also
@@ -86,7 +88,7 @@
 //!                             (a regular file, FIFO or another char device)
 //!   FX_PROGRESS_STEAM_LOG=<path>  bootstrapper log to follow
 //!   FX_PROGRESS_FORCE=1       ignore the once-per-boot `ready` marker
-//!   FX_PROGRESS_STEAM_ROOT=<dir>  Steam root for appmanifest / compatdata lookup and
+//!   FX_PROGRESS_STEAM_ROOT=<dir>  Steam root for appmanifest, compatdata, artwork and
 //!                             bootstrapper language files (default ~/.local/share/Steam)
 //!   FX_PROGRESS_CGROUP_ROOT=<dir>  override the user manager cgroup for game tracking
 //!                             and freezing (default discovered from /proc/self/cgroup)
@@ -127,6 +129,7 @@ mod steamstrings;
 mod ui;
 mod uhid;
 mod freeze;
+mod game_icon;
 mod games;
 mod guard;
 mod profiles;
@@ -359,7 +362,7 @@ fn serve_host(port: &mut Port, collector: &mut collect::Collector, freezer: &mut
             "collect-logs" => collector.request(arg, port, games.diagnostic_appid()),
             "compact-disk" | "reclaim-memory" => compact.request(cmd, arg),
             "memory-pressure" => memory::pressure(arg),
-            "profiles" | "launch" | "restart-steam" => profiles.request(cmd, arg),
+            "profiles" | "launch" | "restart-steam" | "game-icon" => profiles.request(cmd, arg),
             "freeze-game" => match arg.parse::<u32>() {
                 // Only the game that has the focus (the host may be a step behind).
                 Ok(id) if focus.game() == Some(id) => freezer.freeze(id),

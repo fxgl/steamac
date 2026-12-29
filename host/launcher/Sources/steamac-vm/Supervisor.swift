@@ -78,7 +78,8 @@ enum Supervisor {
 
     /// `resolve` reads the command line + saved settings again before every boot, so next-start
     /// settings changed in the Settings window ("Restart VM to apply") take effect on relaunch.
-    static func run(resolve: () throws -> Options) -> Never {
+    static func run(launchGame: Int?, resolve: () throws -> Options) -> Never {
+        var pendingGame = launchGame
         sweepStaleRunDirs()
         // sun_path is 104 bytes on macOS: keep the run dir short.
         let dir = "/tmp/steamac-\(getpid())"
@@ -155,7 +156,7 @@ enum Supervisor {
             if let busy = o.disks.first(where: { !$0.readOnly && DiskLock.inUse($0.path) }) {
                 let error = DiskLock.InUse(path: busy.path)
                 log("error: \(error)")
-                MainActor.assumeIsolated { AppBundle.alertIfLaunchedFromFinder("SteamOS is already running", error.localizedDescription) }
+                MainActor.assumeIsolated { AppBundle.diskInUse(error, game: pendingGame) }
                 cleanup()
                 exit(1)
             }
@@ -214,6 +215,20 @@ enum Supervisor {
             env[frameEnv] = frame
             env[profileDriverEnv] = profileBoot?.driver
             env[profileLaunchEnv] = profileBoot.map { String($0.appid) }
+            // A setup or disk maintenance pass doesn't start Steam. Consume the shortcut on
+            // the first real boot only, never on a subsequent guest reboot.
+            let shortcut = shrinkBoot || o.needsDisk ? nil : pendingGame
+            if let id = shortcut {
+                pendingGame = nil
+                env[profileLaunchEnv] = String(id)
+                let settings = LauncherSettings.shared
+                let graphics = settings.graphics(for: settings.profile(for: id))
+                if graphics.engine == .vulkan, !o.explicit.contains("--vulkan-driver"),
+                   graphics.driver != o.vulkanDriver, graphics.driver.unavailableReason == nil {
+                    o.vulkanDriver = graphics.driver
+                    env[profileDriverEnv] = graphics.driver.rawValue
+                }
+            }
             env[shrinkEnv] = shrinkBoot ? "1" : nil
             let shrinkResult = shrinkResultMarker(dir)
             if shrinkBoot { try? FileManager.default.removeItem(atPath: shrinkResult) }
@@ -226,6 +241,11 @@ enum Supervisor {
             gvproxy?.stop()
             if CrashReporting.terminationSignals.contains(vmExit.signal) {
                 log("VM process terminated by \(CrashReporting.signalName(vmExit.signal)) (a termination request, not a crash)")
+                // After startup the VM handles these signals as a graceful shutdown. A signal
+                // death here means it never got far enough to hand the shortcut to Steam.
+                if let shortcut {
+                    MainActor.assumeIsolated { AppBundle.shortcutFailed(shortcut, interrupted: true) }
+                }
             } else if vmExit.signal == SIGPIPE {
                 log("VM process ended by SIGPIPE (an output pipe closed; not a crash)")
             }

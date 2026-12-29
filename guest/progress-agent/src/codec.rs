@@ -5,6 +5,11 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 
 pub fn base64(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    append_base64(&mut out, data);
+    out
+}
+
+pub(crate) fn append_base64(out: &mut String, data: &[u8]) {
     for c in data.chunks(3) {
         let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
         out.push(B64[(n >> 18) as usize & 63] as char);
@@ -12,7 +17,6 @@ pub fn base64(data: &[u8]) -> String {
         out.push(if c.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
         out.push(if c.len() > 2 { B64[n as usize & 63] as char } else { '=' });
     }
-    out
 }
 
 /// Standard padded base64 only; reject noncanonical padding and trailing bits.

@@ -423,6 +423,80 @@ enum SettingsSelfTest {
         return []
     }
 
+    @MainActor private static func gameShortcutSelfCheck() -> [String] {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+            defer { try? fm.removeItem(at: dir) }
+            let title = "../A:B's \"Game\" " + String(repeating: "界", count: 100)
+            let shortcut = GameShortcut(appid: 570, title: title, data: nil)
+            let url = try shortcut.application(in: dir)
+            let name = url.lastPathComponent
+            guard !name.hasPrefix("."), !name.contains("/"), !name.contains(":"), name.utf8.count <= 255 else {
+                return ["shortcut: unsafe Finder name"]
+            }
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            guard board.writeObjects([url as NSURL]), let value = board.string(forType: .fileURL),
+                  let target = URL(string: value), target.path == url.path,
+                  try target.resourceValues(forKeys: [.isApplicationKey]).isApplication == true else {
+                return ["shortcut: Dock needs an existing application URL"]
+            }
+            guard let bundle = Bundle(url: url), let exe = bundle.executablePath, fm.isExecutableFile(atPath: exe),
+                  bundle.object(forInfoDictionaryKey: "LSUIElement") as? Bool == true,
+                  let icon = bundle.url(forResource: "Game", withExtension: "icns"), NSImage(contentsOf: icon) != nil else {
+                return ["shortcut: not a launchable background helper with a readable icon"]
+            }
+            let copy = dir.appendingPathComponent(name)
+            try fm.copyItem(at: url, to: copy)
+            try fm.removeItem(at: copy)
+            let repeated = try GameShortcut(appid: 570, title: title, data: nil).application(in: dir)
+            let other = try GameShortcut(appid: 730, title: title, data: nil).application(in: dir)
+            guard repeated == url, other != url, fm.isExecutableFile(atPath: exe) else {
+                return ["shortcut: lost Dock target after copying or dragging a same-name game"]
+            }
+
+            // Use the real profiles port: no launch before Steam is ready, no replay on a
+            // duplicate ready message, and the next shortcut launches immediately.
+            let port = try ProgressPort()
+            let progress = BootProgress()
+            let controller = GameProfileController(settings: LauncherSettings.shared, progress: progress,
+                port: port, options: Options(), window: { nil }, restart: {})
+            let sessions = GameSessionTracker(options: Options(), progress: progress) { nil }
+            controller.sessions = sessions
+            var launchNotices: [Int] = []
+            var alreadyRunning: Int?
+            controller.onLaunch = { id, running in
+                if running { alreadyRunning = id } else { launchNotices.append(id) }
+            }
+            controller.launch(42)
+            controller.launch(570)
+            guard launchNotices.isEmpty else { return ["shortcut: announced a launch before Steam was ready"] }
+            progress.guestLine("ready")
+            progress.guestLine("ready")
+            progress.guestLine("game-start 570")
+            progress.guestLine("focus steam")
+            withExtendedLifetime(sessions) { controller.launch(570) }
+            controller.launch(730)
+            guard launchNotices == [570, 730], alreadyRunning == 570 else {
+                return ["shortcut: wrong launch notice after boot or while running"]
+            }
+            var output = ""
+            var fd = pollfd(fd: port.guestInputFd, events: Int16(POLLIN), revents: 0)
+            while !output.hasSuffix("launch 730\n"), poll(&fd, 1, 1000) > 0 {
+                var bytes = [UInt8](repeating: 0, count: 4096)
+                let n = Darwin.read(fd.fd, &bytes, bytes.count)
+                guard n > 0 else { break }
+                output += String(decoding: bytes[..<n], as: UTF8.self)
+            }
+            let lines = output.split(separator: "\n")
+            guard lines.first?.hasPrefix("profiles ") == true, lines.dropFirst().elementsEqual(["launch 570", "launch 730"])
+            else { return ["shortcut: wrong launch order or game"] }
+            return []
+        } catch { return ["shortcut: \(error)"] }
+    }
+
     static func run(_ o: Options, overrides: [LauncherSettings.Key: String]) -> Never {
         let settings = LauncherSettings.shared
         let profileID = 2147483646
@@ -454,6 +528,7 @@ enum SettingsSelfTest {
             + GameSessionTracker.selfCheck() + ratingSelfCheck() + MacCompatibility.selfCheck()
             + MemoryReclaim.selfCheck() + HostDiskSpace.selfCheck() + voucherGuardSelfCheck()
         failures += CrashReporting.graphicsSelfCheck()
+        failures += MainActor.assumeIsolated { gameShortcutSelfCheck() }
         var lowDPI = Options()
         lowDPI.dpi = 50
         lowDPI.displayWidth = 8192

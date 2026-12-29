@@ -9,9 +9,8 @@ use std::ffi::CString;
 use std::io;
 use std::time::{Duration, Instant};
 
-/// Upper bound for bytes waiting for the host. The X cursor bitmap is the
-/// largest message (a base64 line); if the host stops reading this long, older
-/// messages are dropped (only the newest state matters to the overlay).
+/// Upper bound for bytes waiting for the host, including large base64 cursor
+/// and artwork lines. If the host stops reading, older messages are dropped.
 const MAX_PENDING: usize = 512 * 1024;
 
 /// Optional overlay handshake. Unknown/malformed commands do not change tracking.

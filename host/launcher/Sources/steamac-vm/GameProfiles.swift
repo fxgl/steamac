@@ -318,6 +318,10 @@ final class GameProfileController {
     private let restart: () -> Void
     private var subscription: AnyCancellable?
     private var agentUp = false
+    private var steamReady = false
+    private var pendingLaunch = Supervisor.profileLaunchAppID
+    weak var sessions: GameSessionTracker?
+    var onLaunch: ((_ appid: Int, _ alreadyRunning: Bool) -> Void)?
     private var lastSentPayload: Data?
     private var promptedPayload: String?
     private var offeredGames: Set<Int> = []
@@ -331,8 +335,14 @@ final class GameProfileController {
         progress.onAlive = { [weak self] ms, load in alive?(ms, load); self?.connected() }
         let ready = progress.onReady
         progress.onReady = { [weak self] in
-            ready?(); self?.connected()
-            if let self, let id = Supervisor.profileLaunchAppID { _ = self.port.send("launch \(id)") }
+            ready?()
+            guard let self else { return }
+            self.connected()
+            self.steamReady = true
+            if let id = self.pendingLaunch {
+                self.pendingLaunch = nil
+                self.launch(id)
+            }
         }
         progress.onProfilesOK = { [weak self] hash, pending in self?.acknowledged(hash, pending: pending) }
         let event = progress.onGameEvent
@@ -347,6 +357,19 @@ final class GameProfileController {
         }
         subscription = settings.$profiles.combineLatest(settings.$gameEngine).dropFirst()
             .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main).sink { [weak self] _ in self?.send() }
+    }
+
+    /// While Steam starts, only the most recently opened shortcut should run.
+    func launch(_ id: Int) {
+        guard steamReady else { pendingLaunch = id; return }
+        // A second rungameid for a running game opens Steam's "Game already running" dialog.
+        let running = sessions?.isRunning(id) == true
+        if !running {
+            send()
+            port.send("launch \(id)")
+            log("profiles: requested Steam launch \(id)")
+        }
+        onLaunch?(id, running)
     }
 
     private func connected() {

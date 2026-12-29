@@ -1706,6 +1706,36 @@
         }
       }
     },
+    "This game is already running in Steam." : {
+      "localizations" : {
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Игра уже запущена в Steam." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "游戏已在 Steam 中运行。" } }
+      }
+    },
+    "Asking Steam to start the game…" : {
+      "localizations" : {
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Отправляем Steam команду запуска…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在请求 Steam 启动游戏…" } }
+      }
+    },
+    "Could not start %@" : {
+      "localizations" : {
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Ошибка запуска: %@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法启动“%@”" } }
+      }
+    },
+    "SteamOS is already running, but the open session didn’t confirm the request. Open the game from your Steam library, or quit that session and try the shortcut again." : {
+      "localizations" : {
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "SteamOS уже запущена в другом окне и не ответила на запрос ярлыка. Откройте игру там из библиотеки Steam или завершите работу SteamOS и снова нажмите на ярлык." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "SteamOS 已在运行，但当前会话未确认启动请求。请从 Steam 库中打开游戏，或退出当前 SteamOS 会话后再次使用快捷方式。" } }
+      }
+    },
+    "SteamOS stopped before Steam could open the game. Open FX Steam Launcher, wait for Steam to start, then try the shortcut again." : {
+      "localizations" : {
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Загрузка SteamOS прервалась до запуска игры. Откройте FX Steam Launcher, дождитесь загрузки Steam и снова нажмите на ярлык." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "游戏启动前 SteamOS 已停止运行。请打开 FX Steam Launcher，等待 Steam 启动后再使用快捷方式。" } }
+      }
+    },
     "At launch, shared games request recommendations using the Steam App ID, RAM, GPU cores and performance cores." : {
       "localizations" : {
         "ru" : {
@@ -3733,6 +3763,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "从 Valve 下载官方映像（约 4.5 GB）并校验其签名。"
+          }
+        }
+      }
+    },
+    "Drag the icon to create a shortcut" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перетащите для создания ярлыка"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动图标以创建快捷方式"
+          }
+        }
+      }
+    },
+    "Drag this icon to the Dock, the desktop or a Finder folder to create a game shortcut." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перетащите значок в Dock, на рабочий стол или в папку Finder, чтобы создать ярлык игры."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将此图标拖到程序坞、桌面或访达文件夹中，即可创建游戏快捷方式。"
           }
         }
       }

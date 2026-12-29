@@ -469,6 +469,7 @@ final class GameSessionTracker {
     private let store: GameStatsStore
     private let vmWindow: () -> NSWindow?
     private var live: [Int: Live] = [:]
+    func isRunning(_ appid: Int) -> Bool { live[appid] != nil }
     private var focused: Int?
     private var frozen: Int?
     /// The game frames and play time are counted for, and since when (CACurrentMediaTime).

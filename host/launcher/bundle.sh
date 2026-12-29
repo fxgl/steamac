@@ -159,6 +159,7 @@ cp "$OUT/host/bin/gvproxy" "$TMP/Contents/Resources/gvproxy"
 cp "$OUT/host/bin/desync" "$TMP/Contents/Resources/desync"
 chmod 755 "$TMP/Contents/Resources/gvproxy" "$TMP/Contents/Resources/desync"
 cp "$ROOT/scripts/keys/steamdeck-images.pem" "$TMP/Contents/Resources/steamdeck-images.pem"
+cp "$HERE/ShortcutBadge.png" "$TMP/Contents/Resources/"
 for lproj in "$HERE/.build/l10n"/*.lproj; do
     [[ -d $lproj ]] || { echo "bundle.sh: no compiled localizations in $HERE/.build/l10n (run build.sh)" >&2; exit 1; }
     cp -R "$lproj" "$TMP/Contents/Resources/"

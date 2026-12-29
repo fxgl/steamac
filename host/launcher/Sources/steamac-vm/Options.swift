@@ -23,6 +23,7 @@ struct Options {
     var initrd: String?
     var cmdline = "console=hvc0 loglevel=4 rootwait"
     var disks: [DiskSpec] = []
+    var launchGame: Int?
     /// --share DIR / Settings > Advanced "Shared folder": a Mac folder exposed to the guest as the
     /// virtio-fs device tagged `Options.shareTag` (VM.init). nil = no share.
     var share: String?
@@ -193,7 +194,7 @@ struct Options {
                       [--no-crash-reports] [--steam-client frame|deck|deckbeta]
                       [--vulkan-driver moltenvk|kosmickrisp] [--lan-remote-play | --no-lan-remote-play]
                       [--wmtr-lib PATH | --no-wmtr] [--gptk PATH | --no-gptk] [--no-free-page-replace]
-                      [--no-memory-reclaim]
+                      [--no-memory-reclaim] [--launch-game APPID]
            steamac-vm --selftest-display [--headless] [--selftest-out DIR] [--display WxH]
            steamac-vm --selftest-overlay [--selftest-out DIR] [--display WxH]
            steamac-vm --overlay-preview [--display WxH]
@@ -221,6 +222,7 @@ struct Options {
       --cmdline STR        kernel command line (default: "console=hvc0 loglevel=4 rootwait"; fsck.repair=yes,
                            steamac.ssh/steam_client/tz are added unless STR sets them)
       --disk PATH[:ro]     raw virtio-blk disk; repeatable, order = vda, vdb, ...
+      --launch-game APPID  start this game when Steam is ready, reusing a running windowed VM
       --share DIR          expose the Mac folder DIR to SteamOS as the virtio-fs device tagged "macshare"
                            (default: Settings > SteamOS "Shared folder", none unless chosen). virtio-fs does
                            not confine the guest to DIR: root in SteamOS may reach what this Mac user can read
@@ -417,6 +419,10 @@ struct Options {
             case "--kernel": o.kernel = try value(a)
             case "--initrd": o.initrd = try value(a)
             case "--cmdline": o.cmdline = try value(a)
+            case "--launch-game":
+                let id = try int(a)
+                guard GameSessionTracker.isSteamApp(id) else { throw OptionError("--launch-game requires a positive Steam App ID") }
+                o.launchGame = id
             case "--disk":
                 var p = try value(a)
                 var ro = false

@@ -32,6 +32,7 @@ final class SettingsContext: ObservableObject {
     @Published var tab: SettingsWindowController.Tab = .games
     @Published var searchTarget: SettingsGroup?
     var showGames: ((Int?) -> Void)?
+    var gameIcons: GameIcons?
     /// HID could not open a Steam Controller / composite device: Settings > Controller shows a warning.
     @Published var needsInputMonitoring = false
     var showsInputMonitoringWarning: Bool {

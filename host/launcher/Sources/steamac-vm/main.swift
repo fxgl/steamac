@@ -22,6 +22,23 @@ do {
     MainActor.assumeIsolated { AppBundle.alertIfLaunchedFromFinder("FX Steam Launcher cannot start", error.localizedDescription) }
     exit(2)
 }
+if !Supervisor.isChild, let id = options.launchGame, let disk = options.disks.first {
+    switch GameLaunchChannel.forward(id, disk: disk.path) {
+    case .accepted:
+        log("shortcut: running SteamOS accepted \(id)")
+        exit(0)
+    case .unavailable:
+        MainActor.assumeIsolated { AppBundle.shortcutFailed(id) }
+        exit(1)
+    case .noSession:
+        // An older launcher can own the disk without supporting game shortcuts.
+        if DiskLock.inUse(disk.path) {
+            MainActor.assumeIsolated { AppBundle.shortcutFailed(id) }
+            exit(1)
+        }
+        log("shortcut: starting SteamOS for \(id)")
+    }
+}
 if Supervisor.isChild, let driver = Supervisor.profileDriver { options.vulkanDriver = driver }
 settings.bootedDriver = Supervisor.isChild ? options.vulkanDriver : nil
 settings.bootedDXMT = Supervisor.isChild ? options.wmtrLibrary != nil : nil
@@ -107,7 +124,7 @@ if let reason = hostEnvironment.rejection {
 // The process the user runs supervises one VM process per boot (see Supervisor); it re-reads
 // the settings before every boot.
 if !Supervisor.isChild {
-    Supervisor.run { try Options.resolve(CommandLine.arguments, settings: LauncherSettings()).0 }
+    Supervisor.run(launchGame: options.launchGame) { try Options.resolve(CommandLine.arguments, settings: LauncherSettings()).0 }
 }
 if options.needsDisk { FirstRun.run(settings: settings) }
 settings.noteBoot(overrides: settingsOverrides, autoCapture: options.autoCapture)
@@ -136,8 +153,8 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
     var settingsWindow: SettingsWindowController?
     var settingsContext: SettingsContext?
     var suspender: SuspendController?
-    /// Opens Report a Problem over the VM window.
     var gameProfiles: GameProfileController?
+    /// Opens Report a Problem over the VM window.
     var report: (() -> Void)?
     private var requestedAt: Date?
     /// SteamOS can take ~2 min to stop (systemd stop-job timeouts) before libkrun exits.
@@ -395,10 +412,12 @@ do {
     }
     // Log bundles and compact-disk replies share fx.progress with BootProgress.
     let guestLogs = GuestLogs(port: progressPort)
+    let gameIcons = GameIcons(port: progressPort)
     let diskCompact = DiskCompact(port: progressPort)
     let memoryReclaim = MemoryReclaim(port: progressPort, automatic: options.memoryReclaim)
     progressPort.start { line in
         if guestLogs.handle(line) { return }
+        if gameIcons.handle(line) { return }
         if diskCompact.handle(line) { return }
         if memoryReclaim.handle(line) { return }
         progress.guestLine(line)
@@ -623,6 +642,24 @@ do {
         }
     }
     lifecycle.suspender = suspender
+    lifecycle.gameProfiles?.sessions = gameStats
+    lifecycle.gameProfiles?.onLaunch = { [weak wc, weak gameStats] id, running in
+        guard let wc, let gameStats, wc.noticeView.isHidden else { return }
+        let detail = running ? String(localized: "This game is already running in Steam.")
+                             : String(localized: "Asking Steam to start the game…")
+        wc.noticeView.show(symbol: "play.fill", tint: 0x66c0f4, title: gameStats.title(of: id),
+                           detail: detail, duration: 3)
+    }
+    let gameLaunchChannel = options.disks.first.flatMap { disk in
+        GameLaunchChannel(disk: disk.path) { id in
+            guard lifecycle.canPause, let profiles = lifecycle.gameProfiles else { return false }
+            suspender.resume(origin: "game shortcut")
+            if wc.window.isMiniaturized { wc.window.deminiaturize(nil) }
+            wc.show()
+            suspender.whenAwake { profiles.launch(id) }
+            return true
+        }
+    }
     let streamSubscription = settings.$streamingHost.receive(on: DispatchQueue.main).sink { on in
         streamHost.setEnabled(on && !suspender.paused)
     }
@@ -633,6 +670,7 @@ do {
                                           gamepad: gamepad, vmHasSound: vm.soundControl != nil,
                                           diskPath: options.disks.first?.path, streamHost: streamHost,
                                           compactDisk: diskCompact)
+    settingsContext.gameIcons = gameIcons
     gamepad?.onInputMonitoringNeeded = { needed in
         settingsContext.needsInputMonitoring = needed
     }
@@ -752,12 +790,12 @@ do {
     let mainWatchdog = MainThreadWatchdog()
     mainWatchdog.start()
     withExtendedLifetime((presenter, gamepad, progressPort, keyboardLayouts, supervisorWatch, perfSubscription, gamePause, suspender, clipboard,
-                          gameStats, hostDisk, streamCapture, streamInput, streamHost, streamPrompt, streamSubscription, streamStatusSubscription)) {
+                          gameStats, gameLaunchChannel, hostDisk, streamCapture, streamInput, streamHost, streamPrompt, streamSubscription, streamStatusSubscription)) {
         app.run()
     }
 } catch let error as DiskLock.InUse {
     log("error: \(error)")
-    MainActor.assumeIsolated { AppBundle.alertIfLaunchedFromFinder("SteamOS is already running", error.localizedDescription) }
+    MainActor.assumeIsolated { AppBundle.diskInUse(error, game: Supervisor.profileLaunchAppID) }
     exit(CrashReporting.startupRejectedStatus)
 } catch let error as DiskLock.AccessDenied {
     log("error: \(error)")
