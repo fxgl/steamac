@@ -460,6 +460,34 @@ case_draws(void)
 	CK(vkAllocateCommandBuffers(c.dev, &ai, &cmd));
 	VkPipeline pipes[16];
 	int failed = 0;
+	/* The first draws to an image wait (0154): draw to it once before */
+	{
+		seed = prog_seed(11, 16);
+		stages[1].module = modules[1];
+		VkPipeline first_draw;
+		CK(vkCreateGraphicsPipelines(c.dev, VK_NULL_HANDLE, 1, &ci, NULL, &first_draw));
+		VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+			.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+		CK(vkBeginCommandBuffer(cmd, &bi));
+		VkImageMemoryBarrier bar = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+			.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+			.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .image = c.image,
+			.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+			0, 0, NULL, 0, NULL, 1, &bar);
+		VkRenderingAttachmentInfo att = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = c.view,
+			.imageLayout = bar.newLayout, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+		VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea.extent = { 4, 4 }, .layerCount = 1,
+			.colorAttachmentCount = 1, .pColorAttachments = &att };
+		vkCmdBeginRendering(cmd, &ri);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c.layout, 0, 1, &c.set, 0, NULL);
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, first_draw);
+		vkCmdDraw(cmd, 3, 1, 0, 0);
+		vkCmdEndRendering(cmd);
+		CK(vkEndCommandBuffer(cmd));
+		submit_wait(&c, cmd);
+		vkDestroyPipeline(c.dev, first_draw, NULL);
+	}
 	for (unsigned frame = 0; frame < 2; frame++) {
 		c.map[0] = 0x00123456;
 		c.map[1] = 1;

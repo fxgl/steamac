@@ -630,3 +630,7 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0153       steamac: vkDestroyDevice does not drop a task that a running one waits for (kk_task.c): the
              fragment shader of a pipeline being created went missing and the VM with it (STEAMAC-10Z,
              a game left while its shaders compile; since 0151). test/task_queue.c.
+  0154       steamac: the draws of the first recording that draws to a color image, without a depth
+             attachment, wait for their programs: an application may draw them only once, and
+             what was left out was missing for good (Black Mesa on 1.14.0: a menu without text).
+             REPRO_CASE=pipeline-async.
