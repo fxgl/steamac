@@ -1188,18 +1188,18 @@
         }
       }
     },
-    "Frame generation is working: the game draws %lld FPS, twice as many are shown." : {
+    "Frame generation is on: the game draws %lld FPS, the screen shows %lld." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Генерация кадров работает: игра рисует %lld к/с, на экран выходит вдвое больше."
+            "value" : "Генерация кадров включена: игра рисует %1$lld к/с, на экране %2$lld."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "帧生成正在工作：游戏绘制 %lld FPS，显示的帧数为其两倍。"
+            "value" : "帧生成已开启：游戏绘制 %1$lld FPS，屏幕显示 %2$lld。"
           }
         }
       }
