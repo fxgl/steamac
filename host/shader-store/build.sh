@@ -28,6 +28,7 @@ if [ "${1:-}" = clean ]; then
 	rm -rf "$target"
 	exit 0
 fi
+inputs=$(python3 "$root/scripts/guest-artifacts.py" begin shader-store)
 
 rustup toolchain list | grep -q "^$RUST_TOOLCHAIN-" ||
 	rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
@@ -52,4 +53,5 @@ if otool -L "$lib" | sed 1,2d | grep -qv -e '^[[:space:]]*/usr/lib/' -e '^[[:spa
 	otool -L "$lib" >&2
 	exit 1
 fi
+python3 "$root/scripts/guest-artifacts.py" finish shader-store "$inputs"
 echo "built $lib"

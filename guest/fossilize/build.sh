@@ -28,6 +28,7 @@ if [ "${1:-}" = clean ]; then
     rm -rf "$WORK" "$OUT"
     exit 0
 fi
+inputs=$(python3 "$REPO/scripts/guest-artifacts.py" begin fossilize)
 mkdir -p "$WORK"
 
 src=$WORK/src
@@ -70,4 +71,5 @@ install -m 0755 "$bin" "$OUT.new/usr/lib/steamac/fossilize-replay"
 } > "$OUT.new/FOSSILIZE.txt"
 rm -rf "$OUT"
 mv "$OUT.new" "$OUT"
+python3 "$REPO/scripts/guest-artifacts.py" finish fossilize "$inputs"
 echo ">> $OUT/usr/lib/steamac/fossilize-replay"

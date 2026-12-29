@@ -9,11 +9,14 @@ URL="https://github.com/containers/gvisor-tap-vsock/releases/download/${VERSION}
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-DEST="${GVPROXY_DEST:-$ROOT/work/out/host/bin/gvproxy}"
+DEST="$ROOT/work/out/host/bin/gvproxy"
+artifacts() { python3 "$ROOT/scripts/guest-artifacts.py" "$@"; }
+inputs=$(artifacts begin gvproxy)
 
 sum() { shasum -a 256 "$1" | awk '{print $1}'; }
 
 if [[ -x "$DEST" && "$(sum "$DEST")" == "$SHA256" ]]; then
+    artifacts finish gvproxy "$inputs"
     echo "gvproxy $VERSION already at $DEST"
     exit 0
 fi
@@ -30,4 +33,5 @@ fi
 chmod 755 "$tmp"
 xattr -d com.apple.quarantine "$tmp" 2>/dev/null || true
 mv -f "$tmp" "$DEST"
+artifacts finish gvproxy "$inputs"
 echo "gvproxy $VERSION -> $DEST"

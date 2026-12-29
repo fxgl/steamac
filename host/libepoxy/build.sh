@@ -32,6 +32,7 @@ if [ "${1:-}" = clean ]; then
 	rm -rf "$work"
 	exit 0
 fi
+inputs=$(python3 "$root/scripts/guest-artifacts.py" begin libepoxy)
 
 for dep in $BREW_DEPS; do
 	brew list --versions "$dep" > /dev/null 2>&1 || brew install "$dep"
@@ -62,5 +63,6 @@ codesign --force -s - "$lib"
 	mv -f "$staged/$f" "$out/$f"
 done
 rm -rf "$stage"
+python3 "$root/scripts/guest-artifacts.py" finish libepoxy "$inputs"
 echo ">> $out/lib/libepoxy.0.dylib"
 otool -L "$out/lib/libepoxy.0.dylib"

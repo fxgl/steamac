@@ -42,6 +42,7 @@ if [ "${1:-}" = clean ]; then
 	rm -rf "$work"
 	exit 0
 fi
+inputs=$(python3 "$root/scripts/guest-artifacts.py" begin libkrun)
 
 for dep in $BREW_DEPS; do
 	brew list --versions "$dep" > /dev/null 2>&1 || brew install "$dep"
@@ -138,3 +139,4 @@ echo ">> $lib"
 otool -L "$lib"
 
 "$here/test/run.sh"
+python3 "$root/scripts/guest-artifacts.py" finish libkrun "$inputs"

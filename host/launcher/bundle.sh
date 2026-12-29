@@ -150,7 +150,6 @@ done < <(otool -L "$exe" | awk 'NR > 1 {print $1}')
 # Resources (APFS clones where possible; the layer and kernel are rebuilt by the guest scripts).
 for f in Image initramfs.cpio.gz steamac-layer.img; do
     cp -c "$OUT/$f" "$TMP/Contents/Resources/$f" 2>/dev/null || cp "$OUT/$f" "$TMP/Contents/Resources/$f"
-    cp "$OUT/$f.inputs.json" "$TMP/Contents/Resources/$f.inputs.json"
 done
 for f in initramfs.cpio.gz.busybox-version initramfs.cpio.gz.busybox-copyright steamac-layer.img.rustc-version; do
     cp "$OUT/$f" "$TMP/Contents/Resources/$f"
@@ -219,8 +218,10 @@ if failures:
 print(f'bundle.sh: Mach-O deployment targets <= macOS {minimum} (KosmicKrisp <= 26.0)')
 PY
 
-# Recheck the copied receipts and bytes before sealing the app. A concurrent
-# guest rebuild during assembly must not publish mismatched resources.
+# Recheck the originals, the copied receipts and the copied bytes before sealing the app. A concurrent
+# rebuild during assembly must not publish mismatched parts.
+python3 "$ROOT/scripts/guest-artifacts.py" check-release
+python3 "$ROOT/scripts/guest-artifacts.py" copy-receipts "$TMP/Contents/Resources"
 python3 "$ROOT/scripts/guest-artifacts.py" check-bundle "$TMP/Contents/Resources"
 # Read the verified copy, not a possibly newer guest build in work/out.
 "$HERE/licenses.sh" "$TMP/Contents/Resources"

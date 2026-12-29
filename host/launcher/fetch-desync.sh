@@ -3,7 +3,7 @@
 # system frameworks only) into work/out/host/bin/desync, its licence into
 # work/out/host/share/desync/LICENSE. The launcher runs it to rebuild the SteamOS rootfs from
 # Valve's casync chunk store (Docker-free disk creation); bundle.sh ships both in the .app.
-# Idempotent: re-downloads only if missing or the recorded archive checksum does not match.
+# Idempotent: re-downloads only when its receipt (scripts/guest-artifacts.py) does not match.
 set -euo pipefail
 
 VERSION=1.1.4
@@ -12,15 +12,16 @@ URL="https://github.com/folbricht/desync/releases/download/v${VERSION}/desync_${
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-DEST="${DESYNC_DEST:-$ROOT/work/out/host/bin/desync}"
+DEST="$ROOT/work/out/host/bin/desync"
 LICENSE="$ROOT/work/out/host/share/desync/LICENSE"
-STAMP="$DEST.source"
+artifacts() { python3 "$ROOT/scripts/guest-artifacts.py" "$@"; }
 
-if [[ -x "$DEST" && -f "$LICENSE" && "$(cat "$STAMP" 2>/dev/null)" == "$VERSION $SHA256" ]]; then
+if artifacts check desync 2>/dev/null; then
     echo "desync $VERSION already at $DEST"
     exit 0
 fi
 
+inputs=$(artifacts begin desync)
 mkdir -p "$(dirname "$DEST")" "$(dirname "$LICENSE")"
 tmp="$DEST.download.$$"
 trap 'rm -rf "$tmp"' EXIT
@@ -37,5 +38,5 @@ xattr -d com.apple.quarantine "$tmp/desync" 2>/dev/null || true
 "$tmp/desync" --version | grep -q "v$VERSION" || { echo "desync --version is not v$VERSION" >&2; exit 1; }
 mv -f "$tmp/LICENSE" "$LICENSE"
 mv -f "$tmp/desync" "$DEST"
-echo "$VERSION $SHA256" > "$STAMP"
+artifacts finish desync "$inputs"
 echo "desync $VERSION -> $DEST"

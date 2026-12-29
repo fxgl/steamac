@@ -80,8 +80,7 @@ for step in "${steps[@]}"; do
             if [[ $mode == native || ( $step == layer && ${ALLOW_NO_VENUS:-} == 1 ) ]]; then
                 artifacts invalidate "$step"
                 if [[ $step == layer && ${ALLOW_NO_VENUS:-} != 1 ]]; then
-                    artifacts check mesa
-                    artifacts check neptune
+                    artifacts check-layer-parts
                 fi
             else
                 inputs=$(artifacts begin "$step")

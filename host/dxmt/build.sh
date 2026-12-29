@@ -102,6 +102,9 @@ jobs=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || nproc)}
 log() { printf '\n=== %s\n' "$*"; }
 die() { echo "host/dxmt/build.sh: $*" >&2; exit 1; }
 
+# Receipts (scripts/guest-artifacts.py): each step refuses parts built from other sources or patches.
+artifacts() { python3 "$root/scripts/guest-artifacts.py" "$@"; }
+
 fetch_file() { # url sha256 dest
     [ -f "$3" ] || { mkdir -p "$(dirname "$3")"; curl -fsSL --retry 3 -o "$3.part" "$1" && mv "$3.part" "$3"; }
     echo "$2  $3" | shasum -a 256 -c - >/dev/null || die "checksum mismatch: $3 (delete it to re-download)"
@@ -122,6 +125,7 @@ step_fetch() {
     log "fetch DXMT ${DXMT_COMMIT:0:12} + $(ls "$here"/patches/*.patch | wc -l | tr -d ' ') patches"
     fetch_file "$DXMT_URL" "$DXMT_SHA256" "$cache/dxmt-$DXMT_COMMIT.tar.gz"
     fetch_file "$DXHEADERS_URL" "$DXHEADERS_SHA256" "$cache/mingw-directx-headers-$DXHEADERS_COMMIT.tar.gz"
+    inputs=$(artifacts begin dxmt-source)
     rm -rf "$src"; mkdir -p "$src"
     tar -xzf "$cache/dxmt-$DXMT_COMMIT.tar.gz" -C "$src" --strip-components=1
     mkdir -p "$src/include/native/directx"
@@ -132,6 +136,7 @@ step_fetch() {
     # meson's vcs_tag runs `git describe`; give it the fork commit the patches reproduce
     git -C "$src" add -A && git -C "$src" -c user.name=build -c user.email=build@localhost \
         commit -q -m "DXMT ${DXMT_FORK_COMMIT:0:12} (pinned base + host/dxmt/patches)"
+    artifacts finish dxmt-source "$inputs"
 }
 
 step_llvm() {
@@ -159,22 +164,32 @@ step_llvm() {
 
 step_native() {
     log "DXMT native (airconv)"
-    [ -f "$src/meson.build" ] || die "no DXMT source: run the fetch step"
-    [ -f "$llvm/.pin" ] || die "no LLVM 15: run the llvm step"
+    artifacts check dxmt-source
+    [ "$(cat "$llvm/.pin" 2>/dev/null)" = "$LLVM_SHA256" ] || die "no LLVM $LLVM_VERSION: run the llvm step"
+    inputs=$(artifacts begin dxmt-native)
     # shellcheck disable=SC2046
     meson setup --wipe "$native" "$src" --buildtype release -Dnative_llvm_path="$llvm" $(metal_opts) >/dev/null
     ninja -C "$native" src/airconv/darwin/libairconv.a libs/DXBCParser/libDXBCParserNative.a
+    artifacts finish dxmt-native "$inputs"
 }
 
 step_host() {
     log "wmtr host library"
+    artifacts check dxmt-source
+    artifacts check dxmt-native
+    inputs=$(artifacts begin wmtr-host)
+    # DXMT's sources carry their archive's dates: a file whose patch went away is older than its object
+    find "$root/wmtr/build" -maxdepth 1 -type f -delete 2>/dev/null || true
     local mk=(DXMT="$src" DXMT_BUILD="$native" LLVM="$llvm" PREFIX="$root/work/out/host")
     make -C "$root/wmtr" "${mk[@]}" host install
     make -C "$root/wmtr" "${mk[@]}" test
+    artifacts finish wmtr-host "$inputs"
 }
 
 step_pe() {
     log "DXMT PE dlls (llvm-mingw, Wine builtins)"
+    artifacts check dxmt-source
+    inputs=$(artifacts begin dxmt-pe)
     arch -x86_64 /usr/bin/true 2>/dev/null || die "Rosetta is needed for the pinned winebuild: softwareupdate --install-rosetta"
     fetch_file "$WINE_URL" "$WINE_SHA256" "$cache/wine-8.16-3shain.tar.gz"
     fetch_file "$LLVM_MINGW_URL" "$LLVM_MINGW_SHA256" "$cache/$LLVM_MINGW.tar.xz"
@@ -197,20 +212,30 @@ step_pe() {
         grep -q 'Wine builtin DLL' "$dll" || die "$f.dll is not marked as a Wine builtin"
         install -m 644 "$dll" "$pe/$f.dll"
     done
+    artifacts finish dxmt-pe "$inputs"
 }
 
 step_client() {
     log "guest winemetal.so (linux/amd64 container)"
     command -v docker >/dev/null || die "the client step needs Docker (OrbStack)"
+    artifacts check dxmt-source
+    inputs=$(artifacts begin dxmt-client)
+    rm -rf "$root/wmtr/build/x86_64-linux"
     docker run --rm --platform linux/amd64 -e DEBIAN_FRONTEND=noninteractive -e OWNER="$(id -u):$(id -g)" \
         -v "$root/wmtr:/wmtr" -v "$src:/dxmt:ro" "$CLIENT_IMAGE" sh -euc '
         apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev make binutils >/dev/null
         make -C /wmtr CC=gcc DXMT=/dxmt client-linux test-linux; chown -R "$OWNER" /wmtr/build'
+    artifacts finish dxmt-client "$inputs"
 }
 
 step_payload() {
     log "payload -> work/out/dxmt"
+    artifacts check dxmt-pe
+    artifacts check dxmt-client
+    inputs=$(artifacts begin dxmt)
+    rm -rf "$root"/work/out/dxmt/x86_64-{windows,unix}
     make -C "$root/wmtr" DXMT_PE="$pe" PAYLOAD="$root/work/out/dxmt" dxmt-payload
+    artifacts finish dxmt "$inputs"
     (cd "$root/work/out/dxmt" && find . -type f | sort | xargs shasum -a 256)
 }
 
@@ -218,6 +243,8 @@ step_pe_arm64ec() {
     log "DXMT ARM64EC/ARM64X PE dlls (native Proton 11 Wine)"
     local wine=$toolchains/wine-arm64ec b=$root/work/build/dxmt-arm64ec
     local dest=$root/work/out/dxmt-arm64ec
+    artifacts check dxmt-source
+    inputs=$(artifacts begin dxmt-pe-arm64ec)
     fetch_file "$WINE_ARM64EC_URL" "$WINE_ARM64EC_SHA256" "$cache/wine-11.2-arm64ec.tar.gz"
     fetch_file "$WINE_ARM64EC_SOURCE_URL" "$WINE_ARM64EC_SOURCE_SHA256" "$cache/wine-11.2.tar.xz"
     fetch_file "$LLVM_MINGW_URL" "$LLVM_MINGW_SHA256" "$cache/$LLVM_MINGW.tar.xz"
@@ -241,19 +268,29 @@ step_pe_arm64ec() {
     for dll in d3d11 dxgi d3d10core winemetal; do
         grep -q 'Wine builtin DLL' "$dest/aarch64-windows/$dll.dll" || die "$dll.dll is not a Wine builtin"
     done
+    artifacts finish dxmt-pe-arm64ec "$inputs"
 }
 
 step_client_arm64() {
     log "native guest winemetal.so (linux/arm64 container)"
     command -v docker >/dev/null || die "the client-arm64 step needs Docker (OrbStack)"
+    artifacts check dxmt-source
+    inputs=$(artifacts begin dxmt-client-arm64)
+    rm -rf "$root/wmtr/build/aarch64-linux"
     docker run --rm --platform linux/arm64 -e DEBIAN_FRONTEND=noninteractive -e OWNER="$(id -u):$(id -g)" \
         -v "$root/wmtr:/wmtr" -v "$src:/dxmt:ro" "$CLIENT_ARM64_IMAGE" sh -euc '
         apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev make binutils >/dev/null
         make -C /wmtr CC=gcc DXMT=/dxmt client-linux test-linux; chown -R "$OWNER" /wmtr/build'
+    artifacts finish dxmt-client-arm64 "$inputs"
 }
 
 step_payload_arm64ec() {
+    artifacts check dxmt-pe-arm64ec
+    artifacts check dxmt-client-arm64
+    inputs=$(artifacts begin dxmt-arm64ec)
+    rm -rf "$root"/work/out/dxmt/aarch64-{windows,unix}
     make -C "$root/wmtr" PAYLOAD="$root/work/out/dxmt" dxmt-payload-arm64ec
+    artifacts finish dxmt-arm64ec "$inputs"
 }
 
 if [ "${1:-}" = clean ]; then

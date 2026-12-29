@@ -34,6 +34,8 @@ done
 # CFBundleShortVersionString: Sparkle orders updates by it (SparkleUpdates; 1.9.10 > 1.9.9).
 PLIST="$HERE/.build/Info.plist"
 mkdir -p "$HERE/.build"
+artifacts() { python3 "$ROOT/scripts/guest-artifacts.py" "$@"; }
+launcher_inputs=$(artifacts begin launcher)
 commit=$(git -C "$ROOT" rev-parse --short=10 HEAD 2>/dev/null || echo unknown)
 mvk_rev=$(sed -n 's/.*MVK_PATCH_REVISION (\([0-9a-f]\{8\}\).*/\1/p' "$KRUN_PREFIX/MOLTENVK.txt" 2>/dev/null | head -1)
 kk_rev=
@@ -81,6 +83,7 @@ fi
 swift build "${SWIFT_FLAGS[@]}"
 
 python3 "$HERE/l10n.py" sync "$HERE/.build/stringsdata"
+strings_inputs=$(artifacts begin strings)
 python3 "$HERE/l10n.py" check
 python3 "$HERE/l10n.py" compile "$HERE/.build/l10n"
 
@@ -118,12 +121,14 @@ for lproj in "$HERE/.build/l10n"/*.lproj; do
     rm -rf "$OUT/$(basename "$lproj")"
     cp -R "$lproj" "$OUT/"
 done
+artifacts finish strings "$strings_inputs"
 # Sparkle.framework (SwiftPM binary target, linked by every build): the dev binary loads it from
 # work/out/Frameworks; bundle.sh embeds this copy.
 rm -rf "$OUT/Frameworks/Sparkle.framework"
 mkdir -p "$OUT/Frameworks"
 ditto "$(dirname "$BIN")/Sparkle.framework" "$OUT/Frameworks/Sparkle.framework"
 install -m 755 "$GUARD" "$OUT/Frameworks/"
+artifacts finish launcher "$launcher_inputs"
 
 "$HERE/fetch-gvproxy.sh"
 "$HERE/fetch-desync.sh"

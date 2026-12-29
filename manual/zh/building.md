@@ -29,9 +29,10 @@
 SteamOS 映像从 Valve 服务器下载（签名 RAUC 包）；校验其签名与
 sha256。
 
-发布版客户机产物附带 `.inputs.json` 构建收据，将选定的 Git
-工作区输入与其输出字节绑定。相关脏修改使其失效；无关提交则不影响。
-`host/launcher/bundle.sh` 在修改应用前拒绝缺失/过期收据；
+放入应用的每个预构建部件（客户机侧和 Mac 侧）在 `work/out` 中都有 `.inputs.json` 构建收据
+（`scripts/guest-artifacts.py`），将选定的 Git 工作区输入（源码、固定版本、补丁）与其输出字节绑定。相关脏修改使其失效；无关提交则不影响。
+客户机层会拒绝收据缺失/过期的 Mesa、Neptune、DXMT 和 Fossilize 部件，
+`host/launcher/bundle.sh` 在修改应用前对所有部件做同样的检查；
 `dist.sh` 在打包已有应用前也会校验其中的收据与资源。
 报错会指明重跑哪一步。要刷新打包所需的客户机产物，请先运行
 `./build.sh guest-artifacts`，再运行 `host/launcher/build.sh`。

@@ -17,6 +17,7 @@ build=$work/build
 out=$root/work/out/host/lib
 archive=$work/$commit.tar.gz
 
+inputs=$(python3 "$root/scripts/guest-artifacts.py" begin d3dmetal-adapter)
 mkdir -p "$work" "$out"
 if [ ! -f "$archive" ]; then
     curl -fsSL --retry 3 -o "$archive.tmp" "https://github.com/utmapp/d3dmetal-native/archive/$commit.tar.gz"
@@ -39,4 +40,5 @@ lib=$build/libd3dmetal-native.dylib
 install_name_tool -id @rpath/libd3dmetal-native.dylib "$lib"
 codesign --force --sign - "$lib"
 mv -f "$lib" "$out/"
+python3 "$root/scripts/guest-artifacts.py" finish d3dmetal-adapter "$inputs"
 echo ">> $out/libd3dmetal-native.dylib"

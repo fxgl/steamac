@@ -30,11 +30,12 @@ Build parts separately: `./build.sh host`, `./build.sh guest`, or the scripts in
 The SteamOS image is downloaded from Valve's servers (a signed RAUC bundle); its signature and
 sha256 are verified.
 
-Guest release artifacts have adjacent `.inputs.json` build receipts binding their selected Git
-working-tree inputs to their output bytes. Relevant dirty edits invalidate them; unrelated commits
-do not. `host/launcher/bundle.sh` refuses missing/stale receipts before modifying the app;
-`dist.sh` also validates the receipts and resources inside an existing app before packaging it.
-The error names the step to rerun. To refresh the guest artifacts for packaging, run
+Everything prebuilt that goes into the app, on the guest and the Mac side, has an `.inputs.json` build
+receipt in `work/out` (`scripts/guest-artifacts.py`) binding its selected Git working-tree inputs
+(sources, pins, patches) to its output bytes. Relevant dirty edits invalidate them; unrelated commits
+do not. The guest layer refuses Mesa, Neptune, DXMT and Fossilize parts with missing/stale receipts, and
+`host/launcher/bundle.sh` any part before modifying the app; `dist.sh` also validates the receipts and
+resources inside an existing app before packaging it. The error names the step to rerun. To refresh the guest artifacts for packaging, run
 `./build.sh guest-artifacts` and then `host/launcher/build.sh`. The first command builds the kernel,
 initramfs and guest layer, reuses verified Mesa libraries when available, and skips SteamOS disk
 assembly. Kernel builds reuse the build volume without `clean`.

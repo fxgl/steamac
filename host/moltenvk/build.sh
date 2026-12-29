@@ -248,6 +248,7 @@ if [ "${1:-}" = clean ]; then
 	rm -rf "$work"
 	exit 0
 fi
+inputs=$(python3 "$root/scripts/guest-artifacts.py" begin moltenvk)
 
 xcrun --find metal > /dev/null
 
@@ -663,6 +664,7 @@ mvk_version=$(sed -n 's/.*"api_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1
 	echo "Repros (host/moltenvk/repro, Metal argument buffers on):"
 	grep -v '^\[mvk-info\]\|^	' "$repro_log" | sed 's/^/  /'
 } > "$out/MOLTENVK.txt"
+python3 "$root/scripts/guest-artifacts.py" finish moltenvk "$inputs"
 
 echo ">> $lib"
 otool -L "$lib"

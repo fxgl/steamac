@@ -95,6 +95,7 @@ case ${1:-} in
 	clean) rm -rf "$work"; exit 0 ;;
 	*) echo "usage: $0 [--neptune|clean]" >&2; exit 64 ;;
 esac
+inputs=$(python3 "$root/scripts/guest-artifacts.py" begin virglrenderer)
 
 for dep in $BREW_DEPS; do
 	brew list --versions "$dep" > /dev/null 2>&1 || brew install "$dep"
@@ -244,3 +245,7 @@ echo ">> reply-resource (0022)"
 python3 "$here/test/reply-resource.py" "$build/src/libvirglrenderer.1.dylib"
 echo ">> context-diagnostics (0023)"
 python3 "$here/test/context-diagnostics.py" "$build/src/libvirglrenderer.1.dylib"
+# The app needs both halves: a Venus-only build gets no receipt.
+if [ "$neptune" = true ]; then
+	python3 "$root/scripts/guest-artifacts.py" finish virglrenderer "$inputs"
+fi
