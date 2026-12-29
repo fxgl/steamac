@@ -21,6 +21,13 @@ from the picture until it is compiled. Completed titles are remembered by the dr
 archives' names, sizes and mtimes in $STATE/shader-precache.json: the Mac's caches belong to one
 build of KosmicKrisp, so an update of the launcher starts them over. The launcher shows the Mac side as "Compiling shaders…"
 (its count of KosmicKrisp programs).
+
+Steam's general archive of a title (fozpipelinesv6/steam_pipeline_cache.foz) mixes the pipelines
+recorded by its Windows and Linux versions. Of a title installed without any Windows program, those
+recorded only by Windows programs are left out: Black Mesa's native Linux version recorded 34 of the
+523,345 graphics pipelines in its archive, bms.exe 501,372. Pipelines whose program is not recorded
+are replayed. When Steam installs other depots (the Windows version, for
+Proton), the title is replayed again.
 Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_GFX_STATE, STEAMAC_CGROUP_ROOT, STEAMAC_REPLAYER,
 STEAMAC_VULKAN_CACHE_ID.
 """
@@ -28,15 +35,20 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import re
 import signal
+import struct
 import subprocess
 import sys
 import time
+import zlib
 
 CHECK_SECONDS = 30
 POLL_SECONDS = 2
 # Steam's own scopes: the client (0) and Steamworks Common Redistributables (769).
 NOT_GAMES = {0, 769}
+# Fossilize's resource tags (fossilize.hpp)
+APPLICATION_INFO, APPLICATION_LINK, PIPELINES = 0, 8, (6, 7, 9)
 
 
 def log(text):
@@ -149,6 +161,95 @@ def signature(appdir, files, cache_id):
     return out
 
 
+def installation(appid):
+    """(directory, depot ids) of an installed title, None if its manifest does not tell."""
+    apps = steam_root() / "steamapps"
+    try:
+        text = (apps / f"appmanifest_{appid}.acf").read_text(errors="replace")
+    except OSError:
+        return None
+    name = re.search(r'"installdir"\s+"([^"]+)"', text)
+    depots = re.search(r'"InstalledDepots"\s*\{((?:[^{}]|\{[^{}]*\})*)\}', text)
+    if not name or not depots or not (apps / "common" / name[1]).is_dir():
+        return None
+    return apps / "common" / name[1], sorted(re.findall(r'"(\d+)"\s*\{', depots[1]))
+
+
+def may_need_windows(directory):
+    """Whether a title's files include a Windows program, or cannot all be read. Steam does not record
+    which version is installed: Noita, which only exists for Windows, has nothing about it in its
+    manifest or CompatToolMapping. A stray .exe in a Linux title only means replaying everything."""
+    errors = []
+    return any(name.lower().endswith(".exe") for _, _, names in os.walk(directory, onerror=errors.append)
+               for name in names) or bool(errors)
+
+
+def entries(f):
+    """(tag, hash, payload reader) of every entry of a Fossilize stream archive: 16 bytes of magic,
+    then 24 + 16 hex digits of tag and hash, four uint32_t (size, format, CRC, size uncompressed)
+    and the payload."""
+    size = os.fstat(f.fileno()).st_size
+    if b"FOSSILIZEDB" not in f.read(16):
+        raise ValueError("not a Fossilize archive")
+    offset = 16
+    while offset + 56 <= size:
+        f.seek(offset)
+        header = f.read(56)
+        length, encoding = struct.unpack_from("<2I", header, 40)
+
+        def payload():
+            data = f.read(length)
+            return json.loads((zlib.decompress(data) if encoding == 2 else data).rstrip(b"\0"))
+
+        yield int(header[:24], 16), int(header[24:40], 16), payload
+        offset += 56 + length
+
+
+def write_whitelist(target, files):
+    """Writes the pipelines of files not recorded by Windows programs alone, as an archive of empty
+    entries (--on-disk-replay-whitelist). Prints how many are kept, of how many."""
+    windows, pipelines, recorded_by = set(), set(), {}
+    for path in files:
+        with open(path, "rb", buffering=1 << 16) as f:
+            for tag, key, payload in entries(f):
+                if tag in PIPELINES:
+                    pipelines.add((tag, key))
+                elif tag == APPLICATION_INFO:
+                    name = (payload().get("applicationInfo") or {}).get("applicationName") or ""
+                    if name.lower().endswith(".exe"):
+                        windows.add(key)
+                elif tag == APPLICATION_LINK:
+                    link = payload()["link"]
+                    if link["tag"] in PIPELINES:
+                        pipeline = (link["tag"], int(link["hash"], 16))
+                        recorded_by.setdefault(pipeline, set()).add(int(link["application"], 16))
+    keep = sorted(p for p in pipelines if p not in recorded_by or recorded_by[p] - windows)
+    with open(files[0], "rb") as f:
+        magic = f.read(16)
+    with open(target, "wb") as f:
+        f.write(magic)
+        for tag, key in keep:
+            f.write(b"%024x%016x" % (tag, key) + struct.pack("<4I", 0, 1, 0, 0))
+    print(len(keep), len(pipelines))
+
+
+def whitelist(appid, files):
+    """(path, pipelines kept) for a title without Windows programs, None to replay everything. In a
+    process of its own, which returns the memory."""
+    target = state_path().with_name("shader-precache-whitelist.foz")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run([sys.executable, __file__, "--whitelist", str(target), *map(str, files)],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+                                preexec_fn=lambda: os.nice(19))
+        kept, total = map(int, result.stdout.split())
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        log(f"{appid}: replaying everything, its archives cannot be sorted ({e})")
+        return None
+    log(f"{appid}: no Windows program installed, {kept} of {total} pipelines are left")
+    return target, kept
+
+
 def load_state():
     try:
         data = json.loads(state_path().read_text())
@@ -165,6 +266,12 @@ def save_state(state):
     os.replace(tmp, path)
 
 
+def without_windows(appid):
+    """What a title replayed without its Windows pipelines is remembered with."""
+    installed = installation(appid)
+    return installed and ["without Windows", *installed[1]]
+
+
 def pending(state, cache_id):
     """(appid, archives, signature) of the titles whose archives or driver changed, those with the
     newest archives first: a game adds to its own when it creates a new pipeline."""
@@ -179,7 +286,8 @@ def pending(state, cache_id):
         if not files:
             continue
         sig = signature(appdir, files, cache_id)
-        if state.get(appdir.name) != sig:
+        known = state.get(appdir.name)
+        if known != sig and not (known and known[:-1] == sig and known[-1] == without_windows(appdir.name)):
             out.append((appdir.name, files, sig))
     return sorted(out, key=lambda title: -max((entry[2] for entry in title[2][1:]), default=0))
 
@@ -196,12 +304,13 @@ def pause_reason(appid=None, beside_game=False):
     return None
 
 
-def replay(appid, files, beside_game=False):
-    """True if finished (even on failure), False if interrupted and due for retry."""
+def replay(appid, files, beside_game=False, only=None):
+    """True if finished (even on failure), False if interrupted and due for retry. only: a whitelist."""
     cpus = os.cpu_count() or 2
     threads = max(1, cpus // 2 if beside_game else cpus - 1)
     cmd = [replayer(), "--num-threads", str(threads), "--master-process", "--quiet-slave",
-           *map(str, files)]
+           *(["--on-disk-replay-whitelist", str(only), "--on-disk-replay-whitelist-mask", "pipeline"]
+             if only else []), *map(str, files)]
     started = time.monotonic()
     log(f"{appid}: replaying {len(files)} archive(s) on {threads} thread(s)"
         + (" beside the game" if beside_game else ""))
@@ -243,7 +352,14 @@ def run_once(state, cache_id=""):
         beside_game = appid in games
         if games and not beside_game:
             continue
-        if pause_reason(appid, beside_game) or not replay(appid, files, beside_game):
+        if pause_reason(appid, beside_game):
+            return False
+        only, kept = None, 1
+        installed = installation(appid)
+        if installed and not may_need_windows(installed[0]) and (sorted_out := whitelist(appid, files)):
+            only, kept = sorted_out
+            sig = sig + [without_windows(appid)]
+        if kept and not replay(appid, files, beside_game, only):
             return False
         # A finished replay need not be retried until the archives change, even on failure.
         state[appid] = sig
@@ -269,5 +385,8 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--vulkan-cache-id"]:
         print(read_vulkan_cache_id())
+        sys.exit(0)
+    if sys.argv[1:2] == ["--whitelist"]:
+        write_whitelist(sys.argv[2], sys.argv[3:])
         sys.exit(0)
     sys.exit(main())
