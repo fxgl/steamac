@@ -12,13 +12,19 @@ stopping for 50-750 ms per new one (report ebc67619: Boltgun's first minute went
 
 Every CHECK_SECONDS while the session runs: when no game (app-steam-app<appid>-*.scope, except
 Steam's own 0 and 769) runs and the host isn't under memory pressure, replay the archives of each
-title whose archives changed since the last complete replay, with /usr/lib/steamac/fossilize-replay
-at nice 10. A game starting or host memory pressure stops the whole replay process group; the
-title is replayed again later. Completed titles are remembered by their archives' names, sizes and
-mtimes in $STATE/shader-precache.json. The launcher shows the Mac side as "Compiling shaders…"
+title whose archives or whose driver changed since the last complete replay, with
+/usr/lib/steamac/fossilize-replay at nice 10. The titles played last come first. A game starting
+or host memory pressure stops the whole replay process group; the title is replayed again later.
+A game that is started before its own pipelines are done keeps their replay going, on half the
+CPUs at nice 19: it needs them within its first minutes, and what is not there by then is missing
+from the picture until it is compiled. Completed titles are remembered by the driver and their
+archives' names, sizes and mtimes in $STATE/shader-precache.json: the Mac's caches belong to one
+build of KosmicKrisp, so an update of the launcher starts them over. The launcher shows the Mac side as "Compiling shaders…"
 (its count of KosmicKrisp programs).
-Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_GFX_STATE, STEAMAC_CGROUP_ROOT, STEAMAC_REPLAYER.
+Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_GFX_STATE, STEAMAC_CGROUP_ROOT, STEAMAC_REPLAYER,
+STEAMAC_VULKAN_CACHE_ID.
 """
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -60,15 +66,51 @@ def pressure_remaining():
     return max(0, deadline - time.monotonic_ns()) / 1_000_000_000
 
 
-def game_running(root=None):
-    """A Steam game scope (as the progress agent's games.rs finds them) holds a process."""
+def read_vulkan_cache_id():
+    """pipelineCacheUUID of every Vulkan device: Venus' depends on the host driver's, KosmicKrisp's
+    on its build. Run in a process of its own (--vulkan-cache-id), which the driver leaves with."""
+    vk = ctypes.CDLL("libvulkan.so.1")
+    handle = ctypes.c_void_p
+    # VkInstanceCreateInfo: sType 1, everything else zero
+    info = (ctypes.c_uint64 * 8)(1)
+    instance = handle()
+    if vk.vkCreateInstance(info, None, ctypes.byref(instance)):
+        return ""
+    count = ctypes.c_uint32()
+    vk.vkEnumeratePhysicalDevices(instance, ctypes.byref(count), None)
+    devices = (handle * count.value)()
+    vk.vkEnumeratePhysicalDevices(instance, ctypes.byref(count), devices)
+    ids = []
+    for device in devices[:count.value]:
+        # VkPhysicalDeviceProperties: five uint32_t, char deviceName[256], pipelineCacheUUID[16], ...
+        props = (ctypes.c_uint64 * 128)()
+        vk.vkGetPhysicalDeviceProperties(handle(device), props)
+        ids.append(bytes(props)[276:292].hex())
+    return " ".join(sorted(ids))
+
+
+def vulkan_cache_id():
+    """Empty if it cannot be told: titles are then remembered by their archives alone."""
+    if "STEAMAC_VULKAN_CACHE_ID" in os.environ:
+        return os.environ["STEAMAC_VULKAN_CACHE_ID"]
+    try:
+        result = subprocess.run([sys.executable, __file__, "--vulkan-cache-id"], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def games_running(root=None):
+    """Appids of the Steam game scopes (as the progress agent's games.rs finds them) with a process."""
+    found = set()
     root = Path(root or os.environ.get("STEAMAC_CGROUP_ROOT") or "/sys/fs/cgroup")
 
     def walk(directory, depth):
         try:
             entries = list(directory.iterdir())
         except OSError:
-            return False
+            return
         for entry in entries:
             name = entry.name
             if name.startswith("app-steam-app") and name.endswith(".scope"):
@@ -76,15 +118,14 @@ def game_running(root=None):
                 if appid.isdigit() and suffix and int(appid) not in NOT_GAMES:
                     try:
                         if (entry / "cgroup.procs").read_text().strip():
-                            return True
+                            found.add(appid)
                     except OSError:
                         pass
             elif depth < 4 and (name.endswith(".slice") or name.endswith(".service")) and entry.is_dir():
-                if walk(entry, depth + 1):
-                    return True
-        return False
+                walk(entry, depth + 1)
 
-    return walk(root, 0)
+    walk(root, 0)
+    return found
 
 
 def archives(appdir):
@@ -97,8 +138,8 @@ def archives(appdir):
                   if p.is_file() and not p.name.startswith("replay_cache") and "whitelist" not in p.name)
 
 
-def signature(appdir, files):
-    out = []
+def signature(appdir, files, cache_id):
+    out = [cache_id]
     for p in files:
         try:
             st = p.stat()
@@ -124,8 +165,9 @@ def save_state(state):
     os.replace(tmp, path)
 
 
-def pending(state):
-    """(appid, archives, signature) of the titles whose archives changed, by appid."""
+def pending(state, cache_id):
+    """(appid, archives, signature) of the titles whose archives or driver changed, those with the
+    newest archives first: a game adds to its own when it creates a new pipeline."""
     out = []
     base = steam_root() / "steamapps/shadercache"
     if not base.is_dir():
@@ -136,37 +178,43 @@ def pending(state):
         files = archives(appdir)
         if not files:
             continue
-        sig = signature(appdir, files)
+        sig = signature(appdir, files, cache_id)
         if state.get(appdir.name) != sig:
             out.append((appdir.name, files, sig))
-    return out
+    return sorted(out, key=lambda title: -max((entry[2] for entry in title[2][1:]), default=0))
 
 
-def pause_reason():
+def pause_reason(appid=None, beside_game=False):
+    """Why nothing may be replayed, or not appid: beside_game, its replay may share the CPUs."""
     if pressure_remaining():
         return "host memory pressure"
-    if game_running():
+    games = games_running()
+    if games - {appid}:
         return "a game is running"
+    if games and not beside_game:
+        return "its game started"
     return None
 
 
-def replay(appid, files):
+def replay(appid, files, beside_game=False):
     """True if finished (even on failure), False if interrupted and due for retry."""
-    threads = max(1, (os.cpu_count() or 2) - 1)
+    cpus = os.cpu_count() or 2
+    threads = max(1, cpus // 2 if beside_game else cpus - 1)
     cmd = [replayer(), "--num-threads", str(threads), "--master-process", "--quiet-slave",
            *map(str, files)]
     started = time.monotonic()
-    log(f"{appid}: replaying {len(files)} archive(s) on {threads} thread(s)")
+    log(f"{appid}: replaying {len(files)} archive(s) on {threads} thread(s)"
+        + (" beside the game" if beside_game else ""))
     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True,
-                            preexec_fn=lambda: os.nice(10))
+                            preexec_fn=lambda: os.nice(19 if beside_game else 10))
     while True:
         try:
             proc.wait(POLL_SECONDS)
             break
         except subprocess.TimeoutExpired:
             pass
-        if reason := pause_reason():
+        if reason := pause_reason(appid, beside_game):
             log(f"{appid}: replay stopped after {time.monotonic() - started:.0f} s ({reason})")
             try:
                 os.killpg(proc.pid, signal.SIGTERM)
@@ -181,22 +229,26 @@ def replay(appid, files):
     if proc.returncode != 0:
         log(f"{appid}: replay failed (exit {proc.returncode}) after {time.monotonic() - started:.0f} s")
         # A child can fail under pressure before we get a chance to stop it.
-        return not pause_reason()
+        return not pause_reason(appid, beside_game)
     log(f"{appid}: replayed in {time.monotonic() - started:.0f} s")
     return True
 
 
-def run_once(state):
+def run_once(state, cache_id=""):
     """Replays what changed when it is safe to do so; True if it ran to the end."""
-    if pause_reason():
+    if pressure_remaining():
         return False
-    for appid, files, sig in pending(state):
-        if pause_reason() or not replay(appid, files):
+    games = games_running()
+    for appid, files, sig in pending(state, cache_id):
+        beside_game = appid in games
+        if games and not beside_game:
+            continue
+        if pause_reason(appid, beside_game) or not replay(appid, files, beside_game):
             return False
         # A finished replay need not be retried until the archives change, even on failure.
         state[appid] = sig
         save_state(state)
-    return True
+    return not games
 
 
 def main():
@@ -204,11 +256,18 @@ def main():
         log(f"{replayer()} missing: nothing to do")
         return 0
     state = load_state()
+    cache_id = vulkan_cache_id()
+    log(f"Vulkan pipeline cache {cache_id or 'unknown'}")
     while True:
-        run_once(state)
+        games = games_running()
+        if not run_once(state, cache_id) and games_running() != games and not pressure_remaining():
+            continue  # Stopped for a game that started: its own pipelines are next.
         # Recheck on the ordinary cadence, or sooner if the host's lease will expire.
         time.sleep(min(CHECK_SECONDS, pressure_remaining() or CHECK_SECONDS))
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--vulkan-cache-id"]:
+        print(read_vulkan_cache_id())
+        sys.exit(0)
     sys.exit(main())

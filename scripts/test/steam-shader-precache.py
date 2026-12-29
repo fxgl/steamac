@@ -95,9 +95,65 @@ class PrecacheTests(unittest.TestCase):
         self.scope(0)
         self.scope(769)
         self.scope(2005010, procs="")
-        self.assertFalse(precache.game_running())
+        self.assertEqual(precache.games_running(), set())
         self.scope(2005010)
-        self.assertTrue(precache.game_running())
+        self.assertEqual(precache.games_running(), {"2005010"})
+
+    def test_a_driver_update_replays_every_title_again(self):
+        self.foz("2005010", "steam_pipeline_cache.foz")
+        self.foz("894020", "steam_pipeline_cache.foz")
+        self.assertTrue(precache.run_once(precache.load_state(), "aa"))
+        self.assertTrue(precache.run_once(precache.load_state(), "aa"))
+        self.assertEqual(len(self.replayed()), 2)
+        self.assertTrue(precache.run_once(precache.load_state(), "bb"))
+        self.assertEqual(len(self.replayed()), 4)
+        self.assertTrue(precache.run_once(precache.load_state(), "bb"))
+        self.assertEqual(len(self.replayed()), 4)
+
+    def test_what_an_older_version_remembered_is_replayed_once(self):
+        p = self.foz("2005010", "steam_pipeline_cache.foz")
+        appdir = self.steam / "steamapps/shadercache/2005010"
+        st = p.stat()
+        state = {"2005010": [[str(p.relative_to(appdir)), st.st_size, st.st_mtime_ns]]}
+        self.assertTrue(precache.run_once(state, "aa"))
+        self.assertTrue(precache.run_once(state, "aa"))
+        self.assertEqual(len(self.replayed()), 1)
+
+    def test_titles_played_last_come_first(self):
+        for appid, mtime in [("730", 100), ("2005010", 300), ("894020", 200)]:
+            os.utime(self.foz(appid, "steam_pipeline_cache.foz"), (mtime, mtime))
+        self.assertTrue(precache.run_once(precache.load_state()))
+        order = [next(a for a in ("730", "2005010", "894020") if f"/{a}/" in call) for call in self.replayed()]
+        self.assertEqual(order, ["2005010", "894020", "730"])
+
+    def test_a_running_game_gets_its_own_pipelines_and_only_those(self):
+        self.foz("2005010", "steam_pipeline_cache.foz")
+        self.foz("894020", "steam_pipeline_cache.foz")
+        self.scope(2005010)
+        self.assertFalse(precache.run_once(precache.load_state()))
+        (call,) = self.replayed()
+        self.assertIn("/2005010/", call)
+        self.assertEqual(list(precache.load_state()), ["2005010"])
+        self.assertFalse(precache.run_once(precache.load_state()))
+        self.assertEqual(len(self.replayed()), 1)
+
+    def test_the_replay_of_a_game_that_starts_goes_on_beside_it(self):
+        self.foz("2005010", "steam_pipeline_cache.foz")
+        procs = self.scope(2005010, procs="") / "cgroup.procs"
+        with patch.dict(os.environ, FAKE_TRIGGER=str(procs), FAKE_TRIGGER_VALUE="123\n"), \
+             patch.object(precache, "POLL_SECONDS", 0.05):
+            self.assertFalse(precache.run_once(precache.load_state()))
+        self.assertEqual(precache.load_state(), {})
+        procs.write_text("123\n")
+        with patch.object(precache.os, "cpu_count", return_value=8):
+            precache.run_once(precache.load_state())
+        self.assertIn("--num-threads 4 ", self.replayed()[-1])
+        self.assertIn("2005010", precache.load_state())
+
+    def test_another_game_stops_the_replay_beside_a_game(self):
+        self.foz("2005010", "steam_pipeline_cache.foz")
+        self.scope(2005010)
+        self.interrupt_replay(self.scope(1167630, procs="") / "cgroup.procs", "123\n", finished=False)
 
     def test_nothing_replays_while_a_game_runs(self):
         self.foz("2005010", "steam_pipeline_cache.foz")
@@ -105,13 +161,13 @@ class PrecacheTests(unittest.TestCase):
         self.assertFalse(precache.run_once(precache.load_state()))
         self.assertEqual(self.replayed(), [])
 
-    def interrupt_replay(self, trigger, value):
+    def interrupt_replay(self, trigger, value, finished=True):
         self.foz("2005010", "steam_pipeline_cache.foz")
         with patch.dict(os.environ, FAKE_TRIGGER=str(trigger), FAKE_TRIGGER_VALUE=value), \
              patch.object(precache, "POLL_SECONDS", 0.05):
             self.assertFalse(precache.run_once(precache.load_state()))
         self.assertEqual(precache.load_state(), {})
-        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertEqual(precache.run_once(precache.load_state()), finished)
         self.assertIn("2005010", precache.load_state())
         self.assertEqual(len(self.replayed()), 2)
 

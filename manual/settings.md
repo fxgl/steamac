@@ -163,6 +163,10 @@ While the Mac is short of memory, the launcher pauses background shader pre-comp
 installed games and limits how many shaders KosmicKrisp compiles at once. Both return to normal
 automatically. This also applies with `--no-memory-reclaim`.
 
+After an update of the launcher, shaders of installed games are compiled again in the background,
+those of the games played last first. A game started before that is finished has its own compiled
+while it loads.
+
 **When the Mac's own disk runs full, SteamOS gets write errors**, and saves or downloads can be lost.
 The launcher shows a card when less than 5 GB are left on the disk that holds SteamOS, and again when
 less than 1 GB is left. It counts space macOS can free by itself as free.
