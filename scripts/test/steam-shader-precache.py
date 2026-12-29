@@ -2,13 +2,16 @@
 """Host-side checks of steam-shader-precache: what it replays, when it stops and what it remembers."""
 import importlib.machinery
 import importlib.util
+import json
 import os
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
+import zlib
 
 # Loading the hook must not leave a __pycache__ in guest/layer (it would ship in the layer).
 sys.dont_write_bytecode = True
@@ -18,6 +21,29 @@ loader = importlib.machinery.SourceFileLoader("steam_shader_precache", str(path)
 spec = importlib.util.spec_from_loader(loader.name, loader)
 precache = importlib.util.module_from_spec(spec)
 loader.exec_module(precache)
+
+# Fossilize's resource tags
+APPLICATION_INFO, GRAPHICS_PIPELINE, APPLICATION_LINK = 0, 6, 8
+
+MANIFEST = """"AppState"
+{
+	"installdir"		"%s"
+	"InstalledDepots"
+	{
+		"%d"
+		{
+			"manifest"		"99"
+		}
+	}
+}
+"""
+
+
+def foz_entry(tag, key, content=None):
+    """Tag and hash in hex, then size, format (2: deflate), CRC and size uncompressed, then the content."""
+    data = json.dumps(content).encode() if content else b""
+    packed = zlib.compress(data)
+    return f"{tag:024x}{key:016x}".encode() + struct.pack("<4I", len(packed), 2, 0, len(data)) + packed
 
 
 class PrecacheTests(unittest.TestCase):
@@ -210,6 +236,89 @@ class PrecacheTests(unittest.TestCase):
         self.foz("2005010", "steam_pipeline_cache.foz")
         with patch.dict(os.environ, FAKE_EXIT="1"):
             self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertEqual(len(self.replayed()), 1)
+
+    def archive(self, appid, recorded):
+        """A Fossilize archive. recorded: the graphics pipelines (numbers) of each program."""
+        data = b"\x81FOSSILIZEDB\0\0\0\x06"
+        for app, (program, pipelines) in enumerate(recorded.items(), start=1000):
+            for pipeline in pipelines:
+                data += foz_entry(GRAPHICS_PIPELINE, pipeline)
+                if program:
+                    data += foz_entry(APPLICATION_LINK, app * 1000 + pipeline, {"link": {
+                        "application": f"{app:x}", "tag": GRAPHICS_PIPELINE, "hash": f"{pipeline:x}"}})
+            data += foz_entry(APPLICATION_INFO, app, {"applicationInfo": {"applicationName": program}})
+        self.foz(appid, "steam_pipeline_cache.foz", data)
+
+    def install(self, appid, program, depot):
+        apps = self.steam / "steamapps"
+        directory = apps / "common" / f"Game {appid}"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / program).touch()
+        (apps / f"appmanifest_{appid}.acf").write_text(MANIFEST % (directory.name, depot))
+
+    def replayed_pipelines(self):
+        """The pipelines on the whitelist of the last replay."""
+        args = self.replayed()[-1].split()
+        with open(args[args.index("--on-disk-replay-whitelist") + 1], "rb") as f:
+            return [key for _, key, _ in precache.entries(f)]
+
+    def test_a_native_title_leaves_out_what_only_windows_programs_recorded(self):
+        self.archive("362890", {"bms.exe": [1, 2], "Other.EXE": [1], "bms_linux": [2, 3], "": [4]})
+        self.install("362890", "bms_linux", depot=12)
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertEqual(self.replayed_pipelines(), [2, 3, 4])
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertEqual(len(self.replayed()), 1)
+
+    def test_a_title_with_a_windows_program_is_replayed_whole(self):
+        self.archive("362890", {"bms.exe": [1], "bms_linux": [2]})
+        self.install("362890", "Bms.EXE", depot=13)
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertNotIn("whitelist", self.replayed()[-1])
+
+    def test_a_title_whose_files_cannot_all_be_read_is_replayed_whole(self):
+        self.archive("362890", {"bms.exe": [1], "bms_linux": [2]})
+        self.install("362890", "bms_linux", depot=12)
+        unreadable = self.steam / "steamapps/common/Game 362890/bin"
+        unreadable.mkdir(mode=0)
+        self.assertTrue(precache.run_once(precache.load_state()))
+        unreadable.chmod(0o700)
+        self.assertNotIn("whitelist", self.replayed()[-1])
+
+    def test_a_title_without_a_manifest_is_replayed_whole(self):
+        self.archive("362890", {"bms.exe": [1], "bms_linux": [2]})
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertNotIn("whitelist", self.replayed()[-1])
+
+    def test_an_archive_that_cannot_be_read_is_replayed_whole(self):
+        self.foz("362890", "steam_pipeline_cache.foz", b"not an archive")
+        self.install("362890", "bms_linux", depot=12)
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertNotIn("whitelist", self.replayed()[-1])
+
+    def test_installing_the_windows_version_replays_the_title_again(self):
+        self.archive("362890", {"bms.exe": [1], "bms_linux": [2]})
+        self.install("362890", "bms_linux", depot=12)
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertEqual(self.replayed_pipelines(), [2])
+        self.install("362890", "bms.exe", depot=13)
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertEqual(len(self.replayed()), 2)
+        self.assertNotIn("whitelist", self.replayed()[-1])
+
+    def test_a_title_with_nothing_left_is_not_replayed_but_remembered(self):
+        self.archive("362890", {"bms.exe": [1]})
+        self.install("362890", "bms_linux", depot=12)
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertEqual(self.replayed(), [])
+        self.assertIn("362890", precache.load_state())
+
+    def test_a_native_title_that_was_replayed_whole_is_left_alone(self):
+        self.archive("362890", {"bms.exe": [1], "bms_linux": [2]})
+        self.assertTrue(precache.run_once(precache.load_state()))
+        self.install("362890", "bms_linux", depot=12)
         self.assertTrue(precache.run_once(precache.load_state()))
         self.assertEqual(len(self.replayed()), 1)
 
