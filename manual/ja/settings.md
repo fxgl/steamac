@@ -65,6 +65,10 @@ Performance に **Enable VRR** が表示されます。オンにすると、game
 
 [Vulkan ドライバー](vulkan-drivers.md) (`--vulkan-driver`) と、DXMT (`--wmtr-lib`、`--no-wmtr`) および GPTK (`--gptk`、`--no-gptk`) の許可設定は VM 起動時に反映されます。
 
+#### DXMT
+
+**Display → Frame generation** と **3D → DXMT → Frame generation** は同じ VM 全体の設定です。既定では無効で、変更は VM の再起動後に反映されます。macOS 26 以降の DXMT の SDR ゲームでは、MetalFX が 2 フレームの間に 1 フレームを生成します。画面のリフレッシュレートがゲームのフレームレートの 2 倍以上の場合に動作します (120 Hz で最大 60 fps、60 Hz で最大 30 fps)。HDR、VR、ストリーミングのキャプチャ中は無効です。入力遅延が約半フレーム分増え、GPU 負荷が上がります。深度とモーションベクトルを使わないため、激しい動きや UI に乱れが出ることがあります。Metal HUD は表示フレーム、ゲーム統計はゲームが描画したフレームだけを数えます。
+
 #### GPTK
 
 **Settings → Display and Graphics → 3D → GPTK → Allow GPTK** は既定で無効の実験的機能です。SteamOS から Mac のユーザー権限で

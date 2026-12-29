@@ -14,6 +14,24 @@ import SwiftUI
 /// the Mac time zone and clock format kernel parameters (MacTime), and the clipboard port's frame codec and
 /// concealed-item filter (ClipboardSync), plus shared-library preferences and boot arguments.
 enum SettingsSelfTest {
+    private static func frameGenerationSelfCheck() -> [String] {
+        let domain = "es.fxgam.steamac.selftest-frame-generation-\(UUID().uuidString)"
+        let previousDomain = getenv("STEAMAC_DEFAULTS_DOMAIN").map { String(cString: $0) }
+        setenv("STEAMAC_DEFAULTS_DOMAIN", domain, 1)
+        let settings = LauncherSettings()
+        defer {
+            settings.defaults.removePersistentDomain(forName: domain)
+            if let previousDomain { setenv("STEAMAC_DEFAULTS_DOMAIN", previousDomain, 1) }
+            else { unsetenv("STEAMAC_DEFAULTS_DOMAIN") }
+        }
+        var failures: [String] = []
+        if settings.frameGeneration { failures.append("frame generation: default must be off") }
+        settings.noteBoot(overrides: [:], autoCapture: nil)
+        settings.frameGeneration = true
+        if !LauncherSettings().frameGeneration { failures.append("frame generation: not persisted") }
+        if !settings.restartPending { failures.append("frame generation: restart not offered") }
+        return failures
+    }
     /// dyld applied libsteamac_voucher_guard to this process (issue #212): without it nothing
     /// fails until macOS returns a boost twice and the VM dies.
     private static func voucherGuardSelfCheck() -> [String] {
@@ -383,7 +401,7 @@ enum SettingsSelfTest {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         // Crash-report scrubbing: the user, host, computer and Bonjour names never leave the Mac.
         var failures = CrashReporting.scrubSelfCheck() + CrashReporting.scannerSelfCheck() + CrashReporting.exitSelfCheck()
-            + VMSizing.selfCheck() + comparisonSelfCheck()
+            + VMSizing.selfCheck() + comparisonSelfCheck() + frameGenerationSelfCheck()
             + UpdateChecker.selfCheck() + MacTime.selfCheck() + Options.shareMountSelfCheck() + KeyboardLayoutSync.selfCheck() + ClipboardSync.selfCheck() + GameProfile.selfCheck()
             + SteamControllerRouting.selfCheck() + GenericHIDRouting.selfCheck() + PadPort.coalesceSelfCheck() + HIDPlugIn.selfCheck()
             + Ext4Probe.selfCheck() + DiskShrinker.selfCheck() + CreateDiskWindowController.firstRunSelfCheck() + CreateDiskModel.phaseSelfCheck()
@@ -430,10 +448,10 @@ enum SettingsSelfTest {
             }
         }
         let permissions = (settings.wmtr, settings.gptk)
-        for engine in [EngineChoice.dxmt, .gptk] {
-            SettingsSearchResult.matches(engine.name.lowercased()).first?.open(in: context)
+        for (query, engine) in [("dxmt", EngineChoice.dxmt), ("gptk", .gptk), ("Frame generation", .dxmt)] {
+            SettingsSearchResult.matches(query).first?.open(in: context)
             if context.tab != .graphics || context.enginePage != engine || permissions != (settings.wmtr, settings.gptk) {
-                failures.append("search: \(engine.name) did not open its page without changing access")
+                failures.append("search: \(query) did not open its page without changing access")
             }
         }
         context.enginePage = nil

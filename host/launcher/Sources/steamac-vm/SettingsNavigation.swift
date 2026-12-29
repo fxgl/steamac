@@ -82,13 +82,24 @@ struct SettingsSearchResult: Identifiable {
         self.group = group
         self.engine = engine
         title = String(localized: label)
-        terms = [title, label.key, tab.title, tab.heading, aliases].joined(separator: " ")
+        terms = " " + [title, label.key, tab.title, tab.heading, aliases].joined(separator: " ") + " "
     }
 
     static func matches(_ query: String) -> [Self] {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
-        return index.filter { entry in words.allSatisfy { entry.terms.localizedStandardContains($0) } }
+        // Prefer whole labels and aliases (RAM) over matches inside words (frame).
+        let phrase = " " + words.joined(separator: " ") + " "
+        var exact: [Self] = [], partial: [Self] = []
+        for entry in index {
+            if entry.terms.localizedStandardContains(phrase) {
+                exact.append(entry)
+            } else if words.allSatisfy({ entry.terms.localizedStandardContains($0) }) {
+                partial.append(entry)
+            }
+        }
+        exact.append(contentsOf: partial)
+        return exact
     }
 
     func open(in context: SettingsContext) {
@@ -116,6 +127,7 @@ struct SettingsSearchResult: Identifiable {
         .init(.graphics, "MoltenVK", engine: .moltenvk, aliases: "Vulkan Metal"),
         .init(.graphics, "KosmicKrisp", engine: .kosmickrisp, aliases: "Vulkan Metal"),
         .init(.graphics, "DXMT", engine: .dxmt, aliases: "D3D11 DirectX wmtr"),
+        .init(.graphics, "Frame generation", engine: .dxmt, aliases: "MetalFX DXMT 2× 2x"),
         .init(.graphics, "GPTK", engine: .gptk, aliases: "D3DMetal DirectX D3D12 Rosetta"),
         .init(.shaders, "Shader cache size", aliases: String(localized: "Clear Shader Cache…")),
         .init(.shaders, "Show indicator while shaders compile"), .init(.shaders, "Include background pre-compilation"),

@@ -1092,6 +1092,22 @@
         }
       }
     },
+    "Frame generation" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成"
+          }
+        }
+      }
+    },
     "GPTK will stay off. %@" : {
       "localizations" : {
         "ru" : {
@@ -5777,6 +5793,22 @@
         }
       }
     },
+    "MetalFX adds a frame between every two frames of SDR games on DXMT (macOS 26 or later). The screen's refresh rate must be at least twice the game's frame rate. Adds input lag." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MetalFX добавляет кадр между каждыми двумя кадрами SDR-игр с DXMT (macOS 26 или новее). Частота обновления экрана должна быть хотя бы вдвое выше частоты кадров игры. Увеличивает задержку ввода."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MetalFX 在使用 DXMT 的 SDR 游戏的每两帧之间插入一帧（macOS 26 或更高版本）。屏幕刷新率至少应为游戏帧率的两倍。会增加输入延迟。"
+          }
+        }
+      }
+    },
     "MetalFX super resolution" : {
       "localizations" : {
         "ru" : {
@@ -6397,6 +6429,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未评价"
+          }
+        }
+      }
+    },
+    "MetalFX frame generation requires macOS 26 or later and a supported GPU." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для генерации кадров MetalFX требуется macOS 26 или новее и совместимый графический процессор."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MetalFX 帧生成需要 macOS 26 或更高版本和受支持的 GPU。"
           }
         }
       }

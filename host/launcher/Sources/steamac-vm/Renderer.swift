@@ -69,6 +69,10 @@ final class Renderer {
     /// The MetalFX spatial scaler runs on this Mac's GPU (every Apple silicon Mac).
     static let superResolutionSupported: Bool =
         MTLCreateSystemDefaultDevice().map { MTLFXSpatialScalerDescriptor.supportsDevice($0) } ?? false
+    static let frameGenerationSupported: Bool = {
+        guard #available(macOS 26, *), let device = MTLCreateSystemDefaultDevice() else { return false }
+        return MTLFXFrameInterpolatorDescriptor.supportsDevice(device)
+    }()
     /// Scaler + its output texture for the current input format/size -> output size.
     private var scaler: MTLFXSpatialScaler?
     private var upscaled: MTLTexture?

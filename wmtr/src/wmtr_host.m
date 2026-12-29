@@ -26,6 +26,7 @@
 #include "wmtr_wire.h"
 #include "wmtr_host.h"
 #include "wmtr_vr.h"
+#include "wmtr_framegen.h"
 
 typedef int NTSTATUS;
 typedef NTSTATUS (*impl_fn)(void *);
@@ -528,21 +529,6 @@ layer_policy_on_present(id<MTLCommandBuffer> cb, id drawable) {
       if ([view respondsToSelector:@selector(gameLayersVisible)])
         [view setValue:[view valueForKey:@"gameLayersVisible"] forKey:@"gameLayersVisible"];
     });
-  }];
-}
-
-/* Actual drawable timings, not completed-command-buffer or extrapolated scanout times.
- * No executor/context capture: Metal may deliver this after the guest exits. */
-static void
-trace_drawable_present(id drawable, double duration) {
-  static int enabled = -1;
-  if (enabled < 0) enabled = getenv("WMTR_PRESENT_TRACE") != NULL;
-  if (!enabled || !drawable) return;
-  double submitted = CACurrentMediaTime();
-  [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
-    double t = shown.presentedTime;
-    LOG(0, "present timing: drawable=%llu submitted=%.9f presented=%.9f latency_ms=%.3f minimum_ms=%.3f\n",
-        (unsigned long long)shown.drawableID, submitted, t, t > 0 ? (t - submitted) * 1000 : -1, duration * 1000);
   }];
 }
 
@@ -1140,8 +1126,13 @@ host_call(struct wmtr_host *h, uint16_t call, uint8_t *params, const struct wmtr
     layer_policy_on_present(cb, (id)((struct unixcall_generic_obj_obj_noret *)params)->arg);
     stream_capture_present(cb, (id)((struct unixcall_generic_obj_obj_noret *)params)->arg);
     double duration = call == 48 ? ((struct unixcall_generic_obj_obj_double_noret *)params)->arg1 : 0;
-    trace_drawable_present((id)((struct unixcall_generic_obj_obj_noret *)params)->arg, duration);
+    id<CAMetalDrawable> drawable = (id)((struct unixcall_generic_obj_obj_noret *)params)->arg;
+    if ([drawable respondsToSelector:@selector(layer)] && wmtr_framegen_submit(cb, drawable, duration,
+            atomic_load_explicit(&stream_capture_active, memory_order_relaxed) || atomic_load(&h->vr) != NULL))
+      return STATUS_SUCCESS;
+    wmtr_framegen_trace(drawable, duration, NO);
   }
+  if (call == 67) wmtr_framegen_wait((CAMetalLayer *)((struct unixcall_generic_obj_obj_ret *)params)->handle);
   NTSTATUS st = f(params);
   if (st == STATUS_SUCCESS && call == 67 && !((struct unixcall_generic_obj_obj_ret *)params)->ret &&
       atomic_load_explicit(&h->missing_drawable_logs, memory_order_relaxed) < 4 &&
@@ -1722,6 +1713,7 @@ wmtr_present_create_view(void *ctx, uint64_t hwnd, void *device, uint64_t *layer
          * presented fps unchanged (119 vs 119) */
         const char *nd = getenv("WMTR_DRAWABLES");
         ((CAMetalLayer *)layer).maximumDrawableCount = nd && atoi(nd) == 3 ? 3 : 2;
+        wmtr_framegen_attach(layer, w);
         /* the launcher shows game layers only while a game has the guest's focus (VMView.gameLayersVisible) */
         if ([vm respondsToSelector:@selector(gameLayersVisible)])
           layer.hidden = ![[vm valueForKey:@"gameLayersVisible"] boolValue];

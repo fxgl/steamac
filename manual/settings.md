@@ -68,6 +68,19 @@ Choose the default 3D engine here. Changes to the default engine take effect at 
 
 The [Vulkan driver](vulkan-drivers.md) (`--vulkan-driver`) and permissions for DXMT (`--wmtr-lib`, `--no-wmtr`) and GPTK (`--gptk`, `--no-gptk`) take effect at VM start.
 
+#### DXMT
+
+**Display → Frame generation** and **3D → DXMT → Frame generation** control the same VM-wide setting. It is off by default. When enabled, it shows a MetalFX frame between every two frames of an
+SDR game using DXMT on macOS 26 or later. Restart the VM to apply the setting. It works while the
+display refresh rate is at least twice the game's frame rate: up to 60 fps on a 120 Hz screen, up to
+30 fps on a 60 Hz one. Faster games are shown as they are. A real frame waits for the generated one
+before it, which adds about half a rendered frame of input lag. MetalFX takes GPU time, so a game that
+already uses the whole GPU renders fewer frames of its own. DXMT passes on only the finished
+picture, without depth or motion vectors, so fast motion and the game's interface can show artifacts.
+The Metal Performance HUD reports presentation on the game layer and shows its Frame Interpolator section
+when MetalFX is active. SteamAC’s game statistics continue to measure the game’s render rate.
+Frame generation pauses for VR and active streaming capture.
+
 #### GPTK
 
 **Settings → Display and Graphics → 3D → GPTK → Allow GPTK** is experimental and off by default. Enable it only for a trusted VM:
