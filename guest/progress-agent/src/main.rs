@@ -9,6 +9,8 @@
 //!   stage <id> <percent> <text>   ids: session steam-check steam-download
 //!                                 steam-install steam-start; percent -1 = indeterminate
 //!   log <text>                    detail line ("583 / 662 MB · 12.4 MB/s")
+//!   home-full <free_mib> <total_mib>   before `ready`, once: steam.service failed for good and
+//!                                 /home has no room for Steam (steamfail.rs)
 //!   ready                         Steam UI (Desktop Mode: the desktop) is on screen
 //!   shutdown <poweroff|reboot>    session torn down by a system shutdown
 //!   game <appid> <name>           display name from the appmanifest, once per app id and
@@ -124,6 +126,7 @@ mod pad;
 mod port;
 mod shutdown;
 mod sleep;
+mod steamfail;
 mod steamlog;
 mod steamstrings;
 mod ui;
@@ -406,6 +409,7 @@ fn report_boot(
     // 5 s margin: the guest clock is set from the RTC before Steam writes.
     let mut tail = steamlog::Tailer::new(log_path, boot_time() - 5);
     let mut ui = Ui::new();
+    let mut steam_failure = steamfail::SteamFailure::new(&home);
 
     rep.stage(Stage::Session, 100, "Session started");
     rep.stage(Stage::Check, -1, "Starting Steam client");
@@ -454,6 +458,7 @@ fn report_boot(
                 UiState::NoWindow | UiState::NoDisplay => on_screen_since = None,
             }
         }
+        steam_failure.pump(now, &mut rep.port);
         rep.port.flush();
         serve_host(&mut rep.port, collector, freezer, focus, profiles, compact, cursor, games);
         collector.pump(&mut rep.port);

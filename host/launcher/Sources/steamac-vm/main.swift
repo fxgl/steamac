@@ -733,15 +733,32 @@ do {
         guard progress.state.phase == .running, !wc.overlay.shown, !wc.pill.shown else { return }
         wc.noticeView.showGameEngine(appid: id, title: title, path: path, driver: bootedDriver)
     }
+    progress.onHomeFull = {
+        guard !options.headless, let disk = settingsContext.diskPath else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = String(localized: "The SteamOS disk is full")
+        alert.informativeText = String(localized: "Steam cannot start without free space. Grow the disk to make room; your games and saves stay.")
+        alert.addButton(withTitle: String(localized: "Grow Disk…"))
+        alert.addButton(withTitle: String(localized: "Not Now"))
+        alert.beginSheetModal(for: wc.window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            alert.window.orderOut(nil)
+            settingsContext.growDisk(disk)
+        }
+    }
     // The Mac's disk filling up: SteamOS then gets write errors (HostDiskSpace).
     let hostDisk = options.disks.first { !$0.readOnly }.map { disk in
         HostDiskSpace(diskPath: disk.path) { level, free in
-            guard !wc.overlay.shown else { return false }
+            // While SteamOS starts only a full disk matters: it may be why Steam never appears.
+            let booting = progress.state.phase == .boot
+            guard !wc.overlay.shown || (booting && level == .full) else { return false }
             let left = String(format: "%.1f", Double(free) / 1e9)
             wc.noticeView.show(symbol: "externaldrive.fill.badge.exclamationmark", tint: 0xf0a030,
                                title: level == .full ? String(localized: "Your Mac's disk is almost full")
                                    : String(localized: "Your Mac is running out of disk space"),
-                               detail: String(localized: "\(left) GB left. When it is full, SteamOS cannot save games. Free up space on the Mac."),
+                               detail: booting ? String(localized: "\(left) GB left. SteamOS may not start. Free up space on the Mac, then restart SteamOS.")
+                                   : String(localized: "\(left) GB left. When it is full, SteamOS cannot save games. Free up space on the Mac."),
                                duration: level == .full ? 60 : 20)
             return true
         }

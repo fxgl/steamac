@@ -74,6 +74,9 @@ enum OverlaySelfTest {
                     + "stage steam-download 37 Downloading Steam update\nlog 245 / 662 MB · 12.4 MB/s\n", wait: 0.8) { p, _ in
                 p.state.stageId == "steam-download" && near(p.state.fraction, 0.40 + 0.45 * 0.37)
                     && p.state.detail == "245 / 662 MB · 12.4 MB/s" ? nil : "expected download 56.65%, got \(p.state)" },
+            Step(name: "04b-home-full", console: "", guest: "home-full 0 64000\n", wait: 0.6) { p, ov in
+                p.state.stageId == "home-full" && !p.state.indeterminate && ov.shown
+                    && ov.currentTitle == String(localized: "The SteamOS disk is full") ? nil : "expected the full disk, got \(p.state)" },
             Step(name: "05-starting", console: "", guest: "stage steam-install 100 Installing\nstage steam-start -1 Starting Steam\n",
                  wait: 0.9) { p, _ in
                 p.state.stageId == "steam-start" && p.state.indeterminate && near(p.state.fraction, 0.95)

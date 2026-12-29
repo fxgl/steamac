@@ -179,11 +179,12 @@ while it loads.
 
 **When the Mac's own disk runs full, SteamOS gets write errors**, and saves or downloads can be lost.
 The launcher shows a card when less than 5 GB are left on the disk that holds SteamOS, and again when
-less than 1 GB is left. It counts space macOS can free by itself as free.
+less than 1 GB is left, also while SteamOS starts. It counts space macOS can free by itself as free.
 
 **More room for games:** free space on the Mac is not automatically free space inside SteamOS.
 The home capacity is fixed when a disk is created. **Settings → SteamOS → Grow Disk…** increases
-it without recreating the disk or deleting games (grow only, up to 4096 GiB). For the running disk,
+it without recreating the disk or deleting games (grow only, up to 4096 GiB). If Steam cannot start
+because that space has run out, the launcher says so and offers the same dialog. For the running disk,
 **Grow and Restart** shuts SteamOS down normally, takes the disk's exclusive lock while the VM is
 stopped, enlarges the image, then boots again. SteamOS grows the last home partition with
 `systemd-repart`, then its ext4 filesystem with `x-systemd.growfs`, before using it. Other launchers

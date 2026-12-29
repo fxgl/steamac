@@ -95,6 +95,8 @@ final class BootProgress {
     var onChange: ((ProgressState) -> Void)?
     /// Initramfs failed before the guest progress agent could start; shown once as a window sheet.
     var onBootFailure: ((_ detail: String) -> Void)?
+    /// `home-full <free_mib> <total_mib>`: Steam gave up because the SteamOS disk is full.
+    var onHomeFull: (() -> Void)?
     /// Steam UI is up (`ready`).
     var onReady: (() -> Void)?
     /// Shutdown started (phase switched to .shutdown).
@@ -254,6 +256,17 @@ final class BootProgress {
             s.detail = String(line.dropFirst(4))
             s.logDetail = s.detail
             publish(s)
+        case "home-full":
+            guard state.phase == .boot, parts.count == 3, let free = Int(parts[1]), let total = Int(parts[2]) else { return }
+            var s = state
+            s.stageId = "home-full"
+            s.title = String(localized: "The SteamOS disk is full")
+            s.logTitle = "The SteamOS disk is full"
+            s.detail = String(localized: "Steam cannot start. Grow the disk to make room.")
+            s.logDetail = "\(free) of \(total) MiB free"
+            s.indeterminate = false
+            publish(s)
+            onHomeFull?()
         case "ready":
             guard state.phase == .boot else { return }
             var s = state

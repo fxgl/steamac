@@ -157,6 +157,22 @@
         }
       }
     },
+    "%@ GB left. SteamOS may not start. Free up space on the Mac, then restart SteamOS." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Осталось %@ ГБ. SteamOS может не запуститься. Освободите место на Mac и перезапустите SteamOS."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剩余 %@ GB。SteamOS 可能无法启动。请在 Mac 上释放空间，然后重新启动 SteamOS。"
+          }
+        }
+      }
+    },
     "%@ GB left. When it is full, SteamOS cannot save games. Free up space on the Mac." : {
       "localizations" : {
         "ru" : {
@@ -980,523 +996,6 @@
         }
       }
     },
-    "Allow GPTK (D3D11 and D3D12)" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Разрешить GPTK (D3D11 и D3D12)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "允许 GPTK（D3D11 和 D3D12）"
-          }
-        }
-      }
-    },
-    "Choose a complete D3DMetal.framework from Apple’s Game Porting Toolkit." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выберите D3DMetal.framework со всеми файлами из комплекта Apple Game Porting Toolkit."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请从 Apple 的 Game Porting Toolkit 中选择完整的 D3DMetal.framework。"
-          }
-        }
-      }
-    },
-    "Choose a controller under a player to move it. Assignments last until disconnect." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Под номером игрока выберите геймпад. Назначение действует до отключения геймпада."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在玩家编号下选择要分配的控制器。分配在控制器断开连接前有效。"
-          }
-        }
-      }
-    },
-    "Choose D3DMetal.framework" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выберите D3DMetal.framework"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择 D3DMetal.framework"
-          }
-        }
-      }
-    },
-    "Choose DualSense or Automatic for passthrough." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Для прямой передачи выберите DualSense или «Автоматически»."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "如需直通，请选择 DualSense 或“自动”。"
-          }
-        }
-      }
-    },
-    "Choose Framework…" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выбрать фреймворк…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择框架…"
-          }
-        }
-      }
-    },
-    "Extra large" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Очень крупный"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "超大"
-          }
-        }
-      }
-    },
-    "Frame generation" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Генерация кадров"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帧生成"
-          }
-        }
-      }
-    },
-    "Frame generation is off in VR." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "В VR генерация кадров выключена."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VR 中帧生成已关闭。"
-          }
-        }
-      }
-    },
-    "Frame generation is off: MetalFX could not start." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Генерация кадров не работает: MetalFX не запустился."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帧生成未工作：MetalFX 无法启动。"
-          }
-        }
-      }
-    },
-    "Frame generation is off: the game draws %lld FPS, this screen has room for up to %lld." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Генерация кадров не работает: игра рисует %1$lld к/с, на этом экране есть место только для %2$lld."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帧生成未工作：游戏绘制 %1$lld FPS，此屏幕最多容纳 %2$lld。"
-          }
-        }
-      }
-    },
-    "Frame generation is off: the game draws fewer than 8 FPS." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Генерация кадров не работает: игра рисует меньше 8 к/с."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帧生成未工作：游戏绘制不足 8 FPS。"
-          }
-        }
-      }
-    },
-    "Frame generation is off: the game's picture format is not supported." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Генерация кадров не работает: формат картинки этой игры не поддерживается."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帧生成未工作：不支持该游戏的画面格式。"
-          }
-        }
-      }
-    },
-    "Frame generation is on: the game draws %lld FPS, the screen shows %lld." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Генерация кадров включена: игра рисует %1$lld к/с, на экране %2$lld."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帧生成已开启：游戏绘制 %1$lld FPS，屏幕显示 %2$lld。"
-          }
-        }
-      }
-    },
-    "GPTK will stay off. %@" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "GPTK останется выключенным. %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "GPTK 将保持关闭。%@"
-          }
-        }
-      }
-    },
-    "Get Recommendation also fetches ratings from Macs like yours or smaller." : {
-      "comment" : "Mac compatibility badge tooltip",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "«Получить рекомендацию» также загружает оценки с таких же или менее мощных Mac."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“获取推荐”也会获取与你相同或更低配置 Mac 的评分。"
-          }
-        }
-      }
-    },
-    "Install Rosetta to use GPTK." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Для работы GPTK установите Rosetta."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请安装 Rosetta 以使用 GPTK。"
-          }
-        }
-      }
-    },
-    "Known issues" : {
-      "comment" : "Mac compatibility badge",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Известные проблемы"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已知问题"
-          }
-        }
-      }
-    },
-    "Large" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Крупный"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "大"
-          }
-        }
-      }
-    },
-    "Last played: %@" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Последний запуск: %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上次游玩：%@"
-          }
-        }
-      }
-    },
-    "Medium" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Средний"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中"
-          }
-        }
-      }
-    },
-    "MetalFX inserts one frame between game frames on all engines. On screens of 100 Hz and more the game is held to half the refresh rate; on slower ones it must stay below that itself. Adds input lag. Override this in each game’s settings." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MetalFX вставляет промежуточный кадр между кадрами игры на любом движке. На экранах от 100 Гц игра ограничивается половиной частоты экрана, на более медленных она сама должна укладываться в половину. Задержка ввода увеличится. В карточке игры можно задать своё значение."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MetalFX 在所有引擎的游戏中每两帧之间插入一帧。在 100 Hz 及以上的屏幕上，游戏会被限制为刷新率的一半；在较慢的屏幕上，游戏自身帧率必须不超过一半。会增加输入延迟。可在每个游戏的设置中单独更改。"
-          }
-        }
-      }
-    },
-    "No ratings from Macs like yours or smaller yet." : {
-      "comment" : "Mac compatibility badge tooltip",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "С таких же или менее мощных Mac оценок пока нет."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "与你相同或更低配置的 Mac 上暂无评分。"
-          }
-        }
-      }
-    },
-    "Not rated yet" : {
-      "comment" : "Mac compatibility badge",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ещё не оценена"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "尚未评分"
-          }
-        }
-      }
-    },
-    "On the built-in display of MacBooks with a notch, the notch hides part of the full-screen picture and the picture covers the menu bar while the VM window has focus. Press Ctrl+Cmd+F to leave full screen. Changes take effect the next time you enter full screen." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "На встроенном экране MacBook с вырезом вырез закрывает часть полноэкранного изображения. Пока окно ВМ в фокусе, изображение закрывает строку меню. Для выхода из полноэкранного режима нажмите Ctrl+Cmd+F. Изменения вступят в силу при следующем входе в полноэкранный режим."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在带刘海的 MacBook 内建显示屏上，刘海会遮住全屏画面的一部分；虚拟机窗口处于焦点时，画面会盖住菜单栏。按 Ctrl+Cmd+F 退出全屏。更改将在下次进入全屏时生效。"
-          }
-        }
-      }
-    },
-    "Ratings from Macs like yours or smaller, %lld in all: runs well %lld, playable with issues %lld, unplayable %lld, does not start %lld." : {
-      "comment" : "Mac compatibility badge tooltip; total ratings, then the count of each rating",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Оценки с таких же или менее мощных Mac, всего %lld: работает хорошо — %lld, есть проблемы — %lld, неиграбельна — %lld, не запускается — %lld."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "与你相同或更低配置 Mac 上的评分，共 %lld 条：运行良好 %lld，可玩但有问题 %lld，无法游玩 %lld，无法启动 %lld。"
-          }
-        }
-      }
-    },
-    "Requires Proton 11.0 (ARM64). GPTK uses a separate prefix. Back up local saves before switching." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нужен Proton 11.0 (ARM64). GPTK использует отдельный префикс. Перед переключением сделайте копию локальных сохранений."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "需要 Proton 11.0 (ARM64)。GPTK 使用独立前缀。切换前请备份本地存档。"
-          }
-        }
-      }
-    },
-    "Requires Rosetta and your own D3DMetal.framework from Apple. Only enable this for a trusted VM: games send graphics commands to a process on your Mac." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нужны Rosetta и ваша копия D3DMetal.framework от Apple. Включайте только для доверенной ВМ: игры отправляют графические команды процессу на вашем Mac."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "需要 Rosetta 和你从 Apple 获得的 D3DMetal.framework。游戏会向 Mac 上的进程发送图形命令，请仅为可信的虚拟机启用此功能。"
-          }
-        }
-      }
-    },
-    "Small" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Мелкий"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "小"
-          }
-        }
-      }
-    },
-    "SteamOS cursor size" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Размер курсора SteamOS"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SteamOS 光标大小"
-          }
-        }
-      }
-    },
-    "This build is missing the GPTK renderer." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "В этой сборке нет рендерера GPTK."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此版本缺少 GPTK 渲染器。"
-          }
-        }
-      }
-    },
-    "This chip" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Этот чип"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此芯片"
-          }
-        }
-      }
-    },
     "Allow DXMT (D3D11 on the Mac's Metal)" : {
       "localizations" : {
         "ru" : {
@@ -1509,6 +1008,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允许 DXMT（通过 Mac 的 Metal 运行 D3D11）"
+          }
+        }
+      }
+    },
+    "Allow GPTK (D3D11 and D3D12)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить GPTK (D3D11 и D3D12)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许 GPTK（D3D11 和 D3D12）"
           }
         }
       }
@@ -1658,6 +1173,22 @@
         }
       }
     },
+    "Asking Steam to start the game…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправляем Steam команду запуска…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在请求 Steam 启动游戏…"
+          }
+        }
+      }
+    },
     "Asking SteamOS for its logs (up to %lld s)…" : {
       "localizations" : {
         "ru" : {
@@ -1704,36 +1235,6 @@
             "value" : "最多每 6 小时向 GitHub（api.github.com）查询一次最新版本；仅发送应用版本号。"
           }
         }
-      }
-    },
-    "This game is already running in Steam." : {
-      "localizations" : {
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Игра уже запущена в Steam." } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "游戏已在 Steam 中运行。" } }
-      }
-    },
-    "Asking Steam to start the game…" : {
-      "localizations" : {
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Отправляем Steam команду запуска…" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在请求 Steam 启动游戏…" } }
-      }
-    },
-    "Could not start %@" : {
-      "localizations" : {
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Ошибка запуска: %@" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法启动“%@”" } }
-      }
-    },
-    "SteamOS is already running, but the open session didn’t confirm the request. Open the game from your Steam library, or quit that session and try the shortcut again." : {
-      "localizations" : {
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "SteamOS уже запущена в другом окне и не ответила на запрос ярлыка. Откройте игру там из библиотеки Steam или завершите работу SteamOS и снова нажмите на ярлык." } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "SteamOS 已在运行，但当前会话未确认启动请求。请从 Steam 库中打开游戏，或退出当前 SteamOS 会话后再次使用快捷方式。" } }
-      }
-    },
-    "SteamOS stopped before Steam could open the game. Open FX Steam Launcher, wait for Steam to start, then try the shortcut again." : {
-      "localizations" : {
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Загрузка SteamOS прервалась до запуска игры. Откройте FX Steam Launcher, дождитесь загрузки Steam и снова нажмите на ярлык." } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "游戏启动前 SteamOS 已停止运行。请打开 FX Steam Launcher，等待 Steam 启动后再使用快捷方式。" } }
       }
     },
     "At launch, shared games request recommendations using the Steam App ID, RAM, GPU cores and performance cores." : {
@@ -1944,22 +1445,6 @@
         }
       }
     },
-    "Average FPS from your saved sessions on each engine, excluding generated frames." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Средний FPS по сохранённым сеансам на каждом движке, без сгенерированных кадров."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按引擎统计本地保存的游戏会话的平均 FPS，不含生成的帧。"
-          }
-        }
-      }
-    },
     "Average FPS" : {
       "localizations" : {
         "ru" : {
@@ -1972,6 +1457,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "平均 FPS"
+          }
+        }
+      }
+    },
+    "Average FPS from your saved sessions on each engine, excluding generated frames." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Средний FPS по сохранённым сеансам на каждом движке, без сгенерированных кадров."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按引擎统计本地保存的游戏会话的平均 FPS，不含生成的帧。"
           }
         }
       }
@@ -2414,6 +1915,38 @@
         }
       }
     },
+    "Choose D3DMetal.framework" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите D3DMetal.framework"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 D3DMetal.framework"
+          }
+        }
+      }
+    },
+    "Choose DualSense or Automatic for passthrough." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для прямой передачи выберите DualSense или «Автоматически»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如需直通，请选择 DualSense 或“自动”。"
+          }
+        }
+      }
+    },
     "Choose Folder…" : {
       "localizations" : {
         "ru" : {
@@ -2426,6 +1959,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择文件夹…"
+          }
+        }
+      }
+    },
+    "Choose Framework…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбрать фреймворк…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择框架…"
           }
         }
       }
@@ -2474,6 +2023,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择你已有的 SteamOS 磁盘映像。它会被原地使用，不会被复制。"
+          }
+        }
+      }
+    },
+    "Choose a complete D3DMetal.framework from Apple’s Game Porting Toolkit." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите D3DMetal.framework со всеми файлами из комплекта Apple Game Porting Toolkit."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请从 Apple 的 Game Porting Toolkit 中选择完整的 D3DMetal.framework。"
+          }
+        }
+      }
+    },
+    "Choose a controller under a player to move it. Assignments last until disconnect." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Под номером игрока выберите геймпад. Назначение действует до отключения геймпада."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在玩家编号下选择要分配的控制器。分配在控制器断开连接前有效。"
           }
         }
       }
@@ -2914,6 +2495,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法回收磁盘空间"
+          }
+        }
+      }
+    },
+    "Could not start %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ошибка запуска: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法启动“%@”"
           }
         }
       }
@@ -4105,6 +3702,22 @@
         }
       }
     },
+    "Extra large" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Очень крупный"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超大"
+          }
+        }
+      }
+    },
     "Extracting Steam update" : {
       "localizations" : {
         "ru" : {
@@ -4469,18 +4082,114 @@
         }
       }
     },
-    "Resets the name, engine, recommendation, launch options, frame generation and mouse capture. Sessions, rating, sharing and shaders are kept." : {
+    "Frame generation" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сбросятся название, движок, рекомендация, параметры запуска, генерация кадров и захват мыши. Сеансы, оценка, настройки обмена статистикой и шейдеры сохранятся."
+            "value" : "Генерация кадров"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重置名称、引擎、推荐、启动选项、帧生成和鼠标捕获设置。保留会话、评价、共享设置和着色器。"
+            "value" : "帧生成"
+          }
+        }
+      }
+    },
+    "Frame generation is off in VR." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В VR генерация кадров выключена."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VR 中帧生成已关闭。"
+          }
+        }
+      }
+    },
+    "Frame generation is off: MetalFX could not start." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров не работает: MetalFX не запустился."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成未工作：MetalFX 无法启动。"
+          }
+        }
+      }
+    },
+    "Frame generation is off: the game draws %lld FPS, this screen has room for up to %lld." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров не работает: игра рисует %1$lld к/с, на этом экране есть место только для %2$lld."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成未工作：游戏绘制 %1$lld FPS，此屏幕最多容纳 %2$lld。"
+          }
+        }
+      }
+    },
+    "Frame generation is off: the game draws fewer than 8 FPS." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров не работает: игра рисует меньше 8 к/с."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成未工作：游戏绘制不足 8 FPS。"
+          }
+        }
+      }
+    },
+    "Frame generation is off: the game's picture format is not supported." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров не работает: формат картинки этой игры не поддерживается."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成未工作：不支持该游戏的画面格式。"
+          }
+        }
+      }
+    },
+    "Frame generation is on: the game draws %lld FPS, the screen shows %lld." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров включена: игра рисует %1$lld к/с, на экране %2$lld."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成已开启：游戏绘制 %1$lld FPS，屏幕显示 %2$lld。"
           }
         }
       }
@@ -4609,6 +4318,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "GPTK 已关闭。请在引擎设置中启用。"
+          }
+        }
+      }
+    },
+    "GPTK will stay off. %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPTK останется выключенным. %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPTK 将保持关闭。%@"
           }
         }
       }
@@ -4807,6 +4532,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "获取推荐"
+          }
+        }
+      }
+    },
+    "Get Recommendation also fetches ratings from Macs like yours or smaller." : {
+      "comment" : "Mac compatibility badge tooltip",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Получить рекомендацию» также загружает оценки с таких же или менее мощных Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“获取推荐”也会获取与你相同或更低配置 Mac 的评分。"
           }
         }
       }
@@ -5231,6 +4973,22 @@
         }
       }
     },
+    "Install Rosetta to use GPTK." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для работы GPTK установите Rosetta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请安装 Rosetta 以使用 GPTK。"
+          }
+        }
+      }
+    },
     "Install SteamOS" : {
       "localizations" : {
         "ru" : {
@@ -5455,6 +5213,23 @@
         }
       }
     },
+    "Known issues" : {
+      "comment" : "Mac compatibility badge",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Известные проблемы"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已知问题"
+          }
+        }
+      }
+    },
     "KosmicKrisp" : {
       "localizations" : {
         "ru" : {
@@ -5515,6 +5290,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "局域网 Remote Play"
+          }
+        }
+      }
+    },
+    "Large" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Крупный"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大"
+          }
+        }
+      }
+    },
+    "Last played: %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Последний запуск: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次游玩：%@"
           }
         }
       }
@@ -5903,6 +5710,22 @@
         }
       }
     },
+    "Medium" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Средний"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中"
+          }
+        }
+      }
+    },
     "Memory" : {
       "localizations" : {
         "ru" : {
@@ -5995,6 +5818,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Metal 性能 HUD"
+          }
+        }
+      }
+    },
+    "MetalFX frame generation requires macOS 26 or later and a supported GPU." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для генерации кадров MetalFX требуется macOS 26 или новее и совместимый графический процессор."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MetalFX 帧生成需要 macOS 26 或更高版本和受支持的 GPU。"
+          }
+        }
+      }
+    },
+    "MetalFX inserts one frame between game frames on all engines. On screens of 100 Hz and more the game is held to half the refresh rate; on slower ones it must stay below that itself. Adds input lag. Override this in each game’s settings." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MetalFX вставляет промежуточный кадр между кадрами игры на любом движке. На экранах от 100 Гц игра ограничивается половиной частоты экрана, на более медленных она сама должна укладываться в половину. Задержка ввода увеличится. В карточке игры можно задать своё значение."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MetalFX 在所有引擎的游戏中每两帧之间插入一帧。在 100 Hz 及以上的屏幕上，游戏会被限制为刷新率的一半；在较慢的屏幕上，游戏自身帧率必须不超过一半。会增加输入延迟。可在每个游戏的设置中单独更改。"
           }
         }
       }
@@ -6473,6 +6328,23 @@
         }
       }
     },
+    "No ratings from Macs like yours or smaller yet." : {
+      "comment" : "Mac compatibility badge tooltip",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "С таких же или менее мощных Mac оценок пока нет."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与你相同或更低配置的 Mac 上暂无评分。"
+          }
+        }
+      }
+    },
     "No recorded launches" : {
       "localizations" : {
         "ru" : {
@@ -6549,6 +6421,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "普通（20 毫秒）"
+          }
+        }
+      }
+    },
+    "Not Now" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не сейчас"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂不"
           }
         }
       }
@@ -6639,18 +6527,19 @@
         }
       }
     },
-    "MetalFX frame generation requires macOS 26 or later and a supported GPU." : {
+    "Not rated yet" : {
+      "comment" : "Mac compatibility badge",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Для генерации кадров MetalFX требуется macOS 26 или новее и совместимый графический процессор."
+            "value" : "Ещё не оценена"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "MetalFX 帧生成需要 macOS 26 或更高版本和受支持的 GPU。"
+            "value" : "尚未评分"
           }
         }
       }
@@ -6764,6 +6653,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "开"
+          }
+        }
+      }
+    },
+    "On the built-in display of MacBooks with a notch, the notch hides part of the full-screen picture and the picture covers the menu bar while the VM window has focus. Press Ctrl+Cmd+F to leave full screen. Changes take effect the next time you enter full screen." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На встроенном экране MacBook с вырезом вырез закрывает часть полноэкранного изображения. Пока окно ВМ в фокусе, изображение закрывает строку меню. Для выхода из полноэкранного режима нажмите Ctrl+Cmd+F. Изменения вступят в силу при следующем входе в полноэкранный режим."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在带刘海的 MacBook 内建显示屏上，刘海会遮住全屏画面的一部分；虚拟机窗口处于焦点时，画面会盖住菜单栏。按 Ctrl+Cmd+F 退出全屏。更改将在下次进入全屏时生效。"
           }
         }
       }
@@ -7409,6 +7314,23 @@
         }
       }
     },
+    "Ratings from Macs like yours or smaller, %lld in all: runs well %lld, playable with issues %lld, unplayable %lld, does not start %lld." : {
+      "comment" : "Mac compatibility badge tooltip; total ratings, then the count of each rating",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оценки с таких же или менее мощных Mac, всего %lld: работает хорошо — %lld, есть проблемы — %lld, неиграбельна — %lld, не запускается — %lld."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与你相同或更低配置 Mac 上的评分，共 %lld 条：运行良好 %lld，可玩但有问题 %lld，无法游玩 %lld，无法启动 %lld。"
+          }
+        }
+      }
+    },
     "Raw GPT disk image (e.g. steamos.img). It stays where it is." : {
       "localizations" : {
         "ru" : {
@@ -7890,6 +7812,38 @@
         }
       }
     },
+    "Requires Proton 11.0 (ARM64). GPTK uses a separate prefix. Back up local saves before switching." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нужен Proton 11.0 (ARM64). GPTK использует отдельный префикс. Перед переключением сделайте копию локальных сохранений."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要 Proton 11.0 (ARM64)。GPTK 使用独立前缀。切换前请备份本地存档。"
+          }
+        }
+      }
+    },
+    "Requires Rosetta and your own D3DMetal.framework from Apple. Only enable this for a trusted VM: games send graphics commands to a process on your Mac." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нужны Rosetta и ваша копия D3DMetal.framework от Apple. Включайте только для доверенной ВМ: игры отправляют графические команды процессу на вашем Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要 Rosetta 和你从 Apple 获得的 D3DMetal.framework。游戏会向 Mac 上的进程发送图形命令，请仅为可信的虚拟机启用此功能。"
+          }
+        }
+      }
+    },
     "Reset" : {
       "localizations" : {
         "ru" : {
@@ -7966,6 +7920,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重置游戏设置…"
+          }
+        }
+      }
+    },
+    "Resets the name, engine, recommendation, launch options, frame generation and mouse capture. Sessions, rating, sharing and shaders are kept." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбросятся название, движок, рекомендация, параметры запуска, генерация кадров и захват мыши. Сеансы, оценка, настройки обмена статистикой и шейдеры сохранятся."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置名称、引擎、推荐、启动选项、帧生成和鼠标捕获设置。保留会话、评价、共享设置和着色器。"
           }
         }
       }
@@ -9219,6 +9189,22 @@
         }
       }
     },
+    "Small" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Мелкий"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小"
+          }
+        }
+      }
+    },
     "So the developers can reply. Remembered on this Mac." : {
       "localizations" : {
         "ru" : {
@@ -9652,6 +9638,38 @@
         }
       }
     },
+    "Steam cannot start without free space. Grow the disk to make room; your games and saves stay." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam не может запуститься без свободного места. Увеличьте диск: игры и сохранения останутся."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有可用空间，Steam 无法启动。请扩展磁盘；游戏和存档会保留。"
+          }
+        }
+      }
+    },
+    "Steam cannot start. Grow the disk to make room." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam не может запуститься. Увеличьте диск, чтобы освободить место."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 无法启动。请扩展磁盘以腾出空间。"
+          }
+        }
+      }
+    },
     "Steam client" : {
       "localizations" : {
         "ru" : {
@@ -9866,6 +9884,22 @@
         }
       }
     },
+    "SteamOS cursor size" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Размер курсора SteamOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS 光标大小"
+          }
+        }
+      }
+    },
     "SteamOS disk could not be grown" : {
       "localizations" : {
         "ru" : {
@@ -9990,6 +10024,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SteamOS 已在运行"
+          }
+        }
+      }
+    },
+    "SteamOS is already running, but the open session didn’t confirm the request. Open the game from your Steam library, or quit that session and try the shortcut again." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS уже запущена в другом окне и не ответила на запрос ярлыка. Откройте игру там из библиотеки Steam или завершите работу SteamOS и снова нажмите на ярлык."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS 已在运行，但当前会话未确认启动请求。请从 Steam 库中打开游戏，或退出当前 SteamOS 会话后再次使用快捷方式。"
           }
         }
       }
@@ -10199,6 +10249,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SteamOS 会正常关机，并使用新设置重新启动。"
+          }
+        }
+      }
+    },
+    "SteamOS stopped before Steam could open the game. Open FX Steam Launcher, wait for Steam to start, then try the shortcut again." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загрузка SteamOS прервалась до запуска игры. Откройте FX Steam Launcher, дождитесь загрузки Steam и снова нажмите на ярлык."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏启动前 SteamOS 已停止运行。请打开 FX Steam Launcher，等待 Steam 启动后再使用快捷方式。"
           }
         }
       }
@@ -10713,6 +10779,22 @@
         }
       }
     },
+    "The SteamOS disk is full" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Диск SteamOS заполнен"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS 磁盘已满"
+          }
+        }
+      }
+    },
     "The bundled libwmtr_host.dylib runs DXMT's Metal calls on the Mac. Choose another executor library only if you trust it." : {
       "localizations" : {
         "ru" : {
@@ -11221,6 +11303,38 @@
         }
       }
     },
+    "This build is missing the GPTK renderer." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этой сборке нет рендерера GPTK."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本缺少 GPTK 渲染器。"
+          }
+        }
+      }
+    },
+    "This chip" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот чип"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此芯片"
+          }
+        }
+      }
+    },
     "This controller needs Input Monitoring to pass through as itself. Enable FX Steam Launcher in Mac System Settings › Privacy & Security › Input Monitoring. If access is already enabled but the controller is still unavailable, restart the launcher." : {
       "localizations" : {
         "ru" : {
@@ -11282,6 +11396,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "这款游戏在这台 Mac 上还没有评分。"
+          }
+        }
+      }
+    },
+    "This game is already running in Steam." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игра уже запущена в Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏已在 Steam 中运行。"
           }
         }
       }
@@ -11597,22 +11727,6 @@
         }
       }
     },
-    "Use the area behind the notch in full screen" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Использовать область за вырезом в полноэкранном режиме"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全屏时使用刘海后方的区域"
-          }
-        }
-      }
-    },
     "Use the Mac's keyboard layouts in Desktop Mode" : {
       "localizations" : {
         "ru" : {
@@ -11641,6 +11755,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用 Mac 的时区和时钟格式"
+          }
+        }
+      }
+    },
+    "Use the area behind the notch in full screen" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать область за вырезом в полноэкранном режиме"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全屏时使用刘海后方的区域"
           }
         }
       }

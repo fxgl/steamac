@@ -1495,6 +1495,49 @@ private extension SettingsContext {
     }
 }
 
+extension SettingsContext {
+    /// Asks for the new size. The running VM's disk grows after a shutdown, then SteamOS starts again.
+    func growDisk(_ path: String) {
+        do {
+            let table = try GPT.read(path: path)
+            guard let home = table.entries.last, home.name == "home" else { throw OptionError("not a SteamOS disk", localized: String(localized: "not a SteamOS disk")) }
+            let current = Double(home.sectors * 512) / Double(1 << 30)
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Grow SteamOS Disk")
+            let running = diskPath == path && restart != nil
+            let capacity = String(format: "%.1f", current)
+            alert.informativeText = String(localized: "Games currently have \(capacity) GiB. Enter a larger home capacity in GiB (up to 4096). This never shrinks or deletes your disk. APFS / Mac OS Extended use space only as SteamOS writes; exFAT takes the full added size immediately and needs that much free space.")
+                + " " + (running ? String(localized: "SteamOS will shut down normally, the image will be enlarged while it is stopped, then restart.")
+                   : String(localized: "SteamOS must be stopped. The partition and filesystem grow on its next boot."))
+            let field = NSTextField(string: String(min(4096, Int(ceil(current)) + 64)))
+            field.frame = NSRect(x: 0, y: 0, width: 180, height: 24)
+            alert.accessoryView = field
+            alert.addButton(withTitle: running ? String(localized: "Grow and Restart") : String(localized: "Grow Disk"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard let size = Int(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                throw OptionError("enter a whole number of GiB", localized: String(localized: "enter a whole number of GiB"))
+            }
+            let request = try DiskGrower.request(path: path, homeGiB: size)
+            if running, let runDir = Supervisor.runDir {
+                try DiskGrower.queue(request, runDir: runDir)
+                restart?()
+            } else {
+                try DiskGrower.grow(request)
+                let done = NSAlert()
+                done.messageText = String(localized: "SteamOS disk enlarged")
+                done.informativeText = String(localized: "Start SteamOS to finish growing the home partition and filesystem.")
+                done.runModal()
+            }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "SteamOS disk could not be grown")
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
+    }
+}
+
 private struct SteamOSSettings: View {
     @EnvironmentObject var settings: LauncherSettings
     @EnvironmentObject var context: SettingsContext
@@ -1566,7 +1609,7 @@ private struct SteamOSSettings: View {
                             Button("Use Existing Disk…") { chooseDisk() }
                             Button("Use Default") { settings.diskImage = "" }.disabled(settings.diskImage.isEmpty)
                             Divider()
-                            Button("Grow Disk…") { growDisk() }.disabled(nextDisk == nil)
+                            Button("Grow Disk…") { if let nextDisk { context.growDisk(nextDisk) } }.disabled(nextDisk == nil)
                             Button("Shrink Disk…") { shrinkDisk() }.disabled(nextDisk == nil)
                         }.fixedSize()
                     }
@@ -1686,47 +1729,6 @@ private struct SteamOSSettings: View {
             Button("Reset", role: .destructive) { settings.resetAll() }
         } message: {
             Text("This also resets game profiles, mouse capture and the selected disk. The disk itself is not deleted.")
-        }
-    }
-
-    private func growDisk() {
-        guard let path = nextDisk else { return }
-        do {
-            let table = try GPT.read(path: path)
-            guard let home = table.entries.last, home.name == "home" else { throw OptionError("not a SteamOS disk", localized: String(localized: "not a SteamOS disk")) }
-            let current = Double(home.sectors * 512) / Double(1 << 30)
-            let alert = NSAlert()
-            alert.messageText = String(localized: "Grow SteamOS Disk")
-            let running = context.diskPath == path && context.restart != nil
-            let capacity = String(format: "%.1f", current)
-            alert.informativeText = String(localized: "Games currently have \(capacity) GiB. Enter a larger home capacity in GiB (up to 4096). This never shrinks or deletes your disk. APFS / Mac OS Extended use space only as SteamOS writes; exFAT takes the full added size immediately and needs that much free space.")
-                + " " + (running ? String(localized: "SteamOS will shut down normally, the image will be enlarged while it is stopped, then restart.")
-                   : String(localized: "SteamOS must be stopped. The partition and filesystem grow on its next boot."))
-            let field = NSTextField(string: String(min(4096, Int(ceil(current)) + 64)))
-            field.frame = NSRect(x: 0, y: 0, width: 180, height: 24)
-            alert.accessoryView = field
-            alert.addButton(withTitle: running ? String(localized: "Grow and Restart") : String(localized: "Grow Disk"))
-            alert.addButton(withTitle: String(localized: "Cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-            guard let size = Int(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                throw OptionError("enter a whole number of GiB", localized: String(localized: "enter a whole number of GiB"))
-            }
-            let request = try DiskGrower.request(path: path, homeGiB: size)
-            if running, let runDir = Supervisor.runDir {
-                try DiskGrower.queue(request, runDir: runDir)
-                context.restart?()
-            } else {
-                try DiskGrower.grow(request)
-                let done = NSAlert()
-                done.messageText = String(localized: "SteamOS disk enlarged")
-                done.informativeText = String(localized: "Start SteamOS to finish growing the home partition and filesystem.")
-                done.runModal()
-            }
-        } catch {
-            let alert = NSAlert()
-            alert.messageText = String(localized: "SteamOS disk could not be grown")
-            alert.informativeText = error.localizedDescription
-            alert.runModal()
         }
     }
 
