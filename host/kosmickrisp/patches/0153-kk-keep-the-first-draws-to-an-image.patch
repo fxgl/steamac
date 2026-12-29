@@ -1,0 +1,159 @@
+From: lex <lex@users.noreply.github.com>
+Subject: [PATCH] kk: keep the first draws to an image
+
+A draw whose program is not there yet is left out (0106), since 0151 without
+waiting for it at all. What every frame draws comes back. What an application
+draws once and keeps, a glyph atlas for example, is missing for good.
+
+Black Mesa's menu, drawn with Qt, had one letter left of its text on 1.14.0
+(M5 Max), minutes after its start and in its second session after the update.
+The text was there with MESA_KK_ASYNC_DRAWS=0, and later without it too, with
+the programs in the shader store. Which of its draws was lost was not traced.
+
+Which images are drawn once only shows later. So the draws of the first
+recording that draws to a color image wait for their programs. Renderings with
+a depth attachment do not: that is a scene, drawn again, and has most of a
+title's pipelines. Clears do not count as drawing. An image that an earlier
+recording drew to can still lack a draw that is not repeated.
+
+REPRO_CASE=pipeline-async: the first draw to an image was left out for good.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 119f434..0a93825 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -151,6 +151,11 @@ struct kk_rendering_state {
+    /* Render encoders of the rendering that pre_gfx work ended, 0 while each
+     * gets a Metal command buffer to run it in (cs_get_pre_gfx) */
+    uint32_t pre_gfx_splits;
++   /* The application drew in the rendering (kk_cmd_note_draw) */
++   bool drew;
++   /* Its draws may be the only ones an attachment ever gets: they wait for
++    * their programs (kk_cmd_may_leave_out) */
++   bool keep_draws;
+ };
+ 
+ /* Dirty tracking bits for state not tracked by vk_dynamic_graphics_state or
+diff --git a/src/kosmickrisp/vulkan/kk_image.h b/src/kosmickrisp/vulkan/kk_image.h
+index 7c7ca27..6a0f6f1 100644
+--- a/src/kosmickrisp/vulkan/kk_image.h
++++ b/src/kosmickrisp/vulkan/kk_image.h
+@@ -89,6 +89,10 @@ struct kk_image {
+ 
+    /* VK_IMAGE_CREATE_SPARSE_BINDING_BIT (single plane) */
+    struct kk_image_sparse sparse;
++
++   /* kk_cmd_buffer::order of the first recording that drew to the image, 0
++    * before (kk_cmd_note_draw) */
++   uint64_t first_draw_order;
+ };
+ 
+ #define kk_foreach_slice(ndx, image, subresource_member)                       \
+diff --git a/src/kosmickrisp/vulkan/kk_pipeline.c b/src/kosmickrisp/vulkan/kk_pipeline.c
+index 0abab3b..72a374d 100644
+--- a/src/kosmickrisp/vulkan/kk_pipeline.c
++++ b/src/kosmickrisp/vulkan/kk_pipeline.c
+@@ -25,6 +25,7 @@
+ #include "kk_debug.h"
+ #include "kk_device.h"
+ #include "kk_entrypoints.h"
++#include "kk_image_view.h"
+ #include "kk_shader.h"
+ #include "kk_task.h"
+ 
+@@ -806,6 +807,39 @@ kk_deferred_may_write(struct kk_deferred_pipeline *d)
+    return may_write;
+ }
+ 
++/* What every frame draws comes back once its program is there. An application
++ * may also draw to an image once and keep it, a glyph atlas for example: what
++ * was left out is then missing for good. Which it is only shows later, so the
++ * draws of the first recording that draws to a color image wait for their
++ * programs.
++ *
++ * Not with a depth attachment: that is a scene, drawn again, and has most of a
++ * title's pipelines. Clears do not count as drawing. */
++void
++kk_cmd_note_draw(struct kk_cmd_buffer *cmd)
++{
++   struct kk_rendering_state *render = &cmd->state.gfx.render;
++   render->drew = true;
++
++   bool first = false;
++   for (uint32_t i = 0; i < render->color_att_count; i++) {
++      const struct kk_attachment *att = &render->color_att[i];
++      struct kk_image_view *const views[] = {att->iview, att->resolve_iview};
++      for (uint32_t v = 0; v < ARRAY_SIZE(views); v++) {
++         if (views[v] == NULL)
++            continue;
++         struct kk_image *image =
++            container_of(views[v]->vk.image, struct kk_image, vk);
++         uint64_t order = p_atomic_read(&image->first_draw_order);
++         if (order == 0)
++            order = p_atomic_cmpxchg(&image->first_draw_order, 0, cmd->order);
++         first |= order == 0 || order == cmd->order;
++      }
++   }
++   render->keep_draws = first && render->depth_att.iview == NULL &&
++                        render->stencil_att.iview == NULL;
++}
++
+ bool
+ kk_cmd_bind_deferred(struct kk_cmd_buffer *cmd, VkPipelineBindPoint bind_point)
+ {
+diff --git a/src/kosmickrisp/vulkan/kk_pipeline.h b/src/kosmickrisp/vulkan/kk_pipeline.h
+index c18a6de..8b00961 100644
+--- a/src/kosmickrisp/vulkan/kk_pipeline.h
++++ b/src/kosmickrisp/vulkan/kk_pipeline.h
+@@ -19,11 +19,17 @@ bool kk_cmd_args_missing(struct kk_cmd_buffer *cmd,
+                          VkPipelineBindPoint bind_point, uint64_t addr,
+                          uint64_t size);
+ 
++/* The first draw of a rendering: whether its draws may be left out
++ * (kk_rendering_state::keep_draws) */
++void kk_cmd_note_draw(struct kk_cmd_buffer *cmd);
++
+ /* First thing in every draw and dispatch, before it looks at the shaders */
+ static inline bool
+ kk_cmd_has_gfx_pipeline(struct kk_cmd_buffer *cmd)
+ {
+    cmd->drew |= !cmd->meta_depth;
++   if (unlikely(!cmd->state.gfx.render.drew) && !cmd->meta_depth)
++      kk_cmd_note_draw(cmd);
+    return likely(cmd->state.gfx.deferred == NULL) ||
+           kk_cmd_bind_deferred(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 857c2bf..c10a480 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -3939,6 +3939,8 @@ kk_cmd_bind_compute_shader(struct kk_cmd_buffer *cmd, struct kk_shader *shader)
+  *   one), unless the later GPU commands that read their size from what it
+  *   writes can be left out with it (kk_stale_args.h). They hang the GPU with
+  *   whatever is there instead
++ * - the first draws to a color image: they may be the only ones it gets
++ *   (kk_cmd_note_draw)
+  * - other dispatches of a command buffer that has not rendered: readbacks,
+  *   uploads and gamescope's composite are consumed whole, once. What writes
+  *   the arguments of GPU commands in between frames is part of one */
+@@ -3948,7 +3950,8 @@ kk_cmd_may_leave_out(struct kk_cmd_buffer *cmd, bool compute,
+ {
+    const struct kk_device *dev = kk_cmd_buffer_device(cmd);
+    if (!dev->async_draws || cmd->meta_depth ||
+-       (compute && !dev->async_dispatches))
++       (compute ? !dev->async_dispatches
++                : cmd->state.gfx.render.keep_draws))
+       return false;
+    if (producer)
+       return kk_stale_args_known(
+@@ -3966,6 +3969,8 @@ kk_cmd_wait_reason(struct kk_cmd_buffer *cmd, bool compute, bool producer)
+    return !dev->async_draws ? "async off"
+           : cmd->meta_depth ? "meta"
+           : compute && !dev->async_dispatches ? "async dispatches off"
++          : !compute && cmd->state.gfx.render.keep_draws
++             ? "first draws to an image"
+           : !producer ? "before rendering"
+           : p_atomic_read(&dev->stale_args.unordered)
+              ? "possible indirect producer, frames out of order"

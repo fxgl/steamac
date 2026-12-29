@@ -627,3 +627,7 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              (0121; Boltgun: 5 s in the first frame of a level). Waits as before for sets updated
              after binding and for applications that submit command buffers out of order.
              REPRO_CASE=pipeline-async.
+  0153       steamac: the draws of the first recording that draws to a color image, without a depth
+             attachment, wait for their programs: an application may draw them only once, and
+             what was left out was missing for good (Black Mesa on 1.14.0: a menu without text).
+             REPRO_CASE=pipeline-async.

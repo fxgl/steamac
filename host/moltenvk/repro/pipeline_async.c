@@ -11,6 +11,9 @@
  *                                    frames submitted in another order than they were recorded.
  *                                    Else such a draw or dispatch is left out together with the indirect ones that
  *                                    read what it writes (Boltgun: 5 s in one frame of GPU particles).
+ *                                    The first draws to a color image without a depth attachment are there at once:
+ *                                    an application may draw them only once and keep the image. With one, or
+ *                                    in later command buffers, they are left out.
  *   pipeline_async <spv dir> sync    MESA_KK_ASYNC_DRAWS=0: the very first submission has every draw
  *
  * Both: with samplers in a set that can be updated after it is bound, the program compiled in advance is the one draws
@@ -41,6 +44,8 @@ static VkDescriptorSetLayout tex_layout, buf_layout;
 static VkPipelineLayout tex_pl, buf_pl;
 static VkCommandPool pool;
 static uint32_t salt;
+/* render_pass() and graphics() have a depth attachment */
+static bool with_depth;
 
 static double now_ms(void) { return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6; }
 
@@ -74,14 +79,20 @@ static VkPipelineLayout pipeline_layout(VkDescriptorSetLayout dsl)
 
 static VkRenderPass render_pass(void)
 {
-	VkAttachmentDescription a = { .format = VK_FORMAT_R8G8B8A8_UNORM, .samples = VK_SAMPLE_COUNT_1_BIT,
-		.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-		.finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL };
+	VkAttachmentDescription a[2] = {
+		{ .format = VK_FORMAT_R8G8B8A8_UNORM, .samples = VK_SAMPLE_COUNT_1_BIT,
+		  .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+		  .finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL },
+		{ .format = VK_FORMAT_D32_SFLOAT, .samples = VK_SAMPLE_COUNT_1_BIT,
+		  .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+		  .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL } };
 	VkAttachmentReference ref = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
-	VkSubpassDescription sub = { .colorAttachmentCount = 1, .pColorAttachments = &ref };
+	VkAttachmentReference depth_ref = { 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+	VkSubpassDescription sub = { .colorAttachmentCount = 1, .pColorAttachments = &ref,
+		.pDepthStencilAttachment = with_depth ? &depth_ref : NULL };
 	VkRenderPass rp;
-	CK(vkCreateRenderPass(dev, &(VkRenderPassCreateInfo){ VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1,
-		.pAttachments = &a, .subpassCount = 1, .pSubpasses = &sub }, NULL, &rp));
+	CK(vkCreateRenderPass(dev, &(VkRenderPassCreateInfo){ VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+		.attachmentCount = with_depth ? 2 : 1, .pAttachments = a, .subpassCount = 1, .pSubpasses = &sub }, NULL, &rp));
 	return rp;
 }
 
@@ -118,9 +129,10 @@ static VkPipeline graphics(const char *frag, VkDescriptorSetLayout dsl, uint32_t
 	VkPipelineColorBlendAttachmentState att = { .colorWriteMask = 0xf };
 	VkPipelineColorBlendStateCreateInfo cb = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
 		.attachmentCount = 1, .pAttachments = &att };
+	VkPipelineDepthStencilStateCreateInfo ds = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
 	VkGraphicsPipelineCreateInfo ci = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2,
 		.pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vp,
-		.pRasterizationState = &rs, .pMultisampleState = &ms_state, .pColorBlendState = &cb, .pDynamicState = &dyn,
+		.pRasterizationState = &rs, .pMultisampleState = &ms_state, .pDepthStencilState = &ds, .pColorBlendState = &cb, .pDynamicState = &dyn,
 		.layout = layout, .renderPass = rp };
 	VkPipeline p;
 	const double t = now_ms();
@@ -169,8 +181,10 @@ static uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags flags)
 
 static VkImageView image(uint32_t size, VkImageUsageFlags usage, VkImage *img)
 {
+	const bool depth = usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+	const VkFormat format = depth ? VK_FORMAT_D32_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM;
 	CK(vkCreateImage(dev, &(VkImageCreateInfo){ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-		.format = VK_FORMAT_R8G8B8A8_UNORM, .extent = { size, size, 1 }, .mipLevels = 1, .arrayLayers = 1,
+		.format = format, .extent = { size, size, 1 }, .mipLevels = 1, .arrayLayers = 1,
 		.samples = VK_SAMPLE_COUNT_1_BIT, .usage = usage }, NULL, img));
 	VkMemoryRequirements mr;
 	vkGetImageMemoryRequirements(dev, *img, &mr);
@@ -180,8 +194,8 @@ static VkImageView image(uint32_t size, VkImageUsageFlags usage, VkImage *img)
 	CK(vkBindImageMemory(dev, *img, mem, 0));
 	VkImageView v;
 	CK(vkCreateImageView(dev, &(VkImageViewCreateInfo){ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = *img,
-		.viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM,
-		.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } }, NULL, &v));
+		.viewType = VK_IMAGE_VIEW_TYPE_2D, .format = format,
+		.subresourceRange = { depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } }, NULL, &v));
 	return v;
 }
 
@@ -196,6 +210,25 @@ static void barrier(VkCommandBuffer cmd)
 	VkMemoryBarrier b = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
 		.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT };
 	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &b, 0, NULL, 0, NULL);
+}
+
+/* A command buffer with a draw */
+static void frame(VkCommandBuffer cmd, VkRenderPass rp, VkFramebuffer fb, VkPipeline p, VkDescriptorSet set)
+{
+	CK(vkBeginCommandBuffer(cmd, &(VkCommandBufferBeginInfo){ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+		.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT }));
+	vkCmdBeginRenderPass(cmd, &(VkRenderPassBeginInfo){ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp,
+		.framebuffer = fb, .renderArea.extent = { 1, 1 }, .clearValueCount = 1, .pClearValues =
+		&(VkClearValue){ .color.float32 = { 0, 0, 0, 0 } } }, VK_SUBPASS_CONTENTS_INLINE);
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tex_pl, 0, 1, &set, 0, NULL);
+	vkCmdSetViewport(cmd, 0, 1, &(VkViewport){ 0, 0, 1, 1, 0, 1 });
+	vkCmdPushConstants(cmd, tex_pl, VK_SHADER_STAGE_ALL, 0, 4, &(float){ 0 });
+	vkCmdDraw(cmd, 3, 1, 0, 0);
+	vkCmdEndRenderPass(cmd);
+	CK(vkEndCommandBuffer(cmd));
+	submit(cmd);
+	CK(vkQueueWaitIdle(queue));
 }
 
 int main(int argc, char **argv)
@@ -298,9 +331,17 @@ int main(int argc, char **argv)
 	submit(once);
 	CK(vkQueueWaitIdle(queue));
 
+	/* The target has been drawn to before: what is left out below is what every frame draws */
+	double ms;
+	{
+		VkPipeline q = graphics("frag", tex_layout, 24, &ms);
+		frame(once, rp, fb, q, sets[0]);
+		vkDestroyPipeline(dev, q, NULL);
+	}
+
 	/* 1. Creating returns at once */
 	VkPipeline p[PIPELINES];
-	double ms, longest = 0, sum = 0;
+	double longest = 0, sum = 0;
 	for (uint32_t i = 0; i < PIPELINES; i++) {
 		p[i] = graphics("frag", tex_layout, i, &ms);
 		sum += ms;
@@ -358,7 +399,62 @@ int main(int argc, char **argv)
 		REQUIRE(!async || longest < AT_ONCE_MS, "recording took %.1f ms", longest);
 	}
 
-	/* 3. A dispatch without rendering is read back: right at once (into a buffer that cannot have arguments) */
+	/* 3. A draw may be the only one an image ever gets. The first submission has the first draws to a color image without
+	 * depth, though their pipelines were just created, also after a pass that only cleared it; those of later command
+	 * buffers, and those with depth, are left out. map[32]: pixel */
+	for (unsigned step = 0; step < 4; step++) {
+		static const char *const names[] = { "first draw to an image", "first draw after a clear", "later draw",
+			"first draw with depth" };
+		const bool once_only = step < 2;
+		static VkFramebuffer dst_fb;
+		static VkImage dst;
+		static VkRenderPass dst_rp;
+		with_depth = step == 3;
+		if (step != 2) { /* 2: the image of 1 */
+			VkImage depth;
+			VkImageView views[2] = {
+				image(1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &dst) };
+			if (with_depth) views[1] = image(1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, &depth);
+			dst_rp = render_pass();
+			CK(vkCreateFramebuffer(dev, &(VkFramebufferCreateInfo){ VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+				.renderPass = dst_rp, .attachmentCount = with_depth ? 2 : 1, .pAttachments = views, .width = 1, .height = 1,
+				.layers = 1 }, NULL, &dst_fb));
+		}
+		VkPipeline q = VK_NULL_HANDLE;
+		map[32] = 0;
+		double took = 0;
+		for (unsigned draws = step == 1 ? 0 : 1; draws < 2; draws++) {
+			if (draws) q = graphics("frag", tex_layout, 20 + step, &ms);
+			const double t = now_ms();
+			CK(vkBeginCommandBuffer(once, &begin_once));
+			vkCmdBeginRenderPass(once, &(VkRenderPassBeginInfo){ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = dst_rp,
+				.framebuffer = dst_fb, .renderArea.extent = { 1, 1 }, .clearValueCount = 2, .pClearValues =
+				(VkClearValue[2]){ { .color.float32 = { 0, 0, 0, 0 } }, { .depthStencil.depth = 1 } } },
+				VK_SUBPASS_CONTENTS_INLINE);
+			if (draws) {
+				vkCmdBindPipeline(once, VK_PIPELINE_BIND_POINT_GRAPHICS, q);
+				vkCmdBindDescriptorSets(once, VK_PIPELINE_BIND_POINT_GRAPHICS, tex_pl, 0, 1, &sets[0], 0, NULL);
+				vkCmdSetViewport(once, 0, 1, &(VkViewport){ 0, 0, 1, 1, 0, 1 });
+				vkCmdPushConstants(once, tex_pl, VK_SHADER_STAGE_ALL, 0, 4, &(float){ 0 });
+				vkCmdDraw(once, 3, 1, 0, 0);
+			}
+			vkCmdEndRenderPass(once);
+			barrier(once);
+			vkCmdCopyImageToBuffer(once, dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &(VkBufferImageCopy){
+				.bufferOffset = 128, .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { 1, 1, 1 } });
+			barrier(once);
+			CK(vkEndCommandBuffer(once));
+			submit(once);
+			took = now_ms() - t;
+			CK(vkQueueWaitIdle(queue));
+		}
+		printf("     %s: %s; record and submit %.1f ms\n", names[step], map[32] ? "there" : "left out", took);
+		REQUIRE(map[32] || (async && !once_only), "%s: it was left out for good", names[step]);
+		REQUIRE(!async || once_only || took < AT_ONCE_MS, "%s: recording took %.1f ms", names[step], took);
+		vkDestroyPipeline(dev, q, NULL);
+	}
+	with_depth = false;
+	/* 4. A dispatch without rendering is read back: right at once (into a buffer that cannot have arguments) */
 	VkPipeline cs = compute(7, &ms);
 	REQUIRE(!async || ms < AT_ONCE_MS, "vkCreateComputePipelines took %.1f ms", ms);
 	CK(vkBeginCommandBuffer(once, &begin_once));
@@ -372,11 +468,13 @@ int main(int argc, char **argv)
 	CK(vkQueueWaitIdle(queue));
 	REQUIRE(map[0] == 42 && map[1] == 7, "dispatch wrote %u, %u", map[0], map[1]);
 
-	/* 4. A draw that writes an indirect draw's arguments: the indirect draw must have them, or be left out with it. Same
+	/* 5. A draw that writes an indirect draw's arguments: the indirect draw must have them, or be left out with it. Same
 	 * for a dispatch. The buffer has arguments of an earlier frame, which count
 	 * the instances (or groups) double: nothing may run with those. */
 	VkPipeline writers[2], producers[2];
 	for (unsigned step = 0; step < 2; step++) {
+		/* The driver leaves these out only between frames, and the wait above may have taken over a second */
+		frame(once, rp, fb, p[0], sets[0]);
 		/* Frames in order; a command buffer submitted before one that began earlier */
 		if (step) {
 			for (unsigned i = 0; i < 2; i++) {
@@ -485,7 +583,7 @@ int main(int argc, char **argv)
 		REQUIRE(!leaves_out || longest < AT_ONCE_MS, "recording took %.1f ms", longest);
 	}
 
-	/* 5. A set that can be updated after it is bound (DXVK's samplers) may get a sampler with a min/max reduction, which
+	/* 6. A set that can be updated after it is bound (DXVK's samplers) may get a sampler with a min/max reduction, which
 	 * M1 and M2 emulate in a program of its own: that is the one to compile in advance. Once nothing compiles any more,
 	 * the first frame has the draw. */
 	{
@@ -548,7 +646,7 @@ int main(int argc, char **argv)
 		vkDestroyDescriptorSetLayout(dev, uab_layout, NULL);
 	}
 
-	/* 6. Destroyed while they are created, by the application and with the device */
+	/* 7. Destroyed while they are created, by the application and with the device */
 	for (uint32_t i = 0; i < 24; i++) {
 		VkPipeline q = i % 6 == 5 ? compute(100 + i, &ms) : graphics("frag", tex_layout, 8 + i % 20, &ms);
 		REQUIRE(!async || ms < AT_ONCE_MS, "creation %u took %.1f ms", i, ms);
