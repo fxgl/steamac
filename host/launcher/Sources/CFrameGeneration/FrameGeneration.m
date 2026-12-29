@@ -43,6 +43,19 @@ enum { MAX_IN_FLIGHT = 3 };
 // How long a game may outrun the screen before its frames go out untouched.
 static const double TOO_FAST_GRACE = 0.5;
 
+@class FXFrameGenerator;
+
+// What a DXMT game draws into instead of a drawable. A layer has three, and a game keeps its own from encoding until the
+// GPU has drawn the frame: Boltgun left none for the generated frames, and lost half of its real ones waiting.
+API_AVAILABLE(macos(26.0))
+@interface FXFrame : NSObject <FXFrameStandIn> {
+@public
+    FXFrameGenerator *generator;
+    id<MTLTexture> texture;
+    CAMetalLayer *layer;
+}
+@end
+
 API_AVAILABLE(macos(26.0))
 @interface FXFrameGenerator : NSObject <FXFramePresenting> {
 @public
@@ -59,7 +72,7 @@ API_AVAILABLE(macos(26.0))
     atomic_bool paced; // the frames can be interpolated: hold the game to the cap
     double nextStart;  // the cap's schedule, of the one thread that waits for it
     atomic_uint ready; // finished by the GPU and waiting for the worker
-    atomic_uint submissions, generatedFrames; // since the last status
+    atomic_uint submissions, generatedFrames, realFrames; // since the last status
     atomic_int refusal; // FXFrameGenState
     double statusTime;
     atomic_uint refreshHz;
@@ -71,6 +84,9 @@ API_AVAILABLE(macos(26.0))
     id<MTLTexture> snapshots[MAX_IN_FLIGHT + 1]; // and the previous frame
     unsigned snapshotIndex;
     id<MTLTexture> previous;
+    FXFrame *previousFrame; // if the game drew it into one
+    NSMutableArray<id<MTLTexture>> *spare; // of released frames, guarded by slots
+    atomic_bool taking;     // the last frame was taken: give the game frames, not drawables
     double previousTime, lastShown;
     unsigned previousRevision;
 
@@ -80,11 +96,53 @@ API_AVAILABLE(macos(26.0))
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)device window:(NSWindow *)window;
 - (void)waitForSlot;
-- (FXFrameGenResult)capture:(id<MTLTexture>)image buffer:(id<MTLCommandBuffer>)buffer layer:(CAMetalLayer *)layer
+- (void)recycle:(id<MTLTexture>)texture;
+- (FXFrameGenResult)capture:(id<MTLTexture>)image frame:(FXFrame *)frame buffer:(id<MTLCommandBuffer>)buffer layer:(CAMetalLayer *)layer
        duration:(double)duration draw:(void (NS_NOESCAPE ^)(id<MTLTexture>))draw presented:(void (^)(double))presented;
 @end
 
+@implementation FXFrame
+- (id<MTLTexture>)texture { return texture; }
+- (CAMetalLayer *)layer { return layer; }
+- (id<FXFramePresenting>)frameGenerator { return generator; }
+- (NSUInteger)drawableID { return 0; }
+- (CFTimeInterval)presentedTime { return 0; }
+// Only the generator shows it.
+- (void)present {}
+- (void)presentAtTime:(CFTimeInterval)time {}
+- (void)presentAfterMinimumDuration:(CFTimeInterval)duration {}
+- (void)addPresentedHandler:(MTLDrawablePresentedHandler)handler {}
+- (void)dealloc { [generator recycle:texture]; }
+@end
+
 @implementation FXFrameGenerator
+
+- (nullable id<CAMetalDrawable>)nextFrame:(CAMetalLayer *)layer {
+    if (!atomic_load(&taking) || atomic_load(&detached)) return nil;
+    MTLPixelFormat format = layer.pixelFormat;
+    NSUInteger width = layer.drawableSize.width, height = layer.drawableSize.height;
+    FXFrame *frame = [FXFrame new];
+    [slots lock];
+    while (!frame->texture && spare.count) {
+        id<MTLTexture> last = spare.lastObject;
+        [spare removeLastObject];
+        if (last.pixelFormat == format && last.width == width && last.height == height) frame->texture = last;
+    }
+    [slots unlock];
+    if (!frame->texture) frame->texture = texture(queue.device, format, width, height,
+                                                  MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget);
+    if (!frame->texture) return nil;
+    frame->generator = self;
+    frame->layer = layer;
+    return frame;
+}
+
+- (void)recycle:(id<MTLTexture>)texture {
+    if (!texture || atomic_load(&detached)) return;
+    [slots lock];
+    [spare addObject:texture];
+    [slots unlock];
+}
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device window:(NSWindow *)window {
     if ((self = [super init])) {
@@ -102,6 +160,9 @@ API_AVAILABLE(macos(26.0))
         atomic_init(&ready, 0);
         atomic_init(&submissions, 0);
         atomic_init(&generatedFrames, 0);
+        atomic_init(&realFrames, 0);
+        atomic_init(&taking, false);
+        spare = [NSMutableArray new];
         atomic_init(&refusal, FXFrameGenStateIdle);
         statusTime = CACurrentMediaTime();
         if (!queue) return nil;
@@ -153,7 +214,9 @@ API_AVAILABLE(macos(26.0))
 - (FXFrameGenStatus)status {
     double now = CACurrentMediaTime(), hz = atomic_load(&refreshHz);
     unsigned frames = atomic_exchange(&submissions, 0), generated = atomic_exchange(&generatedFrames, 0);
-    FXFrameGenStatus status = { FXFrameGenStateIdle, frames / fmax(now - statusTime, 0.001), hz / 2 };
+    unsigned real = atomic_exchange(&realFrames, 0);
+    double elapsed = fmax(now - statusTime, 0.001);
+    FXFrameGenStatus status = { FXFrameGenStateIdle, frames / elapsed, (real + generated) / elapsed, hz / 2 };
     statusTime = now;
     if (generated) status.state = FXFrameGenStateOn;
     else if (frames) {
@@ -212,7 +275,7 @@ API_AVAILABLE(macos(26.0))
     [slots unlock];
 }
 
-- (FXFrameGenResult)capture:(id<MTLTexture>)image buffer:(id<MTLCommandBuffer>)buffer layer:(CAMetalLayer *)layer
+- (FXFrameGenResult)capture:(id<MTLTexture>)image frame:(FXFrame *)frame buffer:(id<MTLCommandBuffer>)buffer layer:(CAMetalLayer *)layer
        duration:(double)duration draw:(void (NS_NOESCAPE ^)(id<MTLTexture>))draw presented:(void (^)(double))presented {
     if (atomic_load(&detached) || layer.hidden) return [self refuse:FXFrameGenStateIdle];
     // A 10-bit swap chain keeps its format when it turns HDR10: do not mix the two encodings.
@@ -237,8 +300,8 @@ API_AVAILABLE(macos(26.0))
     if (![self accept:period at:now]) return [self refuse:FXFrameGenStateTooFast];
     if (atomic_load(&refusal) != FXFrameGenStateFailed) atomic_store(&refusal, FXFrameGenStateIdle);
     if (![self takeSlot]) return FXFrameGenResultBusy;
-    id<MTLTexture> snapshot = [self snapshotForFormat:layer.pixelFormat width:width height:height];
-    if (!snapshot || (image && !copyTexture(buffer, image, snapshot))) {
+    id<MTLTexture> snapshot = frame ? image : [self snapshotForFormat:layer.pixelFormat width:width height:height];
+    if (!snapshot || (image && !frame && !copyTexture(buffer, image, snapshot))) {
         [self releaseSlot];
         return [self refuse:FXFrameGenStateFailed];
     }
@@ -248,11 +311,18 @@ API_AVAILABLE(macos(26.0))
         dispatch_async(self->worker, ^{
             @autoreleasepool {
                 atomic_fetch_sub(&self->ready, 1);
-                if (finished.status == MTLCommandBufferStatusCompleted && atomic_load(&self->revision) == ticket)
+                FXFrame *read = self->previousFrame; // by the interpolation below
+                if (finished.status == MTLCommandBufferStatusCompleted && atomic_load(&self->revision) == ticket) {
+                    self->previousFrame = frame;
                     [self showFrame:snapshot layer:layer time:now period:period duration:duration revision:ticket presented:presented];
+                }
                 // The game captures on a different Metal queue and can re-use a snapshot: not before the GPU has
                 // read it. The worker does not wait for that, the next frame may be due.
-                dispatch_group_notify(self->reads, self->releases, ^{ [self releaseSlot]; });
+                dispatch_group_notify(self->reads, self->releases, ^{
+                    (void)read;
+                    (void)frame;
+                    [self releaseSlot];
+                });
                 self->reads = dispatch_group_create();
             }
         });
@@ -361,7 +431,7 @@ API_AVAILABLE(macos(26.0))
         [buffer presentDrawable:drawable];
         [self commit:buffer];
     }
-    if (generated) atomic_fetch_add(&generatedFrames, 1);
+    atomic_fetch_add(generated ? &generatedFrames : &realFrames, 1);
 }
 
 - (void)showFrame:(id<MTLTexture>)current layer:(CAMetalLayer *)layer time:(double)time period:(double)period
@@ -392,14 +462,16 @@ API_AVAILABLE(macos(26.0))
 - (BOOL)submitDrawable:(id<CAMetalDrawable>)drawable buffer:(id<MTLCommandBuffer>)buffer
               duration:(double)duration bypass:(BOOL)bypass {
     CAMetalLayer *layer = drawable.layer;
+    FXFrame *frame = [drawable isKindOfClass:FXFrame.class] ? (FXFrame *)drawable : nil;
     [self frameArrived];
     if (bypass) atomic_fetch_add(&submissions, 1);
     FXFrameGenResult result = bypass ? [self refuse:FXFrameGenStateBypassed] :
-        [self capture:drawable.texture buffer:buffer layer:layer duration:duration draw:nil presented:nil];
+        [self capture:drawable.texture frame:frame buffer:buffer layer:layer duration:duration draw:nil presented:nil];
     // waitForSlot already waited: the GPU is several frames behind. Skip this frame, the next one replaces it;
     // presenting it natively would overtake the two in the queue.
     if (result == FXFrameGenResultBusy) return YES;
     BOOL taken = result == FXFrameGenResultTaken;
+    atomic_store(&taking, taken);
     if (!taken) atomic_fetch_add(&revision, 1);
     // DXMT normally uses two drawables; only interpolation needs a third.
     NSUInteger count = taken ? 3 : ownDrawables;
@@ -407,6 +479,12 @@ API_AVAILABLE(macos(26.0))
         @synchronized (self) {
             if (!atomic_load(&detached)) layer.maximumDrawableCount = count;
         }
+    }
+    if (!taken && frame) { // generation has just ended: show this one as the game would have
+        id<CAMetalDrawable> native = [layer nextDrawable];
+        if (native && !native.texture.framebufferOnly && copyTexture(buffer, frame->texture, native.texture))
+            [buffer presentDrawable:native];
+        return YES;
     }
     return taken;
 }
@@ -467,7 +545,7 @@ FXFrameGenResult fx_framegen_scanout(CAMetalLayer *layer, id<MTLCommandBuffer> b
     if (@available(macOS 26, *)) {
         FXFrameGenerator *state = (FXFrameGenerator *)fx_framegen_for_layer(layer);
         if (!state) return FXFrameGenResultRefused;
-        FXFrameGenResult result = [state capture:nil buffer:buffer layer:layer duration:duration draw:draw presented:presented];
+        FXFrameGenResult result = [state capture:nil frame:nil buffer:buffer layer:layer duration:duration draw:draw presented:presented];
         if (result != FXFrameGenResultBusy) [state scanoutSubmitted];
         if (result == FXFrameGenResultRefused) atomic_fetch_add(&state->revision, 1);
         return result;

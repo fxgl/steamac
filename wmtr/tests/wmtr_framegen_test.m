@@ -46,7 +46,7 @@ static BOOL submitScene(CAMetalLayer *layer, id<MTLCommandQueue> queue, SceneFra
     @autoreleasepool {
         id<FXFramePresenting> generator = fx_framegen_for_layer(layer);
         [generator waitForSlot];
-        id<CAMetalDrawable> drawable = [layer nextDrawable];
+        id<CAMetalDrawable> drawable = [generator nextFrame:layer] ?: [layer nextDrawable];
         assert(drawable);
         id<MTLCommandBuffer> cb = [queue commandBuffer];
         [Scene.shared draw:frame into:drawable.texture buffer:cb];
@@ -103,8 +103,24 @@ static void testUnevenGame(void) {
     [window orderOut:nil];
 }
 
-// Command buffers of about 18 ms of GPU time, mostly pixels: a game that keeps the GPU busy.
-static id<MTLCommandBuffer> (^busyWork(id<MTLCommandQueue> queue))(void) {
+// What the generator puts on the screen, seen from its own queue right after it commits a present.
+static void (^onPresent)(id<MTLTexture> image, BOOL generated, id<MTLCommandQueue> queue);
+static void (*presentFrame)(id, SEL, id<MTLTexture>, CAMetalLayer *, double, BOOL, unsigned, id);
+static void observedPresent(id self, SEL cmd, id<MTLTexture> image, CAMetalLayer *layer, double time, BOOL generated,
+                            unsigned ticket, id presented) {
+    presentFrame(self, cmd, image, layer, time, generated, ticket, presented);
+    if (onPresent) onPresent(image, generated, object_getIvar(self, class_getInstanceVariable([self class], "queue")));
+}
+static void observePresents(void) {
+    if (presentFrame) return;
+    Method method = class_getInstanceMethod(NSClassFromString(@"FXFrameGenerator"),
+        NSSelectorFromString(@"present:layer:time:generated:revision:presented:"));
+    assert(method);
+    presentFrame = (void *)method_setImplementation(method, (IMP)observedPresent);
+}
+
+// Command buffers of about so many ms of GPU time, mostly pixels: a game that keeps the GPU busy.
+static id<MTLCommandBuffer> (^busyWork(id<MTLCommandQueue> queue, double wanted))(void) {
     id<MTLDevice> device = queue.device;
     id<MTLLibrary> library = [device newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal;"
         "vertex float4 corner(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }"
@@ -142,7 +158,7 @@ static id<MTLCommandBuffer> (^busyWork(id<MTLCommandQueue> queue))(void) {
         [cb commit];
         [cb waitUntilCompleted];
         double ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000;
-        loops = (uint32_t)fmin(fmax(loops * 18 / fmax(ms, 0.1), 10), 1e6);
+        loops = (uint32_t)fmin(fmax(loops * wanted / fmax(ms, 0.1), 10), 1e6);
     }
     return work;
 }
@@ -153,7 +169,7 @@ static double busyRate(BOOL generate) {
     CAMetalLayer *layer = testLayer(&window, MTLPixelFormatBGRA8Unorm);
     if (!generate) fx_framegen_configure(layer, nil, 0);
     id<MTLCommandQueue> queue = [layer.device newCommandQueue];
-    id<MTLCommandBuffer> (^work)(void) = busyWork(queue);
+    id<MTLCommandBuffer> (^work)(void) = busyWork(queue, 18);
     dispatch_semaphore_t ahead = dispatch_semaphore_create(2);
     unsigned frames = 0;
     double from = 0;
@@ -169,6 +185,67 @@ static double busyRate(BOOL generate) {
     if (generate) assert(fx_framegen_status(layer).state == FXFrameGenStateOn);
     [window orderOut:nil];
     return rate;
+}
+
+// A DXMT game that could draw 90 fps (Boltgun): it takes its drawable early and keeps it until the GPU has drawn the
+// frame, up to three frames ahead. Held to 60, the screen must still get 120.
+static void testLoadedGame(void) {
+    NSWindow *window;
+    CAMetalLayer *layer = testLayer(&window, MTLPixelFormatRGB10A2Unorm);
+    double cap = fx_framegen_cap(window.screen.maximumFramesPerSecond);
+    if (!cap) return;
+    observePresents();
+    static atomic_uint made, real;
+    onPresent = ^(id<MTLTexture> image, BOOL generated, id<MTLCommandQueue> its) { atomic_fetch_add(generated ? &made : &real, 1); };
+    id<MTLCommandQueue> queue = [layer.device newCommandQueue];
+    id<MTLCommandBuffer> (^work)(void) = busyWork(queue, 11);
+    dispatch_semaphore_t ahead = dispatch_semaphore_create(3);
+    BOOL counted = NO;
+    unsigned n = 0;
+    for (double start = CACurrentMediaTime(), now; (now = CACurrentMediaTime()) < start + 3;) @autoreleasepool {
+        if (!counted && now > start + 1) { counted = YES; atomic_store(&made, 0); atomic_store(&real, 0); }
+        dispatch_semaphore_wait(ahead, DISPATCH_TIME_FOREVER);
+        id<FXFramePresenting> generator = fx_framegen_for_layer(layer);
+        [generator waitForSlot];
+        id<CAMetalDrawable> drawable = [generator nextFrame:layer] ?: [layer nextDrawable];
+        assert(drawable);
+        id<MTLCommandBuffer> cb = work();
+        [Scene.shared draw:sceneFrame(n++, 12) into:drawable.texture buffer:cb];
+        if (![generator submitDrawable:drawable buffer:cb duration:0 bypass:NO]) [cb presentDrawable:drawable];
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { dispatch_semaphore_signal(ahead); }];
+        [cb commit];
+        [[NSRunLoop currentRunLoop] runUntilDate:NSDate.date];
+    }
+    onPresent = nil;
+    double reals = atomic_load(&real) / 2.0, generated = atomic_load(&made) / 2.0;
+    fprintf(stderr, "loaded game: %.0f real and %.0f generated frames a second\n", reals, generated);
+    assert(reals > cap * 0.8 && generated > cap * 0.8);
+    [window orderOut:nil];
+}
+
+// Generation turned off, or the picture resized, while the game draws into a frame of the generator's: that frame still
+// reaches the screen or is dropped, and the next one is a drawable again.
+static void testStandIn(void) {
+    NSWindow *window;
+    CAMetalLayer *layer = testLayer(&window, MTLPixelFormatBGRA8Unorm);
+    id<MTLCommandQueue> queue = [layer.device newCommandQueue];
+    assert(![fx_framegen_for_layer(layer) nextFrame:layer]); // nothing taken yet
+    for (int change = 0; change < 3; ++change) {
+        for (unsigned i = 0; i < 20; ++i) gameFrame(layer, queue, i);
+        id<CAMetalDrawable> frame = [fx_framegen_for_layer(layer) nextFrame:layer];
+        assert(frame && ![frame isKindOfClass:NSClassFromString(@"CAMetalDrawable")] && frame.texture.width == layer.drawableSize.width);
+        id<MTLCommandBuffer> cb = [queue commandBuffer];
+        [Scene.shared draw:sceneFrame(20, 12) into:frame.texture buffer:cb];
+        if (change == 0) fx_framegen_configure(layer, nil, 0);
+        if (change == 1) layer.drawableSize = CGSizeMake(800, 450);
+        assert([fx_framegen_for_drawable(frame) submitDrawable:frame buffer:cb duration:0 bypass:change == 2]);
+        [cb commit];
+        [cb waitUntilCompleted];
+        assert(cb.status == MTLCommandBufferStatusCompleted);
+        if (change != 1) assert(![fx_framegen_for_layer(layer) nextFrame:layer]);
+        if (change == 0) fx_framegen_configure(layer, window, 42);
+    }
+    [window orderOut:nil];
 }
 
 static void testBusyGame(void) {
@@ -189,7 +266,7 @@ static void testBusyScanout(void) {
     fx_framegen_configure(layer, window, 42);
     assert(!layer.displaySyncEnabled);
     id<MTLCommandQueue> game = [layer.device newCommandQueue], launcher = [layer.device newCommandQueue];
-    id<MTLCommandBuffer> (^work)(void) = busyWork(game);
+    id<MTLCommandBuffer> (^work)(void) = busyWork(game, 18);
     __block atomic_uint flushed = 0;
     __block atomic_bool stop = false;
     atomic_uint *flushes = &flushed;
@@ -265,22 +342,6 @@ static void testRefusedFormat(void) {
     for (unsigned i = 0; i < 10; ++i) assert(!gameFrame(layer, queue, i));
     assert(fx_framegen_status(layer).state == FXFrameGenStateFormat);
     [window orderOut:nil];
-}
-
-// What the generator puts on the screen, seen from its own queue right after it commits a present.
-static void (^onPresent)(id<MTLTexture> image, BOOL generated, id<MTLCommandQueue> queue);
-static void (*presentFrame)(id, SEL, id<MTLTexture>, CAMetalLayer *, double, BOOL, unsigned, id);
-static void observedPresent(id self, SEL cmd, id<MTLTexture> image, CAMetalLayer *layer, double time, BOOL generated,
-                            unsigned ticket, id presented) {
-    presentFrame(self, cmd, image, layer, time, generated, ticket, presented);
-    if (onPresent) onPresent(image, generated, object_getIvar(self, class_getInstanceVariable([self class], "queue")));
-}
-static void observePresents(void) {
-    if (presentFrame) return;
-    Method method = class_getInstanceMethod(NSClassFromString(@"FXFrameGenerator"),
-        NSSelectorFromString(@"present:layer:time:generated:revision:presented:"));
-    assert(method);
-    presentFrame = (void *)method_setImplementation(method, (IMP)observedPresent);
 }
 
 enum { SCENE_W = 1280, SCENE_H = 720, AROUND_HUD = REGIONS, AROUND_OBJECTS, AREAS };
@@ -631,10 +692,11 @@ int main(int argc, const char *argv[]) {
         testCadence();
         if (argc < 2) return 0;
         NSString *mode = @(argv[1]);
-        if (![@[@"window", @"scanout", @"artifacts", @"watch"] containsObject:mode]) return 0;
+        if (![@[@"window", @"scanout", @"loaded", @"artifacts", @"watch"] containsObject:mode]) return 0;
         if (@available(macOS 26, *)) {
             id<MTLDevice> device = MTLCreateSystemDefaultDevice();
             if (![MTLFXFrameInterpolatorDescriptor supportsDevice:device]) return 77;
+            if ([mode isEqual:@"loaded"]) { testLoadedGame(); return 0; }
             if ([mode isEqual:@"watch"]) { watch(); return 0; }
             if ([mode isEqual:@"artifacts"]) {
                 if (argc < 3) { fprintf(stderr, "usage: artifacts DIR [bgra8|rgb10|pq|float]\n"); return 2; }
@@ -655,6 +717,8 @@ int main(int argc, const char *argv[]) {
             testFastGame();
             testUnevenGame();
             testBusyGame();
+            testLoadedGame();
+            testStandIn();
             testRefusedFormat();
             return 0;
         }

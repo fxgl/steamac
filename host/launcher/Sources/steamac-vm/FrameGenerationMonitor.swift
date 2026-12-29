@@ -10,7 +10,7 @@ final class FrameGenerationMonitor: ObservableObject {
     var onProblem: ((String) -> Void)?
     private var candidate = FXFrameGenState.idle
     private var seen = 0
-    private var reported = FXFrameGenState.idle
+    private var reported: (state: FXFrameGenState, full: Bool) = (.idle, false)
     /// Loading screens and engine changes pass through several states.
     private static let settle = 3
 
@@ -23,15 +23,20 @@ final class FrameGenerationMonitor: ObservableObject {
         guard seen >= Self.settle else { return }
         let text = Self.describe(status)
         if self.text != text { self.text = text }
-        guard reported != status.state else { return }
-        reported = status.state
-        log("frame generation: \(Self.name(status.state)), game \(Int(status.fps.rounded())) FPS, limit \(Int(status.limit)) FPS")
+        // "On" says little by itself: with the GPU busy most generated frames may be skipped.
+        let full = status.shown > status.fps * 1.6
+        guard reported != (status.state, full) else { return }
+        let newState = reported.state != status.state
+        reported = (status.state, full)
+        log("frame generation: \(Self.name(status.state)), game \(Int(status.fps.rounded())) FPS, "
+            + "screen \(Int(status.shown.rounded())) FPS, limit \(Int(status.limit)) FPS")
+        guard newState else { return }
         if status.state == .tooFast || status.state == .format || status.state == .failed { onProblem?(text) }
     }
 
     func stopped() {
         candidate = .idle
-        reported = .idle
+        reported = (.idle, false)
         seen = 0
         if text != nil { text = nil }
     }
@@ -51,7 +56,7 @@ final class FrameGenerationMonitor: ObservableObject {
     static func describe(_ status: FXFrameGenStatus) -> String {
         let fps = Int(status.fps.rounded())
         switch status.state {
-        case .on: return String(localized: "Frame generation is working: the game draws \(fps) FPS, twice as many are shown.")
+        case .on: return String(localized: "Frame generation is on: the game draws \(fps) FPS, the screen shows \(Int(status.shown.rounded())).")
         case .tooFast: return String(localized: "Frame generation is off: the game draws \(fps) FPS, this screen has room for up to \(Int(status.limit)).")
         case .tooSlow: return String(localized: "Frame generation is off: the game draws fewer than 8 FPS.")
         case .format: return String(localized: "Frame generation is off: the game's picture format is not supported.")

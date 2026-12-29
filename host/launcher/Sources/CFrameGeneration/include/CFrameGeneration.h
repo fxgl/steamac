@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 // copy or loading the optional executor for Vulkan and Neptune games.
 @protocol FXFramePresenting <NSObject>
 - (void)waitForSlot;
+// The game's next frame, in place of a drawable; nil while its frames are not taken: use the layer's.
+- (nullable id<CAMetalDrawable>)nextFrame:(CAMetalLayer *)layer;
 - (BOOL)submitDrawable:(id<CAMetalDrawable>)drawable buffer:(id<MTLCommandBuffer>)buffer
               duration:(double)duration bypass:(BOOL)bypass;
 @end
@@ -20,6 +22,15 @@ static inline const void *fx_framegen_key(void) {
 }
 static inline id<FXFramePresenting> _Nullable fx_framegen_for_layer(CAMetalLayer *layer) {
     return objc_getAssociatedObject(layer, fx_framegen_key());
+}
+
+// The stand-in's generator, which must also present it if the layer has lost it since.
+@protocol FXFrameStandIn <CAMetalDrawable>
+- (id<FXFramePresenting>)frameGenerator;
+@end
+static inline id<FXFramePresenting> _Nullable fx_framegen_for_drawable(id<CAMetalDrawable> drawable) {
+    if ([drawable respondsToSelector:@selector(frameGenerator)]) return [(id<FXFrameStandIn>)drawable frameGenerator];
+    return fx_framegen_for_layer(drawable.layer);
 }
 
 // Main thread. A change of focused game discards queued frames and history.
@@ -39,7 +50,7 @@ typedef NS_ENUM(NSInteger, FXFrameGenState) {
     FXFrameGenStateFailed,
     FXFrameGenStateBypassed, // VR
 };
-typedef struct { FXFrameGenState state; double fps, limit; } FXFrameGenStatus;
+typedef struct { FXFrameGenState state; double fps, shown, limit; } FXFrameGenStatus; // drawn by the game, on the screen
 // Main thread: what the generator did with the game's frames since the last call.
 FXFrameGenStatus fx_framegen_status(CAMetalLayer *layer);
 

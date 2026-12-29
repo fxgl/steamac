@@ -1128,12 +1128,22 @@ host_call(struct wmtr_host *h, uint16_t call, uint8_t *params, const struct wmtr
     double duration = call == 48 ? ((struct unixcall_generic_obj_obj_double_noret *)params)->arg1 : 0;
     id<CAMetalDrawable> drawable = (id)((struct unixcall_generic_obj_obj_noret *)params)->arg;
     if ([drawable respondsToSelector:@selector(layer)] &&
-        [fx_framegen_for_layer(drawable.layer) submitDrawable:drawable buffer:cb duration:duration
+        [fx_framegen_for_drawable(drawable) submitDrawable:drawable buffer:cb duration:duration
           bypass:atomic_load_explicit(&stream_capture_active, memory_order_relaxed) || atomic_load(&h->vr) != NULL])
       return STATUS_SUCCESS;
     fx_framegen_trace(drawable, duration, NO);
   }
-  if (call == 67) [fx_framegen_for_layer((CAMetalLayer *)((struct unixcall_generic_obj_obj_ret *)params)->handle) waitForSlot];
+  if (call == 67) {
+    struct unixcall_generic_obj_obj_ret *p = (void *)params;
+    id<FXFramePresenting> generator = fx_framegen_for_layer((CAMetalLayer *)p->handle);
+    [generator waitForSlot];
+    id<CAMetalDrawable> frame = [generator nextFrame:(CAMetalLayer *)p->handle];
+    if (frame) {
+      p->ret = (obj_handle_t)frame;
+      keep_autoreleased(h, r->h.slot, call, params);
+      return STATUS_SUCCESS;
+    }
+  }
   NTSTATUS st = f(params);
   if (st == STATUS_SUCCESS && call == 67 && !((struct unixcall_generic_obj_obj_ret *)params)->ret &&
       atomic_load_explicit(&h->missing_drawable_logs, memory_order_relaxed) < 4 &&
