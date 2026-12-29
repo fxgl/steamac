@@ -18,9 +18,9 @@
 #                                       "Create New Disk…", generated licenses/ notices,
 #                                       Assets.car + AppIcon.icns (app icon, see below),
 #                                       <lang>.lproj (string catalogs compiled by build.sh)
-# The SteamOS disk is not bundled (Settings > Advanced "Disk image" / "Create New Disk…"). Ad-hoc
-# signed with the hypervisor + disable-library-validation entitlements. Built in a temp dir,
-# then moved in place.
+# The SteamOS disk is not bundled (Settings > Advanced "Disk image" / "Create New Disk…"). Signed
+# with the hypervisor + disable-library-validation entitlements, with the Developer ID certificate
+# if the keychain has one (sign-identity.sh), else ad hoc. Built in a temp dir, then moved in place.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -228,12 +228,13 @@ python3 "$ROOT/scripts/guest-artifacts.py" check-bundle "$TMP/Contents/Resources
 [[ -s "$TMP/Contents/Resources/licenses/THIRD-PARTY-NOTICES.txt" ]] || { echo 'bundle.sh: missing notices index' >&2; exit 1; }
 
 # Sign inside-out: libraries, helper executables, Sparkle's helpers and framework, then the bundle
-# (executable + sealed resources). The worker has no extra entitlements.
+# (executable + sealed resources). The worker has no extra entitlements. Only the app itself needs an
+# identity that outlives a rebuild.
 for f in "$FW"/*.dylib "$worker" "$TMP/Contents/Resources/gvproxy" "$TMP/Contents/Resources/desync" \
          "$FW/Sparkle.framework/Versions/B/Autoupdate" "$FW/Sparkle.framework/Versions/B/Updater.app" "$FW/Sparkle.framework"; do
     codesign --force --sign - --timestamp=none "$f"
 done
-codesign --force --sign - --timestamp=none --entitlements "$HERE/steamac-vm.entitlements" "$TMP"
+codesign --force --sign "$("$HERE/sign-identity.sh" --local)" --timestamp=none --entitlements "$HERE/steamac-vm.entitlements" "$TMP"
 codesign --verify --deep --strict "$TMP"
 
 rm -rf "$APP"

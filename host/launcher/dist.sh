@@ -89,15 +89,8 @@ python3 "$ROOT/scripts/guest-artifacts.py" check-bundle "$SRC/Contents/Resources
 # Releases ship every UI string in every language (build.sh only warns).
 python3 "$HERE/l10n.py" check --strict
 
-# Valid identities only, as "<SHA-1> <name>".
-valid=$(security find-identity -v -p codesigning \
-    | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "\(Developer ID Application: .*\)"$/\1 \2/p' | sort -u)
 want=${STEAMAC_SIGN_IDENTITY:-}
-if [[ -n $want ]]; then
-    match=$(awk -v w="$want" '$1 == w || substr($0, 42) == w' <<<"$valid")
-else
-    match=$valid
-fi
+match=$("$HERE/sign-identity.sh")
 [[ -n $match ]] || die "no valid \"Developer ID Application\" identity${want:+ matching '$want'} in the keychain"
 [[ $(wc -l <<<"$match") -eq 1 ]] \
     || die "several Developer ID identities, pick one (SHA-1 or name) with STEAMAC_SIGN_IDENTITY:"$'\n'"$match"

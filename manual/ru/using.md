@@ -13,7 +13,8 @@
 CA Valve для создания диска (лицензии — в `Resources/licenses`), иконка: `host/launcher/AppIcon.icon`
 (документ Icon Composer) `actool` компилирует в `Assets.car` (Liquid Glass на macOS 26, готовые
 рендеры для macOS 15) и запасной `AppIcon.icns`;
-подпись ad-hoc с entitlements hypervisor + disable-library-validation. Приложение можно
+подпись с entitlements hypervisor + disable-library-validation: единственным сертификатом
+«Developer ID Application» из связки ключей, а без него ad-hoc. Приложение можно
 перенести в `/Applications`.
 
 Запуск из Finder (без аргументов) берёт ядро, initramfs и слой из бандла, а диск SteamOS — из
@@ -41,7 +42,8 @@ SteamOS с разделами этой разметки: архив восста
 
 Если образ лежит на внешнем диске, при первом запуске из Finder macOS спрашивает «FX Steam
 Launcher хочет получить доступ к файлам на съёмном томе» — нужно разрешить (до ответа ВМ ждёт
-на открытии диска). Подпись ad-hoc, поэтому после пересборки бандла macOS может спросить снова.
+на открытии диска). Без сертификата «Developer ID Application» подпись ad-hoc, и после пересборки
+бандла macOS спросит снова.
 
 Один образ диска одновременно использует только одна ВМ: процесс ВМ держит эксклюзивную блокировку
 (`flock`) на записываемом диске до выхода, и второй лаунчер (другая копия приложения, например сборка

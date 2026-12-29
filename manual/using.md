@@ -13,7 +13,8 @@ addition to `work/out/steamac-vm` (`host/launcher/bundle.sh`): `es.fxgam.steamac
 desync, and Valve's CA for disk creation (licenses are in `Resources/licenses`); the icon:
 `host/launcher/AppIcon.icon` (an Icon Composer document) is compiled by `actool` into `Assets.car`
 (Liquid Glass on macOS 26, ready-made renders for macOS 15), with a fallback `AppIcon.icns`;
-ad-hoc signing with hypervisor + disable-library-validation entitlements. The app can be moved to
+signing with hypervisor + disable-library-validation entitlements, with the only “Developer ID
+Application” certificate in Keychain, otherwise ad hoc. The app can be moved to
 `/Applications`.
 
 Launching from Finder (without arguments) uses the kernel, initramfs, and layer from the bundle,
@@ -39,7 +40,8 @@ flags).
 
 If the image is on an external disk, on the first launch from Finder macOS asks “FX Steam Launcher
 would like to access files on a removable volume” — allow it (the VM waits for the disk to open
-until you respond). Signing is ad-hoc, so macOS may ask again after the bundle is rebuilt.
+until you respond). Without a “Developer ID Application” certificate the app is signed ad hoc, and
+macOS asks again after the bundle is rebuilt.
 
 One disk image can only be used by one VM at a time: the VM process holds an exclusive lock
 (`flock`) on the writable disk until it exits, and a second launcher (another copy of the app, e.g.

@@ -12,7 +12,8 @@
 desync 与 Valve 磁盘创建 CA（许可证在 `Resources/licenses`）；图标：
 `host/launcher/AppIcon.icon`（Icon Composer 文档）由 `actool` 编译为 `Assets.car`
 （macOS 26 的 Liquid Glass，macOS 15 用预渲染），外加回退 `AppIcon.icns`；
-带 hypervisor + disable-library-validation 权利的 ad-hoc 签名。应用可移到
+带 hypervisor + disable-library-validation 权利的签名：使用钥匙串中唯一的
+“Developer ID Application”证书，没有时用 ad-hoc 签名。应用可移到
 `/Applications`。
 
 从访达启动（无参数）用包内的内核、initramfs 与层，SteamOS 磁盘取自 设置 → SteamOS → 磁盘映像。默认：
@@ -23,7 +24,8 @@ desync 与 Valve 磁盘创建 CA（许可证在 `Resources/licenses`）；图标
 与 `work/out/steamac-vm` 照常用（除非被标志覆盖，窗口设置对它们同样有效）。
 
 映像在外接盘上时，首次从访达启动 macOS 会问“FX Steam Launcher
-想访问可移动宗卷上的文件”——允许（回应前虚拟机等待磁盘打开）。ad-hoc 签名，重建包后 macOS 可能再问。
+想访问可移动宗卷上的文件”——允许（回应前虚拟机等待磁盘打开）。没有“Developer ID Application”证书时
+使用 ad-hoc 签名，重建包后 macOS 会再问。
 
 一个磁盘映像一次只能被一台虚拟机使用：虚拟机进程退出前持有可写磁盘独占锁
 （`flock`），第二个启动器（应用的另一份拷贝，如 `/Applications` 旁的源码构建，或 `steamac-vm`）以“SteamOS 已在运行”拒绝启动，而非两次挂载同一文件系统（那会损坏 `/home` 与 `/var`）。启动器被杀而客户机仍在关机时，锁会存活。加锁之前的启动器不检查。

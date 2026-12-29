@@ -13,7 +13,8 @@
 desync、ディスク作成用の Valve の CA が入ります (ライセンスは `Resources/licenses` にあります)。アイコン:
 `host/launcher/AppIcon.icon` (Icon Composer のドキュメント) は `actool` によって `Assets.car` にコンパイルされ
 (macOS 26 では Liquid Glass、macOS 15 向けには作成済みのレンダリング)、フォールバックとして `AppIcon.icns` があります。
-署名は hypervisor + disable-library-validation の entitlements 付きのアドホック署名です。アプリは
+署名には hypervisor + disable-library-validation の entitlements が付きます。キーチェーンに唯一の
+“Developer ID Application” 証明書があればそれを使い、なければアドホック署名です。アプリは
 `/Applications` に移動できます。
 
 Finder から (引数なしで) 起動すると、バンドル内のカーネル、initramfs、レイヤーと、
@@ -35,7 +36,8 @@ Settings → SteamOS → Disk image で指定した SteamOS ディスクを使�
 
 イメージが外部ディスク上にある場合、Finder からの初回起動時に macOS が「FX Steam Launcher
 would like to access files on a removable volume」と尋ねます — 許可してください (応答するまで VM はディスクが開くのを
-待ちます)。署名はアドホックなので、バンドルを再ビルドした後に macOS が再び尋ねることがあります。
+待ちます)。“Developer ID Application” 証明書がない場合はアドホック署名になり、バンドルを再ビルド
+するたびに macOS が再び尋ねます。
 
 1 つのディスクイメージは一度に 1 つの VM でしか使えません: VM プロセスは終了するまで書き込み可能なディスクに
 排他ロック (`flock`) を保持し、2 つ目のランチャー (アプリの別のコピー、たとえば
