@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000071 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] Forget freed memory in every image and buffer bound to it (STEAMAC-10Y/AZ)
+
+An image or buffer points at the memory it is bound to until that memory is
+freed; the memory clears the pointers it has in its lists. Two kinds of
+resources were in no list: a second aliasable image bound to an allocation
+dedicated to the first one, and a resource whose binding was refused.
+Destroying them after the memory locked the mutex of a freed object:
+"mutex lock failed: Invalid argument", and the process ended (three times in
+Detroit: Become Human).
+
+Keep the additional aliases in a list of their own (the first list tells the
+dedicated image, whose texture they share, from the others), and do not keep
+the memory after a refused binding. If the dedicated image is gone, an alias
+gets a texture of its own instead of reading an empty list.
+
+Regression: host/moltenvk/repro/dedicated_alias.c.
+
+Generated-by: LLM
+---
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKBuffer.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKBuffer.mm
+@@ -81,7 +81,10 @@
+ 
+ 	propagateDebugName();
+ 
+-	return _deviceMemory ? _deviceMemory->addBuffer(this) : VK_SUCCESS;
++	if ( !_deviceMemory ) { return VK_SUCCESS; }
++	VkResult rslt = _deviceMemory->addBuffer(this);
++	if (rslt != VK_SUCCESS) { _deviceMemory = nullptr; }	// Not in the memory's list, which clears this when it is freed
++	return rslt;
+ }
+ 
+ VkResult MVKBuffer::bindDeviceMemory2(const VkBindBufferMemoryInfo* pBindInfo) {
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDeviceMemory.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDeviceMemory.h
+@@ -164,6 +164,7 @@
+ 
+ 	MVKSmallVector<MVKBuffer*, 4> _buffers;
+ 	MVKSmallVector<MVKImageMemoryBinding*, 4> _imageMemoryBindings;
++	MVKSmallVector<MVKImageMemoryBinding*, 1> _dedicatedAliasBindings;	// Other aliasable images bound to a dedicated allocation
+ 	std::mutex _rezLock;
+     VkDeviceSize _allocationSize = 0;
+ 	MVKMappedMemoryRange _mappedRange;
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDeviceMemory.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDeviceMemory.mm
+@@ -172,7 +172,11 @@
+ 		return reportError(VK_ERROR_OUT_OF_DEVICE_MEMORY, "Could not bind VkImage %p to a VkDeviceMemory dedicated to resource %p. A dedicated allocation may only be used with the resource it was dedicated to.", mvkImg, getDedicatedResource() );
+ 	}
+ 
+-	if (!_isDedicated) { _imageMemoryBindings.push_back(mvkImg); }
++	if ( !_isDedicated ) {
++		_imageMemoryBindings.push_back(mvkImg);
++	} else if ( !mvkContains(_imageMemoryBindings, mvkImg) ) {
++		_dedicatedAliasBindings.push_back(mvkImg);
++	}
+ 
+ 	return VK_SUCCESS;
+ }
+@@ -183,6 +187,7 @@
+ 		*pMem = nullptr;
+ 		std::lock_guard<std::mutex> lock(mem->_rezLock);
+ 		mvkRemoveAllOccurances(mem->_imageMemoryBindings, mvkImg);
++		mvkRemoveAllOccurances(mem->_dedicatedAliasBindings, mvkImg);
+ 	}
+ 	os_unfair_lock_unlock(&s_device_memory_destruction_lock);
+ }
+@@ -511,6 +516,7 @@
+ 	os_unfair_lock_lock(&s_device_memory_destruction_lock);
+ 	for (auto& buf : _buffers)             { buf->_deviceMemory = nullptr; }
+ 	for (auto& img : _imageMemoryBindings) { img->_deviceMemory = nullptr; }
++	for (auto& img : _dedicatedAliasBindings) { img->_deviceMemory = nullptr; }
+ 	os_unfair_lock_unlock(&s_device_memory_destruction_lock);
+ 
+ 	// The Metal objects may still be used by command buffers that have not completed.
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
+@@ -80,7 +80,7 @@
+                            offset: _heapAllocation.offset];
+             if (_image->_isAliasable) { [_mtlTexture makeAliasable]; }
+         } else if (_image->_isAliasable && dvcMem && dvcMem->isDedicatedAllocation() &&
+-            !mvkContains(dvcMem->_imageMemoryBindings, memoryBinding)) {
++            !dvcMem->_imageMemoryBindings.empty() && !mvkContains(dvcMem->_imageMemoryBindings, memoryBinding)) {
+             // This is a dedicated allocation, but it belongs to another aliasable image.
+             // In this case, use the MTLTexture from the memory's dedicated image.
+             // We know the other image must be aliasable, or I couldn't have been bound
+@@ -530,6 +530,7 @@
+                 _mtlTexelBuffer = [getMTLDevice() newBufferWithLength: _byteCount options: _image->getMTLStorageMode() << MTLResourceStorageModeShift];
+             }
+             if (!_mtlTexelBuffer) {
++                _deviceMemory = nullptr;	// Not in the memory's list, which clears this when it is freed
+                 return reportError(VK_ERROR_OUT_OF_DEVICE_MEMORY, "Could not create an MTLBuffer for an image that requires a buffer backing store. Images that can be used for atomic accesses must have a texel buffer backing them.");
+             }
+             _device->makeResident(_mtlTexelBuffer);
+@@ -542,7 +543,9 @@
+         _mtlTexelBufferOffset = getDeviceMemoryOffset();
+     }
+     flushToDevice(getDeviceMemoryOffset(), getByteCount());
+-    return _deviceMemory->addImageMemoryBinding(this);
++    VkResult rslt = _deviceMemory->addImageMemoryBinding(this);
++    if (rslt != VK_SUCCESS) { _deviceMemory = nullptr; }	// Not in the memory's list, which clears this when it is freed
++    return rslt;
+ }
+ 
+ void MVKImageMemoryBinding::applyMemoryBarrier(MVKPipelineBarrier& barrier,

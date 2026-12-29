@@ -52,6 +52,8 @@
 #    specialization-constant workgroup sizes), read back after a dispatch dirtied the memory.
 # 7. free_after_signal.c: memory freed after a timeline semaphore signalled while the command buffer
 #    that signalled it still runs (DXVK; Heroes Olden Era device loss).
+#    dedicated_alias.c (MoltenVK only; STEAMAC-10Y/AZ): images and buffers destroyed after the dedicated
+#    memory they shared with another image, or that refused them.
 # 8. robust_access.c: robustBufferAccess2 MSL (texel buffer atomic store, struct/packed matrix/array
 #    loads, read-modify-write, runtime array after a header) with limited buffer ranges: in-bounds data,
 #    out-of-bounds zeros, out-of-bounds stores discarded; a store through an OpCopyObject of an access chain
@@ -896,6 +898,11 @@ build zero_init
 glslangValidator -V --quiet -x "$here/shaders/busy.comp" -o "$work/busy.comp.inc"
 build free_after_signal -I"$work"
 "$work/free_after_signal"
+
+if [ "$driver" = moltenvk ]; then
+	build dedicated_alias
+	MallocScribble=1 "$work/dedicated_alias"
+fi
 
 build robust_access
 "$work/robust_access" "$gspv"
