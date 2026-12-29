@@ -25,9 +25,14 @@ the rest of a present in flight when every image is busy (zink waits with
 UINT64_MAX). Acquires with timeout 0, renderers with implicit fencing and
 VN_PERF=no_async_present keep the single call.
 
+The time is checked only after an attempt, so a free image is returned however
+short the timeout is, as without this patch. The first version checked it
+before, and a very short timeout could return VK_TIMEOUT without looking for an
+image: the native Linux BeamNG.drive recreated its swapchain forever (#197).
+
 --- a/src/virtio/vulkan/vn_wsi.c
 +++ b/src/virtio/vulkan/vn_wsi.c
-@@ -884,7 +884,74 @@
+@@ -884,7 +884,82 @@
  
     return wsi_DestroySwapchainKHR(device, swapchain, pAllocator);
  }
@@ -47,6 +52,9 @@ VN_PERF=no_async_present keep the single call.
 + * So a blocking acquire waits in slices, never holding acquire_mutex longer
 + * than one slice, and lets any present in flight on the chain complete
 + * between slices. Without async present there is nothing to wait for.
++ *
++ * The time is checked only after an attempt: a free image is returned however
++ * short the timeout is, as wsi_common_acquire_next_image2 does.
 + */
 +static VkResult
 +vn_wsi_acquire_next_image(struct vn_device *dev,
@@ -72,16 +80,9 @@ VN_PERF=no_async_present keep the single call.
 +      os_time_get_absolute_timeout(pAcquireInfo->timeout);
 +   VkAcquireNextImageInfoKHR slice_info = *pAcquireInfo;
 +
-+   while (true) {
-+      uint64_t slice = VN_WSI_ACQUIRE_SLICE_NS;
-+      if (deadline != (int64_t)OS_TIMEOUT_INFINITE) {
-+         const int64_t now = os_time_get_nano();
-+         if (now >= deadline)
-+            return VK_TIMEOUT;
-+         slice = MIN2(slice, (uint64_t)(deadline - now));
-+      }
-+      slice_info.timeout = slice;
++   slice_info.timeout = MIN2(pAcquireInfo->timeout, VN_WSI_ACQUIRE_SLICE_NS);
 +
++   while (true) {
 +      simple_mtx_lock(&chain->acquire_mutex);
 +      result = wsi_common_acquire_next_image2(wsi, device, &slice_info,
 +                                              pImageIndex);
@@ -90,19 +91,31 @@ VN_PERF=no_async_present keep the single call.
 +      if (result != VK_TIMEOUT && result != VK_NOT_READY)
 +         return result;
 +
++      const bool infinite = deadline == (int64_t)OS_TIMEOUT_INFINITE;
++      if (!infinite && os_time_get_nano() >= deadline)
++         return VK_TIMEOUT;
++
 +      /* No free image within this slice. A present in flight on this chain
 +       * may be waiting for acquire_mutex, and its frame is what lets the
 +       * compositor release a buffer: wait until it has finished.
 +       */
 +      simple_mtx_lock(&chain->mutex);
 +      simple_mtx_unlock(&chain->mutex);
++
++      /* That present may have freed an image after the deadline: look once
++       * more, with a timeout that is never 0 (VK_NOT_READY).
++       */
++      if (!infinite) {
++         const int64_t left = MAX2(deadline - os_time_get_nano(), 1);
++         slice_info.timeout = MIN2((uint64_t)left, VN_WSI_ACQUIRE_SLICE_NS);
++      }
 +   }
 +}
 +
  VKAPI_ATTR VkResult VKAPI_CALL
  vn_AcquireNextImage2KHR(VkDevice device,
                          const VkAcquireNextImageInfoKHR *pAcquireInfo,
-@@ -897,10 +964,8 @@
+@@ -897,10 +972,8 @@
     struct vn_swapchain *chain =
        vn_wsi_chain_lookup(dev, pAcquireInfo->swapchain);
  
