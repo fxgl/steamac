@@ -550,6 +550,7 @@ do {
         _ = progressPort.send("cursor-track \(tracking ? 1 : 0)")
     }
     wc.view.onCursorTrackingChange = { sendCursorTracking($0) }
+    wc.view.onGuestFrameLimit = { _ = progressPort.send("fps-limit \($0)") }
     progress.onCursorReady = { [weak wc] in
         wc?.view.guestCursorVisibility(false)
         sendCursorTracking(wc?.view.cursorTracking ?? false)

@@ -118,6 +118,32 @@ final class VMView: NSView {
             generatingLayer = nil
         }
         renderer.generationGame = generatingLayer === metalLayer ? frameGenerationGame : nil
+        updateGuestFrameLimit()
+        if generatingLayer == nil {
+            frameGenerationTimer?.invalidate()
+            frameGenerationTimer = nil
+            FrameGenerationMonitor.shared.stopped()
+        } else if frameGenerationTimer == nil {
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                guard let self, let layer = self.generatingLayer else { return }
+                FrameGenerationMonitor.shared.update(fx_framegen_status(layer))
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            frameGenerationTimer = timer
+        }
+    }
+    private var frameGenerationTimer: Timer?
+
+    /// A game drawn by gamescope is held to the generator's rate in the guest, where it also stops rendering the
+    /// rest. DXMT games wait in the generator. Only for a virtual display faster than that rate.
+    var onGuestFrameLimit: ((Int) -> Void)?
+    private(set) var guestFrameLimit = 0
+    private func updateGuestFrameLimit() {
+        let cap = Int(fx_framegen_cap(Double(window?.screen?.maximumFramesPerSecond ?? 0)))
+        let limit = renderer.generatingFrames && guestRefreshRate > cap + 2 ? cap : 0
+        guard limit != guestFrameLimit else { return }
+        guestFrameLimit = limit
+        onGuestFrameLimit?(limit)
     }
 
     private func updateStreamLayers() {
@@ -257,6 +283,7 @@ final class VMView: NSView {
 
     deinit {
         displayDiagnosticTimer?.invalidate()
+        frameGenerationTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -300,6 +327,7 @@ final class VMView: NSView {
     /// of this screen per guest frame. A variable-refresh screen reports its fastest refresh, so a
     /// frame there is shown when it arrives once that minimum has passed.
     private func updateFramePacing() {
+        updateGuestFrameLimit()
         guard guestRefreshRate > 0, let screen = window?.screen else { return }
         let d = Renderer.minimumFrameDuration(guestRefresh: guestRefreshRate,
                                               refreshInterval: screen.minimumRefreshInterval,

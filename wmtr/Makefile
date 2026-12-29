@@ -74,8 +74,8 @@ test: $(OUT)/wmtr_framegen_test $(OUT)/wmtr_loopback $(OUT)/wmtr_present_test $(
 	./$(OUT)/wmtr_spin_test
 	./$(OUT)/wmtr_lifetime_test
 	./$(OUT)/wmtr_dxmt_test $(OUT)/dxmt_test.metallib
-$(OUT)/wmtr_framegen_test: tests/wmtr_framegen_test.m $(OUT)/wmtr_framegen.o
-	$(CC) $(CFLAGS) -fobjc-arc -o $@ $^ $(FRAMEWORKS)
+$(OUT)/wmtr_framegen_test: tests/wmtr_framegen_test.m tests/framegen_scene.h $(OUT)/wmtr_framegen.o
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $(filter-out %.h,$^) $(FRAMEWORKS)
 $(OUT)/wmtr_lifetime_test: tests/wmtr_lifetime_test.m $(HOST_INPUTS) $(VR_INPUTS) $(STORE_INPUTS) | $(OUT)
 	$(CC) $(CFLAGS) -o $@ tests/wmtr_lifetime_test.m src/wmtr_vr.m src/wmtr_store.m -framework Foundation -framework Metal -framework Cocoa -framework QuartzCore -framework IOSurface
 $(OUT)/wmtr_spin_test: tests/wmtr_spin_test.c include/wmtr_spin.h | $(OUT)

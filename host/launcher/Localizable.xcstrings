@@ -1108,6 +1108,102 @@
         }
       }
     },
+    "Frame generation is off in VR." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В VR генерация кадров выключена."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VR 中帧生成已关闭。"
+          }
+        }
+      }
+    },
+    "Frame generation is off: MetalFX could not start." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров не работает: MetalFX не запустился."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成未工作：MetalFX 无法启动。"
+          }
+        }
+      }
+    },
+    "Frame generation is off: the game draws %lld FPS, this screen has room for up to %lld." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров не работает: игра рисует %1$lld к/с, на этом экране есть место только для %2$lld."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成未工作：游戏绘制 %1$lld FPS，此屏幕最多容纳 %2$lld。"
+          }
+        }
+      }
+    },
+    "Frame generation is off: the game draws fewer than 8 FPS." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров не работает: игра рисует меньше 8 к/с."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成未工作：游戏绘制不足 8 FPS。"
+          }
+        }
+      }
+    },
+    "Frame generation is off: the game's picture format is not supported." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров не работает: формат картинки этой игры не поддерживается."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成未工作：不支持该游戏的画面格式。"
+          }
+        }
+      }
+    },
+    "Frame generation is working: the game draws %lld FPS, twice as many are shown." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Генерация кадров работает: игра рисует %lld к/с, на экран выходит вдвое больше."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧生成正在工作：游戏绘制 %lld FPS，显示的帧数为其两倍。"
+          }
+        }
+      }
+    },
     "GPTK will stay off. %@" : {
       "localizations" : {
         "ru" : {
@@ -1218,6 +1314,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "中"
+          }
+        }
+      }
+    },
+    "MetalFX inserts one frame between game frames on all engines. On screens of 100 Hz and more the game is held to half the refresh rate; on slower ones it must stay below that itself. Adds input lag. Override this in each game’s settings." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MetalFX вставляет промежуточный кадр между кадрами игры на любом движке. На экранах от 100 Гц игра ограничивается половиной частоты экрана, на более медленных она сама должна укладываться в половину. Задержка ввода увеличится. В карточке игры можно задать своё значение."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MetalFX 在所有引擎的游戏中每两帧之间插入一帧。在 100 Hz 及以上的屏幕上，游戏会被限制为刷新率的一半；在较慢的屏幕上，游戏自身帧率必须不超过一半。会增加输入延迟。可在每个游戏的设置中单独更改。"
           }
         }
       }
@@ -5821,22 +5933,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Metal 性能 HUD"
-          }
-        }
-      }
-    },
-    "MetalFX inserts one frame between SDR game frames on all engines. The display needs at least twice the game’s frame rate. Adds input lag. Override this in each game’s settings." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MetalFX вставляет промежуточный кадр в SDR-играх на любом движке. Частота экрана должна быть хотя бы вдвое выше частоты кадров игры. Задержка ввода увеличится. В карточке игры можно задать своё значение."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MetalFX 在所有引擎的 SDR 游戏中每两帧之间插入一帧。屏幕刷新率至少应为游戏帧率的两倍。会增加输入延迟。可在每个游戏的设置中单独更改。"
           }
         }
       }

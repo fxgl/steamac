@@ -26,9 +26,34 @@ static inline id<FXFramePresenting> _Nullable fx_framegen_for_layer(CAMetalLayer
 void fx_framegen_configure(CAMetalLayer *layer, NSWindow * _Nullable window, NSInteger appID);
 void fx_framegen_invalidate(CAMetalLayer *layer);
 BOOL fx_framegen_fits(double inputInterval, double refreshHz);
+// The input rate the game is held to: half the refresh. 0 on slower screens, where a 60 fps game
+// would drop to 30 to be shown at 60 again.
+double fx_framegen_cap(double refreshHz);
 
+typedef NS_ENUM(NSInteger, FXFrameGenState) {
+    FXFrameGenStateIdle,     // no frames since the last call
+    FXFrameGenStateOn,
+    FXFrameGenStateTooFast,
+    FXFrameGenStateTooSlow,
+    FXFrameGenStateFormat,
+    FXFrameGenStateFailed,
+    FXFrameGenStateBypassed, // VR
+};
+typedef struct { FXFrameGenState state; double fps, limit; } FXFrameGenStatus;
+// Main thread: what the generator did with the game's frames since the last call.
+FXFrameGenStatus fx_framegen_status(CAMetalLayer *layer);
+
+typedef NS_ENUM(NSInteger, FXFrameGenResult) {
+    FXFrameGenResultRefused, // present it yourself
+    FXFrameGenResultTaken,
+    FXFrameGenResultBusy,    // the GPU is behind: try again shortly, the history is kept
+};
+// A new guest picture, also one that will wait or be replaced: this is the game's rate.
+void fx_framegen_scanout_arrived(CAMetalLayer *layer);
+// Seconds the guest picture must wait to keep to the cap; 0 = submit it now.
+double fx_framegen_scanout_delay(CAMetalLayer *layer);
 // Render the guest picture directly into the next snapshot, not an extra drawable.
-BOOL fx_framegen_scanout(CAMetalLayer *layer, id<MTLCommandBuffer> buffer, double duration,
+FXFrameGenResult fx_framegen_scanout(CAMetalLayer *layer, id<MTLCommandBuffer> buffer, double duration,
                          void (NS_NOESCAPE ^draw)(id<MTLTexture>),
                          void (^ _Nullable presented)(double));
 

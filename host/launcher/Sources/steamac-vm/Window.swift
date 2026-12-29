@@ -308,6 +308,7 @@ final class WindowController: NSObject, NSWindowDelegate {
             self.updateFrameGeneration()
             self.updateTitle()
         })
+        FrameGenerationMonitor.shared.onProblem = { [weak self] in self?.flashStatus($0) }
         // Only injected when enabled at boot; hiding an injected HUD cannot unload its handlers.
         applyMetalHUD(settings.metalHUD)
         subscriptions.append(settings.$metalHUD.dropFirst().removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] on in

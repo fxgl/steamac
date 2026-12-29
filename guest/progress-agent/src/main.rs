@@ -56,6 +56,7 @@
 //! `thaw-game` / `still-background` (freeze.rs: pause the focused game while the
 //! launcher is in the background); `profiles <base64-json>`, `launch <appid>`,
 //! `restart-steam` (profiles.rs: serialized background worker);
+//! `fps-limit <n>` (focus.rs: gamescope's limiter while the launcher generates frames, 0 = off);
 //! `keyboard-layout <index> <layout[(variant)]>...` (keyboard.rs: latest-only worker);
 //! `cursor-track 1|0` enables/disables cursor X work (default off); enable also
 //! resynchronizes the full snapshot after the host/agent connection restarts.
@@ -343,7 +344,7 @@ fn ready_marker() -> String {
 
 /// Host -> guest requests on the port: `<command> [args]`, one per line,
 /// never blocking (each handler only starts work or answers right away).
-fn serve_host(port: &mut Port, collector: &mut collect::Collector, freezer: &mut freeze::Freezer, focus: &focus::Focus,
+fn serve_host(port: &mut Port, collector: &mut collect::Collector, freezer: &mut freeze::Freezer, focus: &mut focus::Focus,
               profiles: &profiles::Requests, compact: &compact::Compact, cursor: &mut cursor::Cursor, games: &games::Games) {
     for line in port.read_lines() {
         let line = line.trim();
@@ -367,6 +368,10 @@ fn serve_host(port: &mut Port, collector: &mut collect::Collector, freezer: &mut
             },
             "thaw-game" => freezer.thaw("launcher active again"),
             "still-background" => freezer.keepalive(),
+            "fps-limit" => match arg.parse::<u32>() {
+                Ok(fps) if fps <= 1000 => focus.set_limit(fps),
+                _ => eprintln!("fx-progress: fps-limit: bad value {arg:?}"),
+            },
             "keyboard-layout" => keyboard::request(arg),
             "" => {}
             _ => eprintln!("fx-progress: ignoring unknown host request {cmd:?}"),
@@ -557,7 +562,7 @@ fn main() {
         let mut pfds = Vec::with_capacity(8);
         while !terminated() {
             rep.port.flush();
-            serve_host(&mut rep.port, &mut collector, &mut freezer, &focus, &profiles, &compact, &mut cursor_state, &games);
+            serve_host(&mut rep.port, &mut collector, &mut freezer, &mut focus, &profiles, &compact, &mut cursor_state, &games);
             collector.pump(&mut rep.port);
             focus.pump(&mut rep.port, false, &mut names);
             cursor_state.pump(&mut rep.port);

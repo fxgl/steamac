@@ -618,8 +618,9 @@ private struct DiagnosticsTab: View {
 
 struct FrameGenerationToggle: View {
     @EnvironmentObject var settings: LauncherSettings
+    @ObservedObject private var monitor = FrameGenerationMonitor.shared
     static let detail = Renderer.frameGenerationSupported
-        ? String(localized: "MetalFX inserts one frame between SDR game frames on all engines. The display needs at least twice the game’s frame rate. Adds input lag. Override this in each game’s settings.")
+        ? String(localized: "MetalFX inserts one frame between game frames on all engines. On screens of 100 Hz and more the game is held to half the refresh rate; on slower ones it must stay below that itself. Adds input lag. Override this in each game’s settings.")
         : String(localized: "MetalFX frame generation requires macOS 26 or later and a supported GPU.")
 
     var body: some View {
@@ -629,6 +630,9 @@ struct FrameGenerationToggle: View {
                    key: .frameGeneration, important: !Renderer.frameGenerationSupported)
         }
         .disabled(!Renderer.frameGenerationSupported && !settings.frameGeneration)
+        if let text = monitor.text {
+            Text(text).font(.callout).foregroundStyle(.secondary)
+        }
     }
 }
 

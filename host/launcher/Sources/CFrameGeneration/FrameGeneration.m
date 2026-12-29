@@ -10,10 +10,13 @@ BOOL fx_framegen_fits(double inputInterval, double refreshHz) {
         inputInterval * refreshHz * 1.04 >= 2;
 }
 
-// SDR swap chains: 8 bits a channel, and 10 bits, Unreal Engine's default on D3D11.
+double fx_framegen_cap(double refreshHz) { return refreshHz >= 100 ? refreshHz / 2 : 0; }
+
+// 8 bits a channel; 10 bits, Unreal Engine's default on D3D11 and HDR10; 16-bit float, linear SDR and scRGB HDR.
+// MetalFX keeps float values above 1 and below 0, so HDR needs no conversion.
 static BOOL supportedFormat(MTLPixelFormat format) {
     return format == MTLPixelFormatBGRA8Unorm || format == MTLPixelFormatRGB10A2Unorm ||
-        format == MTLPixelFormatBGR10A2Unorm;
+        format == MTLPixelFormatBGR10A2Unorm || format == MTLPixelFormatRGBA16Float;
 }
 
 static id<MTLTexture> texture(id<MTLDevice> device, MTLPixelFormat format, NSUInteger width,
@@ -35,8 +38,10 @@ static BOOL copyTexture(id<MTLCommandBuffer> buffer, id<MTLTexture> source, id<M
     return YES;
 }
 
-// One frame on the game's GPU queue while the worker shows the one before it.
-enum { MAX_IN_FLIGHT = 2 };
+// One frame on the game's GPU queue while the worker shows the one before it, and one to spare: a busy GPU is uneven.
+enum { MAX_IN_FLIGHT = 3 };
+// How long a game may outrun the screen before its frames go out untouched.
+static const double TOO_FAST_GRACE = 0.5;
 
 API_AVAILABLE(macos(26.0))
 @interface FXFrameGenerator : NSObject <FXFramePresenting> {
@@ -45,15 +50,24 @@ API_AVAILABLE(macos(26.0))
     atomic_bool detached;
     atomic_uint revision;
     NSUInteger ownDrawables; // the layer's count without generated frames
+    BOOL ownSync;            // and its display sync
 @private
     NSCondition *slots;
     unsigned inFlight; // captured frames the worker has not finished, guarded by slots
-    double lastSubmit, submitInterval; // the executor's
+    double lastFrame, frameInterval, tooFastSince; // the thread's that brings the game's frames
+    BOOL accepted, hdr;
+    atomic_bool paced; // the frames can be interpolated: hold the game to the cap
+    double nextStart;  // the cap's schedule, of the one thread that waits for it
+    atomic_uint ready; // finished by the GPU and waiting for the worker
+    atomic_uint submissions, generatedFrames; // since the last status
+    atomic_int refusal; // FXFrameGenState
+    double statusTime;
     atomic_uint refreshHz;
     id screenObserver, modeObserver;
     dispatch_queue_t worker;
     id<MTLCommandQueue> queue;
-    id<MTLCommandBuffer> lastDisplayBuffer;
+    dispatch_group_t reads;    // the GPU work on the frame the worker is on
+    dispatch_queue_t releases; // serial: slots free up in frame order
     id<MTLTexture> snapshots[MAX_IN_FLIGHT + 1]; // and the previous frame
     unsigned snapshotIndex;
     id<MTLTexture> previous;
@@ -66,7 +80,7 @@ API_AVAILABLE(macos(26.0))
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)device window:(NSWindow *)window;
 - (void)waitForSlot;
-- (BOOL)capture:(id<MTLTexture>)image buffer:(id<MTLCommandBuffer>)buffer layer:(CAMetalLayer *)layer
+- (FXFrameGenResult)capture:(id<MTLTexture>)image buffer:(id<MTLCommandBuffer>)buffer layer:(CAMetalLayer *)layer
        duration:(double)duration draw:(void (NS_NOESCAPE ^)(id<MTLTexture>))draw presented:(void (^)(double))presented;
 @end
 
@@ -76,12 +90,20 @@ API_AVAILABLE(macos(26.0))
     if ((self = [super init])) {
         worker = dispatch_queue_create("steamac.frame-generation", dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+        releases = dispatch_queue_create("steamac.frame-generation.release", DISPATCH_QUEUE_SERIAL);
+        reads = dispatch_group_create();
         queue = [device newCommandQueue];
         queue.label = @"SteamAC frame generation and presentation";
         slots = [NSCondition new];
         atomic_init(&revision, 0);
         atomic_init(&detached, false);
         atomic_init(&refreshHz, 0);
+        atomic_init(&paced, false);
+        atomic_init(&ready, 0);
+        atomic_init(&submissions, 0);
+        atomic_init(&generatedFrames, 0);
+        atomic_init(&refusal, FXFrameGenStateIdle);
+        statusTime = CACurrentMediaTime();
         if (!queue) return nil;
         [self updateRefresh:window.screen];
         __weak FXFrameGenerator *weakSelf = self;
@@ -110,6 +132,69 @@ API_AVAILABLE(macos(26.0))
     [slots lock];
     while (inFlight == MAX_IN_FLIGHT && [slots waitUntilDate:limit]) {}
     [slots unlock];
+    double cap = atomic_load(&paced) ? fx_framegen_cap(atomic_load(&refreshHz)) : 0;
+    if (cap == 0) return;
+    double now = CACurrentMediaTime(), start = fmax(now, nextStart);
+    nextStart = start + 1 / cap;
+    if (start > now) [NSThread sleepForTimeInterval:start - now];
+}
+
+// A guest frame may come a quarter of a period early: its clock is not the screen's.
+- (double)scanoutDelay {
+    double cap = atomic_load(&paced) ? fx_framegen_cap(atomic_load(&refreshHz)) : 0;
+    return cap == 0 ? 0 : fmax(0, nextStart - 0.25 / cap - CACurrentMediaTime());
+}
+
+- (void)scanoutSubmitted {
+    double cap = fx_framegen_cap(atomic_load(&refreshHz));
+    if (cap > 0) nextStart = fmax(CACurrentMediaTime(), nextStart) + 1 / cap;
+}
+
+- (FXFrameGenStatus)status {
+    double now = CACurrentMediaTime(), hz = atomic_load(&refreshHz);
+    unsigned frames = atomic_exchange(&submissions, 0), generated = atomic_exchange(&generatedFrames, 0);
+    FXFrameGenStatus status = { FXFrameGenStateIdle, frames / fmax(now - statusTime, 0.001), hz / 2 };
+    statusTime = now;
+    if (generated) status.state = FXFrameGenStateOn;
+    else if (frames) {
+        status.state = (FXFrameGenState)atomic_load(&refusal);
+        if (status.state == FXFrameGenStateIdle && status.fps < 8) status.state = FXFrameGenStateTooSlow;
+    }
+    return status;
+}
+
+// Every frame of the game, also one that finds no slot: measured on the frames taken, a queue that is full once
+// looks like a slower game, is emptied more slowly, and stays full.
+- (void)frameArrived {
+    double now = CACurrentMediaTime(), interval = now - lastFrame;
+    lastFrame = now;
+    frameInterval = interval > 0.125 ? 0 : frameInterval > 0 ? 0.75 * frameInterval + 0.25 * interval : interval;
+}
+
+- (FXFrameGenResult)refuse:(FXFrameGenState)why {
+    atomic_store(&refusal, why);
+    if (why != FXFrameGenStateTooFast) atomic_store(&paced, false); // only the cap can slow a fast game down
+    return FXFrameGenResultRefused;
+}
+
+// The game's rate settles over several frames: a few early ones do not turn generation off, and a game that is
+// too fast from the start never turns it on.
+- (BOOL)accept:(double)period at:(double)now {
+    if (frameInterval == 0) return YES;
+    if (fx_framegen_fits(period, atomic_load(&refreshHz))) {
+        tooFastSince = 0;
+        return accepted = YES;
+    }
+    if (tooFastSince == 0) tooFastSince = now;
+    if (now - tooFastSince > TOO_FAST_GRACE) accepted = NO;
+    return accepted;
+}
+
+- (BOOL)hasSlot {
+    [slots lock];
+    BOOL free = inFlight < MAX_IN_FLIGHT;
+    [slots unlock];
+    return free;
 }
 
 - (BOOL)takeSlot {
@@ -127,40 +212,52 @@ API_AVAILABLE(macos(26.0))
     [slots unlock];
 }
 
-- (BOOL)capture:(id<MTLTexture>)image buffer:(id<MTLCommandBuffer>)buffer layer:(CAMetalLayer *)layer
+- (FXFrameGenResult)capture:(id<MTLTexture>)image buffer:(id<MTLCommandBuffer>)buffer layer:(CAMetalLayer *)layer
        duration:(double)duration draw:(void (NS_NOESCAPE ^)(id<MTLTexture>))draw presented:(void (^)(double))presented {
+    if (atomic_load(&detached) || layer.hidden) return [self refuse:FXFrameGenStateIdle];
+    // A 10-bit swap chain keeps its format when it turns HDR10: do not mix the two encodings.
+    if (hdr != layer.wantsExtendedDynamicRangeContent) {
+        hdr = !hdr;
+        atomic_fetch_add(&revision, 1);
+    }
     unsigned ticket = atomic_load(&revision);
     NSUInteger width = image ? image.width : layer.drawableSize.width;
     NSUInteger height = image ? image.height : layer.drawableSize.height;
-    if (atomic_load(&detached) || layer.hidden || layer.framebufferOnly || layer.wantsExtendedDynamicRangeContent ||
-        !supportedFormat(layer.pixelFormat) || width < 128 || height < 128 ||
-        (image && (image.device != buffer.device || image.pixelFormat != layer.pixelFormat))) return NO;
-    double now = CACurrentMediaTime(), interval = now - lastSubmit;
-    lastSubmit = now;
-    submitInterval = interval > 0.125 ? 0 : submitInterval > 0 ? 0.75 * submitInterval + 0.25 * interval : interval;
-    double period = fmax(duration, submitInterval);
+    if (layer.framebufferOnly || !supportedFormat(layer.pixelFormat) || width < 128 || height < 128 ||
+        (image && (image.framebufferOnly || image.device != buffer.device || image.pixelFormat != layer.pixelFormat))) {
+        atomic_fetch_add(&submissions, 1);
+        return [self refuse:FXFrameGenStateFormat];
+    }
+    if (!image && ![self hasSlot]) return FXFrameGenResultBusy;
+    atomic_store(&paced, true);
+    atomic_fetch_add(&submissions, 1);
+    double now = CACurrentMediaTime(), cap = fx_framegen_cap(atomic_load(&refreshHz));
+    double period = fmax(fmax(duration, frameInterval), cap > 0 ? 1 / cap : 0);
     // No room for generated frames: leave the present to the game's own path.
-    if (submitInterval > 0 && !fx_framegen_fits(period, atomic_load(&refreshHz))) return NO;
-    if (![self takeSlot]) return NO;
+    if (![self accept:period at:now]) return [self refuse:FXFrameGenStateTooFast];
+    if (atomic_load(&refusal) != FXFrameGenStateFailed) atomic_store(&refusal, FXFrameGenStateIdle);
+    if (![self takeSlot]) return FXFrameGenResultBusy;
     id<MTLTexture> snapshot = [self snapshotForFormat:layer.pixelFormat width:width height:height];
     if (!snapshot || (image && !copyTexture(buffer, image, snapshot))) {
         [self releaseSlot];
-        return NO;
+        return [self refuse:FXFrameGenStateFailed];
     }
     if (draw) draw(snapshot);
     [buffer addCompletedHandler:^(id<MTLCommandBuffer> finished) {
+        atomic_fetch_add(&self->ready, 1);
         dispatch_async(self->worker, ^{
             @autoreleasepool {
+                atomic_fetch_sub(&self->ready, 1);
                 if (finished.status == MTLCommandBufferStatusCompleted && atomic_load(&self->revision) == ticket)
                     [self showFrame:snapshot layer:layer time:now period:period duration:duration revision:ticket presented:presented];
-                // The game captures on a different Metal queue and can re-use a snapshot.
-                [self->lastDisplayBuffer waitUntilCompleted];
-                self->lastDisplayBuffer = nil;
-                [self releaseSlot];
+                // The game captures on a different Metal queue and can re-use a snapshot: not before the GPU has
+                // read it. The worker does not wait for that, the next frame may be due.
+                dispatch_group_notify(self->reads, self->releases, ^{ [self releaseSlot]; });
+                self->reads = dispatch_group_create();
             }
         });
     }];
-    return YES;
+    return FXFrameGenResultTaken;
 }
 
 - (id<MTLTexture>)snapshotForFormat:(MTLPixelFormat)format width:(NSUInteger)width height:(NSUInteger)height {
@@ -213,7 +310,10 @@ API_AVAILABLE(macos(26.0))
 
 - (BOOL)generateMidpoint:(id<MTLTexture>)current interval:(double)interval {
     id<MTLCommandBuffer> buffer = [queue commandBuffer];
-    if (!buffer || ![self prepareMetalFX:current buffer:buffer]) return NO;
+    if (!buffer || ![self prepareMetalFX:current buffer:buffer]) {
+        atomic_store(&refusal, FXFrameGenStateFailed);
+        return NO;
+    }
     interpolator.prevColorTexture = previous;
     interpolator.colorTexture = current;
     interpolator.depthTexture = depth;
@@ -227,10 +327,17 @@ API_AVAILABLE(macos(26.0))
     interpolator.shouldResetHistory = metalFXFrames == 0;
     interpolator.outputTexture = midpoint;
     [interpolator encodeToCommandBuffer:buffer];
-    [buffer commit];
+    [self commit:buffer];
     // The first two submissions after a reset can copy the real image. Let these warm up
     // without counting them as generated frames.
     return ++metalFXFrames > 2;
+}
+
+- (void)commit:(id<MTLCommandBuffer>)buffer {
+    dispatch_group_t group = reads;
+    dispatch_group_enter(group);
+    [buffer addCompletedHandler:^(id<MTLCommandBuffer> done) { dispatch_group_leave(group); }];
+    [buffer commit];
 }
 
 // Wait here instead of using presentDrawable:atTime: or afterMinimumDuration:. DXMT turns display sync off, and
@@ -252,9 +359,9 @@ API_AVAILABLE(macos(26.0))
     @synchronized (self) {
         if (atomic_load(&revision) != ticket) return;
         [buffer presentDrawable:drawable];
-        [buffer commit];
-        lastDisplayBuffer = buffer;
+        [self commit:buffer];
     }
+    if (generated) atomic_fetch_add(&generatedFrames, 1);
 }
 
 - (void)showFrame:(id<MTLTexture>)current layer:(CAMetalLayer *)layer time:(double)time period:(double)period
@@ -266,7 +373,10 @@ API_AVAILABLE(macos(26.0))
     if (!continuous) metalFXFrames = 0;
     // The generated frame goes out as soon as the game's vsync interval (duration) allows, the real one half a
     // frame later.
-    if (continuous && [self generateMidpoint:current interval:interval]) {
+    // On a busy GPU the screen gives its drawables back too slowly for twice the frames. The game's own come first:
+    // with the next one already waiting, this one goes out at once and alone.
+    BOOL made = continuous && [self generateMidpoint:current interval:interval];
+    if (made && atomic_load(&ready) == 0) {
         double start = fmax(CACurrentMediaTime(), lastShown + duration / 2);
         [self present:midpoint layer:layer time:start generated:YES revision:ticket presented:nil];
         lastShown = start + period / 2;
@@ -282,8 +392,14 @@ API_AVAILABLE(macos(26.0))
 - (BOOL)submitDrawable:(id<CAMetalDrawable>)drawable buffer:(id<MTLCommandBuffer>)buffer
               duration:(double)duration bypass:(BOOL)bypass {
     CAMetalLayer *layer = drawable.layer;
-    BOOL taken = !bypass && !drawable.texture.framebufferOnly &&
+    [self frameArrived];
+    if (bypass) atomic_fetch_add(&submissions, 1);
+    FXFrameGenResult result = bypass ? [self refuse:FXFrameGenStateBypassed] :
         [self capture:drawable.texture buffer:buffer layer:layer duration:duration draw:nil presented:nil];
+    // waitForSlot already waited: the GPU is several frames behind. Skip this frame, the next one replaces it;
+    // presenting it natively would overtake the two in the queue.
+    if (result == FXFrameGenResultBusy) return YES;
+    BOOL taken = result == FXFrameGenResultTaken;
     if (!taken) atomic_fetch_add(&revision, 1);
     // DXMT normally uses two drawables; only interpolation needs a third.
     NSUInteger count = taken ? 3 : ownDrawables;
@@ -305,6 +421,7 @@ void fx_framegen_configure(CAMetalLayer *layer, NSWindow *window, NSInteger appI
                 atomic_store(&old->detached, true);
                 atomic_fetch_add(&old->revision, 1);
                 if (layer.maximumDrawableCount != old->ownDrawables) layer.maximumDrawableCount = old->ownDrawables;
+                if (layer.displaySyncEnabled != old->ownSync) layer.displaySyncEnabled = old->ownSync;
             }
             objc_setAssociatedObject(layer, fx_framegen_key(), nil, OBJC_ASSOCIATION_RETAIN);
         }
@@ -313,6 +430,10 @@ void fx_framegen_configure(CAMetalLayer *layer, NSWindow *window, NSInteger appI
         if (!state) return;
         state->appID = appID;
         state->ownDrawables = layer.maximumDrawableCount;
+        // The worker times the frames. A synced layer (the launcher's) also queues them: on a busy GPU nextDrawable
+        // then took 15 ms, a third of the game's frames were lost and the rest came 105 ms late instead of 30.
+        state->ownSync = layer.displaySyncEnabled;
+        layer.displaySyncEnabled = NO;
         objc_setAssociatedObject(layer, fx_framegen_key(), state, OBJC_ASSOCIATION_RETAIN);
     }
 }
@@ -324,12 +445,32 @@ void fx_framegen_invalidate(CAMetalLayer *layer) {
     }
 }
 
-BOOL fx_framegen_scanout(CAMetalLayer *layer, id<MTLCommandBuffer> buffer, double duration,
+FXFrameGenStatus fx_framegen_status(CAMetalLayer *layer) {
+    if (@available(macOS 26, *)) {
+        FXFrameGenerator *state = (FXFrameGenerator *)fx_framegen_for_layer(layer);
+        if (state) return [state status];
+    }
+    return (FXFrameGenStatus){ FXFrameGenStateIdle, 0, 0 };
+}
+
+void fx_framegen_scanout_arrived(CAMetalLayer *layer) {
+    if (@available(macOS 26, *)) [(FXFrameGenerator *)fx_framegen_for_layer(layer) frameArrived];
+}
+
+double fx_framegen_scanout_delay(CAMetalLayer *layer) {
+    if (@available(macOS 26, *)) return [(FXFrameGenerator *)fx_framegen_for_layer(layer) scanoutDelay];
+    return 0;
+}
+
+FXFrameGenResult fx_framegen_scanout(CAMetalLayer *layer, id<MTLCommandBuffer> buffer, double duration,
                          void (NS_NOESCAPE ^draw)(id<MTLTexture>), void (^presented)(double)) {
     if (@available(macOS 26, *)) {
         FXFrameGenerator *state = (FXFrameGenerator *)fx_framegen_for_layer(layer);
-        if ([state capture:nil buffer:buffer layer:layer duration:duration draw:draw presented:presented]) return YES;
-        if (state) atomic_fetch_add(&state->revision, 1);
+        if (!state) return FXFrameGenResultRefused;
+        FXFrameGenResult result = [state capture:nil buffer:buffer layer:layer duration:duration draw:draw presented:presented];
+        if (result != FXFrameGenResultBusy) [state scanoutSubmitted];
+        if (result == FXFrameGenResultRefused) atomic_fetch_add(&state->revision, 1);
+        return result;
     }
-    return NO;
+    return FXFrameGenResultRefused;
 }

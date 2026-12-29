@@ -66,7 +66,9 @@ shown at the display's fixed refresh.
 
 **Display → Frame generation** is off by default. Change it live for all engines, or choose **Default**, **On** or **Off** in a game’s settings. The choice does not grant DXMT or GPTK access or change Steam compatibility settings.
 
-MetalFX can insert a frame between consecutive SDR frames of the focused game on supported GPUs with macOS 26 or later. MoltenVK, KosmicKrisp and GPTK use the SteamOS picture; DXMT uses its own game layer. Generation pauses in Steam, on the desktop, in VR and during Moonlight capture. The screen must refresh at least twice as fast as the incoming picture (30 fps on 60 Hz, 60 fps on 120 Hz).
+MetalFX can insert a frame between consecutive frames of the focused game, HDR included (DXMT), on supported GPUs with macOS 26 or later. MoltenVK, KosmicKrisp and GPTK use the SteamOS picture; DXMT uses its own game layer. Generation pauses in Steam, on the desktop, in VR and during Moonlight capture. On a screen of 100 Hz or more the game is held to half the refresh rate (60 fps on 120 Hz), so that every generated frame has a refresh. A slower screen has no such limit: there generation works only while the game itself stays at half the rate or below (30 fps on 60 Hz). It also needs at least 8 fps.
+
+While a game runs, the line under the setting says whether generation works, and why not.
 
 Expect about half a frame of extra input lag and additional GPU load. Without game depth or motion vectors, fast motion and UI may show artifacts. The Metal HUD includes generated frames; game statistics do not.
 

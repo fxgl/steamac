@@ -278,24 +278,34 @@ final class Renderer {
         enc.endEncoding()
     }
 
+    private func deferDraw(to layer: CAMetalLayer, flushedAt timestamp: CFTimeInterval?, by delay: CFTimeInterval) {
+        deferredDraw = (layer, timestamp ?? deferredDraw?.flushedAt)
+        guard !deferredDrawTimerArmed else { return }
+        deferredDrawTimerArmed = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.deferredDrawTimerArmed = false
+            if let d = self.deferredDraw { self.draw(to: d.layer, flushedAt: d.flushedAt, again: true) }
+        }
+    }
+
     /// Only guest frames have a timestamp (zero if perf stats are off).
-    func draw(to layer: CAMetalLayer, flushedAt timestamp: CFTimeInterval? = nil) {
+    func draw(to layer: CAMetalLayer, flushedAt timestamp: CFTimeInterval? = nil, again: Bool = false) {
+        if generatingFrames, timestamp != nil, !again { fx_framegen_scanout_arrived(layer) }
         let paced = minimumFrameDuration > 0
         if paced, queuedPresents >= 1 {
             let waited = CACurrentMediaTime() - lastQueuedPresent
             if waited < Self.presentedHandlerTimeout {
-                deferredDraw = (layer, timestamp ?? deferredDraw?.flushedAt)
-                if !deferredDrawTimerArmed {
-                    deferredDrawTimerArmed = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + (Self.presentedHandlerTimeout - waited)) { [weak self] in
-                        guard let self else { return }
-                        self.deferredDrawTimerArmed = false
-                        if let d = self.deferredDraw { self.draw(to: d.layer, flushedAt: d.flushedAt) }
-                    }
-                }
+                deferDraw(to: layer, flushedAt: timestamp, by: Self.presentedHandlerTimeout - waited)
                 return
             }
             queuedPresents = 0
+        }
+        if generatingFrames, timestamp != nil {
+            // gamescope also repaints for the pointer and overlays: keep to the rate that leaves room for
+            // generated frames, always with the newest picture.
+            let delay = fx_framegen_scanout_delay(layer)
+            if delay > 0 { return deferDraw(to: layer, flushedAt: timestamp, by: delay) }
         }
         deferredDraw = nil
         let flushedAt = timestamp ?? 0
@@ -310,7 +320,7 @@ final class Renderer {
                 let presented: ((Double) -> Void)? = completed.map { timing in
                     { at in perf?.presented(at: at, completedAt: timing.at) }
                 }
-                if fx_framegen_scanout(layer, cb, minimumFrameDuration, { target in
+                switch fx_framegen_scanout(layer, cb, minimumFrameDuration, { target in
                     self.encode(into: target, commandBuffer: cb)
                     if let perf, let completed {
                         cb.addCompletedHandler { _ in
@@ -319,9 +329,12 @@ final class Renderer {
                         }
                     }
                 }, presented) {
+                case .taken:
                     cb.commit()
                     lastCommandBuffer = cb
                     return
+                case .busy: return deferDraw(to: layer, flushedAt: timestamp, by: 0.004)
+                default: break
                 }
             } else {
                 fx_framegen_invalidate(layer)
