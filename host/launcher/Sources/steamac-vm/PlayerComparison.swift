@@ -1,5 +1,45 @@
 import SwiftUI
 
+private extension EngineChoice {
+    // DirectX reports also carry the VM's Vulkan driver. Only use it for Vulkan.
+    init?(reported gfx: String?, driver: String?) {
+        guard let gfx, let path = GuestGraphicsPath(rawValue: gfx) else { return nil }
+        switch path {
+        case .vulkan:
+            guard let driver, let vulkan = LauncherSettings.VulkanDriver(rawValue: driver) else { return nil }
+            self.init(path, driver: vulkan)
+        case .dxmt: self = .dxmt
+        case .gptk: self = .gptk
+        }
+    }
+}
+
+extension GameStatsStore.Game {
+    struct LocalFPS {
+        private var sum = 0.0
+        private(set) var samples = 0
+
+        var average: Double { sum / Double(samples) }
+
+        fileprivate mutating func add(_ fps: Double) {
+            sum += fps
+            samples += 1
+        }
+    }
+
+    /// The local history is independent of sharing and of the engine selected for the next run.
+    var fpsByEngine: [EngineChoice: LocalFPS] {
+        var result: [EngineChoice: LocalFPS] = [:]
+        for session in sessions {
+            let report = session.report
+            guard report.launched, let fps = report.fps,
+                  let engine = EngineChoice(reported: report.gfx, driver: report.vm.driver) else { continue }
+            result[engine, default: LocalFPS()].add(fps.avg)
+        }
+        return result
+    }
+}
+
 /// Unfiltered game detail. The recommendation request excludes faster Macs and cannot
 /// be used for either comparison: even the same chip can ship with more RAM or GPU cores.
 struct PlayerComparison {
@@ -19,17 +59,7 @@ struct PlayerComparison {
         let fpsSamples: Int?
         let fpsAvgMean, fpsLow1Mean: Double?
 
-        // The VM driver also accompanies DirectX reports. It identifies an engine only for Vulkan.
-        var engine: EngineChoice? {
-            guard let gfx, let path = GuestGraphicsPath(rawValue: gfx) else { return nil }
-            switch path {
-            case .vulkan:
-                guard let driver, let vulkan = LauncherSettings.VulkanDriver(rawValue: driver) else { return nil }
-                return EngineChoice(path, driver: vulkan)
-            case .dxmt: return .dxmt
-            case .gptk: return .gptk
-            }
-        }
+        var engine: EngineChoice? { EngineChoice(reported: gfx, driver: driver) }
     }
 
     struct Summary {
@@ -114,7 +144,8 @@ fileprivate enum ChartMetric: CaseIterable {
         switch self {
         case .launches: return value.formatted(.percent.precision(.fractionLength(0)))
         case .rating: return value.formatted(.number.precision(.fractionLength(1))) + "/4"
-        default: return value.formatted(.number.precision(.fractionLength(0...1)))
+        case .fps, .low: return value.formatted(.number.precision(.fractionLength(0...1))) + " FPS"
+        case .sessions: return value.formatted()
         }
     }
 
@@ -141,6 +172,7 @@ fileprivate enum ChartMetric: CaseIterable {
 private struct EngineChart: View {
     @EnvironmentObject private var settings: LauncherSettings
     let appid: Int
+    let local: [EngineChoice: GameStatsStore.Game.LocalFPS]
     let comparison: PlayerComparison?
     let metric: ChartMetric?
     let openSettings: (EngineChoice) -> Void
@@ -160,14 +192,16 @@ private struct EngineChart: View {
                     selection.status(openSettings: openSettings).font(.caption)
                 }
             }
-            if metric != nil {
-                HStack(spacing: 16) {
-                    Text("3D engine").frame(width: 166, alignment: .leading)
+            HStack(spacing: 16) {
+                Text("3D engine").frame(width: 166, alignment: .leading)
+                Text("My FPS").frame(width: 76, alignment: .trailing)
+                    .help("Average FPS from your saved sessions on each engine, excluding generated frames.")
+                if metric != nil {
                     legend(GameStatsMac.current.chip == "unknown" ? Text("This chip") : Text(verbatim: GameStatsMac.current.chip), color: .blue)
                     legend(Text("All Macs"), color: .teal)
                 }
-                .font(.caption).foregroundStyle(.secondary)
             }
+            .font(.caption).foregroundStyle(.secondary)
             ForEach(EngineChoice.allCases) { engine in
                 let stats = comparison?.byEngine[engine]
                 let issue = engine == .gptk ? gptkIssue : (engine == .kosmickrisp ? GameEngineSelection.kosmicUnavailable : nil)
@@ -189,6 +223,11 @@ private struct EngineChart: View {
                             .accessibilityLabel(Text(verbatim: engine.name + " · " + String(localized: "Engine settings")))
                     }
                     .frame(width: 166).help(issue ?? engine.name)
+                    let mine = local[engine]
+                    Text(verbatim: mine.map { ChartMetric.fps.label($0.average) } ?? "—")
+                        .foregroundStyle(mine == nil ? .secondary : .primary)
+                        .frame(width: 76, alignment: .trailing)
+                        .help(String(localized: "Measured sessions: \(mine?.samples ?? 0)"))
                     if let metric {
                         bar(stats?.sameChip, metric: metric, color: .blue, scale: scale)
                         bar(stats?.all, metric: metric, color: .teal, scale: scale)
@@ -228,7 +267,7 @@ private struct EngineChart: View {
             .accessibilityHidden(true)
             Text(verbatim: value.map(metric.label) ?? "—")
                 .foregroundStyle(value == nil ? .secondary : .primary)
-                .frame(minWidth: 48, alignment: .trailing)
+                .frame(minWidth: metric == .fps || metric == .low ? 72 : 48, alignment: .trailing)
         }
         .frame(maxWidth: .infinity)
         .help(summary.map(metric.sampleLabel) ?? String(localized: "No player reports yet"))
@@ -236,7 +275,7 @@ private struct EngineChart: View {
 }
 
 struct PlayerComparisonView: View {
-    let appid: Int
+    let game: GameStatsStore.Game
     let autoLoad: Bool
     let openSettings: (EngineChoice) -> Void
     @State private var requested = false
@@ -276,7 +315,7 @@ struct PlayerComparisonView: View {
             case .ready(let comparison):
                 metricPicker(comparison.metrics, selected: metric)
             }
-            EngineChart(appid: appid, comparison: comparison, metric: metric, openSettings: openSettings)
+            EngineChart(appid: game.appid, local: game.fpsByEngine, comparison: comparison, metric: metric, openSettings: openSettings)
         }
         .onChange(of: autoLoad, initial: true) {
             requested = autoLoad && GameStatsStore.serviceURL != nil
@@ -296,7 +335,7 @@ struct PlayerComparisonView: View {
 
     private func load() async -> State {
         guard let base = GameStatsStore.lookupURL else { return .failed }
-        let url = base.appendingPathComponent("v1/games/\(appid)")
+        let url = base.appendingPathComponent("v1/games/\(game.appid)")
         do {
             let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 10))
             switch (response as? HTTPURLResponse)?.statusCode {

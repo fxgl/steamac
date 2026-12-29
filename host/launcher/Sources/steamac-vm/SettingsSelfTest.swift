@@ -225,6 +225,30 @@ enum SettingsSelfTest {
     }
 
     private static func comparisonSelfCheck() -> [String] {
+        var game = GameStatsStore.Game(appid: 42, sharing: false)
+        func record(_ gfx: String?, _ driver: String, _ avg: Double?, launched: Bool = true) {
+            let report = GameSessionReport(sid: UUID().uuidString, install: "test", launcher: "1", appid: game.appid,
+                                           mac: .current, vm: GameStatsVM(driver: driver, wmtr: true), gfx: gfx,
+                                           launched: launched, end: .exit, runS: 60, playS: 60,
+                                           fps: avg.map { .init(avg: $0, p50: $0, low1: 0, hitchesPerMin: 0) })
+            game.sessions.append(.init(report: report, ended: Date(), state: .pending))
+        }
+        record("vulkan", "moltenvk", 0)
+        record("vulkan", "kosmickrisp", 55)
+        record("dxmt", "moltenvk", 60)
+        record("dxmt", "kosmickrisp", 31)
+        record("dxmt", "moltenvk", nil)
+        record("gptk", "moltenvk", nil)
+        record("gptk", "moltenvk", 95, launched: false)
+        record(nil, "moltenvk", 90)
+        record("vulkan", "unknown", 80)
+        let local = game.fpsByEngine
+        guard local[.moltenvk]?.average == 0, local[.kosmickrisp]?.average == 55,
+              local[.dxmt]?.average == 45.5, local[.dxmt]?.samples == 2, local[.gptk] == nil else {
+            return ["local FPS: engine attribution, failed launches or missing samples"]
+        }
+        record("gptk", "moltenvk", 72)
+        guard game.fpsByEngine[.gptk]?.average == 72 else { return ["local FPS: missing GPTK session"] }
         let data = Data(#"""
         {"configs":[
           {"gfx":"dxmt","driver":"moltenvk","chip":"Apple M1","sessions":4,"launch_rate":0.75,"fps_samples":3,"fps_avg_mean":60,"fps_low1_mean":40,"ratings":{"well":2,"issues":0,"unplayable":0,"no_start":0}},

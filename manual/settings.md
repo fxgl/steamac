@@ -276,6 +276,8 @@ means the profile adds no overrides.
 Expand **Statistics sharing** under **My Games** to find **Share game statistics**. It is off until you agree; see [Game statistics](privacy-and-updates.md#game-statistics). At launch the launcher requests a recommendation only if **Share game statistics** and the game’s **Share** switch are both on. It sends the Steam App ID and the same Mac hardware limits as a manual lookup.
 With **Auto**, the table shows the selected engine. Hover over the stars to read the ratings; click the selected star again to clear your rating. Automatic graphics changes are saved after the game exits, not applied to the running game.
 
+**My FPS** shows the game’s average FPS per engine across saved sessions with measurements, excluding generated frames. It works with sharing off. A dash means no measurements.
+
 Player statistics in a game’s details compare Macs with your exact chip to all Macs, including yours if reported. FPS and 1% low are means across sessions with measurements, not averages of configuration medians. Launch success is the share of sessions that opened a game window. Ratings use a four-star scale; the count in parentheses is the number of votes.
 
 Choose a metric to compare engines for your chip and all Macs. A dash means no data. With **Auto** checked, the radio button marks the engine available on this boot. Select a row to choose an engine manually.

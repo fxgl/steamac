@@ -1802,6 +1802,22 @@
         }
       }
     },
+    "Average FPS from your saved sessions on each engine, excluding generated frames." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Средний FPS по сохранённым сеансам на каждом движке, без сгенерированных кадров."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按引擎统计本地保存的游戏会话的平均 FPS，不含生成的帧。"
+          }
+        }
+      }
+    },
     "Average FPS" : {
       "localizations" : {
         "ru" : {
@@ -6038,6 +6054,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "静音"
+          }
+        }
+      }
+    },
+    "My FPS" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Мои FPS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我的 FPS"
           }
         }
       }

@@ -300,7 +300,7 @@ private struct GameDetails: View {
         Form {
             Section {
                 GameSessionSummary(session: GameLastSession(game: game))
-                PlayerComparisonView(appid: game.appid, autoLoad: settings.shareGameStats && game.sharing,
+                PlayerComparisonView(game: game, autoLoad: settings.shareGameStats && game.sharing,
                                      openSettings: openEngine)
                 recommendationRow(includesOptions: recommendedOptions != nil, reviewOptions: reviewOptions)
                 if game.ratingRejected == true {
