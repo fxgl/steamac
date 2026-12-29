@@ -4,7 +4,9 @@
  *   - a task raised while it runs is urgent from then on, and what it asks about itself says so (kk_task_urgent): the
  *     compile it queues last keeps the urgency;
  *   - outside of tasks the caller's own answer holds;
- *   - finish runs a queued task on the calling thread; release after the run frees; drain drops queued tasks.
+ *   - finish runs a queued task on the calling thread; release after the run frees; drain drops queued tasks;
+ *   - drain leaves a queued task that a running one waits for: a game closed while its pipelines were created took
+ *     the VM down (STEAMAC-10Z).
  * Runs in the steamac Meson suite with kk_task.c. */
 #include <stdatomic.h>
 #include <stdio.h>
@@ -64,6 +66,23 @@ job_release(void *data)
    released++;
 }
 
+/* A pipeline whose fragment shader another task translates */
+static struct job inner;
+static atomic_bool outer_go, inner_queued;
+
+static void
+outer_run(void *data)
+{
+   running++;
+   while (!outer_go)
+      nap();
+   kk_task_start(&inner.task, job_run, &inner, data, false);
+   inner_queued = true;
+   nanosleep(&(struct timespec){.tv_nsec = 100000000}, NULL); /* The drain comes */
+   kk_task_finish(&inner.task);
+   running--;
+}
+
 int
 main(void)
 {
@@ -114,6 +133,25 @@ main(void)
          ordinary[0].urgent_at_start, ordinary[0].urgent_at_end);
    kk_task_drain(&device);
    CHECK(running == 0 && released == 2, "after the drain %d run, %d released", running, released);
+
+   /* Every thread for ordinary tasks is taken, so the inner task stays queued */
+   static struct kk_task outer;
+   static struct job others[8];
+   const int other_device = 0;
+   hold = true;
+   kk_task_start(&outer, outer_run, (void *)&device, &device, false);
+   for (int i = 0; i < threads - 2; i++) {
+      others[i].blocks = true;
+      kk_task_start(&others[i].task, job_run, &others[i], &other_device, false);
+   }
+   CHECK(wait_for(&running, (int)threads - 1), "%d of %ld tasks run", running, threads - 1);
+   outer_go = true;
+   while (!inner_queued)
+      nap();
+   kk_task_drain(&device);
+   CHECK(inner.position != 0, "the drain dropped a task a running one waits for");
+   hold = false;
+   kk_task_drain(&other_device);
    kk_task_pool_stop();
    printf("task_queue: %d failures\n", failures);
    return failures != 0;

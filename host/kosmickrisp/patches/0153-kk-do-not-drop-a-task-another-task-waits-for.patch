@@ -1,0 +1,55 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: do not drop a task another task waits for
+
+Leaving a game while its pipelines were being created took the whole VM
+down (STEAMAC-10Z/113: Red Dead Redemption 2, GTA V Enhanced). vkDestroyDevice
+drops the device's queued tasks and marks them done. One of them may be the
+fragment shader a pipeline that is already being created had handed to
+another thread (0148): that pipeline then read a shader nobody had made.
+
+A task started by a running task stays: the drain waits for the running one,
+which runs its task itself if no helper does.
+
+Regression: host/kosmickrisp/test/task_queue.c.
+
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/vulkan/kk_task.c
++++ b/src/kosmickrisp/vulkan/kk_task.c
+@@ -109,6 +109,7 @@
+    task->data = data;
+    task->owner = owner;
+    task->urgent = urgent;
++   task->nested = current != NULL;
+    task->state = KK_TASK_QUEUED;
+    mtx_lock(&pool.mtx);
+    while (pool.thread_count < pool.thread_limit &&
+@@ -169,7 +170,7 @@
+ drop_queued_locked(struct list_head *list, const void *owner)
+ {
+    list_for_each_entry_safe(struct kk_task, task, list, link) {
+-      if (task->owner != owner)
++      if (task->owner != owner || task->nested)
+          continue;
+       list_del(&task->link);
+       task->state = KK_TASK_DONE;
+--- a/src/kosmickrisp/vulkan/kk_task.h
++++ b/src/kosmickrisp/vulkan/kk_task.h
+@@ -28,6 +28,8 @@
+       KK_TASK_DONE,
+    } state;
+    bool urgent;
++   /* Started by a running task, which waits for it: kk_task_drain leaves it */
++   bool nested;
+ };
+ 
+ void kk_task_start(struct kk_task *task, void (*run)(void *data), void *data,
+@@ -55,7 +57,7 @@
+ void kk_task_release(struct kk_task *task, void (*release)(void *data));
+ 
+ /* The device goes: its queued tasks are dropped (released ones freed), its
+- * running ones waited for */
++ * running ones waited for, with the tasks they started */
+ void kk_task_drain(const void *owner);
+ 
+ /* No device is left: stops the threads, the driver may be unloaded next */

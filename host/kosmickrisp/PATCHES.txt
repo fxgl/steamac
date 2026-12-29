@@ -627,3 +627,6 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              (0121; Boltgun: 5 s in the first frame of a level). Waits as before for sets updated
              after binding and for applications that submit command buffers out of order.
              REPRO_CASE=pipeline-async.
+  0153       steamac: vkDestroyDevice does not drop a task that a running one waits for (kk_task.c): the
+             fragment shader of a pipeline being created went missing and the VM with it (STEAMAC-10Z,
+             a game left while its shaders compile; since 0151). test/task_queue.c.
