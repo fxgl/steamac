@@ -161,6 +161,16 @@ struct SettingsSearchResult: Identifiable {
     ]
 }
 
+/// The system's sidebar background, for the whole column: a sidebar List draws it only behind itself.
+private struct SidebarBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        return view
+    }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
 struct SettingsNavigation: View {
     @EnvironmentObject private var context: SettingsContext
     @State private var query = ""
@@ -259,8 +269,9 @@ struct SettingsNavigation: View {
                 .overlay { if results.isEmpty { Text("No settings found").foregroundStyle(.secondary) } }
             }
         }
+        .scrollContentBackground(.hidden)
         .frame(width: 200)
-        .background(.bar)
+        .background(SidebarBackground())
     }
 
     var body: some View {
