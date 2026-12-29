@@ -118,6 +118,11 @@ final class VMView: NSView {
             generatingLayer = nil
         }
         renderer.generationGame = generatingLayer === metalLayer ? frameGenerationGame : nil
+        // The generator times the frames. A synced layer queues them as well: on a busy GPU nextDrawable then took
+        // 15 ms, a third of the game's frames were lost and the rest came 105 ms late instead of 30. DXMT turns sync
+        // off on its layers itself.
+        let synced = generatingLayer !== metalLayer
+        if metalLayer.displaySyncEnabled != synced { metalLayer.displaySyncEnabled = synced }
         updateGuestFrameLimit()
         if generatingLayer == nil {
             frameGenerationTimer?.invalidate()

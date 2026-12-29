@@ -264,12 +264,10 @@ static void testBusyGame(void) {
 static void testBusyScanout(void) {
     NSWindow *window;
     CAMetalLayer *layer = testLayer(&window, MTLPixelFormatBGRA8Unorm);
-    // The launcher's own layer, synced until it gets a generator.
+    // The launcher's own layer has three drawables; it turns display sync off while it has a generator.
     fx_framegen_configure(layer, nil, 0);
-    layer.displaySyncEnabled = YES;
     layer.maximumDrawableCount = 3;
     fx_framegen_configure(layer, window, 42);
-    assert(!layer.displaySyncEnabled);
     id<MTLCommandQueue> game = [layer.device newCommandQueue], launcher = [layer.device newCommandQueue];
     id<MTLCommandBuffer> (^work)(void) = busyWork(game, 18);
     __block atomic_uint flushed = 0;
@@ -336,7 +334,7 @@ static void testBusyScanout(void) {
         1000 * latency / MAX(shown, 1));
     assert(taken > arrived * 0.85);
     fx_framegen_configure(layer, nil, 0);
-    assert(layer.displaySyncEnabled && layer.maximumDrawableCount == 3);
+    assert(layer.maximumDrawableCount == 3);
     [window orderOut:nil];
 }
 

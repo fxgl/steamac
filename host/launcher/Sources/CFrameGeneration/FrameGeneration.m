@@ -63,7 +63,6 @@ API_AVAILABLE(macos(26.0))
     atomic_bool detached;
     atomic_uint revision;
     NSUInteger ownDrawables; // the layer's count without generated frames
-    BOOL ownSync;            // and its display sync
 @private
     NSCondition *slots;
     unsigned inFlight; // captured frames the worker has not finished, guarded by slots
@@ -504,7 +503,6 @@ void fx_framegen_configure(CAMetalLayer *layer, NSWindow *window, NSInteger appI
                 atomic_store(&old->detached, true);
                 atomic_fetch_add(&old->revision, 1);
                 if (layer.maximumDrawableCount != old->ownDrawables) layer.maximumDrawableCount = old->ownDrawables;
-                if (layer.displaySyncEnabled != old->ownSync) layer.displaySyncEnabled = old->ownSync;
             }
             objc_setAssociatedObject(layer, fx_framegen_key(), nil, OBJC_ASSOCIATION_RETAIN);
         }
@@ -513,10 +511,6 @@ void fx_framegen_configure(CAMetalLayer *layer, NSWindow *window, NSInteger appI
         if (!state) return;
         state->appID = appID;
         state->ownDrawables = layer.maximumDrawableCount;
-        // The worker times the frames. A synced layer (the launcher's) also queues them: on a busy GPU nextDrawable
-        // then took 15 ms, a third of the game's frames were lost and the rest came 105 ms late instead of 30.
-        state->ownSync = layer.displaySyncEnabled;
-        layer.displaySyncEnabled = NO;
         objc_setAssociatedObject(layer, fx_framegen_key(), state, OBJC_ASSOCIATION_RETAIN);
     }
 }

@@ -227,13 +227,16 @@ enum SelfTest {
                         wc.gamePaused(nil)
                         let game = CAMetalLayer()
                         game.device = renderer.device
+                        game.displaySyncEnabled = true // until DXMT sets its properties
                         view.metalLayer.addSublayer(game)
                         view.setValue(true, forKey: "gameLayersVisible")
                         if renderer.generatingFrames || view.frameGenerationTarget !== game
                             || (fx_framegen_for_layer(game) != nil) != visible {
                             failures.append("DXMT did not replace scanout interpolation")
                         }
+                        game.displaySyncEnabled = false
                         view.streamCaptureActive = true
+                        if game.displaySyncEnabled { failures.append("DXMT's layer got display sync back") }
                         if fx_framegen_for_layer(game) != nil || view.frameGenerationTarget != nil {
                             failures.append("streaming DXMT still interpolating")
                         }
@@ -243,7 +246,8 @@ enum SelfTest {
                             failures.append("streaming scanout still interpolating")
                         }
                         view.streamCaptureActive = false
-                        if renderer.generatingFrames != visible || view.frameGenerationTarget !== view.metalLayer {
+                        if renderer.generatingFrames != visible || view.frameGenerationTarget !== view.metalLayer
+                            || view.metalLayer.displaySyncEnabled != !visible {
                             failures.append("incorrect scanout state after streaming")
                         }
                     }
@@ -253,7 +257,7 @@ enum SelfTest {
                     }
                     DispatchQueue.main.sync {
                         view.controller?.guestFocusChanged(.steam)
-                        if renderer.generatingFrames || view.frameGenerationTarget != nil {
+                        if renderer.generatingFrames || view.frameGenerationTarget != nil || !view.metalLayer.displaySyncEnabled {
                             failures.append("Steam still interpolating")
                         }
                     }

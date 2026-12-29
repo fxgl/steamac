@@ -33,7 +33,8 @@ static inline id<FXFramePresenting> _Nullable fx_framegen_for_drawable(id<CAMeta
     return fx_framegen_for_layer(drawable.layer);
 }
 
-// Main thread. A change of focused game discards queued frames and history.
+// Main thread. A change of focused game discards queued frames and history. The generator times the frames itself: the
+// layer must not have display sync.
 void fx_framegen_configure(CAMetalLayer *layer, NSWindow * _Nullable window, NSInteger appID);
 void fx_framegen_invalidate(CAMetalLayer *layer);
 BOOL fx_framegen_fits(double inputInterval, double refreshHz);
