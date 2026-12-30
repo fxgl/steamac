@@ -169,6 +169,39 @@ static BOOL check_footprints(ID3D12Device *device, const D3D12_RESOURCE_DESC *te
     return ok && count == workers;
 }
 
+/* A successful address import must return a usable heap. When the transport
+ * cannot import guest memory, callers need a failure to select CreateHeap. */
+static BOOL check_heap_import(ID3D12Device *device)
+{
+    ID3D12Device3 *device3 = NULL;
+    HRESULT hr = ID3D12Device_QueryInterface(device, &IID_ID3D12Device3, (void **)&device3);
+    if (FAILED(hr) || !device3)
+        return FALSE;
+    void *base = VirtualAlloc(NULL, 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!base) {
+        ID3D12Device3_Release(device3);
+        return FALSE;
+    }
+    ID3D12Heap *heap = NULL;
+    hr = ID3D12Device3_OpenExistingHeapFromAddress(device3, base, &IID_ID3D12Heap, (void **)&heap);
+    printf("OpenExistingHeapFromAddress: %#lx, heap %s\n", hr, heap ? "present" : "absent");
+    if (FAILED(hr) && !heap) {
+        D3D12_HEAP_DESC desc = {
+            .SizeInBytes = 65536,
+            .Properties = { D3D12_HEAP_TYPE_CUSTOM, D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
+                            D3D12_MEMORY_POOL_L0, 1, 1 },
+            .Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+        };
+        hr = ID3D12Device_CreateHeap(device, &desc, &IID_ID3D12Heap, (void **)&heap);
+    }
+    BOOL ok = SUCCEEDED(hr) && heap && SUCCEEDED(ID3D12Heap_SetName(heap, L"Test heap"));
+    if (heap)
+        ID3D12Heap_Release(heap);
+    VirtualFree(base, 0, MEM_RELEASE);
+    ID3D12Device3_Release(device3);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     BOOL unified = argc == 2 && !strcmp(argv[1], "--unified");
@@ -213,6 +246,10 @@ int main(int argc, char **argv)
     if (FAILED(hr))
         goto done;
     puts("D3D12 device created");
+    if (!check_heap_import(device)) {
+        puts("D3D12 heap import or fallback failed");
+        goto done;
+    }
     fflush(stdout);
 
     const D3D12_RESOURCE_DESC texture = {

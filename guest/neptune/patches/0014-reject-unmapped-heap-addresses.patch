@@ -1,0 +1,57 @@
+Subject: [PATCH] neptune: reject unsupported D3D12 address imports
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+The generated command sizers cannot serialize pAddress. The asynchronous
+wrappers still report success with no heap. Cyberpunk 2077 then calls
+SetName on a null object during GPU breadcrumb initialization.
+
+Return E_NOTIMPL so callers can allocate a heap instead. This leaves
+Neptune's internal shared-memory import path intact.
+
+Prior art: https://github.com/Zagrios/neptune/commit/1782d99e91490f2843419221bc5721624a48107d
+
+Generated-by: LLM
+
+diff --git a/src/virtio/neptune/npt_overrides_d3d12_device.c b/src/virtio/neptune/npt_overrides_d3d12_device.c
+--- a/src/virtio/neptune/npt_overrides_d3d12_device.c
++++ b/src/virtio/neptune/npt_overrides_d3d12_device.c
+@@ -1031,6 +1031,28 @@
+                                              &app_desc);
+ }
+
++/* The guest address is not a host mapping. Both generated encoders
++ * return a zero command size for pAddress, but the asynchronous wrappers
++ * still return S_OK with a null heap. Let callers fall back to CreateHeap.
++ * The internal CREATE_HEAP_FROM_SHMEM path imports a real mapping and
++ * does not use either of these guest entry points. */
++static HRESULT NPT_STDMETHODCALLTYPE
++dev12_OpenExistingHeapFromAddress_override(void *self, const void *address,
++                                          const IID *riid, void **heap)
++{
++   if (heap)
++      *heap = NULL;
++   return NPT_E_NOTIMPL;
++}
++
++static HRESULT NPT_STDMETHODCALLTYPE
++dev12_OpenExistingHeapFromAddress1_override(void *self, const void *address,
++                                           SIZE_T size, const IID *riid,
++                                           void **heap)
++{
++   return dev12_OpenExistingHeapFromAddress_override(self, address, riid, heap);
++}
++
+ static HRESULT NPT_STDMETHODCALLTYPE
+ dev12_CreateHeap_override(void *self, const D3D12_HEAP_DESC *pDesc,
+                           const IID *riid, void **ppvHeap)
+@@ -1178,6 +1200,10 @@
+
+    NPT_REGISTER_OVERRIDE(id3d12device, CreateCommittedResource,
+                                       dev12_CreateCommittedResource_override);
++   NPT_REGISTER_OVERRIDE(id3d12device3, OpenExistingHeapFromAddress,
++                                       dev12_OpenExistingHeapFromAddress_override);
++   NPT_REGISTER_OVERRIDE(id3d12device13, OpenExistingHeapFromAddress1,
++                                        dev12_OpenExistingHeapFromAddress1_override);
+    NPT_REGISTER_OVERRIDE(id3d12device, CreateHeap,
+                                       dev12_CreateHeap_override);
+    NPT_REGISTER_OVERRIDE(id3d12device, CreatePlacedResource,
