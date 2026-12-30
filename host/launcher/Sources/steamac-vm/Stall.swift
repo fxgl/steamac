@@ -28,6 +28,9 @@ final class StallMonitor {
     // Missing two one-second heartbeats on the main queue breaks the observation,
     // even if the gap itself falls just short of the five-second timeout.
     private static let maxPollGap: TimeInterval = 2
+    /// Polls this late mean macOS holds the whole process back (a hidden window on a busy or idle
+    /// Mac): the guest's heartbeats are late for the same reason (STEAMAC-8 1844cc7e, c481e7bc).
+    static let throttledPollGap: TimeInterval = 0.8
     static let tick: TimeInterval = 0.25
     static let perfPeriod: TimeInterval = 5
 
@@ -170,6 +173,8 @@ final class StallMonitor {
         if lastPoll > 0 && now - lastPoll > Self.maxPollGap {
             heartbeatObservationStarted = now
             log("stall: host polling gap \(String(format: "%.2f", now - lastPoll)) s; observing fresh heartbeat window")
+        } else if lastPoll > 0 && now - lastPoll > Self.throttledPollGap {
+            heartbeatObservationStarted = now
         }
         let c = sample()
         let active: Bool
