@@ -1,0 +1,73 @@
+Subject: [PATCH] kk: Materialize projected coordinates for explicit LOD and biased samples on Apple7
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
+index 000000000000..000000000000 100644
+--- a/src/kosmickrisp/compiler/nir_to_msl.c
++++ b/src/kosmickrisp/compiler/nir_to_msl.c
+@@ -2183,6 +2183,25 @@
+           "}\n\n");
+ }
+ 
++static bool
++materialize_projected_uv(struct nir_to_msl_ctx *ctx, nir_tex_instr *tex)
++{
++   if ((ctx->disabled_workarounds & BITFIELD64_BIT(19)) ||
++       ctx->shader->info.stage != MESA_SHADER_FRAGMENT ||
++       (tex->op != nir_texop_txl && tex->op != nir_texop_txb) ||
++       tex->sampler_dim != GLSL_SAMPLER_DIM_2D ||
++       tex->is_array || tex->is_shadow || tex->backend_flags)
++      return false;
++   nir_def *uv = nir_tex_get_src(tex, nir_tex_src_coord)->ssa;
++   if (uv->bit_size != 32 || uv->num_components != 2)
++      return false;
++   nir_scalar x = nir_scalar_resolved(uv, 0), y = nir_scalar_resolved(uv, 1);
++   return nir_def_instr(x.def)->type == nir_instr_type_alu &&
++          nir_def_instr(y.def)->type == nir_instr_type_alu &&
++          nir_scalar_alu_op(x) == nir_op_fdiv && nir_scalar_alu_op(y) == nir_op_fdiv &&
++          nir_scalar_equal(nir_scalar_chase_alu_src(x, 1), nir_scalar_chase_alu_src(y, 1));
++}
++
+ static void
+ tex_to_msl(struct nir_to_msl_ctx *ctx, nir_tex_instr *tex)
+ {
+@@ -2197,6 +2216,13 @@
+    const bool sparse = tex->backend_flags & MSL_TEX_FLAG_SPARSE;
+    const char *sp = sparse ? "sparse_" : "";
+    const char *sparse_end = sparse ? ")" : "";
++   /* Apple7: prevent fusion into the unresolved llvm.agx2.sample.itrproj.1xf. */
++   const bool project = materialize_projected_uv(ctx, tex);
++   if (project) {
++      P_IND(ctx, "volatile float2 kk_uv%u = ", tex->def.index);
++      tex_coord_swizzle(ctx, tex);
++      P(ctx, ";\n");
++   }
+    P_IND(ctx, "t%d = ", tex->def.index);
+    if (tex->backend_flags & MSL_TEX_FLAG_MINMAX) {
+       nir_src *params = nir_tex_get_src(tex, nir_tex_src_backend1);
+@@ -2258,7 +2284,11 @@
+       }
+       src_to_msl(ctx, sampler);
+       P(ctx, ", ");
+-      tex_coord_swizzle(ctx, tex);
++      if (project) {
++         P(ctx, "kk_uv%u", tex->def.index);
++      } else {
++         tex_coord_swizzle(ctx, tex);
++      }
+       if (comparator) {
+          P(ctx, ", ");
+          src_to_msl(ctx, comparator);
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1208,6 +1208,9 @@
+       settings->disabled_workarounds |= BITFIELD64_BIT(12);
+       settings->disabled_workarounds |= BITFIELD64_BIT(18);
+    }
++   /* Only Apple7 has reproduced the projected sample link failure. */
++   if (pdev->info.gpu_apple_family != 7)
++      settings->disabled_workarounds |= BITFIELD64_BIT(19);
+    /* M5 only workarounds */
+    if (pdev->info.gpu_apple_family >= 10) {
+       settings->disabled_workarounds &= ~BITFIELD64_BIT(2);
