@@ -97,3 +97,6 @@ to that release on GitHub (FX-Steam-Launcher-<version>-gpl-sources.tar).
 Steam, the Steam logo, SteamOS, Steam Deck and Steam Frame are trademarks and/or registered
 trademarks of Valve Corporation in the U.S. and/or other countries. This project is not
 affiliated with, endorsed by or sponsored by Valve Corporation.
+
+MIT (LICENSES/MIT.txt) - KosmicKrisp patch adaptations in host/kosmickrisp/patches/:
+  0157: Ethan Hurst and Protium contributors, https://github.com/0xLeathery/protium (v0.7.5-beta.4)
