@@ -639,3 +639,7 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              float constant; MSL's NAN literal lost its payload and broke Division 2's
              terrain vertex virtual-texture lookup (vertical curtain walls).
              REPRO_CASE=nan-const (f32 payloads/sNaN/-0/bitmask, f16).
+  0156       Queue eligible background producers in arrival order when the process
+             compile-ahead limit is reached. The worker scheduler still chooses
+             programs by priority, cost and age. Test admission separately with
+             sh host/kosmickrisp/test/compile_admission.sh <patched Mesa source>.

@@ -1,0 +1,81 @@
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index c10a480..111d98c 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -2759,6 +2759,7 @@ static struct {
+    /* Waiters: completed or canceled work, or the pool stopped */
+    cnd_t done;
+    struct kk_compile_sched sched;
++   struct list_head background_waiters;
+    uint32_t devices;
+    thrd_t threads[KK_COMPILE_MAX_THREADS];
+    uint32_t thread_count;
+@@ -3086,6 +3087,7 @@ kk_compile_pool_once(void)
+    mtx_init(&kk_pool.mtx, mtx_plain);
+    cnd_init(&kk_pool.work);
+    cnd_init(&kk_pool.done);
++   list_inithead(&kk_pool.background_waiters);
+    kk_compile_sched_init(&kk_pool.sched, os_time_get_nano(), KK_COMPILE_AGE_NS,
+                          KK_COMPILE_ACTIVE_NS);
+    kk_pool.budget_bytes = kk_compile_budget();
+@@ -3331,18 +3333,33 @@ kk_compile_enqueue(struct kk_device *dev, struct kk_shader *s)
+ {
+    const uint32_t bytes = kk_program_msl_bytes(s);
+    const uint64_t cost = kk_compile_cost(bytes);
++   /* A wakeup is not a reservation. Without an admission queue a new
++    * producer can repeatedly steal a slot from an older replay worker.
++    * Keep only budget-eligible, non-urgent
++    * background producers in FIFO order under the pool mutex. */
++   struct list_head waiter;
++   bool waiting = false;
+    mtx_lock(&kk_pool.mtx);
+    while (kk_pool.thread_count != 0 && !s->compile_queued &&
+           !s->compile_running && !s->compile_done) {
+       /* Draws were left out for this pipeline while it was translated: it does
+        * not start over behind the programs nobody needed, nor wait for them */
+       const bool urgent = kk_task_urgent(false);
+-      if (kk_compile_background(dev) &&
+-          kk_compile_background_pending_locked() >= KK_COMPILE_AHEAD) {
+-         cnd_wait(&kk_pool.done, &kk_pool.mtx);
+-         continue;
++      const bool eligible = urgent || kk_compile_admit_locked(cost, false);
++      if (kk_compile_background(dev)) {
++         struct list_head *queue = &kk_pool.background_waiters;
++         const bool full =
++            kk_compile_background_pending_locked() >= KK_COMPILE_AHEAD;
++         if (eligible && !urgent && !waiting && (full || !list_is_empty(queue))) {
++            list_addtail(&waiter, queue);
++            waiting = true;
++         }
++         if (eligible && (full || (!urgent && waiting && queue->next != &waiter))) {
++            cnd_wait(&kk_pool.done, &kk_pool.mtx);
++            continue;
++         }
+       }
+-      if (urgent || kk_compile_admit_locked(cost, false)) {
++      if (eligible) {
+          const int64_t now = os_time_get_nano();
+          if (urgent ? kk_compile_sched_urgent(&kk_pool.sched,
+                                               &dev->compile_source,
+@@ -3358,8 +3375,21 @@ kk_compile_enqueue(struct kk_device *dev, struct kk_shader *s)
+          mesa_logi("kk: creating programs waits for compiles (process budget "
+                    "%" PRIu64 " MiB)", kk_pool.budget_bytes >> 20);
+       }
++      /* A budget-blocked head must not stall smaller programs. */
++      if (waiting) {
++         list_del(&waiter);
++         waiting = false;
++         cnd_broadcast(&kk_pool.done);
++      }
+       cnd_wait(&kk_pool.done, &kk_pool.mtx);
+    }
++   /* Also unlink on cancellation, shutdown or promotion by another thread. */
++   if (waiting) {
++      list_del(&waiter);
++      if (!list_is_empty(&kk_pool.background_waiters) &&
++          kk_compile_background_pending_locked() < KK_COMPILE_AHEAD)
++         cnd_broadcast(&kk_pool.done);
++   }
+    mtx_unlock(&kk_pool.mtx);
+ }
+ 
