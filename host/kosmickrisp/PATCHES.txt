@@ -639,3 +639,11 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              float constant; MSL's NAN literal lost its payload and broke Division 2's
              terrain vertex virtual-texture lookup (vertical curtain walls).
              REPRO_CASE=nan-const (f32 payloads/sNaN/-0/bitmask, f16).
+  0156       steamac: a set layout keeps a copy of what compiling needs of its immutable samplers:
+             since 0151 pipelines compile after the application may have destroyed the samplers
+             and their YCbCr conversions (STEAMAC-11A/5). REPRO_CASE=pipeline-async.
+  0157       steamac: a rendering starts at most one Metal command buffer per 8 splits for its
+             pre_gfx work (0140); after the first 8 every render encoder had started one
+             (STEAMAC-P4: Foundation, 9,257 of them, 113 GB). REPRO_CASE=provoking-last.
+  0158       steamac: vkCreateImageView of an image without memory fails instead of crashing.
+             host/virglrenderer/test/guest_failures.c unbound-view.
