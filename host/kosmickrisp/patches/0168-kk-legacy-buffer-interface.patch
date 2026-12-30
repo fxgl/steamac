@@ -1,0 +1,53 @@
+Generated-by: LLM
+diff --git a/src/compiler/spirv/spirv_to_nir.c b/src/compiler/spirv/spirv_to_nir.c
+index fbb8d69..0ece0d2 100644
+--- a/src/compiler/spirv/spirv_to_nir.c
++++ b/src/compiler/spirv/spirv_to_nir.c
+@@ -5129,6 +5129,7 @@ vtn_handle_preamble_instruction(struct vtn_builder *b, SpvOp opcode,
+       break;
+ 
+    case SpvOpEntryPoint:
++      b->declared_entry_points++;
+       vtn_handle_entry_point(b, w, count);
+       break;
+ 
+@@ -5148,6 +5149,9 @@ vtn_handle_preamble_instruction(struct vtn_builder *b, SpvOp opcode,
+    case SpvOpGroupMemberDecorate:
+    case SpvOpDecorateString:
+    case SpvOpMemberDecorateString:
++      if (opcode == SpvOpDecorate && count == 3 &&
++          w[2] == SpvDecorationBufferBlock)
++         b->legacy_buffer_block = true;
+       vtn_handle_decoration(b, opcode, w, count);
+       break;
+ 
+diff --git a/src/compiler/spirv/vtn_private.h b/src/compiler/spirv/vtn_private.h
+index a1b9614..8ce387a 100644
+--- a/src/compiler/spirv/vtn_private.h
++++ b/src/compiler/spirv/vtn_private.h
+@@ -709,6 +709,8 @@ struct vtn_builder {
+ 
+    uint32_t *interface_ids;
+    size_t interface_ids_count;
++   unsigned declared_entry_points;
++   bool legacy_buffer_block;
+ 
+    struct vtn_function *func;
+    struct list_head functions;
+diff --git a/src/compiler/spirv/vtn_variables.c b/src/compiler/spirv/vtn_variables.c
+index d9c8202..514af5f 100644
+--- a/src/compiler/spirv/vtn_variables.c
++++ b/src/compiler/spirv/vtn_variables.c
+@@ -2829,8 +2829,11 @@ vtn_handle_variables(struct vtn_builder *b, SpvOp opcode,
+        * SPIR-V 1.4 the interface is only used for I/O variables, so extra
+        * variables will still need to be removed later.
+        */
++      const bool legacy_interface =
++         b->version == 0x10500 && b->legacy_buffer_block &&
++         b->declared_entry_points == 1 && b->shader->info.stage == MESA_SHADER_FRAGMENT;
+       if (!b->options->create_library &&
+-          (is_io || (b->version >= 0x10400 && is_global))) {
++          (is_io || (b->version >= 0x10400 && is_global && !legacy_interface))) {
+          if (!bsearch(&w[2], b->interface_ids, b->interface_ids_count, 4, cmp_uint32_t))
+             break;
+       }
