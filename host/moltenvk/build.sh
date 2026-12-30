@@ -205,6 +205,10 @@
 #   the genuine 33024/43012-byte requirements of the scalar and vec2 cases.
 #   SPIRV-Cross 0072 (STEAMAC-FP): nested storage-image helper calls propagate reads and
 #   writes to the actual texture, without promoting other callers. See sentry-msl-interface.sh.
+#   SPIRV-Cross 0073 (STEAMAC-VB): instruction results named "half" or like a C++ keyword
+#   are renamed; the shader did not compile and its draws were missing.
+#   SPIRV-Cross 0074 (STEAMAC-11M/11N): arrays extracted from a loaded buffer struct are copied
+#   into the array template; the assignment did not compile.
 #   Xcode        command line tools + Metal toolchain (built and tested with Xcode 26.3)
 #
 # Build is UTM's (scripts/build_dependencies.sh build_moltenvk): ./fetchDependencies --macos
@@ -634,6 +638,8 @@ mvk_version=$(sed -n 's/.*"api_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1
 	echo "  0069 = steamac: lower DrawIndex to a draw-local constant buffer (STEAMAC-G)"
 	echo "  0071 = steamac: pack element-only Workgroup vec3 arrays (STEAMAC-57)"
 	echo "  0072 = steamac: infer storage texture access through nested helper calls (STEAMAC-FP)"
+	echo "  0073 = steamac: rename instruction results named after types and C++ keywords (STEAMAC-VB)"
+	echo "  0074 = steamac: convert arrays extracted from buffer structs (STEAMAC-11M/11N)"
 	echo
 	echo "Geometry shader emulation limits: no GS instancing (Invocations > 1); B8G8R8A8 and packed"
 	echo "  (2_10_10_10, 11_11_10) vertex formats are not swizzled/unpacked by the object stage; vertex outputs are"

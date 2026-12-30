@@ -121,6 +121,8 @@
 #    (STEAMAC-1Q): discard left-half pixels, render right-half colors, suppress writes after discard;
 #    user helpers named log10(float) (STEAMAC-1R) and rgb9e5(uint) (STEAMAC-A9)
 #    preserve their own implementations, checking all decoded RGB9E5 channels.
+#    keyword_names.comp (STEAMAC-VB): instruction results named "half", "short" and "class".
+#    array_from_struct.comp (STEAMAC-11M/11N): an array extracted from a loaded buffer struct.
 #    a graphics link failure with a missing varying (STEAMAC-2M/41) must retain reflected stage diagnostics.
 #    texture_helpers.c (STEAMAC-3W): robust sampling through a sampler2D helper with an immutable YCbCr
 #    conversion must compile, and sampling a null descriptor must return four zeros.
