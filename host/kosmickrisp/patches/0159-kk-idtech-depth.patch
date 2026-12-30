@@ -1,0 +1,23 @@
+From: Protium
+Subject: [PATCH] kk: Allow idTech depthBounds requests on older Apple GPUs
+
+Port of Protium v0.7.5-beta.4 Mesa patch 0001. FX patch 0132 already
+guards the Metal call with kk_physical_device_has_depth_bounds().
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 000000000000..000000000000 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1264,6 +1264,10 @@
+       supported_features.depthBounds = true;
+       supported_features.wideLines = true;
+    }
++   /* id Tech 6 requests the feature even on devices without it. */
++   const char *engine = instance->vk.app_info.engine_name;
++   if (engine && strcmp(engine, "idTech") == 0)
++      supported_features.depthBounds = true;
+ 
+    struct vk_properties properties;
+    kk_get_device_properties(pdev, instance, &supported_extensions, &properties);

@@ -639,3 +639,4 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              float constant; MSL's NAN literal lost its payload and broke Division 2's
              terrain vertex virtual-texture lookup (vertical curtain walls).
              REPRO_CASE=nan-const (f32 payloads/sNaN/-0/bitmask, f16).
+  0159       Allow idTech depth bounds requests on older GPUs.
