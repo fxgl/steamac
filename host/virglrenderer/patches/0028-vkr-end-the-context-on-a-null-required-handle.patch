@@ -1,0 +1,531 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] vkr: end the context on a null required handle
+
+Guest creations are asynchronous and a null handle decodes without an
+error, so it reached the drivers, which dereference it. BeamNG ignored a
+refused allocation (0027) and created a view of VK_NULL_HANDLE: the
+whole VM crashed in kk_image_view_init (STEAMAC-Q1/Q2).
+
+Check the handles Vulkan requires where images, buffers and their memory
+are used, log the command and the program, and make only its context
+fatal.
+
+Generated-by: LLM
+---
+--- a/src/venus/vkr_buffer.c
++++ b/src/venus/vkr_buffer.c
+@@ -69,70 +69,86 @@
+ 
+ static void
+ vkr_dispatch_vkGetBufferMemoryRequirements(
+-   UNUSED struct vn_dispatch_context *dispatch,
++   struct vn_dispatch_context *dispatch,
+    struct vn_command_vkGetBufferMemoryRequirements *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->buffer);
++
+    vn_replace_vkGetBufferMemoryRequirements_args_handle(args);
+    vk->GetBufferMemoryRequirements(args->device, args->buffer, args->pMemoryRequirements);
+ }
+ 
+ static void
+ vkr_dispatch_vkGetBufferMemoryRequirements2(
+-   UNUSED struct vn_dispatch_context *dispatch,
++   struct vn_dispatch_context *dispatch,
+    struct vn_command_vkGetBufferMemoryRequirements2 *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->pInfo->buffer);
++
+    vn_replace_vkGetBufferMemoryRequirements2_args_handle(args);
+    vk->GetBufferMemoryRequirements2(args->device, args->pInfo, args->pMemoryRequirements);
+ }
+ 
+ static void
+-vkr_dispatch_vkBindBufferMemory(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkBindBufferMemory(struct vn_dispatch_context *dispatch,
+                                 struct vn_command_vkBindBufferMemory *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->buffer);
++   VKR_REQUIRE(dispatch, args->memory);
++
+    vn_replace_vkBindBufferMemory_args_handle(args);
+    args->ret =
+       vk->BindBufferMemory(args->device, args->buffer, args->memory, args->memoryOffset);
+ }
+ 
+ static void
+-vkr_dispatch_vkBindBufferMemory2(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkBindBufferMemory2(struct vn_dispatch_context *dispatch,
+                                  struct vn_command_vkBindBufferMemory2 *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   for (uint32_t i = 0; i < args->bindInfoCount; i++) {
++      VKR_REQUIRE(dispatch, args->pBindInfos[i].buffer);
++      VKR_REQUIRE(dispatch, args->pBindInfos[i].memory);
++   }
++
+    vn_replace_vkBindBufferMemory2_args_handle(args);
+    args->ret = vk->BindBufferMemory2(args->device, args->bindInfoCount, args->pBindInfos);
+ }
+ 
+ static void
+ vkr_dispatch_vkGetBufferOpaqueCaptureAddress(
+-   UNUSED struct vn_dispatch_context *dispatch,
++   struct vn_dispatch_context *dispatch,
+    struct vn_command_vkGetBufferOpaqueCaptureAddress *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->pInfo->buffer);
++
+    vn_replace_vkGetBufferOpaqueCaptureAddress_args_handle(args);
+    args->ret = vk->GetBufferOpaqueCaptureAddress(args->device, args->pInfo);
+ }
+ 
+ static void
+-vkr_dispatch_vkGetBufferDeviceAddress(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkGetBufferDeviceAddress(struct vn_dispatch_context *dispatch,
+                                       struct vn_command_vkGetBufferDeviceAddress *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->pInfo->buffer);
++
+    vn_replace_vkGetBufferDeviceAddress_args_handle(args);
+    args->ret = vk->GetBufferDeviceAddress(args->device, args->pInfo);
+ }
+@@ -141,6 +157,7 @@
+ vkr_dispatch_vkCreateBufferView(struct vn_dispatch_context *dispatch,
+                                 struct vn_command_vkCreateBufferView *args)
+ {
++   VKR_REQUIRE(dispatch, args->pCreateInfo->buffer);
+    vkr_buffer_view_create_and_add(dispatch->data, args);
+ }
+ 
+--- a/src/venus/vkr_command_buffer.c
++++ b/src/venus/vkr_command_buffer.c
+@@ -307,17 +307,19 @@
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdDrawIndirect(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdDrawIndirect(struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkCmdDrawIndirect *args)
+ {
++   VKR_REQUIRE(dispatch, args->buffer);
+    VKR_CMD_DRAW(VKR_BIND_POINT_GRAPHICS, CmdDrawIndirect, args, args->buffer, args->offset, args->drawCount,
+                 args->stride);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdDrawIndexedIndirect(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdDrawIndexedIndirect(struct vn_dispatch_context *dispatch,
+                                       struct vn_command_vkCmdDrawIndexedIndirect *args)
+ {
++   VKR_REQUIRE(dispatch, args->buffer);
+    VKR_CMD_DRAW(VKR_BIND_POINT_GRAPHICS, CmdDrawIndexedIndirect, args, args->buffer, args->offset, args->drawCount,
+                 args->stride);
+ }
+@@ -331,116 +333,141 @@
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdDispatchIndirect(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdDispatchIndirect(struct vn_dispatch_context *dispatch,
+                                    struct vn_command_vkCmdDispatchIndirect *args)
+ {
++   VKR_REQUIRE(dispatch, args->buffer);
+    VKR_CMD_DRAW(VKR_BIND_POINT_COMPUTE, CmdDispatchIndirect, args, args->buffer, args->offset);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdCopyBuffer(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdCopyBuffer(struct vn_dispatch_context *dispatch,
+                              struct vn_command_vkCmdCopyBuffer *args)
+ {
++   VKR_REQUIRE(dispatch, args->srcBuffer);
++   VKR_REQUIRE(dispatch, args->dstBuffer);
+    VKR_CMD_CALL(CmdCopyBuffer, args, args->srcBuffer, args->dstBuffer, args->regionCount,
+                 args->pRegions);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdCopyBuffer2(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdCopyBuffer2(struct vn_dispatch_context *dispatch,
+                               struct vn_command_vkCmdCopyBuffer2 *args)
+ {
++   VKR_REQUIRE(dispatch, args->pCopyBufferInfo->srcBuffer);
++   VKR_REQUIRE(dispatch, args->pCopyBufferInfo->dstBuffer);
+    VKR_CMD_CALL(CmdCopyBuffer2, args, args->pCopyBufferInfo);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdCopyImage(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdCopyImage(struct vn_dispatch_context *dispatch,
+                             struct vn_command_vkCmdCopyImage *args)
+ {
++   VKR_REQUIRE(dispatch, args->srcImage);
++   VKR_REQUIRE(dispatch, args->dstImage);
+    VKR_CMD_CALL(CmdCopyImage, args, args->srcImage, args->srcImageLayout, args->dstImage,
+                 args->dstImageLayout, args->regionCount, args->pRegions);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdCopyImage2(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdCopyImage2(struct vn_dispatch_context *dispatch,
+                              struct vn_command_vkCmdCopyImage2 *args)
+ {
++   VKR_REQUIRE(dispatch, args->pCopyImageInfo->srcImage);
++   VKR_REQUIRE(dispatch, args->pCopyImageInfo->dstImage);
+    VKR_CMD_CALL(CmdCopyImage2, args, args->pCopyImageInfo);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdBlitImage(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdBlitImage(struct vn_dispatch_context *dispatch,
+                             struct vn_command_vkCmdBlitImage *args)
+ {
++   VKR_REQUIRE(dispatch, args->srcImage);
++   VKR_REQUIRE(dispatch, args->dstImage);
+    VKR_CMD_CALL(CmdBlitImage, args, args->srcImage, args->srcImageLayout, args->dstImage,
+                 args->dstImageLayout, args->regionCount, args->pRegions, args->filter);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdBlitImage2(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdBlitImage2(struct vn_dispatch_context *dispatch,
+                              struct vn_command_vkCmdBlitImage2 *args)
+ {
++   VKR_REQUIRE(dispatch, args->pBlitImageInfo->srcImage);
++   VKR_REQUIRE(dispatch, args->pBlitImageInfo->dstImage);
+    VKR_CMD_CALL(CmdBlitImage2, args, args->pBlitImageInfo);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdCopyBufferToImage(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdCopyBufferToImage(struct vn_dispatch_context *dispatch,
+                                     struct vn_command_vkCmdCopyBufferToImage *args)
+ {
++   VKR_REQUIRE(dispatch, args->srcBuffer);
++   VKR_REQUIRE(dispatch, args->dstImage);
+    VKR_CMD_CALL(CmdCopyBufferToImage, args, args->srcBuffer, args->dstImage,
+                 args->dstImageLayout, args->regionCount, args->pRegions);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdCopyBufferToImage2(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdCopyBufferToImage2(struct vn_dispatch_context *dispatch,
+                                      struct vn_command_vkCmdCopyBufferToImage2 *args)
+ {
++   VKR_REQUIRE(dispatch, args->pCopyBufferToImageInfo->srcBuffer);
++   VKR_REQUIRE(dispatch, args->pCopyBufferToImageInfo->dstImage);
+    VKR_CMD_CALL(CmdCopyBufferToImage2, args, args->pCopyBufferToImageInfo);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdCopyImageToBuffer(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdCopyImageToBuffer(struct vn_dispatch_context *dispatch,
+                                     struct vn_command_vkCmdCopyImageToBuffer *args)
+ {
++   VKR_REQUIRE(dispatch, args->srcImage);
++   VKR_REQUIRE(dispatch, args->dstBuffer);
+    VKR_CMD_CALL(CmdCopyImageToBuffer, args, args->srcImage, args->srcImageLayout,
+                 args->dstBuffer, args->regionCount, args->pRegions);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdCopyImageToBuffer2(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdCopyImageToBuffer2(struct vn_dispatch_context *dispatch,
+                                      struct vn_command_vkCmdCopyImageToBuffer2 *args)
+ {
++   VKR_REQUIRE(dispatch, args->pCopyImageToBufferInfo->srcImage);
++   VKR_REQUIRE(dispatch, args->pCopyImageToBufferInfo->dstBuffer);
+    VKR_CMD_CALL(CmdCopyImageToBuffer2, args, args->pCopyImageToBufferInfo);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdUpdateBuffer(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdUpdateBuffer(struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkCmdUpdateBuffer *args)
+ {
++   VKR_REQUIRE(dispatch, args->dstBuffer);
+    VKR_CMD_CALL(CmdUpdateBuffer, args, args->dstBuffer, args->dstOffset, args->dataSize,
+                 args->pData);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdFillBuffer(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdFillBuffer(struct vn_dispatch_context *dispatch,
+                              struct vn_command_vkCmdFillBuffer *args)
+ {
++   VKR_REQUIRE(dispatch, args->dstBuffer);
+    VKR_CMD_CALL(CmdFillBuffer, args, args->dstBuffer, args->dstOffset, args->size,
+                 args->data);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdClearColorImage(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdClearColorImage(struct vn_dispatch_context *dispatch,
+                                   struct vn_command_vkCmdClearColorImage *args)
+ {
++   VKR_REQUIRE(dispatch, args->image);
+    VKR_CMD_CALL(CmdClearColorImage, args, args->image, args->imageLayout, args->pColor,
+                 args->rangeCount, args->pRanges);
+ }
+ 
+ static void
+ vkr_dispatch_vkCmdClearDepthStencilImage(
+-   UNUSED struct vn_dispatch_context *dispatch,
++   struct vn_dispatch_context *dispatch,
+    struct vn_command_vkCmdClearDepthStencilImage *args)
+ {
++   VKR_REQUIRE(dispatch, args->image);
+    VKR_CMD_CALL(CmdClearDepthStencilImage, args, args->image, args->imageLayout,
+                 args->pDepthStencil, args->rangeCount, args->pRanges);
+ }
+@@ -454,17 +481,21 @@
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdResolveImage(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdResolveImage(struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkCmdResolveImage *args)
+ {
++   VKR_REQUIRE(dispatch, args->srcImage);
++   VKR_REQUIRE(dispatch, args->dstImage);
+    VKR_CMD_CALL(CmdResolveImage, args, args->srcImage, args->srcImageLayout,
+                 args->dstImage, args->dstImageLayout, args->regionCount, args->pRegions);
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdResolveImage2(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdResolveImage2(struct vn_dispatch_context *dispatch,
+                                 struct vn_command_vkCmdResolveImage2 *args)
+ {
++   VKR_REQUIRE(dispatch, args->pResolveImageInfo->srcImage);
++   VKR_REQUIRE(dispatch, args->pResolveImageInfo->dstImage);
+    VKR_CMD_CALL(CmdResolveImage2, args, args->pResolveImageInfo);
+ }
+ 
+@@ -533,9 +564,11 @@
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdCopyQueryPoolResults(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdCopyQueryPoolResults(struct vn_dispatch_context *dispatch,
+                                        struct vn_command_vkCmdCopyQueryPoolResults *args)
+ {
++   VKR_REQUIRE(dispatch, args->queryPool);
++   VKR_REQUIRE(dispatch, args->dstBuffer);
+    VKR_CMD_CALL(CmdCopyQueryPoolResults, args, args->queryPool, args->firstQuery,
+                 args->queryCount, args->dstBuffer, args->dstOffset, args->stride,
+                 args->flags);
+@@ -617,18 +650,22 @@
+ }
+ 
+ static void
+-vkr_dispatch_vkCmdDrawIndirectCount(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkCmdDrawIndirectCount(struct vn_dispatch_context *dispatch,
+                                     struct vn_command_vkCmdDrawIndirectCount *args)
+ {
++   VKR_REQUIRE(dispatch, args->buffer);
++   VKR_REQUIRE(dispatch, args->countBuffer);
+    VKR_CMD_DRAW(VKR_BIND_POINT_GRAPHICS, CmdDrawIndirectCount, args, args->buffer, args->offset, args->countBuffer,
+                 args->countBufferOffset, args->maxDrawCount, args->stride);
+ }
+ 
+ static void
+ vkr_dispatch_vkCmdDrawIndexedIndirectCount(
+-   UNUSED struct vn_dispatch_context *dispatch,
++   struct vn_dispatch_context *dispatch,
+    struct vn_command_vkCmdDrawIndexedIndirectCount *args)
+ {
++   VKR_REQUIRE(dispatch, args->buffer);
++   VKR_REQUIRE(dispatch, args->countBuffer);
+    VKR_CMD_DRAW(VKR_BIND_POINT_GRAPHICS, CmdDrawIndexedIndirectCount, args, args->buffer, args->offset,
+                 args->countBuffer, args->countBufferOffset, args->maxDrawCount,
+                 args->stride);
+--- a/src/venus/vkr_context.h
++++ b/src/venus/vkr_context.h
+@@ -205,8 +205,28 @@
+ vkr_context_get_fatal(struct vkr_context *ctx)
+ {
+    return ctx->cs_fatal_error;
++}
++
++/* A handle Vulkan does not allow to be null. A guest that ignores a failed vkCreate* or
++ * vkAllocateMemory passes one, and the drivers dereference it: that has to end the guest
++ * program's context, not the VM. */
++static inline bool
++vkr_context_require(struct vkr_context *ctx, bool present, const char *what)
++{
++   if (likely(present))
++      return true;
++   vkr_log("%s is null [context %u (%s)]", what, ctx->ctx_id, ctx->debug_name);
++   vkr_context_set_fatal(ctx);
++   return false;
+ }
+ 
++#define VKR_REQUIRE(dispatch, handle)                                                    \
++   do {                                                                                  \
++      if (!vkr_context_require((dispatch)->data, (handle) != VK_NULL_HANDLE,             \
++                               &__func__[sizeof("vkr_dispatch_") - 1]))                  \
++         return;                                                                         \
++   } while (0)
++
+ static inline bool
+ vkr_context_validate_object_id_locked(struct vkr_context *ctx, vkr_object_id id)
+ {
+--- a/src/venus/vkr_image.c
++++ b/src/venus/vkr_image.c
+@@ -183,36 +183,42 @@
+ 
+ static void
+ vkr_dispatch_vkGetImageMemoryRequirements(
+-   UNUSED struct vn_dispatch_context *dispatch,
++   struct vn_dispatch_context *dispatch,
+    struct vn_command_vkGetImageMemoryRequirements *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->image);
++
+    vn_replace_vkGetImageMemoryRequirements_args_handle(args);
+    vk->GetImageMemoryRequirements(args->device, args->image, args->pMemoryRequirements);
+ }
+ 
+ static void
+ vkr_dispatch_vkGetImageMemoryRequirements2(
+-   UNUSED struct vn_dispatch_context *dispatch,
++   struct vn_dispatch_context *dispatch,
+    struct vn_command_vkGetImageMemoryRequirements2 *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->pInfo->image);
++
+    vn_replace_vkGetImageMemoryRequirements2_args_handle(args);
+    vk->GetImageMemoryRequirements2(args->device, args->pInfo, args->pMemoryRequirements);
+ }
+ 
+ static void
+ vkr_dispatch_vkGetImageSparseMemoryRequirements(
+-   UNUSED struct vn_dispatch_context *dispatch,
++   struct vn_dispatch_context *dispatch,
+    struct vn_command_vkGetImageSparseMemoryRequirements *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->image);
++
+    vn_replace_vkGetImageSparseMemoryRequirements_args_handle(args);
+    vk->GetImageSparseMemoryRequirements(args->device, args->image,
+                                         args->pSparseMemoryRequirementCount,
+@@ -221,12 +227,14 @@
+ 
+ static void
+ vkr_dispatch_vkGetImageSparseMemoryRequirements2(
+-   UNUSED struct vn_dispatch_context *dispatch,
++   struct vn_dispatch_context *dispatch,
+    struct vn_command_vkGetImageSparseMemoryRequirements2 *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->pInfo->image);
++
+    vn_replace_vkGetImageSparseMemoryRequirements2_args_handle(args);
+    vk->GetImageSparseMemoryRequirements2(args->device, args->pInfo,
+                                          args->pSparseMemoryRequirementCount,
+@@ -234,36 +242,46 @@
+ }
+ 
+ static void
+-vkr_dispatch_vkBindImageMemory(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkBindImageMemory(struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkBindImageMemory *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->image);
++   VKR_REQUIRE(dispatch, args->memory);
++
+    vn_replace_vkBindImageMemory_args_handle(args);
+    args->ret =
+       vk->BindImageMemory(args->device, args->image, args->memory, args->memoryOffset);
+ }
+ 
+ static void
+-vkr_dispatch_vkBindImageMemory2(UNUSED struct vn_dispatch_context *dispatch,
++vkr_dispatch_vkBindImageMemory2(struct vn_dispatch_context *dispatch,
+                                 struct vn_command_vkBindImageMemory2 *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   for (uint32_t i = 0; i < args->bindInfoCount; i++) {
++      VKR_REQUIRE(dispatch, args->pBindInfos[i].image);
++      VKR_REQUIRE(dispatch, args->pBindInfos[i].memory);
++   }
++
+    vn_replace_vkBindImageMemory2_args_handle(args);
+    args->ret = vk->BindImageMemory2(args->device, args->bindInfoCount, args->pBindInfos);
+ }
+ 
+ static void
+ vkr_dispatch_vkGetImageSubresourceLayout(
+-   UNUSED struct vn_dispatch_context *dispatch,
++   struct vn_dispatch_context *dispatch,
+    struct vn_command_vkGetImageSubresourceLayout *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->image);
++
+    vn_replace_vkGetImageSubresourceLayout_args_handle(args);
+    vk->GetImageSubresourceLayout(args->device, args->image, args->pSubresource,
+                                  args->pLayout);
+@@ -271,12 +289,14 @@
+ 
+ static void
+ vkr_dispatch_vkGetImageSubresourceLayout2(
+-   UNUSED struct vn_dispatch_context *dispatch,
++   struct vn_dispatch_context *dispatch,
+    struct vn_command_vkGetImageSubresourceLayout2 *args)
+ {
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   VKR_REQUIRE(dispatch, args->image);
++
+    vn_replace_vkGetImageSubresourceLayout2_args_handle(args);
+    vk->GetImageSubresourceLayout2(args->device, args->image, args->pSubresource,
+                                   args->pLayout);
+@@ -320,6 +340,9 @@
+                                struct vn_command_vkCreateImageView *args)
+ {
+    struct vkr_context *ctx = dispatch->data;
++
++   VKR_REQUIRE(dispatch, args->pCreateInfo->image);
++
+    if (vkr_image_view_create_and_add(ctx, args))
+       return;
+ 
