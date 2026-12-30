@@ -48,13 +48,14 @@ class PrecacheTests(unittest.TestCase):
         self.replayer.write_text(
             '#!/bin/sh\ntrap \'if [ -n "$FAKE_TRIGGER" ]; then rm -f "$FAKE_TRIGGER"; fi; exit 0\' TERM\n'
             'echo "$@" >> "%s"\n'
+            'printf "%%b" "$FAKE_REPORT" >&2\n'
             'if [ -n "$FAKE_TRIGGER" ]; then printf "%%s" "$FAKE_TRIGGER_VALUE" > "$FAKE_TRIGGER"; sleep 2; fi\n'
             'exit "$FAKE_EXIT"\n' % self.calls)
         self.replayer.chmod(0o755)
         self.env = patch.dict(os.environ, {
             "STEAMAC_STEAM_ROOT": str(self.steam), "STEAMAC_GFX_STATE": str(root / "state"),
             "STEAMAC_CGROUP_ROOT": str(self.cgroup), "STEAMAC_REPLAYER": str(self.replayer),
-            "XDG_RUNTIME_DIR": str(self.runtime), "FAKE_TRIGGER": "", "FAKE_EXIT": "0"})
+            "XDG_RUNTIME_DIR": str(self.runtime), "FAKE_REPORT": "", "FAKE_TRIGGER": "", "FAKE_EXIT": "0"})
         self.env.start()
 
     def tearDown(self):
@@ -264,6 +265,27 @@ class PrecacheTests(unittest.TestCase):
             self.assertEqual(self.ranges(), [(0, 4)] * 3)
             self.assertTrue(precache.run_once(precache.load_state()))
         self.assertEqual(self.ranges()[3:], [(0, 4), (4, 8), (8, 10)])
+
+    def test_the_progress_is_reported_while_a_title_is_replayed(self):
+        self.foz("284160", BUCKET, foz(range(1, 11)))
+        progress, seen = self.runtime / "steamac-shader-precache", []
+        real = precache.report
+
+        def note(*args):
+            real(*args)
+            seen.append(progress.read_text() if progress.exists() else None)
+        report = "".join(f"Fossilize INFO:    {line}\\n" for line in (
+            "Compile graphics 1 / 4, skipped 1, cached 1", "Compile compute 0 / 0, skipped 0, cached 0",
+            "Clean crashes 0", "Compile graphics 2 / 4, skipped 1, cached 1", "Clean crashes 0"))
+        with patch.object(precache, "CHUNK", 4), patch.object(precache, "report", note), \
+             patch.dict(os.environ, FAKE_REPORT=report):
+            self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertEqual(seen, ["284160 0 10", "284160 3 10", "284160 4 10", "284160 7 10",
+                                "284160 8 10", "284160 10 10", None])
+        self.assertFalse(progress.exists())
+        self.foz("894020", BUCKET, foz([1]))
+        self.interrupted()
+        self.assertFalse(progress.exists())
 
     def test_every_kind_of_pipeline_is_replayed_once(self):
         self.foz("284160", BUCKET, foz(range(1, 8), compute=range(1, 4)))

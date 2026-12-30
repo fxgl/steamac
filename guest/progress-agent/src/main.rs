@@ -29,6 +29,8 @@
 //!                                 first heartbeat and every 10 s thereafter: MiB from
 //!                                 /proc/meminfo; stall = percent of the last 10 s Steam and
 //!                                 gamescope waited for memory (session.slice PSI, full)
+//!   shaders <appid> <done> <total> [<name>]   pipelines a replayer compiled ahead of the game, of how
+//!                                 many (shaders.rs), on change; bare `shaders` = none runs
 //!   logs-begin / logs / logs-end / logs-failed   log bundle answering the
 //!                                 host's `collect-logs <id>` (collect.rs; the
 //!                                 launcher's Report a Problem)
@@ -139,6 +141,7 @@ mod profiles;
 mod keyboard;
 mod memory;
 mod replay;
+mod shaders;
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
@@ -532,6 +535,7 @@ fn main() {
     let mut collector = collect::Collector::new();
     let mut freezer = freeze::Freezer::new();
     let mut games = games::Games::new();
+    let mut shaders = shaders::Shaders::new(boot_time());
     let mut cursor_state = cursor::Cursor::new();
     let profiles = profiles::Requests::new();
     let compact = compact::Compact::new();
@@ -583,6 +587,7 @@ fn main() {
             if let Some(hb) = heartbeat.as_mut() {
                 if hb.pump(&mut rep.port) {
                     games.pump(Instant::now(), &mut rep.port, &mut names);
+                    shaders.pump(Instant::now(), &mut rep.port);
                 }
             }
             pfds.clear();

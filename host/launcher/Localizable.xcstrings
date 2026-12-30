@@ -696,18 +696,18 @@
         }
       }
     },
-    "%lld/%lld · %lld%%" : {
+    "%lld compiled" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld/%lld · %lld%%"
+            "value" : "Собрано: %lld"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld/%lld · %lld%%"
+            "value" : "已编译 %lld 个"
           }
         }
       }
@@ -8762,6 +8762,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "保存各游戏和图形路径编译的着色器，下次启动时无需重新编译。缓存已满时，最久未使用的会先被移除。"
+          }
+        }
+      }
+    },
+    "Shaders: %lld of %lld · %lld%%" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Шейдеры: %lld из %lld · %lld%%"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "着色器：%lld/%lld · %lld%%"
           }
         }
       }

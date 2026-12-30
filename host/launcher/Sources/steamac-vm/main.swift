@@ -415,11 +415,13 @@ do {
     let gameIcons = GameIcons(port: progressPort)
     let diskCompact = DiskCompact(port: progressPort)
     let memoryReclaim = MemoryReclaim(port: progressPort, automatic: options.memoryReclaim)
+    var shaderProgress: (String) -> Bool = { _ in false }
     progressPort.start { line in
         if guestLogs.handle(line) { return }
         if gameIcons.handle(line) { return }
         if diskCompact.handle(line) { return }
         if memoryReclaim.handle(line) { return }
+        if shaderProgress(line) { return }
         progress.guestLine(line)
     }
     progress.onRebootIntent = {
@@ -586,6 +588,7 @@ do {
     // "Compiling shaders…" while the Vulkan driver compiles Metal programs (KosmicKrisp).
     let compiles = ShaderCompileMonitor(view: wc.compileView)
     wc.attach(compiles: compiles)
+    shaderProgress = { [weak compiles] in compiles?.handle($0) ?? false }
     // After `ready`: "Waiting for SteamOS to draw…" when the window shows no / a black picture.
     let noPicture = NoPictureGuard { presenter.scanout.probe(sampleIfNewerThan: $0) }
     wc.attach(noPicture: noPicture)

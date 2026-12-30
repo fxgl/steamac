@@ -105,7 +105,7 @@ pub(crate) fn library_dirs(steam_root: &PathBuf) -> Vec<PathBuf> {
 
 /// Display name of `appid` from the first library that has its manifest,
 /// sanitised to one line of printable text; None if not installed/unknown.
-fn lookup(root: &PathBuf, appid: u32) -> Option<String> {
+pub(crate) fn lookup(root: &PathBuf, appid: u32) -> Option<String> {
     for dir in library_dirs(root) {
         let acf = dir.join(format!("steamapps/appmanifest_{appid}.acf"));
         let Ok(text) = std::fs::read_to_string(&acf) else { continue };

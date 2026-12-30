@@ -8,10 +8,13 @@ use std::path::{Path, PathBuf};
 
 const LEASE_NS: u64 = 35_000_000_000;
 
+pub fn runtime_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").filter(|p| !p.is_empty()).map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() })))
+}
+
 pub fn pressure(arg: &str) {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|p| !p.is_empty()).map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() })));
-    if let Err(error) = set_pressure(&runtime.join("steamac-memory-pressure"), arg) {
+    if let Err(error) = set_pressure(&runtime_dir().join("steamac-memory-pressure"), arg) {
         eprintln!("fx-progress: memory-pressure {arg:?}: {error}");
     }
 }

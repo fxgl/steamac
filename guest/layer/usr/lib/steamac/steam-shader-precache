@@ -36,10 +36,12 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 CHECK_SECONDS = 30
@@ -51,6 +53,8 @@ CHUNK = 1024
 NOT_GAMES = {0, 769}
 # Fossilize's resource tags (fossilize.hpp)
 PIPELINES = 6, 7, 9
+# A line of the replayer's report, one per tag: "Compile graphics 37 / 300, skipped 2, cached 5".
+COMPILED = re.compile(r"Compile \w+ (\d+) / (\d+), skipped (\d+), cached (\d+)")
 DOWNLOADED = "steam_pipeline_cache.foz"
 RANGE_OPTIONS = "--graphics-pipeline-range", "--compute-pipeline-range", "--raytracing-pipeline-range"
 
@@ -80,6 +84,22 @@ def pressure_remaining():
     except (OSError, ValueError):
         return 0
     return max(0, deadline - time.monotonic_ns()) / 1_000_000_000
+
+
+def report(progress=None):
+    """(appid, pipelines done, of how many) for the launcher's card, None when nothing is replayed.
+    The progress agent (shaders.rs) passes it on."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    path = Path(runtime) / "steamac-shader-precache"
+    try:
+        if progress is None:
+            path.unlink(missing_ok=True)
+        else:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text("%s %d %d" % progress)
+            os.replace(tmp, path)
+    except OSError as e:
+        log(f"cannot report the progress ({e})")
 
 
 def read_vulkan_cache_id():
@@ -245,20 +265,45 @@ def pause_reason(appid=None, beside_game=False):
     return None
 
 
-def replay(appid, files, beside_game=False, ranges=()):
+def follow(reports, on_progress):
+    """Tells on_progress how many pipelines the replayer is through with, as its reports come in (10 a
+    second: only a changed number is passed on, once a second)."""
+    done, told, at = [], 0, 0.0
+    for line in reports:
+        if m := COMPILED.search(line):
+            compiled, total, skipped, cached = map(int, m.groups())
+            done.append(min(total, compiled + skipped + cached))
+        elif "Clean crashes" in line:
+            if sum(done) > told and time.monotonic() - at >= 1:
+                told, at = sum(done), time.monotonic()
+                on_progress(told)
+            done = []
+
+
+def replay(appid, files, beside_game=False, ranges=(), on_progress=lambda done: None):
     """True if finished (even on failure), False if interrupted and due for retry. ranges: (first, end)
     per tag of PIPELINES, in the replayer's order (by hash)."""
     cpus = os.cpu_count() or 2
     threads = max(1, cpus // 2 if beside_game else cpus - 1)
-    cmd = [replayer(), "--num-threads", str(threads), "--master-process", "--quiet-slave",
+    cmd = [replayer(), "--num-threads", str(threads), "--progress",
            *(str(arg) for option, limits in zip(RANGE_OPTIONS, ranges) for arg in (option, *limits)),
            *map(str, files)]
     started = time.monotonic()
     log(f"{appid}: replaying {len(files)} archive(s) on {threads} thread(s)"
         + (" beside the game" if beside_game else ""))
     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, start_new_session=True,
+                            stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True,
                             preexec_fn=lambda: os.nice(19 if beside_game else 10))
+    reports = threading.Thread(target=follow, args=(proc.stderr, on_progress), daemon=True)
+    reports.start()
+    try:
+        return watch(proc, appid, beside_game, started)
+    finally:
+        reports.join(5)  # its last report must not come after the caller's next one
+
+
+def watch(proc, appid, beside_game, started):
+    """replay()'s wait: stops the replayer when something needs the machine more."""
     while True:
         try:
             proc.wait(POLL_SECONDS)
@@ -292,12 +337,16 @@ def replay_title(appid, title, files, beside_game, save):
         if not replay(appid, files, beside_game):
             return False
     else:
-        total = max(counts)
-        log(f"{appid}: {title['next']} of {total} pipelines are done")
-        while title["next"] < total:
+        def done():
+            return sum(min(title["next"], n) for n in counts)
+        total = sum(counts)
+        log(f"{appid}: {done()} of {total} pipelines are done")
+        while title["next"] < max(counts):
+            report((appid, done(), total))
             ranges = [(min(title["next"], n), min(title["next"] + CHUNK, n)) for n in counts]
             if not replay(appid, files, beside_game,
-                          [(first, end) if first < end else (0, 0) for first, end in ranges]):
+                          [(first, end) if first < end else (0, 0) for first, end in ranges],
+                          lambda n: report((appid, min(done() + n, total), total))):
                 return False
             # A replay that failed need not be retried until the archives change.
             title["next"] += CHUNK
@@ -320,8 +369,11 @@ def run_once(state, cache_id=""):
             return False
         if appid not in state or state[appid]["signature"] != sig:
             state[appid] = {"signature": sig, "next": 0, "done": False}
-        if not replay_title(appid, state[appid], files, beside_game, lambda: save_state(state)):
-            return False
+        try:
+            if not replay_title(appid, state[appid], files, beside_game, lambda: save_state(state)):
+                return False
+        finally:
+            report()
     return not games
 
 
@@ -331,6 +383,7 @@ def main():
         return 0
     for name in "shader-precache.json", "shader-precache-whitelist.foz":  # 1.14.1 and older
         state_path().with_name(name).unlink(missing_ok=True)
+    report()
     state = load_state()
     cache_id = vulkan_cache_id()
     log(f"Vulkan pipeline cache {cache_id or 'unknown'}")

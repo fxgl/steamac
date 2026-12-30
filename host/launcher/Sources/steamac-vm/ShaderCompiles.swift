@@ -2,9 +2,11 @@ import AppKit
 import Darwin
 
 /// "Compiling shaders" indicator (Settings > Shaders): a card in the upper left (the Metal HUD
-/// takes the upper right) while the Vulkan driver compiles Metal programs for SteamOS: "37/203 ·
-/// 18%" and a progress bar, programs compiled since the card appeared out of those plus the ones
-/// still queued. The counts come from the driver this process loaded: KosmicKrisp's
+/// takes the upper right) while the Vulkan driver compiles Metal programs for SteamOS. While a game's
+/// pipelines are compiled ahead of it, SteamOS tells how many there are (`handle`): the game, "5,120 of
+/// 13,005 · 39%" and a progress bar. Otherwise the total is unknown, the driver only sees what it was
+/// given so far: "313 compiled" since the card appeared. That count, and whether there is anything to
+/// compile, come from the driver this process loaded: KosmicKrisp's
 /// `steamac_kk_compile_activity` (its patch 0106: programs queued or compiling and programs
 /// compiled, over the devices of every Venus context), or with `includeBackground` off its
 /// `steamac_kk_compile_activity_on_screen` (patch 0111: only devices that drew in the last second
@@ -22,6 +24,8 @@ final class ShaderCompileMonitor {
     static let hideDelay: TimeInterval = 1.0
 
     let view: StallIndicatorView
+    /// What SteamOS compiles ahead of a game (`shaders <appid> <done> <total> [<name>]`, progress agent).
+    private var ahead: (done: Int, total: Int, name: String?)?
     private let sample: (_ includeBackground: Bool) -> Activity?
     private var timer: DispatchSourceTimer?
     /// When the queue last became non-empty / empty (nil while it is the other way).
@@ -126,6 +130,17 @@ final class ShaderCompileMonitor {
         hide(now: CACurrentMediaTime())
     }
 
+    /// A line of the progress agent; true if it was this one's.
+    func handle(_ line: String) -> Bool {
+        guard line == "shaders" || line.hasPrefix("shaders ") else { return false }
+        let fields = line.split(separator: " ", maxSplits: 4)
+        ahead = nil
+        if fields.count >= 4, let done = Int(fields[2]), let total = Int(fields[3]), total > 0 {
+            ahead = (done, total, fields.count > 4 ? String(fields[4]) : nil)
+        }
+        return true
+    }
+
     private var gateOpen: Bool { enabled && !suppressed && !gamePaused && !vmPaused }
 
     private func gateChanged() {
@@ -162,17 +177,19 @@ final class ShaderCompileMonitor {
         if shown != nil { update(activity) }
     }
 
-    /// "37/203 · 18%": programs compiled since the card appeared out of those plus the ones
-    /// still queued (the total grows while the guest creates more pipelines).
     private func update(_ activity: Activity) {
         guard let shown else { return }
-        let compiled = Int(activity.done &- shown.done)
-        let total = compiled + Int(activity.pending)
-        let fraction = total > 0 ? Double(compiled) / Double(total) : 1
-        let percent = Int((fraction * 100).rounded(.down))
-        view.update(title: String(localized: "Compiling shaders…"),
-                    detail: String(localized: "\(compiled)/\(total) · \(percent)%"))
-        view.progress = fraction
+        let title = String(localized: "Compiling shaders…")
+        // Without the background pre-compilation the card is about the game on screen.
+        if includeBackground, let ahead {
+            let percent = ahead.done * 100 / ahead.total
+            view.update(title: ahead.name ?? title,
+                        detail: String(localized: "Shaders: \(ahead.done) of \(ahead.total) · \(percent)%"))
+            view.progress = Double(ahead.done) / Double(ahead.total)
+        } else {
+            view.update(title: title, detail: String(localized: "\(Int(activity.done &- shown.done)) compiled"))
+            view.progress = nil
+        }
     }
 
     private func hide(now: CFTimeInterval) {
