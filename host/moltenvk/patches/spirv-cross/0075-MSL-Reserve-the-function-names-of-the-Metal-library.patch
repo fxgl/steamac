@@ -1,0 +1,59 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] MSL: Reserve the function names of the Metal library (STEAMAC-B1)
+
+A shader's own unpack_snorm2x16_to_float(uint) is ambiguous with Metal's:
+the shader did not compile. log10 and rgb9e5 were reserved one at a time
+(0032, 0059).
+
+Reserve all functions of metal_pack, metal_math, metal_common,
+metal_integer, metal_relational, metal_geometric, metal_graphics,
+metal_simdgroup and metal_quadgroup (macOS 27). Only the shader's own
+functions are renamed.
+
+Generated-by: LLM
+---
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -19867,6 +19867,42 @@
+ 		"float8",
+ 		"float16",
+ 		"signed",
++		// Functions of the Metal standard library: a helper of the same name and parameters is ambiguous.
++		"abs", "absdiff", "acos", "acosh", "addsat", "all", "any", "asin", "asinh", "atan", "atan2",
++		"atanh", "ceil", "clamp", "clz", "copysign", "cos", "cosh", "cospi", "cross", "ctz", "deinterleave",
++		"dfdx", "dfdy", "discard_fragment", "distance", "distance_squared", "dot", "exp", "exp10", "exp2",
++		"extract_bits", "fabs", "faceforward", "fdim", "floor", "fma", "fmax", "fmedian3", "fmin", "fract",
++		"frexp", "fwidth", "get_num_samples", "get_sample_position", "hadd", "ilogb", "insert_bits",
++		"interleave", "isfinite", "isinf", "isnan", "isnormal", "isordered", "isunordered", "ldexp",
++		"length", "length_squared", "log", "log2", "mad24", "madhi", "madsat",
++		"map_physical_to_screen_coordinates", "map_screen_to_physical_coordinates", "max", "max3", "min",
++		"min3", "mix", "modf", "mul24", "mulhi", "nextafter", "normalize", "pack_float_to_snorm10a2",
++		"pack_float_to_snorm2x16", "pack_float_to_snorm4x8", "pack_float_to_srgb_unorm4x8",
++		"pack_float_to_unorm10a2", "pack_float_to_unorm2x16", "pack_float_to_unorm4x8",
++		"pack_float_to_unorm565", "pack_half_to_snorm10a2", "pack_half_to_snorm2x16",
++		"pack_half_to_snorm4x8", "pack_half_to_srgb_unorm4x8", "pack_half_to_unorm10a2",
++		"pack_half_to_unorm2x16", "pack_half_to_unorm4x8", "pack_half_to_unorm565", "popcount", "pow",
++		"powr", "quad_active_threads_mask", "quad_all", "quad_and", "quad_any", "quad_ballot",
++		"quad_broadcast", "quad_broadcast_first", "quad_is_first", "quad_is_helper_thread", "quad_max",
++		"quad_min", "quad_or", "quad_prefix_exclusive_product", "quad_prefix_exclusive_sum",
++		"quad_prefix_inclusive_product", "quad_prefix_inclusive_sum", "quad_product", "quad_shuffle",
++		"quad_shuffle_and_fill_down", "quad_shuffle_and_fill_up", "quad_shuffle_down",
++		"quad_shuffle_rotate_down", "quad_shuffle_rotate_up", "quad_shuffle_up", "quad_shuffle_xor",
++		"quad_sum", "quad_vote", "quad_xor", "reflect", "refract", "reverse_bits", "rhadd", "rint",
++		"rotate", "round", "rsqrt", "select", "sign", "signbit", "simd_active_threads_mask", "simd_all",
++		"simd_and", "simd_any", "simd_ballot", "simd_broadcast", "simd_broadcast_first", "simd_is_first",
++		"simd_is_helper_thread", "simd_max", "simd_min", "simd_or", "simd_prefix_exclusive_product",
++		"simd_prefix_exclusive_sum", "simd_prefix_inclusive_product", "simd_prefix_inclusive_sum",
++		"simd_product", "simd_shuffle", "simd_shuffle_and_fill_down", "simd_shuffle_and_fill_up",
++		"simd_shuffle_down", "simd_shuffle_rotate_down", "simd_shuffle_rotate_up", "simd_shuffle_up",
++		"simd_shuffle_xor", "simd_sum", "simd_vote", "simd_xor", "sin", "sincos", "sinh", "sinpi",
++		"smoothstep", "sqrt", "step", "subsat", "tan", "tanh", "tanpi", "trunc",
++		"unpack_snorm10a2_to_float", "unpack_snorm10a2_to_half", "unpack_snorm2x16_to_float",
++		"unpack_snorm2x16_to_half", "unpack_snorm4x8_to_float", "unpack_snorm4x8_to_half",
++		"unpack_unorm10a2_to_float", "unpack_unorm10a2_to_half", "unpack_unorm2x16_to_float",
++		"unpack_unorm2x16_to_half", "unpack_unorm4x8_srgb_to_float", "unpack_unorm4x8_srgb_to_half",
++		"unpack_unorm4x8_to_float", "unpack_unorm4x8_to_half", "unpack_unorm565_to_float",
++		"unpack_unorm565_to_half",
+ 	};
+ 
+ 	return illegal_func_names;

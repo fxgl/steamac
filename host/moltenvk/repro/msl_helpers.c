@@ -4,8 +4,9 @@
  * named log10 must not collide with metal::log10, or silently call the builtin.
  * STEAMAC-A9: rgb9e5(uint) must not collide with Metal's pixel-type template.
  * STEAMAC-VB: instruction results named after MSL types and C++ keywords.
+ * STEAMAC-B1: user functions named and declared like Metal's own.
  * STEAMAC-11M/11N: an array taken out of a loaded struct, assigned to a temporary declared earlier.
- * Run: msl_helpers <spv dir> [log10|rgb9e5|names|array|link-log].
+ * Run: msl_helpers <spv dir> [log10|rgb9e5|names|array|functions|link-log].
  */
 #include "shader_test.h"
 
@@ -176,8 +177,8 @@ static void dispatch(VkShaderModule mod, const char *name, const float *want, si
 
 int main(int argc, char **argv)
 {
-	if (argc < 2 || argc > 3 || (argc == 3 && strcmp(argv[2], "log10") && strcmp(argv[2], "rgb9e5") && strcmp(argv[2], "names") && strcmp(argv[2], "array") && strcmp(argv[2], "link-log"))) {
-		fprintf(stderr, "usage: %s <spv dir> [log10|rgb9e5|names|array|link-log]\n", argv[0]); return 2;
+	if (argc < 2 || argc > 3 || (argc == 3 && strcmp(argv[2], "log10") && strcmp(argv[2], "rgb9e5") && strcmp(argv[2], "names") && strcmp(argv[2], "array") && strcmp(argv[2], "functions") && strcmp(argv[2], "link-log"))) {
+		fprintf(stderr, "usage: %s <spv dir> [log10|rgb9e5|names|array|functions|link-log]\n", argv[0]); return 2;
 	}
 	VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3 };
 	VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
@@ -227,6 +228,13 @@ int main(int argc, char **argv)
 			snprintf(path, sizeof(path), "%s/keyword_names.comp.spv", argv[1]);
 			VkShaderModule cs = module(path);
 			dispatch(cs, "keyword_names", names_values, sizeof(names_values) / sizeof(*names_values));
+			vkDestroyShaderModule(dev, cs, NULL);
+		}
+		if (argc == 2 || !strcmp(argv[2], "functions")) {
+			const float function_values[] = { 3, 5, 8, 42 };
+			snprintf(path, sizeof(path), "%s/metal_function_names.comp.spv", argv[1]);
+			VkShaderModule cs = module(path);
+			dispatch(cs, "metal_function_names", function_values, sizeof(function_values) / sizeof(*function_values));
 			vkDestroyShaderModule(dev, cs, NULL);
 		}
 		if (argc == 2 || !strcmp(argv[2], "array")) {
