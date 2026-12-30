@@ -98,8 +98,10 @@
 #    reading as a null descriptor.
 #    texel_limits.c (MoltenVK, STEAMAC-9E/79): the captured 536346624-wide view and
 #    explicit/WHOLE_SIZE views one texel past Metal's limit, also through an alignment
-#    prefix, fail creation before Metal; advertised-maximum, partial-final-texel and (0070,
-#    STEAMAC-G) 209715200-texel views, above the advertised limit, still update descriptors.
+#    prefix, are narrowed before Metal (0072); advertised-maximum, partial-final-texel and (0070,
+#    STEAMAC-G) 209715200-texel views, above the advertised limit, update descriptors as well.
+#    sampler_limits.c (STEAMAC-G, BioShock Infinite): 3008 different samplers alive at once select
+#    their own LOD, or nearly that where Metal has 1024 (KosmicKrisp 0159, M1 and M2).
 # 14. multi_entry.c: modules with vertex, fragment and compute entry points (shaders/multi_entry/ linked with
 #    spirv-link, SPIR-V 1.0 and 1.6) whose compute entry point has workgroup variables (one zero-initialized):
 #    the vertex/fragment pipeline draws, the compute pipeline counts in workgroup memory.
@@ -1020,6 +1022,9 @@ build queries
 if [ "$driver" = kosmickrisp ]; then
 	run_split_queries "$gspv"
 fi
+
+build sampler_limits
+"$work/sampler_limits" "$gspv"
 
 build texel_buffer
 "$work/texel_buffer" "$gspv"
