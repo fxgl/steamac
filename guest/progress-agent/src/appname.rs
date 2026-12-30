@@ -73,6 +73,21 @@ fn tokens(text: &str) -> Vec<String> {
     out
 }
 
+/// The tool config.vdf's CompatToolMapping gives a title.
+pub(crate) fn compat_tool(config: &str, appid: u32) -> Option<String> {
+    // Names of tools have no braces: they only delimit blocks.
+    let at = config.find("\"CompatToolMapping\"")?;
+    let block = &config[at + config[at..].find('{')?..];
+    let mut depth = 0;
+    let end = block.find(|c| {
+        depth += i32::from(c == '{') - i32::from(c == '}');
+        depth == 0
+    })?;
+    let entry = &block[..end];
+    let entry = &entry[entry.find(&format!("\"{appid}\""))?..];
+    first_value(&entry[..entry.find('}')?], "name")
+}
+
 /// Value of the first `"key" "value"` pair (case-insensitive key).
 fn first_value(text: &str, key: &str) -> Option<String> {
     let t = tokens(text);

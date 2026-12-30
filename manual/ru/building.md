@@ -77,32 +77,29 @@ pacing: guest frames stay on screen at least … ms`; `STEAMAC_EVEN_PACING=0` в
 пайплайн); результат кешируется Metal на диске, повторно эффект не тормозит, в том числе после
 перезапуска игры или ВМ (замер через Venus: 102 мс → 0,95 мс на пайплайн в новом процессе).
 
-Shader Pre-Caching Steam и «Allow background processing of Vulkan shaders» (Settings → Downloads) в ВМ
-по умолчанию включены. Именно Pre-Caching приносит Proton транскодированные видео роликов: Steam
-скачивает их для каждой игры (`steamapps/shadercache/<appid>/transcoded_video.foz`, например 836 МБ
-для Heroes of Might and Magic: Olden Era, 3,8 ГБ для Diplomacy is Not an Option) и передаёт Proton
-`STEAM_COMPAT_TRANSCODED_MEDIA_PATH`, а Proton проигрывает их вместо видео, которые не декодирует сам;
-с выключенным Pre-Caching такие ролики показываются заглушкой. Собственный кеш DXVK (DXVK 2.7) лежит
-в Wine-префиксе игры и работает в любом случае. Цена: каждый пайплайн, который обрабатывает
-fossilize_replay Steam, компилирует Metal на Mac (~70–100 мс), а Steam обрабатывает заново после
-своих обновлений шейдеров для игры и, для всех игр, после обновления лаунчера, меняющего MoltenVK
-(идентичность драйвера Venus — хеш `pipelineCacheUUID` MoltenVK). Фоновая обработка делает большую
-часть этого, пока Steam простаивает; остаток виден как «Processing Vulkan shaders» при запуске игры,
-его можно пропустить кнопкой **Skip**. Выключить: Steam → Settings → Downloads → Enable Shader
-Pre-caching (и/или Allow background processing of Vulkan shaders).
+Shader Pre-Caching Steam (Settings → Downloads) в ВМ включён, как и в обычном Steam. Он приносит Proton
+транскодированные видео роликов: Steam скачивает их для каждой игры
+(`steamapps/shadercache/<appid>/transcoded_video.foz`, например 836 МБ для Heroes of Might and Magic:
+Olden Era, 3,8 ГБ для Diplomacy is Not an Option) и передаёт Proton `STEAM_COMPAT_TRANSCODED_MEDIA_PATH`,
+а Proton проигрывает их вместо видео, которые не декодирует сам; с выключенным Pre-Caching такие ролики
+показываются заглушкой. Он же приносит пайплайны, записанные другими игроками с Proton: их в фоне собирает
+`steam-shader-precache`, один раз на игру и заново после смены драйвера. Собственный кеш DXVK (DXVK 2.7)
+лежит в Wine-префиксе игры и работает в любом случае.
+
+«Allow background processing of Vulkan shaders» выключен, тоже как в обычном Steam. Он собирает архив
+Linux-версии игры, даже если игра идёт через Proton, и на это время задерживает её запуск. В таком архиве
+бывает больше миллиона пайплайнов: это дни работы при ~70–100 мс на каждый в Metal.
+Один раз после смены драйвера Steam всё же берётся за него при запуске игры («Processing Vulkan shaders»,
+кнопка **Skip**); если игра идёт через Proton, агент сразу завершает эту работу, и игра запускается.
 
 В игровом режиме SteamOS начинает освобождать память при превышении 1 ГиБ отдельно для
 обработчика шейдеров Vulkan в Steam и отдельно для обработчика лаунчера. Это мягкие пороги,
 они не ограничивают интерфейс Steam и игры. Обработка крупных архивов может занять больше времени.
 
-Штатный Steam держит фоновую обработку выключенной (отсутствующий в
-`~/.local/share/Steam/config/config.vdf` `EnableShaderBackgroundProcessing` читается как 0). Перед
-стартом Steam `/usr/lib/steamac/steam-shader-defaults` (ExecStartPre `steam.service`) пишет в блок
-`ShaderCacheManager` `"EnableShaderBackgroundProcessing" "1"`, если значения там ещё нет, — один раз
-на установку Steam (метка `config/steamac-shader-defaults`), поэтому выбор в настройках Steam
-сохраняется. Лаунчер 1.4 выключал обе настройки (`"DisableShaderCache" "1"`,
-`"EnableShaderBackgroundProcessing" "0"`); при первом старте Steam после обновления скрипт один раз
-включает обе обратно, но только если там всё ещё ровно эти значения.
+Лаунчеры с 1.5 по 1.14.1 включали фоновую обработку, а лаунчер 1.4 выключал обе настройки. Перед стартом
+Steam `/usr/lib/steamac/steam-shader-defaults` (ExecStartPre `steam.service`) один раз убирает то, что они
+записали в `ShaderCacheManager` файла `~/.local/share/Steam/config/config.vdf` (метка
+`config/steamac-shader-defaults`). Другие значения и последующий выбор в Steam сохраняются.
 
 В игровом режиме Steam UI по умолчанию использует родное разрешение виртуального дисплея,
 включая Retina, вместо отдельного ограничения UI в 1920 × 1080. Перед запуском Steam
