@@ -302,10 +302,23 @@ def pending(state, cache_id):
     return sorted(out, key=lambda title: -max((entry[2] for entry in title[2][1:]), default=0))
 
 
+def steam_replaying():
+    proc = Path(os.environ.get("STEAMAC_PROC_ROOT", "/proc"))
+    for pid in proc.glob("[0-9]*"):
+        try:
+            if (pid / "comm").read_bytes().strip() == b"fossilize_repla":
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def pause_reason(appid=None, beside_game=False):
     """Why nothing may be replayed, or not appid: beside_game, its replay may share the CPUs."""
     if pressure_remaining():
         return "host memory pressure"
+    if steam_replaying():
+        return "Steam is replaying shaders"
     games = games_running()
     if games - {appid}:
         return "a game is running"

@@ -51,6 +51,7 @@ class PrecacheTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.steam = root / "Steam"
+        self.proc = root / "proc"
         self.cgroup = root / "cgroup"
         self.apps = root / "cgroup/user.slice/user-1000.slice/user@1000.service/app.slice"
         self.apps.mkdir(parents=True)
@@ -67,6 +68,7 @@ class PrecacheTests(unittest.TestCase):
             'exit "$FAKE_EXIT"\n' % self.calls)
         self.replayer.chmod(0o755)
         self.env = patch.dict(os.environ, {
+            "STEAMAC_PROC_ROOT": str(self.proc),
             "STEAMAC_STEAM_ROOT": str(self.steam), "STEAMAC_GFX_STATE": str(root / "state"),
             "STEAMAC_CGROUP_ROOT": str(self.cgroup), "STEAMAC_REPLAYER": str(self.replayer),
             "XDG_RUNTIME_DIR": str(self.runtime), "FAKE_TRIGGER": "", "FAKE_EXIT": "0"})
@@ -116,6 +118,20 @@ class PrecacheTests(unittest.TestCase):
         precache.run_once(precache.load_state())
         self.assertEqual(len(self.replayed()), 3)
         self.assertIn("2005010", self.replayed()[-1])
+
+    def test_steam_replay_has_priority(self):
+        self.foz("1174180", "steam_pipeline_cache.foz")
+        comm = self.proc / "123" / "comm"
+        comm.parent.mkdir(parents=True)
+        comm.write_text("fossilize_repla\n")
+        state = {}
+        self.assertFalse(precache.run_once(state))
+        self.assertFalse(state)
+        self.assertFalse(self.calls.exists())
+        self.assertTrue(precache.pause_reason("1174180", True))
+        comm.write_text("fossilize-repla\n")
+        self.assertTrue(precache.run_once(state))
+        self.assertIn("1174180", state)
 
     def test_steam_scopes_are_not_games(self):
         self.scope(0)
