@@ -640,3 +640,4 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              terrain vertex virtual-texture lookup (vertical curtain walls).
              REPRO_CASE=nan-const (f32 payloads/sNaN/-0/bitmask, f16).
   0167       Remove undefined texture accesses before lowering.
+  0171       Handle undefined storage images before gathering NIR info.

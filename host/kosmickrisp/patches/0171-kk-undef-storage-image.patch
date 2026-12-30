@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The Playport authors <dev@playport.dev>
+Date: Sun, 18 Oct 2026 02:06:56 +0200
+Subject: [PATCH] kk: guard malformed OpUndef storage image accesses
+
+Adapted from playportdev/playport db3d0a6ac, Mesa 0040.
+VUID-StandaloneSpirv-OpUndef-12464 disallows OpUndef on images.
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+@@ -1080,7 +1080,7 @@
+ }
+ 
+ static bool
+-remove_undef_texture(nir_builder *b, nir_tex_instr *tex, UNUSED void *data)
++remove_undef_texture(nir_builder *b, nir_tex_instr *tex)
+ {
+    for (unsigned i = 0; i < tex->num_srcs; i++) {
+       if (tex->src[i].src_type != nir_tex_src_texture_deref &&
+@@ -1097,16 +1097,44 @@
+    return false;
+ }
+ 
+-/* Sampling or querying an undefined image, or with an undefined sampler,
+- * gives an undefined result: the instruction goes, before anything looks for
+- * its descriptor. Left in, the runtime's descriptor heap lowering takes the
+- * undefined image for a heap pointer at offset 0, and lower_tex then aborts
+- * on the sampler deref beside it.
+- */
++/* An image_deref_* intrinsic (each has an image dimension, and its image
++ * deref as its first source) on an undefined image: a load, query or atomic
++ * gets an undefined result, a store goes. */
++static bool
++remove_undef_image_access(nir_builder *b, nir_intrinsic_instr *intrin)
++{
++   if (!nir_intrinsic_has_image_dim(intrin))
++      return false;
++   nir_deref_instr *deref = nir_src_as_deref(intrin->src[0]);
++   if (deref == NULL || !deref_is_undef(deref))
++      return false;
++   if (nir_intrinsic_infos[intrin->intrinsic].has_dest) {
++      b->cursor = nir_before_instr(&intrin->instr);
++      nir_def_replace(&intrin->def, nir_undef(b, intrin->def.num_components,
++                                              intrin->def.bit_size));
++   } else {
++      nir_instr_remove(&intrin->instr);
++   }
++   return true;
++}
++
++static bool
++remove_undef_image_use(nir_builder *b, nir_instr *instr, UNUSED void *data)
++{
++   switch (instr->type) {
++   case nir_instr_type_tex:
++      return remove_undef_texture(b, nir_instr_as_tex(instr));
++   case nir_instr_type_intrinsic:
++      return remove_undef_image_access(b, nir_instr_as_intrinsic(instr));
++   default:
++      return false;
++   }
++}
++
+ bool
+ kk_nir_remove_undef_textures(nir_shader *nir)
+ {
+-   return nir_shader_tex_pass(nir, remove_undef_texture,
++   return nir_shader_instructions_pass(nir, remove_undef_image_use,
+                               nir_metadata_control_flow, NULL);
+ }
+ 
