@@ -66,7 +66,9 @@
 # Patch 0029 retires the fences of a context the server ended: macOS poll() reports POLLHUP only
 # when asked, so a program that lost its context waited forever. guest_failures.c null-bind.
 # With --neptune, 0030 destroys a context without blocking the other contexts' commands and
-# 0031 keeps a new context's socket open until the client has it;
+# 0031 keeps a new context's socket open until the client has it; 0032 lets a context wait for
+# its ring without the lock and the thread all others need (all of SteamOS froze while one game
+# compiled shaders, STEAMAC-8; with guest/mesa 0009), test/map_while_compiling.c;
 # test/exit_while_compiling.c checks 0030 in a guest.
 #
 # Installation never rewrites a file in place (a running VM may have the dylib mapped): meson

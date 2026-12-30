@@ -15,6 +15,8 @@
 #   0008 zink: a batch is flushed at 1000 renderpasses or 4000 draws, not only at 30000 draws
 #        (games with a renderpass per draw recorded 26000 into one command buffer, tens of GB
 #        on the host; one that the host splits at every draw did the same).
+#   0009 Venus: mapping new memory waits for its allocation in the calling thread, not in the
+#        renderer, which then could not serve other programs (host/virglrenderer 0032).
 #   aarch64 (native: Steam, Proton ARM64EC/WoW64 unix side, gamescope, zink)
 #   x86_64 + i386 (FEX-emulated x86 apps; installed into the fex-mesa pressure-vessel provider),
 #   plus the x86_64 fault reporter for emulated games (/usr/lib/steamac/x86_64/fault-report.so)
