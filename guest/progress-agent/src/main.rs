@@ -123,6 +123,7 @@ mod codec;
 mod collect;
 mod compact;
 mod cursor;
+mod fexcache;
 mod focus;
 mod pad;
 mod port;
@@ -487,6 +488,7 @@ fn main() {
         Some("pad") => std::process::exit(pad::run()),
         Some("clipboard") => std::process::exit(clipboard::run()),
         Some("collect") => std::process::exit(collect::run_cli()),
+        Some("fex-caches") => return fexcache::before_steam(),
         Some("memory-guard") => {
             if let Err(e) = guard::run() {
                 eprintln!("fx-progress: memory guard: {e}");
