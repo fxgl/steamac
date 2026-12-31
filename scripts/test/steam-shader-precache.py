@@ -57,6 +57,9 @@ class PrecacheTests(unittest.TestCase):
             "STEAMAC_CGROUP_ROOT": str(self.cgroup), "STEAMAC_REPLAYER": str(self.replayer),
             "XDG_RUNTIME_DIR": str(self.runtime), "FAKE_REPORT": "", "FAKE_TRIGGER": "", "FAKE_EXIT": "0"})
         self.env.start()
+        announce = patch.object(precache, "ANNOUNCE_SECONDS", 0)
+        announce.start()
+        self.addCleanup(announce.stop)
 
     def tearDown(self):
         self.env.stop()
@@ -280,7 +283,7 @@ class PrecacheTests(unittest.TestCase):
         with patch.object(precache, "CHUNK", 4), patch.object(precache, "report", note), \
              patch.dict(os.environ, FAKE_REPORT=report):
             self.assertTrue(precache.run_once(precache.load_state()))
-        self.assertEqual(seen, ["284160 0 10", "284160 3 10", "284160 4 10", "284160 7 10",
+        self.assertEqual(seen, ["284160 0 10", "284160 0 10", "284160 3 10", "284160 4 10", "284160 7 10",
                                 "284160 8 10", "284160 10 10", None])
         self.assertFalse(progress.exists())
         self.foz("894020", BUCKET, foz([1]))

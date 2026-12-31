@@ -135,9 +135,12 @@ final class ShaderCompileMonitor {
         guard line == "shaders" || line.hasPrefix("shaders ") else { return false }
         let fields = line.split(separator: " ", maxSplits: 4)
         ahead = nil
+        var app: Int?
         if fields.count >= 4, let done = Int(fields[2]), let total = Int(fields[3]), total > 0 {
             ahead = (done, total, fields.count > 4 ? String(fields[4]) : nil)
+            app = Int(fields[1])
         }
+        ShaderStore.compiledAhead = app
         return true
     }
 

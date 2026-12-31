@@ -49,6 +49,9 @@ POLL_SECONDS = 2
 # Pipelines per replay: a stopped one starts its chunk again (what it had compiled is in the Mac's
 # caches). An M1 Max compiles some 5 new programs a second.
 CHUNK = 1024
+# The progress agent looks at report() once a second. The launcher counts shaders to the title it knows
+# of, so it has to hear of a new one before the first shader, also one that it only finds again.
+ANNOUNCE_SECONDS = 1.5
 # Steam's own scopes: the client (0) and Steamworks Common Redistributables (769).
 NOT_GAMES = {0, 769}
 # Fossilize's resource tags (fossilize.hpp)
@@ -341,6 +344,8 @@ def replay_title(appid, title, files, beside_game, save):
             return sum(min(title["next"], n) for n in counts)
         total = sum(counts)
         log(f"{appid}: {done()} of {total} pipelines are done")
+        report((appid, done(), total))
+        time.sleep(ANNOUNCE_SECONDS)
         while title["next"] < max(counts):
             report((appid, done(), total))
             ranges = [(min(title["next"], n), min(title["next"] + CHUNK, n)) for n in counts]

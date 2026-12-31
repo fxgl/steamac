@@ -436,7 +436,7 @@ do {
     }
     progress.onGameName = { id, name in settings.setGameName(name, for: id) }
     progress.onFocus = { focus in
-        if case .game(let appid) = focus { ShaderStore.setApp(appid) } else { ShaderStore.setApp(nil) }
+        if case .game(let appid) = focus { ShaderStore.focusedApp = appid } else { ShaderStore.focusedApp = nil }
     }
     CrashReporting.trackGameContext(progress)
     lifecycle.gameProfiles = GameProfileController(settings: settings, progress: progress, port: progressPort,
