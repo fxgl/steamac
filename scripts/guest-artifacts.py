@@ -21,6 +21,7 @@ HOST = Path(os.environ.get("KRUN_PREFIX") or OUT / "host")
 DXMT_SOURCE = ROOT / "work/src/dxmt"
 MESA_INPUTS = (
     "guest/mesa/build.sh", "guest/mesa/versions.env", "guest/mesa/container", "guest/mesa/patches",
+    "host/virglrenderer/patches/venus-protocol-dgc.diff",
     "scripts/config.env", "scripts/steps/10-rootfs.sh",
     "scripts/keys/steamdeck-images.pem",
 )

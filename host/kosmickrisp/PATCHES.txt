@@ -650,3 +650,12 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0159       steamac: past the 1024 different samplers M1 and M2 have per process, a new one shares
              the nearest existing one instead of failing: BioShock Infinite lost its graphics
              (STEAMAC-G). repro/sampler_limits.c.
+  0160       steamac: VK_EXT_device_generated_commands with fixed pipelines, for D3D12 ExecuteIndirect that
+             changes root constants, vertex or index buffers per draw (BeamNG.drive had no trees,
+             buildings or roads). Draws below the GPU's count run from Metal indirect command buffers.
+             No execution sets: maxIndirectPipelineCount is 0, below Vulkan's required 4096.
+             REPRO_CASE=generated-commands.
+  0161       steamac: sample-rate inputs are read with interpolate_at_offset on M1 and M2, where Metal
+             cannot link texture reads at a quotient of two of their components (undefined
+             llvm.agx2.sample.itrproj.1xf: missing draws in Red Dead Redemption 2). From #238.
+             REPRO_CASE=projected-samples.

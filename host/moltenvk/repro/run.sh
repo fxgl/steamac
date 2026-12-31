@@ -17,6 +17,8 @@
 #   REPRO_CASE=nan-const ...                            KK float NaN constant bit patterns only
 #   REPRO_CASE=tess-components ...                      direct + KK indirect tessellation invocation counts
 #   REPRO_CASE=indirect-count ...                       GPU-culled indexed indirect count draws, CS2 frame shape
+#   REPRO_CASE=generated-commands ...                   KK device-generated draws and dispatches only
+#   REPRO_CASE=projected-samples ...                    KK texture reads at projected sample-rate inputs only
 #   REPRO_CASE=sparse-streaming ...                     KK sparse BC contents + mixed sparse bind order only
 #   REPRO_CASE=pipeline-memory ...                      KK heap of 64 pipelines sharing a fragment shader only
 #   REPRO_CASE=cmd-buffer-memory ...                    KK heap of 4096 command buffers + replay of a long one only
@@ -229,6 +231,11 @@
 # Every draw below the count must run its own frame's command with the right gl_DrawID, none past it. Also with
 # command buffers recorded once and submitted every third frame, and with the draws in secondary command buffers.
 # On KosmicKrisp also the line command queue errors print of these commands (MESA_KK_DEBUG=cbs prints it too).
+# generated_commands.c (KosmicKrisp only, BeamNG.drive): VK_EXT_device_generated_commands with the token streams
+# vkd3d-proton makes of D3D12 command signatures: constants, sequence index, vertex and index buffers per draw,
+# 52-byte stride, GPU counts, explicit preprocessing, strips with restart, geometry shaders and tessellation.
+# projected_samples.c (KosmicKrisp only, Red Dead Redemption 2 on M1 and M2): textures read at a quotient of two
+# components of a sample-rate input, which Metal's compiler could not link; eight shapes against a reference.
 # sparse_streaming.c (KosmicKrisp only, #224/#225): BC sparse images with TRANSFER_DST usage keep what is copied into
 # every level, down to images of one block, and read zero where unbound; bursts of sparse binds that mix read-only,
 # storage and BC images and residency buffers complete.
@@ -603,6 +610,35 @@ run_pipeline_translate() {
 if [ "${REPRO_CASE:-}" = pipeline-translate ]; then
 	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
 	run_pipeline_translate
+	exit 0
+fi
+
+run_projected_samples() {
+	pspv=$work/projected-spv
+	mkdir -p "$pspv"
+	glslangValidator -V --quiet "$here/shaders/projected.vert" -o "$pspv/projected.vert.spv"
+	for shape in 0 1 2 3 4 5 6 7; do
+		glslangValidator -V --quiet -DSHAPE=$shape "$here/shaders/projected.frag" -o "$pspv/projected-$shape-0.frag.spv"
+		glslangValidator -V --quiet -DSHAPE=$shape -DREFERENCE "$here/shaders/projected.frag" -o "$pspv/projected-$shape-1.frag.spv"
+	done
+	build projected_samples
+	"$work/projected_samples" "$pspv"
+}
+
+if [ "${REPRO_CASE:-}" = projected-samples ]; then
+	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
+	run_projected_samples
+	exit 0
+fi
+
+run_generated_commands() {
+	build generated_commands
+	"$work/generated_commands"
+}
+
+if [ "${REPRO_CASE:-}" = generated-commands ]; then
+	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
+	run_generated_commands
 	exit 0
 fi
 
@@ -1198,6 +1234,8 @@ if [ "$driver" = kosmickrisp ]; then
 	"$work/sparse" "$gspv" minmax-log
 	run_sparse_streaming
 	run_pipeline_memory
+	run_projected_samples
+	run_generated_commands
 	run_cmd_buffer_memory
 	run_pipeline_translate
 	run_pipeline_async

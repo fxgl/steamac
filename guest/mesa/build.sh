@@ -17,6 +17,9 @@
 #        on the host; one that the host splits at every draw did the same).
 #   0009 Venus: mapping new memory waits for its allocation in the calling thread, not in the
 #        renderer, which then could not serve other programs (host/virglrenderer 0032).
+#   0010 Venus: VK_EXT_device_generated_commands (D3D12 ExecuteIndirect that changes root constants).
+#        The protocol for it is generated from host/virglrenderer/patches/venus-protocol-dgc.diff,
+#        the same file the host side is built with.
 #   aarch64 (native: Steam, Proton ARM64EC/WoW64 unix side, gamescope, zink)
 #   x86_64 + i386 (FEX-emulated x86 apps; installed into the fex-mesa pressure-vessel provider),
 #   plus the x86_64 fault reporter for emulated games (/usr/lib/steamac/x86_64/fault-report.so)
@@ -42,6 +45,7 @@ WORK=$REPO/work/build/mesa-venus
 STEAMOS_BUILDID=$(. "$REPO/scripts/config.env" && echo "$STEAMOS_BUILDID")
 ROOTFS_IMG=${ROOTFS_IMG:-$REPO/work/cache/rootfs/$STEAMOS_BUILDID/rootfs.img}
 SRC_VOLUME=steamac-mesa-src
+VENUS_PROTOCOL_DIFF=$REPO/host/virglrenderer/patches/venus-protocol-dgc.diff
 
 clean=0
 steps=()
@@ -91,6 +95,7 @@ for step in "${steps[@]}"; do
             "$OUT"/usr/lib/libgbm.so*
         docker run --rm --platform linux/arm64 \
             -v "$SRC_VOLUME:/src:ro" -v "$HERE/patches:/patches:ro" -v "$HERE/container:/scripts:ro" \
+            -v "$VENUS_PROTOCOL_DIFF:/venus-protocol-dgc.diff:ro" \
             -v "$OUT:/out" -v "$WORK:/work" \
             "$AARCH64_IMAGE" bash /scripts/build-aarch64.sh > "$WORK/build-aarch64.log" 2>&1 \
             || { tail -40 "$WORK/build-aarch64.log"; exit 1; }
@@ -104,6 +109,7 @@ for step in "${steps[@]}"; do
         docker run --rm --platform linux/amd64 \
             -e STEAMOS_X86_MIRROR -e STEAMOS_X86_BRANCH -e FEX_PROVIDER -e HOLO_KEYRING_PKG -e HOLO_KEYRING_SHA256 \
             -v "$SRC_VOLUME:/src:ro" -v "$HERE/patches:/patches:ro" -v "$HERE/container:/scripts:ro" \
+            -v "$VENUS_PROTOCOL_DIFF:/venus-protocol-dgc.diff:ro" \
             -v "$OUT:/out" -v "$WORK:/work" \
             "$X86_IMAGE" bash /scripts/build-x86.sh > "$WORK/build-x86.log" 2>&1 \
             || { tail -40 "$WORK/build-x86.log"; exit 1; }

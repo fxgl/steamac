@@ -176,9 +176,20 @@ if [ ! -x "$work/venv/bin/python3" ]; then
 fi
 "$work/venv/bin/pip" -q install "pyyaml==$PYYAML_VERSION" "mako==$MAKO_VERSION"
 
+# Generate the renderer headers from the pinned 1.1.3 generator plus DGC.
+# Meson can reuse a previous subproject checkout, including the applied diff.
+meson subprojects download --sourcedir "$src" venus-protocol
+protocol="$src/subprojects/venus-protocol-1.1.3"
+protocol_diff="$here/patches/venus-protocol-dgc.diff"
+if patch -d "$protocol" -p1 --dry-run -f --fuzz=0 < "$protocol_diff" >/dev/null; then
+	patch -d "$protocol" -p1 -f --fuzz=0 --no-backup-if-mismatch < "$protocol_diff"
+else
+	patch -d "$protocol" -p1 --dry-run -R -f --fuzz=0 < "$protocol_diff"
+fi
+
 rm -rf "$build" "$worker" "$stage"
 PATH="$work/venv/bin:$PATH" meson setup "$build" "$src" \
-	--prefix="$out" --libdir=lib --buildtype=release --force-fallback-for=directx-native \
+	--prefix="$out" --libdir=lib --buildtype=release --force-fallback-for=directx-native,venus-protocol \
 	-Dvenus=true -Dvulkan-dload=true \
 	-Drender-server-mode=thread -Drender-server-worker=thread \
 	-Dneptune="$neptune" -Dvtest=false -Dtests=false -Dvideo=false \
