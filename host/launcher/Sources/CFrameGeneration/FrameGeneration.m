@@ -3,6 +3,30 @@
 #import <objc/runtime.h>
 #import "CFrameGeneration.h"
 #include <stdatomic.h>
+#include <sys/event.h>
+#include <unistd.h>
+
+// The two waits run on different threads. Coalescing a half-frame sleep by even
+// a millisecond makes the next interval shorter by the same amount. Use a
+// one-shot timer for this wait only. Never spin or change the calling thread's QoS.
+static void waitForFrame(double target) {
+    if (target <= CACurrentMediaTime()) return;
+    int fd = kqueue();
+    if (fd >= 0) {
+        double left = target - CACurrentMediaTime();
+        struct kevent64_s timer = {
+            .ident = 1, .filter = EVFILT_TIMER, .flags = EV_ADD | EV_ONESHOT,
+            .fflags = NOTE_NSECONDS | NOTE_CRITICAL, .data = (int64_t)(left * NSEC_PER_SEC)
+        }, result;
+        BOOL fired = timer.data <= 0 || (kevent64(fd, &timer, 1, &result, 1, 0, NULL) == 1 &&
+                                         !(result.flags & EV_ERROR));
+        close(fd);
+        if (fired) return;
+    }
+    // Resource pressure or an interrupted wait: only sleep the time left.
+    double remaining = target - CACurrentMediaTime();
+    if (remaining > 0) [NSThread sleepForTimeInterval:remaining];
+}
 
 BOOL fx_framegen_fits(double inputInterval, double refreshHz) {
     // Allow a small timing margin at the exact multiple (60 fps on a 120 Hz display).
@@ -197,7 +221,7 @@ API_AVAILABLE(macos(26.0))
     if (cap == 0) return;
     double now = CACurrentMediaTime(), start = fmax(now, nextStart);
     nextStart = start + 1 / cap;
-    if (start > now) [NSThread sleepForTimeInterval:start - now];
+    if (start > now) waitForFrame(start);
 }
 
 // A guest frame may come a quarter of a period early: its clock is not the screen's.
@@ -415,8 +439,7 @@ API_AVAILABLE(macos(26.0))
 // presents, not 110.
 - (void)present:(id<MTLTexture>)image layer:(CAMetalLayer *)layer time:(double)time
       generated:(BOOL)generated revision:(unsigned)ticket presented:(void (^)(double))presented {
-    double wait = time - CACurrentMediaTime();
-    if (wait > 0) [NSThread sleepForTimeInterval:wait];
+    waitForFrame(time);
     if (layer.hidden || atomic_load(&revision) != ticket) return;
     id<CAMetalDrawable> drawable = [layer nextDrawable];
     if (!drawable || atomic_load(&revision) != ticket) return;
