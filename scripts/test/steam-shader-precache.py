@@ -24,10 +24,10 @@ loader.exec_module(precache)
 BUCKET = "steamapprun_pipeline_cache.eb3c3503f5dca012/steam_pipeline_cache.foz"
 
 
-def foz(graphics, compute=()):
+def foz(graphics, compute=(), layouts=()):
     """A Fossilize archive of these pipelines (numbers): tag and hash in hex, then size, format
     (1: uncompressed), CRC and size uncompressed, then the content."""
-    entries = [(4, 99)] + [(6, n) for n in graphics] + [(7, n) for n in compute]
+    entries = [(4, 99)] + [(6, n) for n in graphics] + [(7, n) for n in compute] + [(3, n) for n in layouts]
     return b"\x81FOSSILIZEDB\0\0\0\x06" + b"".join(b"%024x%016x" % entry + struct.pack("<4I", 2, 1, 0, 2) + b"{}" for entry in entries)
 
 
@@ -380,6 +380,49 @@ class PrecacheTests(unittest.TestCase):
         self.foz("284160", BUCKET, foz(range(1, 15)))
         self.assertTrue(precache.run_once(precache.load_state()))
         self.assertEqual(self.ranges()[1:], [(0, 17)])
+
+    def test_layouts_the_game_recorded_replay_the_title_once_it_has_ended(self):
+        def run():
+            precache.run_once(precache.load_state())
+            return len(self.replayed())
+        run_1 = "steamapprun_pipeline_cache.bb.1.foz"
+        self.foz("284160", BUCKET, foz(range(1, 11)))
+        self.assertEqual(run(), 1)
+        self.scope(284160)
+        self.foz("284160", run_1, foz([20], layouts=[1]))
+        self.assertEqual(run(), 1)  # the game still runs
+        self.scope(284160, procs="")
+        self.assertEqual(run(), 2)
+        self.assertEqual(self.ranges()[-1], (0, 11))
+        self.assertEqual(run(), 2)
+        self.foz("284160", run_1, foz([20, 21], layouts=[1]))  # a new pipeline with a known layout
+        self.assertEqual(run(), 2)
+        self.foz("284160", run_1.replace(".1.", ".2."), foz([22], layouts=[1, 2]))
+        self.assertEqual(run(), 3)
+        # Steam merges what the runs recorded
+        for n in 1, 2:
+            (self.steam / "steamapps/shadercache/284160/fozpipelinesv6" / run_1.replace(".1.", f".{n}.")).unlink()
+        self.foz("284160", BUCKET.replace("steam_pipeline", "steamapp_pipeline"), foz([20, 21, 22], layouts=[1, 2]))
+        self.assertEqual(run(), 3)
+
+    def test_layouts_recorded_during_a_replay_replay_the_title_again(self):
+        self.foz("284160", BUCKET, foz(range(1, 11)))
+        with patch.object(precache, "CHUNK", 8):
+            real, calls = precache.replay, []
+
+            def record_in_the_first(*args, **kwargs):
+                calls.append(args)
+                if len(calls) == 1:
+                    self.foz("284160", "steamapprun_pipeline_cache.bb.1.foz", foz([1], layouts=[1]))
+                    return real(*args, **kwargs) and False
+                return real(*args, **kwargs)
+            with patch.object(precache, "replay", record_in_the_first):
+                self.assertFalse(precache.run_once(precache.load_state()))
+                self.assertTrue(precache.run_once(precache.load_state()))
+                self.assertTrue(precache.run_once(precache.load_state()))
+                self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertTrue(self.done("284160"))
+        self.assertLessEqual(len(calls), 5)
 
     def test_the_room_at_the_end_of_an_archive_being_recorded_is_skipped(self):
         self.foz("284160", "steamapprun_pipeline_cache.bb.1.foz", foz([1, 2]) + bytes(4096))

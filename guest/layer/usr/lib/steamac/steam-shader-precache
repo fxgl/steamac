@@ -27,7 +27,10 @@ BeamNG.drive.
 A title is replayed CHUNK pipelines at a time. $STATE/shader-precache-progress.json remembers how
 far it is: a replay that was stopped goes on there. It starts over when Steam's archives of the title
 change, or the driver: the Mac's caches belong to one build of KosmicKrisp. A new pipeline that a
-game records here does not: the game had it compiled. (Fossilize's --on-disk-replay-whitelist cannot
+game records here does not: the game had it compiled. But Steam's archives lack most descriptor set and
+pipeline layouts their pipelines need, and the replayer skips those. The game records its layouts when it
+runs here (Boltgun: 13 of 14,409 pipelines are replayed without them, 863 with), so a title starts
+over after a game that recorded new ones. (Fossilize's --on-disk-replay-whitelist cannot
 select pipelines: with --master-process the replaying processes index the whole archives.)
 
 The launcher's Settings > Shaders reach this through the progress agent (shaders.rs), as files in
@@ -38,6 +41,7 @@ Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_GFX_STATE, STEAMAC_CGROUP_ROOT, STEA
 STEAMAC_VULKAN_CACHE_ID.
 """
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -61,6 +65,7 @@ ANNOUNCE_SECONDS = 1.5
 NOT_GAMES = {0, 769}
 # Fossilize's resource tags (fossilize.hpp)
 PIPELINES = 6, 7, 9
+LAYOUTS = 2, 3  # descriptor sets', pipelines'
 # A line of the replayer's report, one per tag: "Compile graphics 37 / 300, skipped 2, cached 5".
 COMPILED = re.compile(r"Compile \w+ (\d+) / (\d+), skipped (\d+), cached (\d+)")
 DOWNLOADED = "steam_pipeline_cache.foz"
@@ -237,6 +242,28 @@ def entries(f):
         offset += 56 + struct.unpack_from("<I", header, 40)[0]
 
 
+layouts_read = {}
+
+
+def recorded_layouts(files):
+    """Identifies the layouts in the archives recorded here; "" for none. Steam merges these archives
+    now and then, which changes the files and not this."""
+    found = set()
+    for path in files:
+        if path.name == DOWNLOADED:
+            continue
+        try:
+            st = path.stat()
+            stamp = st.st_size, st.st_mtime_ns
+            if path not in layouts_read or layouts_read[path][0] != stamp:
+                with open(path, "rb") as f:
+                    layouts_read[path] = stamp, [entry for entry in entries(f) if entry[0] in LAYOUTS]
+            found.update(layouts_read[path][1])
+        except (OSError, ValueError):
+            continue
+    return hashlib.sha256(repr(sorted(found)).encode()).hexdigest()[:16] if found else ""
+
+
 def count_pipelines(files):
     """How many different pipelines the archives hold, per tag of PIPELINES; None if one cannot be read."""
     found = {tag: set() for tag in PIPELINES}
@@ -268,9 +295,10 @@ def save_state(state):
     os.replace(tmp, path)
 
 
-def pending(state, cache_id):
-    """(appid, archives, signature) of the titles that are not replayed to the end, those with the
-    newest archives first: a game adds to its own when it creates a new pipeline."""
+def pending(state, cache_id, games=()):
+    """(appid, archives, signature, layouts) of the titles that are not replayed to the end, those with
+    the newest archives first: a game adds to its own when it creates a new pipeline. The layouts of a
+    running game count when it has ended."""
     out = []
     base = steam_root() / "steamapps/shadercache"
     if not base.is_dir():
@@ -278,8 +306,10 @@ def pending(state, cache_id):
     for appdir in sorted(base.iterdir(), key=lambda p: p.name):
         files = archives(appdir) if appdir.name.isdigit() else []
         sig, known = [cache_id, *signature(appdir, files)], state.get(appdir.name)
-        if files and not (known and known["done"] and known["signature"] == sig):
-            out.append((appdir.name, files, sig))
+        layouts = recorded_layouts(files)
+        if files and not (known and known["done"] and known["signature"] == sig
+                          and (known.get("layouts") == layouts or appdir.name in games)):
+            out.append((appdir.name, files, sig, layouts))
 
     def newest(title):
         return max((p.stat().st_mtime_ns for p in title[1] if p.exists()), default=0)
@@ -401,14 +431,14 @@ def run_once(state, cache_id=""):
     if turned_off() or pressure_remaining():
         return False
     games = games_running()
-    for appid, files, sig in pending(state, cache_id):
+    for appid, files, sig, layouts in pending(state, cache_id, games):
         beside_game = appid in games
         if games and not beside_game:
             continue
         if pause_reason(appid, beside_game):
             return False
-        if appid not in state or state[appid]["signature"] != sig:
-            state[appid] = {"signature": sig, "next": 0, "done": False}
+        if appid not in state or state[appid]["signature"] != sig or state[appid]["done"]:
+            state[appid] = {"signature": sig, "layouts": layouts, "next": 0, "done": False}
         try:
             if not replay_title(appid, state[appid], files, beside_game, lambda: save_state(state)):
                 return False
