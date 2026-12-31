@@ -465,7 +465,10 @@ API_AVAILABLE(macos(26.0))
     BOOL continuous = previous && previousRevision == ticket && interval > 0 && interval <= 0.125 &&
         previous.width == current.width && previous.height == current.height &&
         previous.pixelFormat == current.pixelFormat;
-    if (!continuous) metalFXFrames = 0;
+    if (!continuous) {
+        metalFXFrames = 0;
+        lastShown = 0; // no deadline from the previous size, screen or generation
+    }
     // The generated frame goes out as soon as the game's vsync interval (duration) allows, the real one half a
     // frame later. A frame that has to wait for the one before it is behind: a fifth less between them until it has
     // caught up. At the full interval the worker kept pace with the game but never got back to it: after its first hitch
