@@ -2354,6 +2354,22 @@
         }
       }
     },
+    "Compile shaders ahead of time" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Компилировать шейдеры заранее"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提前编译着色器"
+          }
+        }
+      }
+    },
     "Compile shaders without stopping the game" : {
       "localizations" : {
         "ru" : {
@@ -9858,6 +9874,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SteamOS 可写入此文件夹。其 root 用户还可能访问你的 Mac 账户可读取的其他文件。仅与受信任的 SteamOS 共享。"
+          }
+        }
+      }
+    },
+    "SteamOS compiles the shaders of installed games in the background while no game runs, so that games stutter less. Off: a game compiles them when it first needs them." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamOS собирает шейдеры установленных игр в фоне, пока игры не запущены, чтобы в играх было меньше рывков. Выкл.: игра собирает их, когда они впервые понадобятся."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有游戏运行时，SteamOS 在后台编译已安装游戏的着色器，以减少游戏卡顿。关闭后，游戏会在首次需要时再编译。"
           }
         }
       }

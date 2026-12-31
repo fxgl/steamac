@@ -98,6 +98,9 @@ enum ShaderStore {
         symbol("steamac_store_set_budget", SetBudgetFn.self)?(UInt64(max(1, gib)) << 30)
     }
 
+    /// After a successful `clear`, on the main queue.
+    static var onCleared: ((_ app: Int?) -> Void)?
+
     /// nil clears everything. App 0 owns shaders last used outside a game.
     static func clear(app: Int?) -> Bool {
         guard isOpen else { return false }
@@ -109,6 +112,7 @@ enum ShaderStore {
         }
         let scope = app.map { "shaders for app \($0)" } ?? "all shaders"
         log("shader store: \(ok ? "cleared" : "failed to clear") \(scope)")
+        if ok { DispatchQueue.main.async { onCleared?(app) } }
         return ok
     }
 

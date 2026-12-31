@@ -572,7 +572,10 @@ do {
     }
     wc.view.onCursorTrackingChange = { sendCursorTracking($0) }
     wc.view.onGuestFrameLimit = { _ = progressPort.send("fps-limit \($0)") }
+    let shaderPrecache = ShaderPrecache(settings: settings) { progressPort.send($0) }
+    ShaderStore.onCleared = { shaderPrecache.cleared($0) }
     progress.onCursorReady = { [weak wc] in
+        shaderPrecache.agentConnected()
         wc?.view.guestCursorVisibility(false)
         sendCursorTracking(wc?.view.cursorTracking ?? false)
     }

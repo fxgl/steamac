@@ -29,6 +29,11 @@ far it is: a replay that was stopped goes on there. It starts over when Steam's 
 change, or the driver: the Mac's caches belong to one build of KosmicKrisp. A new pipeline that a
 game records here does not: the game had it compiled. (Fossilize's --on-disk-replay-whitelist cannot
 select pipelines: with --master-process the replaying processes index the whole archives.)
+
+The launcher's Settings > Shaders reach this through the progress agent (shaders.rs), as files in
+$STATE: shader-precache-off while the pre-compilation is turned off, and shader-precache-cleared.<appid>
+when a title's shaders were deleted on the Mac, which then has to be replayed from the start (0: all of
+them, what is kept for Steam itself can be any title's).
 Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_GFX_STATE, STEAMAC_CGROUP_ROOT, STEAMAC_REPLAYER,
 STEAMAC_VULKAN_CACHE_ID.
 """
@@ -73,6 +78,31 @@ def steam_root():
 def state_path():
     state = os.environ.get("STEAMAC_GFX_STATE") or Path.home() / ".local/share/steamac"
     return Path(state) / "shader-precache-progress.json"
+
+
+def turned_off():
+    return state_path().with_name("shader-precache-off").exists()
+
+
+def cleared_marks():
+    return sorted(state_path().parent.glob("shader-precache-cleared.*"))
+
+
+def forget_cleared(state):
+    """Titles whose shaders were deleted on the Mac are replayed from the start."""
+    marks = cleared_marks()
+    if not marks:
+        return
+    for mark in marks:
+        appid = mark.suffix[1:]
+        log(f"the shaders of {'every title' if appid == '0' else appid} were cleared")
+        if appid == "0":
+            state.clear()
+        else:
+            state.pop(appid, None)
+    save_state(state)
+    for mark in marks:
+        mark.unlink(missing_ok=True)
 
 
 def replayer():
@@ -258,6 +288,10 @@ def pending(state, cache_id):
 
 def pause_reason(appid=None, beside_game=False):
     """Why nothing may be replayed, or not appid: beside_game, its replay may share the CPUs."""
+    if turned_off():
+        return "turned off in the launcher"
+    if cleared_marks():
+        return "shaders were cleared"
     if pressure_remaining():
         return "host memory pressure"
     games = games_running()
@@ -363,7 +397,8 @@ def replay_title(appid, title, files, beside_game, save):
 
 def run_once(state, cache_id=""):
     """Replays what changed when it is safe to do so; True if it ran to the end."""
-    if pressure_remaining():
+    forget_cleared(state)
+    if turned_off() or pressure_remaining():
         return False
     games = games_running()
     for appid, files, sig in pending(state, cache_id):
@@ -396,6 +431,8 @@ def main():
         games = games_running()
         if not run_once(state, cache_id) and games_running() != games and not pressure_remaining():
             continue  # Stopped for a game that started: its own pipelines are next.
+        if cleared_marks():
+            continue
         # Recheck on the ordinary cadence, or sooner if the host's lease will expire.
         time.sleep(min(CHECK_SECONDS, pressure_remaining() or CHECK_SECONDS))
 

@@ -260,6 +260,76 @@ class PrecacheTests(unittest.TestCase):
         self.assertTrue(precache.run_once(precache.load_state()))
         self.assertEqual(len(self.replayed()), 3)
 
+    def mark(self, name):
+        path = Path(self.tmp.name) / "state" / name
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+        return path
+
+    def test_cleared_shaders_are_replayed_from_the_start(self):
+        self.foz("284160", BUCKET, foz([1]))
+        self.foz("2005010", BUCKET, foz([2]))
+        state = precache.load_state()
+        self.assertTrue(precache.run_once(state))
+        self.assertEqual(len(self.replayed()), 2)
+        mark = self.mark("shader-precache-cleared.2005010")
+        self.assertTrue(precache.run_once(state))
+        self.assertEqual(len(self.replayed()), 3)
+        self.assertIn("/2005010/", self.replayed()[-1])
+        self.assertFalse(mark.exists())
+        mark = self.mark("shader-precache-cleared.0")
+        self.assertTrue(precache.run_once(precache.load_state()))  # also after a restart
+        self.assertEqual(len(self.replayed()), 5)
+        self.assertFalse(mark.exists())
+        self.assertTrue(self.done("284160") and self.done("2005010"))
+        self.mark("shader-precache-cleared.730")  # nothing is known of it
+        self.assertTrue(precache.run_once(state))
+        self.assertEqual(len(self.replayed()), 5)
+
+    def test_clearing_stops_the_replay_that_runs(self):
+        self.foz("284160", BUCKET, foz(range(1, 11)))
+        mark = Path(self.tmp.name) / "state/shader-precache-cleared.284160"
+        with patch.object(precache, "CHUNK", 4), patch.object(precache, "POLL_SECONDS", 0.05):
+            state = precache.load_state()
+            real, calls = precache.replay, []
+
+            def clear_in_the_second(*args, **kwargs):
+                calls.append(args)
+                trigger = str(mark) if len(calls) == 2 else ""
+                with patch.dict(os.environ, FAKE_TRIGGER=trigger):
+                    return real(*args, **kwargs)
+            with patch.object(precache, "replay", clear_in_the_second):
+                self.assertFalse(precache.run_once(state))
+            mark.touch()  # the stand-in removes its trigger when it is stopped
+            self.assertEqual(state["284160"]["next"], 4)
+            self.assertTrue(precache.run_once(state))
+        self.assertEqual(self.ranges(), [(0, 4), (4, 8), (0, 4), (4, 8), (8, 10)])
+
+    def test_turned_off_nothing_is_replayed_and_the_place_is_kept(self):
+        self.foz("284160", BUCKET, foz(range(1, 11)))
+        off = Path(self.tmp.name) / "state/shader-precache-off"
+        with patch.object(precache, "CHUNK", 4), patch.object(precache, "POLL_SECONDS", 0.05):
+            state = precache.load_state()
+            real, calls = precache.replay, []
+
+            def turn_off_in_the_second(*args, **kwargs):
+                calls.append(args)
+                trigger = str(off) if len(calls) == 2 else ""
+                with patch.dict(os.environ, FAKE_TRIGGER=trigger):
+                    return real(*args, **kwargs)
+            with patch.object(precache, "replay", turn_off_in_the_second):
+                self.assertFalse(precache.run_once(state))
+            off.touch()
+            self.assertFalse(precache.run_once(precache.load_state()))
+            self.scope(284160)  # not beside its game either
+            self.assertFalse(precache.run_once(precache.load_state()))
+            self.assertEqual(self.ranges(), [(0, 4), (4, 8)])
+            self.assertFalse((self.runtime / "steamac-shader-precache").exists())
+            self.scope(284160, procs="")
+            off.unlink()
+            self.assertTrue(precache.run_once(precache.load_state()))
+        self.assertEqual(self.ranges()[2:], [(4, 8), (8, 10)])
+
     def test_pressure_again_and_again_still_reaches_the_end(self):
         self.foz("284160", BUCKET, foz(range(1, 11)))
         with patch.object(precache, "CHUNK", 4):
