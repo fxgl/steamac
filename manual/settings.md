@@ -89,6 +89,9 @@ SteamOS can send graphics commands to a process running as your Mac user.
 2. Turn on **Allow GPTK**, select the framework and restart the VM. Use **Choose Framework…** if you move it.
 3. Back up local saves: GPTK uses a separate Proton prefix. For D3D11/12, choose **GPTK** in **Settings → My Games**. Use stock Proton for D3D10.
 
+For BeamNG.drive, set `-gfx dx11` or `-gfx d3d12` in Steam launch options to start the x64 game
+directly with the bundled GPTK tool. Clear the options to use BeamNG’s launcher again.
+
 To switch back, choose Vulkan and clear any forced tool in Steam. Turning GPTK off and restarting the VM also makes a saved
 selection use stock Proton and its original prefix. The same applies if the framework is missing or
 the tool could not be prepared at startup. `--gptk /path/to/D3DMetal.framework` and `--no-gptk`

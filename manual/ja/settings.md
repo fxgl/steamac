@@ -86,6 +86,9 @@ macOS 26 以降の対応 GPU では、MetalFX がフォーカスのあるゲー�
 2. **Allow GPTK** をオンにし、フレームワークを選択して VM を再起動します。移動後は **Choose Framework…** で選び直します。
 3. GPTK は別の Proton プレフィックスを使うので、ローカルのセーブデータをバックアップします。D3D11/12 ゲームには **Settings → My Games** で **GPTK** を選びます。D3D10 には標準の Proton を使ってください。
 
+BeamNG.drive では、Steam の起動オプションに `-gfx dx11` または `-gfx d3d12` を指定すると、同梱の GPTK ツールで
+x64 版を直接起動できます。起動オプションを空にすると、再び BeamNG のランチャーを使用できます。
+
 戻すには Vulkan を選び、Steam の手動指定を解除します。GPTK をオフにして VM を再起動すると、選択を残しても標準の Proton と元の
 プレフィックスが使われます。フレームワークが見つからない場合や起動時の準備に失敗した場合も同様です。
 `--gptk /path/to/D3DMetal.framework` と `--no-gptk` は今回の起動だけに適用されます。

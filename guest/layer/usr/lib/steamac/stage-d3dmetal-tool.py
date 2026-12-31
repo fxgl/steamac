@@ -103,6 +103,25 @@ if [ -d "$here/driver" ]; then
     fi
 else
     install_driver "$system32" "$here/transport/x86_64-windows/nptunix.dll"
+    # BeamNG's launcher selects native ARM64 even for explicit Direct3D launches.
+    # The direct tool supplies x64 DLLs. Leave interactive launcher choices alone.
+    case "${SteamAppId:-}:${1:-}:${2:-}" in
+        284160:waitforexitandrun:*/BeamNG.drive/BeamNG.drive.exe)
+            game="${2%/*}/Bin64/BeamNG.drive.x64.exe"
+            api=
+            previous=
+            for arg do
+                if [ "$previous" = -gfx ]; then api=$arg; fi
+                previous=$arg
+            done
+            case "$api" in
+                dx11|d3d12)
+                    if [ -f "$game" ]; then
+                        shift 2
+                        set -- waitforexitandrun "$game" "$@"
+                    fi ;;
+            esac ;;
+    esac
 fi
 # Prefix setup can start Wine too. Only mark the game launch for the progress agent.
 case "${1:-}" in

@@ -60,6 +60,9 @@ if [ "$(cat "$p/version" 2>/dev/null)" != "$CURRENT_PREFIX_VERSION" ]; then
     echo "$CURRENT_PREFIX_VERSION" > "$p/version"
 fi
 echo "$1" >> "$p/calls"
+if [ -n "${CAPTURE_ARGS:-}" ] && [ "$1" = waitforexitandrun ]; then
+    printf '%s\0' "$@" > "$CAPTURE_ARGS"
+fi
 if [ "$1" = runinprefix ] && [ -n "${FAIL_REGISTER:-}" ]; then
     exit 42
 fi
@@ -100,6 +103,22 @@ fi
     env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(steam / "game"), WINEDLLOVERRIDES="mscoree,mshtml=",
                STEAMAC_GPTK_RUN="1")
     work = steam / "game-steamac-d3dmetal"
+    launcher = steam / "steamapps/common/BeamNG.drive/BeamNG.drive.exe"
+    x64 = launcher.parent / "Bin64/BeamNG.drive.x64.exe"
+    x64.parent.mkdir(parents=True)
+    launcher.touch()
+    x64.touch()
+
+    def check_beamng(expected, *args, appid="284160", exe=launcher):
+        capture = steam / "args"
+        capture.unlink(missing_ok=True)
+        variables = dict(env, SteamAppId=appid, CAPTURE_ARGS=str(capture),
+                         STEAM_COMPAT_DATA_PATH=str(steam / "beam-test"))
+        subprocess.run([run, "waitforexitandrun", exe, *args], env=variables, check=True)
+        assert capture.read_bytes().split(b"\0") == [
+            b"waitforexitandrun", os.fsencode(expected), *map(os.fsencode, args), b""]
+
+    check_beamng(launcher, "-gfx", "dx11")  # Extended tool.
     for version in (None, "11.0-100", "10.0-1"):
         if version:
             (work / "version").write_text(version)
@@ -222,6 +241,14 @@ fi
     assert not (prefix / "pfx/drive_c/windows/system32/vulkan_dzn.dll").exists()
     assert (bundle / "tool" / stage["DXVK"] / "d3d11.dll").read_text() == "x86_64-windows/d3d11.dll"
     assert not (bundle / "tool/driver").exists()
+    check_beamng(x64, "-gfx", "dx11", "-userpath", "path with spaces", "")
+    check_beamng(x64, "-level", "gridmap_v2", "-gfx", "d3d12")
+    check_beamng(launcher)
+    check_beamng(launcher, "-gfx", "dx11", "-gfx", "vk")
+    check_beamng(launcher, "-gfx", "dx11", appid="123")
+    check_beamng(x64, "-gfx", "dx11", exe=x64)
+    x64.unlink()
+    check_beamng(launcher, "-gfx", "d3d12")
 
     # Even a failed update within this boot must leave the saved selection usable on stock.
     missing = direct / "aarch64-unix/nptunix.so"

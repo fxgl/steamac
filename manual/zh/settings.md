@@ -80,6 +80,9 @@ Gamescope 在任何刷新率下都[屏蔽 4096 × 2160 这一特定分辨率](ht
 2. 打开**允许 GPTK**，选择框架，然后重启虚拟机。移动框架后，请点击**选择框架…**更新路径。
 3. GPTK 使用独立的 Proton 前缀，请先备份本地存档。在**设置 → 我的游戏**中为 D3D11/12 游戏选择 **GPTK**。D3D10 请使用原版 Proton。
 
+对于 BeamNG.drive，在 Steam 启动选项中设置 `-gfx dx11` 或 `-gfx d3d12`，即可通过内置 GPTK 工具直接启动 x64 版游戏。
+清空启动选项即可再次使用 BeamNG 启动器。
+
 切回 Vulkan 并取消 Steam 中强制指定的工具即可恢复原设置。关闭 GPTK 并重启虚拟机后，即使 Steam 仍选用该工具，也会使用原版 Proton 和原前缀。
 找不到框架或启动时无法准备工具时同样如此。可用 `--gptk /path/to/D3DMetal.framework` 或 `--no-gptk` 仅覆盖本次启动。
 
