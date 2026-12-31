@@ -202,6 +202,81 @@ static BOOL check_heap_import(ID3D12Device *device)
     return ok;
 }
 
+/* Map alone can succeed on the guest when a placed buffer failed on the
+ * host. Exercise both directions on one imported heap and verify a GPU copy. */
+static BOOL check_custom_buffers(ID3D12Device *device, ID3D12CommandQueue *queue,
+                                 ID3D12Fence *fence, HANDLE event)
+{
+    const UINT64 stride = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    D3D12_HEAP_DESC heap_desc = {
+        .SizeInBytes = 2 * stride,
+        .Properties = { D3D12_HEAP_TYPE_CUSTOM, D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
+                        D3D12_MEMORY_POOL_L0, 1, 1 },
+        .Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+    };
+    D3D12_RESOURCE_DESC desc = {
+        .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER, .Width = 4096,
+        .Height = 1, .DepthOrArraySize = 1, .MipLevels = 1,
+        .SampleDesc = { .Count = 1 }, .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+    };
+    ID3D12Heap *heap = NULL;
+    ID3D12Resource *buffers[2] = {0};
+    ID3D12CommandAllocator *allocator = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    BOOL ok = FALSE;
+    if (FAILED(ID3D12Device_CreateHeap(device, &heap_desc, &IID_ID3D12Heap, (void **)&heap)) || !heap)
+        goto done;
+    for (unsigned i = 0; i < 2; i++) {
+        desc.Flags = i ? D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE : D3D12_RESOURCE_FLAG_NONE;
+        D3D12_RESOURCE_STATES state = i ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_GENERIC_READ;
+        if (FAILED(ID3D12Device_CreatePlacedResource(device, heap, i * stride, &desc, state, NULL,
+                                                     &IID_ID3D12Resource, (void **)&buffers[i])) ||
+            !buffers[i] || !ID3D12Resource_GetGPUVirtualAddress(buffers[i]))
+            goto done;
+        ID3D12Device *owner = NULL;
+        HRESULT hr = ID3D12Resource_GetDevice(buffers[i], &IID_ID3D12Device, (void **)&owner);
+        if (FAILED(hr) || !owner)
+            goto done;
+        ID3D12Device_Release(owner);
+    }
+    if (FAILED(ID3D12Device_CreateCommandAllocator(device, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                   &IID_ID3D12CommandAllocator, (void **)&allocator)) ||
+        FAILED(ID3D12Device_CreateCommandList(device, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator,
+                                              NULL, &IID_ID3D12GraphicsCommandList, (void **)&list)))
+        goto done;
+    UINT *words = NULL;
+    if (FAILED(ID3D12Resource_Map(buffers[0], 0, NULL, (void **)&words)) || !words)
+        goto done;
+    for (unsigned i = 0; i < desc.Width / sizeof(UINT); i++)
+        words[i] = 0x12345678u + i * 73u;
+    ID3D12Resource_Unmap(buffers[0], 0, NULL);
+    ID3D12GraphicsCommandList_CopyBufferRegion(list, buffers[1], 0, buffers[0], 0, desc.Width);
+    if (FAILED(ID3D12GraphicsCommandList_Close(list)))
+        goto done;
+    ID3D12CommandList *commands[] = { (ID3D12CommandList *)list };
+    UINT64 value = ID3D12Fence_GetCompletedValue(fence) + 1;
+    ID3D12CommandQueue_ExecuteCommandLists(queue, 1, commands);
+    if (FAILED(ID3D12CommandQueue_Signal(queue, fence, value)) ||
+        FAILED(ID3D12Fence_SetEventOnCompletion(fence, value, event)) ||
+        WaitForSingleObject(event, 10000) != WAIT_OBJECT_0)
+        ExitProcess(1); /* GPU may still reference the buffers. */
+    words = NULL;
+    if (FAILED(ID3D12Resource_Map(buffers[1], 0, NULL, (void **)&words)) || !words)
+        goto done;
+    ok = TRUE;
+    for (unsigned i = 0; i < desc.Width / sizeof(UINT); i++)
+        if (words[i] != 0x12345678u + i * 73u)
+            ok = FALSE;
+    ID3D12Resource_Unmap(buffers[1], 0, NULL);
+done:
+    if (list) ID3D12GraphicsCommandList_Release(list);
+    if (allocator) ID3D12CommandAllocator_Release(allocator);
+    for (unsigned i = 0; i < 2; i++)
+        if (buffers[i]) ID3D12Resource_Release(buffers[i]);
+    if (heap) ID3D12Heap_Release(heap);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     BOOL unified = argc == 2 && !strcmp(argv[1], "--unified");
@@ -405,6 +480,10 @@ int main(int argc, char **argv)
     }
     if (!check_mixed_signals(device, queue, fence, event)) {
         puts("Mixed CPU and queue signals returned the wrong fence value");
+        goto done;
+    }
+    if (!check_custom_buffers(device, queue, fence, event)) {
+        puts("D3D12 custom heap buffer copy failed");
         goto done;
     }
     puts("D3D12 queue fence signalled");

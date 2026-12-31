@@ -1,0 +1,55 @@
+--- a/src/dmn_com_hooks.cpp
++++ b/src/dmn_com_hooks.cpp
+@@ -430,6 +430,7 @@
+     bool     imported;    /* dmn_open_existing_heap_from_fd: the pages belong to
+                              the caller, so placements are buffers only and are
+                              not registered for export */
++    bool imported_custom = false;
+     IUnknown* device;     /* retained; GetDevice resolves through it */
+     /* Honest private-data storage: D3D releases stored interfaces at object
+      * destruction, and callers (our own eviction machinery included, were it
+@@ -2337,3 +2338,17 @@
++/* Neptune imports CUSTOM heaps without CPU page properties and normally
++ * uses UPLOAD for the backing allocation. D3DMetal rejects COPY_DEST on
++ * UPLOAD. Choose READBACK for this placement only: other buffers on the
++ * same heap may still need GENERIC_READ. Keep the shared window intact. */
++D3D12_HEAP_PROPERTIES placed_buffer_props(const DmnSynthHeap* sh,
++                                           D3D12_RESOURCE_FLAGS flags,
++                                           D3D12_RESOURCE_STATES state) {
++    D3D12_HEAP_PROPERTIES hp = commit_props_for(sh->desc.Properties, flags);
++    if (sh->imported_custom && hp.Type == D3D12_HEAP_TYPE_UPLOAD &&
++        state == D3D12_RESOURCE_STATE_COPY_DEST)
++        hp.Type = D3D12_HEAP_TYPE_READBACK;
++    return hp;
++}
++
+ /* A placed create on a synthetic heap. The heap is ours, so the framework can
+  * neither validate nor allocate for it — the create is translated into an
+  * armed CreateCommittedResource (`commit`, built by the hook for its device
+@@ -2581,7 +2596,7 @@
+     if (DmnSynthHeap* sh = as_synth_heap(heap))
+         return d12_place_on_synth(sh, offset, desc, out, [&] {
+             D3D12_HEAP_PROPERTIES hp =
+-                commit_props_for(sh->desc.Properties, desc->Flags);
++                placed_buffer_props(sh, desc->Flags, state);
+             return This->CreateCommittedResource(&hp, kHeapCreateNotZeroed,
+                                                  desc, state, clear, riid, out);
+         });
+@@ -2602,7 +2617,7 @@
+     if (DmnSynthHeap* sh = as_synth_heap(heap))
+         return d12_place_on_synth(sh, offset, desc, out, [&] {
+             D3D12_HEAP_PROPERTIES hp =
+-                commit_props_for(sh->desc.Properties, desc->Flags);
++                placed_buffer_props(sh, desc->Flags, state);
+             return This->CreateCommittedResource2(&hp, kHeapCreateNotZeroed,
+                                                   desc, state, clear, nullptr,
+                                                   riid, out);
+@@ -3853,6 +3868,8 @@
+                   (unsigned)hr);
+         return FAILED(hr) ? hr : E_FAIL;
+     }
++    static_cast<DmnSynthHeap*>(*out_heap)->imported_custom =
++        heap_type == (uint32_t)D3D12_HEAP_TYPE_CUSTOM;
+     DMN_INFO("hooks: imported shm window fd=%d off=%llu size=%llu app_type=%u "
+              "app_flags=0x%x as synthetic heap %p", fd,
+              (unsigned long long)offset, (unsigned long long)size, heap_type,
