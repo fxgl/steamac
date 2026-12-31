@@ -400,14 +400,15 @@ final class StallMonitor {
     }
 }
 
-/// The indicator: a translucent card with a spinner and two lines of text over the last guest
+/// The indicator: a translucent card with an activity glyph and two lines of text over the last guest
 /// frame (FX overlay colors), in the lower third (GPU idle) or the upper left corner (shader
 /// compiles, ShaderCompileMonitor). Never takes mouse events, except on its "Report…" link while
 /// it says SteamOS is not responding; when hidden it is `isHidden` with every animation removed.
 final class StallIndicatorView: OverlayCardView {
     enum Placement { case lowerThird, topLeft }
     let placement: Placement
-    private let spinner = OverlaySpinner()
+    private let shaderWave: ShaderWave?
+    private lazy var spinner = OverlaySpinner()
     private let titleLayer = CATextLayer()
     private let detailLayer = CATextLayer()
     private let linkLayer = CATextLayer()
@@ -446,6 +447,7 @@ final class StallIndicatorView: OverlayCardView {
 
     init(frame: NSRect, placement: Placement = .lowerThird) {
         self.placement = placement
+        shaderWave = placement == .topLeft ? ShaderWave() : nil
         super.init(frame: frame, fillAlpha: 0.86)
         addTextLayers([titleLayer, detailLayer, linkLayer])
         barTrack.backgroundColor = OverlayView.color(0xffffff, 0.1)
@@ -454,7 +456,11 @@ final class StallIndicatorView: OverlayCardView {
         barFill.isHidden = true
         card.addSublayer(barTrack)
         card.addSublayer(barFill)
-        spinner.add(to: card)
+        if let shaderWave {
+            card.addSublayer(shaderWave.layer)
+        } else {
+            spinner.add(to: card)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -465,7 +471,15 @@ final class StallIndicatorView: OverlayCardView {
         onReport?()
     }
 
-    func show() { showCard { spinner.start() } }
+    func show() {
+        showCard {
+            if let shaderWave {
+                shaderWave.start(in: self)
+            } else {
+                spinner.start()
+            }
+        }
+    }
 
     func hide() { hideCard(duration: 0.2) }
 
@@ -507,11 +521,11 @@ final class StallIndicatorView: OverlayCardView {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let t = titleString, d = detailString
         let link = showsReportLink && onReport != nil ? linkString : nil
-        let pad = 18 * k, spin = 26 * k, gap = 14 * k
+        let pad = 18 * k, icon = (shaderWave == nil ? 26 : 44) * k, gap = 14 * k
         let textWidth = ceil(max(t.size().width, d.size().width)) + 2
         let linkWidth = link.map { ceil($0.size().width) + 2 } ?? 0
         let linkSpace = link == nil ? 0 : gap + linkWidth
-        let width = min(b.width - 32, pad + spin + gap + textWidth + linkSpace + pad + 4 * k)
+        let width = min(b.width - 32, pad + icon + gap + textWidth + linkSpace + pad + 4 * k)
         // A progress bar adds a row under the text.
         let bar = progress != nil
         let height = (bar ? 72 : 62) * k
@@ -524,9 +538,13 @@ final class StallIndicatorView: OverlayCardView {
             ? b.height - ((window as? VMWindow)?.notchInset ?? 0) - height - 16 * k
             : (b.height * 0.26 - height / 2).rounded()
         placeCard(CGRect(x: x, y: y, width: width, height: height).integral)
-        let spinFrame = CGRect(x: pad, y: (height - spin) / 2, width: spin, height: spin)
-        spinner.layout(in: spinFrame, lineWidth: max(2, 2.6 * k), scale: scale)
-        let textX = pad + spin + gap
+        let iconFrame = CGRect(x: pad, y: (height - icon) / 2, width: icon, height: icon)
+        if let shaderWave {
+            shaderWave.layout(in: iconFrame, scale: scale)
+        } else {
+            spinner.layout(in: iconFrame, lineWidth: max(2, 2.6 * k), scale: scale)
+        }
+        let textX = pad + icon + gap
         let textW = max(0, width - textX - pad - linkSpace)
         titleLayer.frame = CGRect(x: textX, y: height / 2 + 1 * k + lift, width: textW, height: 20 * k)
         detailLayer.frame = CGRect(x: textX, y: height / 2 - 18 * k + lift, width: textW, height: 16 * k)
