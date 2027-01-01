@@ -18,6 +18,7 @@ Addresses: <!-- #123, STEAMAC-XX, or "none" -->
 ## Checklist
 
 - [ ] Commit subjects start with the area (`launcher: …`, `KosmicKrisp NNNN (STEAMAC-XX): …`) and the bodies say why
+- [ ] No exceptions for a single game or engine (name, App ID, executable, `pEngineName`): the fix addresses the cause
 - [ ] New launcher strings are translated: `python3 host/launcher/l10n.py check --strict` passes, catalogs committed
 - [ ] README and manual updated in English, Russian and Simplified Chinese, or the missing translations are named here
 - [ ] Website text in all four languages (`en`, `ru`, `zh`, `es`), if the site changed

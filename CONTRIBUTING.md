@@ -232,6 +232,22 @@ Each component, its pinned upstream and what its patches do are described in
 6. For a larger change (a new feature, a new patch series, a different default), open an issue first so
    the approach is agreed before the work.
 
+**No exceptions for single games or engines.** A fix must not know which program it serves: no checks of a
+game's name, Steam App ID, executable, `applicationName` or `pEngineName`, no built-in per-title launch
+options, and no feature reported as supported only to get one title past its check. A game shows the
+problem; the fix goes where the cause is and helps every program that does the same:
+
+- find what the game does that we handle wrongly (an API call, a shader construct, a limit, a timing), and
+  decide by that, not by the name;
+- implement a missing feature or emulate it correctly. If Metal cannot do it, say so in the issue: a
+  feature that is reported but not implemented breaks other programs silently;
+- add a test that reproduces the cause without the game.
+
+Naming the game in a commit message, a comment or a test is fine: that is the evidence. Settings a user
+chooses for a game (launch options, per-game profiles) are the user's, not exceptions. A pull request that
+needs such an exception is not merged; describe the cause in an issue instead, and we will look for the
+general fix together.
+
 If the change affects what users see or do, update the English, Russian and Simplified Chinese README
 and manual in the same pull request, or say which translations are still needed.
 
