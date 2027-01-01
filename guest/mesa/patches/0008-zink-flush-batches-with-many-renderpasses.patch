@@ -9,6 +9,10 @@ VM process grew to 89 GiB (STEAMAC-P4/CX).
 
 Count the renderpasses of a batch too and flush at 1000.
 
+Foundation still reached 113 GB: KosmicKrisp has to split a renderpass
+for barriers, geometry shaders and more, at up to every draw, and zink
+does not see it. Flush at 4000 draws instead of 30000.
+
 Generated-by: LLM
 ---
 --- a/src/gallium/drivers/zink/zink_batch.c
@@ -38,7 +42,7 @@ Generated-by: LLM
     }
     /* flush if there's >100k draws */
 -   if (!ctx->unordered_blitting && (unlikely(work_count >= 30000) || ctx->oom_flush))
-+   if (!ctx->unordered_blitting && (unlikely(work_count >= 30000 || ctx->rp_count >= ZINK_MAX_BATCH_RPS) || ctx->oom_flush))
++   if (!ctx->unordered_blitting && (unlikely(work_count >= ZINK_MAX_BATCH_WORK || ctx->rp_count >= ZINK_MAX_BATCH_RPS) || ctx->oom_flush))
        pctx->flush(pctx, NULL, 0);
  }
  
@@ -47,7 +51,7 @@ Generated-by: LLM
     }
     /* flush if there's >100k draws */
 -   if (!ctx->unordered_blitting && (unlikely(work_count >= 30000) || ctx->oom_flush))
-+   if (!ctx->unordered_blitting && (unlikely(work_count >= 30000 || ctx->rp_count >= ZINK_MAX_BATCH_RPS) || ctx->oom_flush))
++   if (!ctx->unordered_blitting && (unlikely(work_count >= ZINK_MAX_BATCH_WORK || ctx->rp_count >= ZINK_MAX_BATCH_RPS) || ctx->oom_flush))
        pctx->flush(pctx, NULL, 0);
  }
  
@@ -56,22 +60,24 @@ Generated-by: LLM
     ctx->last_work_was_compute = true;
     /* flush if there's >100k computes */
 -   if (!ctx->unordered_blitting && (unlikely(ctx->work_count >= 30000) || ctx->oom_flush))
-+   if (!ctx->unordered_blitting && (unlikely(ctx->work_count >= 30000 || ctx->rp_count >= ZINK_MAX_BATCH_RPS) || ctx->oom_flush))
++   if (!ctx->unordered_blitting && (unlikely(ctx->work_count >= ZINK_MAX_BATCH_WORK || ctx->rp_count >= ZINK_MAX_BATCH_RPS) || ctx->oom_flush))
        pctx->flush(pctx, NULL, 0);
  }
  
 --- a/src/gallium/drivers/zink/zink_types.h
 +++ b/src/gallium/drivers/zink/zink_types.h
-@@ -79,6 +79,8 @@
+@@ -79,6 +79,10 @@
  #endif
  
  /* the descriptor binding id for fbfetch/input attachment */
 +/* flush a batch with this many renderpasses, however few draws they have */
 +#define ZINK_MAX_BATCH_RPS 1000
++/* and with this many draws or dispatches: the host may split a renderpass at each */
++#define ZINK_MAX_BATCH_WORK 4000
  #define ZINK_FBFETCH_BINDING 5
  #define ZINK_GFX_SHADER_COUNT 5
  
-@@ -2062,6 +2064,7 @@
+@@ -2062,6 +2066,7 @@
  
     uint32_t ds3_states;
     unsigned work_count;

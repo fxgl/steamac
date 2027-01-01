@@ -1,0 +1,202 @@
+--- a/meson.build
++++ b/meson.build
+@@ -81,6 +81,7 @@
+   'event',
+   'fence',
+   'framebuffer',
++  'generated_commands',
+   'host_copy',
+   'image',
+   'image_view',
+--- a/vn_protocol.py
++++ b/vn_protocol.py
+@@ -185,6 +185,7 @@
+     'VK_EXT_load_store_op_none',
+     'VK_EXT_memory_budget',
+     'VK_EXT_mesh_shader',
++    'VK_EXT_device_generated_commands',
+     'VK_EXT_multi_draw',
+     'VK_EXT_multisampled_render_to_single_sampled',
+     'VK_EXT_mutable_descriptor_type',
+@@ -267,6 +268,29 @@
+         'vkWriteResourceDescriptorsEXT',
+     ]
+ 
++    # These unions use the selector already encoded by the containing struct.
++    # Older unions keep their original, separately encoded tags.
++    INLINE_UNION_SELECTORS = {
++        'VkIndirectCommandsTokenDataEXT',
++        'VkIndirectExecutionSetInfoEXT',
++    }
++
++    # Token kinds with no auxiliary data in VkIndirectCommandsTokenDataEXT.
++    EMPTY_UNION_CASES = {
++        'VkIndirectCommandsTokenDataEXT': (
++            'VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_INDEXED_EXT',
++            'VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_EXT',
++            'VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_INDEXED_COUNT_EXT',
++            'VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_COUNT_EXT',
++            'VK_INDIRECT_COMMANDS_TOKEN_TYPE_DISPATCH_EXT',
++            'VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_MESH_TASKS_NV_EXT',
++            'VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_MESH_TASKS_COUNT_NV_EXT',
++            'VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_MESH_TASKS_EXT',
++            'VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_MESH_TASKS_COUNT_EXT',
++            'VK_INDIRECT_COMMANDS_TOKEN_TYPE_TRACE_RAYS2_EXT',
++        ),
++    }
++
+     IGNORABLE_LIST = [
+         Ignorable(
+             'VkImageCreateInfo',
+@@ -1203,6 +1227,9 @@
+                 info.statements.append(stmt)
+                 info.array_size = 'array_size'
+ 
++        if var.ty.base.name in self.INLINE_UNION_SELECTORS:
++            info.selector = var.attrs['selector']
++
+         if alloc_storage and var.ty.is_pointer():
+             info.init_alloc_stmts()
+ 
+@@ -1627,6 +1654,14 @@
+             'CopyMemoryToAccelerationStructure',
+             'WriteAccelerationStructure',
+         ],
++        'generated_commands': [
++            'GetGeneratedCommandsMemoryRequirements',
++            'CreateIndirectCommandsLayout',
++            'DestroyIndirectCommandsLayout',
++            'CreateIndirectExecutionSet',
++            'DestroyIndirectExecutionSet',
++            'UpdateIndirectExecutionSet',
++        ],
+         'descriptor_heap': [
+             'WriteResourceDescriptor',
+             'WriteSamplerDescriptor',
+--- a/templates/types.h
++++ b/templates/types.h
+@@ -93,7 +93,11 @@
+ 
+ <%def name="vn_decode_type(ty)">\
+ static inline void
++% if ty.name in GEN.INLINE_UNION_SELECTORS:
++vn_decode_${ty.name}(struct vn_cs_decoder *dec, ${ty.name} *val, ${ty.sty.name} tag)
++% else:
+ vn_decode_${ty.name}(struct vn_cs_decoder *dec, ${ty.name} *val)
++% endif
+ {
+ % if ty.category in [ty.DEFAULT, ty.BASETYPE, ty.ENUM]:
+ ${scalar.vn_decode_scalar_body(ty)}\
+@@ -124,7 +128,11 @@
+ 
+ <%def name="vn_decode_type_temp(ty)">\
+ static inline void
++% if ty.name in GEN.INLINE_UNION_SELECTORS:
++vn_decode_${ty.name}_temp(struct vn_cs_decoder *dec, ${ty.name} *val, ${ty.sty.name} tag)
++% else:
+ vn_decode_${ty.name}_temp(struct vn_cs_decoder *dec, ${ty.name} *val)
++% endif
+ {
+ % if ty.category in [ty.DEFAULT, ty.BASETYPE, ty.ENUM]:
+ ${scalar.vn_decode_scalar_body(ty)}\
+--- a/templates/types_union.h
++++ b/templates/types_union.h
+@@ -3,8 +3,19 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++<%def name="empty_cases(ty)">\
++% if ty.name in GEN.EMPTY_UNION_CASES:
++% for tag in GEN.EMPTY_UNION_CASES[ty.name]:
++    case ${tag}:
++% endfor
++        break;
++% endif
++</%def>
++
+ <%def name="vn_sizeof_union_body(ty, variant='')">\
+-% if ty.is_valid_union():
++% if ty.name in GEN.INLINE_UNION_SELECTORS:
++    size_t size = 0;
++% elif ty.is_valid_union():
+     size_t size = vn_sizeof_${ty.sty.name}(&tag);
+ % else:
+ <% tag = GEN.UNION_DEFAULT_TAGS[ty.name] %>\
+@@ -17,6 +28,7 @@
+         ${GEN.sizeof_struct_member(ty, var, 'val->', False, 'size', 2)}
+         break;
+ % endfor
++${empty_cases(ty)}\
+     default:
+         assert(false);
+         break;
+@@ -25,7 +37,8 @@
+ </%def>
+ 
+ <%def name="vn_encode_union_body(ty)">\
+-% if ty.is_valid_union():
++% if ty.name in GEN.INLINE_UNION_SELECTORS:
++% elif ty.is_valid_union():
+     vn_encode_${ty.sty.name}(enc, &tag);
+ % else:
+ <% tag = GEN.UNION_DEFAULT_TAGS[ty.name] %>\
+@@ -38,6 +51,7 @@
+         ${GEN.encode_struct_member(ty, var, 'val->', False, 2)}
+         break;
+ % endfor
++${empty_cases(ty)}\
+     default:
+         assert(false);
+         break;
+@@ -45,7 +59,8 @@
+ </%def>
+ 
+ <%def name="vn_decode_union_body(ty, variant='')">\
+-% if ty.is_valid_union():
++% if ty.name in GEN.INLINE_UNION_SELECTORS:
++% elif ty.is_valid_union():
+     ${ty.sty.name} tag;
+     vn_decode_${ty.sty.name}(dec, &tag);
+ % else:
+@@ -58,6 +73,13 @@
+         ${GEN.decode_struct_member(ty, var, 'val->', False, '_temp' in variant, 2)}
+         break;
+ % endfor
++% if ty.name in GEN.EMPTY_UNION_CASES:
++% for tag in GEN.EMPTY_UNION_CASES[ty.name]:
++    case ${tag}:
++% endfor
++        *val = (${ty.name}){0};
++        break;
++% endif
+     default:
+         vn_cs_decoder_set_fatal(dec);
+         break;
+@@ -71,6 +93,7 @@
+         ${GEN.replace_struct_member_handle(ty, var, 'val->', 2)}
+         break;
+ % endfor
++${empty_cases(ty)}\
+     default:
+         assert(false);
+         break;
+--- a/xmls/VK_EXT_command_serialization.xml
++++ b/xmls/VK_EXT_command_serialization.xml
+@@ -549,6 +549,17 @@
+         <comment>VK_EXT_primitive_restart_index</comment>
+         <enum value="347"   name="VK_COMMAND_TYPE_vkCmdSetPrimitiveRestartIndexEXT_EXT"/>
+ 
++        <comment>VK_EXT_device_generated_commands</comment>
++        <enum value="350"   name="VK_COMMAND_TYPE_vkGetGeneratedCommandsMemoryRequirementsEXT_EXT"/>
++        <enum value="351"   name="VK_COMMAND_TYPE_vkCmdPreprocessGeneratedCommandsEXT_EXT"/>
++        <enum value="352"   name="VK_COMMAND_TYPE_vkCmdExecuteGeneratedCommandsEXT_EXT"/>
++        <enum value="353"   name="VK_COMMAND_TYPE_vkCreateIndirectCommandsLayoutEXT_EXT"/>
++        <enum value="354"   name="VK_COMMAND_TYPE_vkDestroyIndirectCommandsLayoutEXT_EXT"/>
++        <enum value="355"   name="VK_COMMAND_TYPE_vkCreateIndirectExecutionSetEXT_EXT"/>
++        <enum value="356"   name="VK_COMMAND_TYPE_vkDestroyIndirectExecutionSetEXT_EXT"/>
++        <enum value="357"   name="VK_COMMAND_TYPE_vkUpdateIndirectExecutionSetPipelineEXT_EXT"/>
++        <enum value="358"   name="VK_COMMAND_TYPE_vkUpdateIndirectExecutionSetShaderEXT_EXT"/>
++
+         <comment>VK_MESA_venus_protocol</comment>
+         <enum value="178"   name="VK_COMMAND_TYPE_vkSetReplyCommandStreamMESA_EXT"/>
+         <enum value="179"   name="VK_COMMAND_TYPE_vkSeekReplyCommandStreamMESA_EXT"/>

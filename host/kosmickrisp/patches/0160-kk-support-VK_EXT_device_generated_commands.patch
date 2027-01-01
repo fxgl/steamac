@@ -1,0 +1,2238 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: support VK_EXT_device_generated_commands
+
+D3D12 games that let the GPU choose what to draw change root constants, vertex
+or index buffers with each draw of an ExecuteIndirect. vkd3d-proton needs this
+extension for that and leaves the draws out without it: BeamNG.drive had no
+trees, buildings, fences or roads.
+
+A compute kernel translates the token stream. For each sequence below the count
+it writes a copy of the root table with the push constants, sequence index and
+vertex buffers in place, and the draw. Another one encodes them into a Metal
+indirect command buffer, executed with the range the GPU counted: Metal runs the
+part of a shader that only depends on its root before every draw, also before an
+empty one, at about a microsecond each, and applications allow for ten times
+more draws than there are (BeamNG.drive 8000 a frame, 900 of them drawn: 28 ms
+on the GPU with one indirect draw for each, 15 ms with ordinary draws, 21 here).
+The kernels of all executes of a rendering run together before it.
+Indirect command buffers come from chunks of the command pool.
+
+Tessellation, geometry shaders, index buffers per draw and compute sequences keep
+one indirect draw or dispatch per possible sequence.
+
+Fixed pipelines only: no execution sets and no count tokens are advertised, and
+maxIndirectPipelineCount is 0, below the 4096 Vulkan requires.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.h b/src/kosmickrisp/bridge/mtl_compiler.h
+index b75703e7..3eeb7081 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.h
++++ b/src/kosmickrisp/bridge/mtl_compiler.h
+@@ -66,6 +66,7 @@ void mtl_render_pipeline_descriptor_set_max_vertex_amplification_count(
+ /* Render pipeline */
+ mtl_render_pipeline_state *
+ mtl_new_render_pipeline(mtl_compiler *compiler,
+-                        mtl_render_pass_descriptor *descriptor);
++                        mtl_render_pipeline_descriptor *descriptor,
++                        bool support_icb);
+ 
+ #endif /* MTL_COMPILER_H */
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+index 0f73b354..93a6d1b6 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.m
++++ b/src/kosmickrisp/bridge/mtl_compiler.m
+@@ -360,11 +360,15 @@
+ 
+ /* Render pipeline */
+ mtl_render_pipeline_state *
+-mtl_new_render_pipeline(mtl_compiler *compiler, mtl_render_pass_descriptor *descriptor)
++mtl_new_render_pipeline(mtl_compiler *compiler,
++                        mtl_render_pipeline_descriptor *descriptor,
++                        bool support_icb)
+ {
+    @autoreleasepool {
+       id<MTL4Compiler> comp = (id<MTL4Compiler>)compiler;
+       MTL4RenderPipelineDescriptor *desc = (MTL4RenderPipelineDescriptor *)descriptor;
++      if (support_icb)
++         desc.supportIndirectCommandBuffers = MTL4IndirectCommandBufferSupportStateEnabled;
+ 
+       /* A library function descriptor is only a name. When it names no vertex
+        * function of its library, Metal resolves it to a nil vertexFunction
+diff --git a/src/kosmickrisp/bridge/mtl_device.h b/src/kosmickrisp/bridge/mtl_device.h
+index 529f4a94..099f338d 100644
+--- a/src/kosmickrisp/bridge/mtl_device.h
++++ b/src/kosmickrisp/bridge/mtl_device.h
+@@ -83,5 +83,7 @@ mtl_buffer *mtl_new_buffer_with_bytes_no_copy(mtl_device *device, void *ptr,
+                                               uint64_t size_B);
+ mtl_command_allocator *mtl_new_command_allocator(mtl_device *device);
+ mtl_command_buffer *mtl_new_command_buffer(mtl_device *device);
++mtl_indirect_command_buffer *
++mtl_new_draw_icb(mtl_device *device, uint32_t count, uint64_t *resource_id);
+ 
+ #endif /* MTL_DEVICE_H */
+diff --git a/src/kosmickrisp/bridge/mtl_device.m b/src/kosmickrisp/bridge/mtl_device.m
+index df75bb7b..f7413168 100644
+--- a/src/kosmickrisp/bridge/mtl_device.m
++++ b/src/kosmickrisp/bridge/mtl_device.m
+@@ -13,6 +13,7 @@
+ #include <Metal/MTL4Counters.h>
+ #include <Metal/MTLCaptureManager.h>
+ #include <Metal/MTLDevice.h>
++#include <Metal/MTLIndirectCommandBuffer.h>
+ 
+ /* Device creation */
+ mtl_device *
+@@ -434,3 +435,25 @@
+       return [dev newCommandBuffer];
+    }
+ }
++
++mtl_indirect_command_buffer *
++mtl_new_draw_icb(mtl_device *device, uint32_t count, uint64_t *resource_id)
++{
++   @autoreleasepool {
++      id<MTLDevice> dev = (id<MTLDevice>)device;
++      MTLIndirectCommandBufferDescriptor *desc =
++         [[MTLIndirectCommandBufferDescriptor new] autorelease];
++      desc.commandTypes = MTLIndirectCommandTypeDraw | MTLIndirectCommandTypeDrawIndexed;
++      desc.inheritPipelineState = YES;
++      desc.inheritBuffers = NO;
++      desc.maxVertexBufferBindCount = 3;
++      desc.maxFragmentBufferBindCount = 3;
++      id<MTLIndirectCommandBuffer> icb =
++         [dev newIndirectCommandBufferWithDescriptor:desc maxCommandCount:count
++                                             options:MTLResourceStorageModePrivate |
++                                                     MTLResourceHazardTrackingModeUntracked];
++      if (icb != nil)
++         *resource_id = icb.gpuResourceID._impl;
++      return icb;
++   }
++}
+diff --git a/src/kosmickrisp/bridge/mtl_encoder.h b/src/kosmickrisp/bridge/mtl_encoder.h
+index e8bd97f0..604916ce 100644
+--- a/src/kosmickrisp/bridge/mtl_encoder.h
++++ b/src/kosmickrisp/bridge/mtl_encoder.h
+@@ -149,6 +149,9 @@ void mtl_draw_indexed_primitives_indirect(mtl_render_encoder *encoder,
+                                           uint64_t index_buffer_length,
+                                           uint64_t addr);
+ 
++void mtl_render_execute_icb(mtl_render_encoder *encoder,
++                            mtl_indirect_command_buffer *icb, uint64_t range);
++
+ void mtl_compute_write_timestamp(mtl_compute_encoder *encoder,
+                                  mtl_counter_heap *heap, uint32_t index);
+ 
+diff --git a/src/kosmickrisp/bridge/mtl_encoder.m b/src/kosmickrisp/bridge/mtl_encoder.m
+index ee5c9c74..83555cce 100644
+--- a/src/kosmickrisp/bridge/mtl_encoder.m
++++ b/src/kosmickrisp/bridge/mtl_encoder.m
+@@ -741,6 +741,16 @@
+    }
+ }
+ 
++void
++mtl_render_execute_icb(mtl_render_encoder *encoder,
++                       mtl_indirect_command_buffer *icb, uint64_t range)
++{
++   @autoreleasepool {
++      id<MTL4RenderCommandEncoder> enc = (id<MTL4RenderCommandEncoder>)encoder;
++      [enc executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)icb indirectBuffer:range];
++   }
++}
++
+ void
+ mtl_compute_write_timestamp(mtl_compute_encoder *encoder,
+                             mtl_counter_heap *heap, uint32_t index)
+diff --git a/src/kosmickrisp/bridge/mtl_types.h b/src/kosmickrisp/bridge/mtl_types.h
+index d4a423ac..a5f6cb34 100644
+--- a/src/kosmickrisp/bridge/mtl_types.h
++++ b/src/kosmickrisp/bridge/mtl_types.h
+@@ -22,6 +22,7 @@ typedef void mtl_texture;
+ typedef void mtl_command_queue;
+ typedef void mtl_command_allocator;
+ typedef void mtl_command_buffer;
++typedef void mtl_indirect_command_buffer;
+ typedef void mtl_command_encoder;
+ typedef void mtl_blit_encoder;
+ typedef void mtl_compute_encoder;
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_compiler.c b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+index 54924904..98fcf4c6 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_compiler.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+@@ -100,7 +100,8 @@ mtl_render_pipeline_descriptor_set_max_vertex_amplification_count(
+ /* Render pipeline */
+ mtl_render_pipeline_state *
+ mtl_new_render_pipeline(mtl_compiler *compiler,
+-                        mtl_render_pass_descriptor *descriptor)
++                        mtl_render_pipeline_descriptor *descriptor,
++                        bool support_icb)
+ {
+    return NULL;
+ }
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_device.c b/src/kosmickrisp/bridge/stubs/mtl_device.c
+index caabc0bd..f15e0fde 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_device.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_device.c
+@@ -206,3 +206,9 @@ mtl_new_command_buffer(mtl_device *device)
+ {
+    return NULL;
+ }
++
++mtl_indirect_command_buffer *
++mtl_new_draw_icb(mtl_device *device, uint32_t count, uint64_t *resource_id)
++{
++   return NULL;
++}
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_encoder.c b/src/kosmickrisp/bridge/stubs/mtl_encoder.c
+index d452ceb1..aca738db 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_encoder.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_encoder.c
+@@ -263,6 +263,12 @@ mtl_draw_indexed_primitives_indirect(mtl_render_encoder *encoder,
+ {
+ }
+ 
++void
++mtl_render_execute_icb(mtl_render_encoder *encoder,
++                       mtl_indirect_command_buffer *icb, uint64_t range)
++{
++}
++
+ void
+ mtl_render_write_timestamp(mtl_render_encoder *encoder,
+                            enum mtl_render_stages stage, mtl_counter_heap *heap,
+diff --git a/src/kosmickrisp/libkk/kk_dgc.cl b/src/kosmickrisp/libkk/kk_dgc.cl
+new file mode 100644
+index 00000000..b3ee5057
+--- /dev/null
++++ b/src/kosmickrisp/libkk/kk_dgc.cl
+@@ -0,0 +1,230 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++#include "compiler/libcl/libcl_vk.h"
++#include "poly/cl/restart.h"
++#include "kk_counted_draws.h"
++#include "kk_dgc.h"
++
++KERNEL(32)
++libkk_dgc_preprocess(constant uint *input, constant uint *count,
++                     global uint *prepared, constant struct kk_dgc_token *tokens,
++                     uint ntokens, uint stride, uint packed_stride,
++                     uint max_count)
++{
++   const uint id = cl_global_id.x;
++   const uint active = count ? min(*count, max_count) : max_count;
++   if (id == 0)
++      *prepared = active;
++   if (id >= active)
++      return;
++
++   input += id * stride;
++   prepared += 1 + id * packed_stride;
++   for (uint t = 0; t < ntokens; t++) {
++      for (uint w = 0; w < tokens[t].words; w++)
++         prepared[tokens[t].packed + w] = input[tokens[t].src + w];
++   }
++}
++
++static ulong
++dgc_load_address(constant uint *p)
++{
++   return (ulong)p[0] | ((ulong)p[1] << 32);
++}
++
++static uint
++dgc_active(constant struct kk_dgc_generate_params *p)
++{
++   constant uint *count = (constant uint *)p->count;
++   constant uint *predicate = (constant uint *)p->predicate;
++   const bool disabled = predicate && ((*predicate == 0) != p->inverted);
++   return disabled ? 0 : count ? min(*count, p->max_count) : p->max_count;
++}
++
++static void
++dgc_set_unroll_grid(constant struct kk_dgc_generate_params *p, uint active)
++{
++   global uint *unroll_grid = (global uint *)p->unroll_grid;
++   if (unroll_grid) {
++      unroll_grid[0] = active;
++      unroll_grid[1] = 1;
++      unroll_grid[2] = 1;
++   }
++}
++
++static void
++dgc_copy_root(constant struct kk_dgc_generate_params *p, uint id)
++{
++   constant ulong *root = (constant ulong *)p->root;
++   global ulong *out = (global ulong *)p->roots + id * p->root_qwords;
++   out[0] = (ulong)out;
++   for (uint w = 1; w < p->root_qwords; w++)
++      out[w] = root[w];
++}
++
++/* Returns what kk_counted_draws keeps the largest of: vertices, instances. */
++static uint2
++dgc_generate(constant struct kk_dgc_generate_params *p, uint id)
++{
++   global struct kk_dgc_sequence *seq = (global struct kk_dgc_sequence *)p->seqs + id;
++   constant uint *input = (constant uint *)p->input + id * p->stride;
++   global uint *dst = (global uint *)p->roots + id * p->root_qwords * 2;
++   if (p->roots)
++      dgc_copy_root(p, id);
++
++   constant struct kk_dgc_token *tokens = (constant struct kk_dgc_token *)p->tokens;
++   for (uint t = 0; t < p->ntokens; t++) {
++      const struct kk_dgc_token tok = tokens[t];
++      constant uint *src = input + (p->prepared ? tok.packed : tok.src);
++      switch (tok.op) {
++      case KK_DGC_PUSH:
++         for (uint w = 0; w < tok.words; w++)
++            dst[p->push_word + tok.dst + w] = src[w];
++         break;
++      case KK_DGC_SEQUENCE:
++         dst[p->push_word + tok.dst] = id;
++         break;
++      case KK_DGC_VERTEX:
++         break;
++      case KK_DGC_ACTION:
++         for (uint w = 0; w < tok.words; w++)
++            seq->action[w] = src[w];
++         break;
++      case KK_DGC_INDEX:
++         for (uint w = 0; w < 4; w++)
++            seq->index[w] = src[w];
++         break;
++      }
++   }
++
++   constant struct kk_dgc_attrib *attribs = (constant struct kk_dgc_attrib *)p->attribs;
++   for (uint i = 0; i < p->nattribs; i++) {
++      const struct kk_dgc_attrib a = attribs[i];
++      constant uint *src = input + a.src;
++      const ulong addr = dgc_load_address(src);
++      const uint size = src[2];
++      const uint stride = src[3];
++      const uint needed = a.offset + a.size;
++      const bool valid = addr && size >= needed;
++      dst[a.stride_dst] = stride;
++      ((global ulong *)dst)[a.base_dst] = valid ? addr + a.offset : 0;
++      dst[a.clamp_dst] = !valid ? 0 : stride ? (size - needed) / stride : UINT32_MAX;
++   }
++
++   return (uint2)(seq->action[0], seq->action[1]);
++}
++
++static void
++dgc_account(constant struct kk_dgc_generate_params *p, uint draws, uint2 largest,
++            uint active)
++{
++   global struct kk_counted_draws *stats = (global struct kk_counted_draws *)p->stats;
++   if (!stats)
++      return;
++   atomic_fetch_add((volatile global atomic_uint *)&stats->draws, draws);
++   atomic_fetch_max((volatile global atomic_uint *)&stats->count, active);
++   atomic_fetch_max((volatile global atomic_uint *)&stats->vertices, largest.x);
++   atomic_fetch_max((volatile global atomic_uint *)&stats->instances, largest.y);
++}
++
++KERNEL(32)
++libkk_dgc_generate(constant struct kk_dgc_generate_params *p)
++{
++   uint id = cl_global_id.x;
++   uint active = dgc_active(p);
++   if (!id)
++      dgc_set_unroll_grid(p, active);
++   if (id < active) {
++      const uint2 size = dgc_generate(p, id);
++      dgc_account(p, 1, size, active);
++   } else {
++      global struct kk_dgc_sequence *seq = (global struct kk_dgc_sequence *)p->seqs + id;
++      global uint *unroll_draws = (global uint *)p->unroll_draws;
++      for (uint w = 0; w < 5; w++)
++         seq->action[w] = 0;
++      if (unroll_draws) {
++         for (uint w = 0; w < 5; w++)
++            unroll_draws[id * 5 + w] = 0;
++      }
++   }
++}
++
++KERNEL(32)
++libkk_dgc_generate_batch(global struct kk_dgc_icb_job *jobs)
++{
++   global struct kk_dgc_icb_job *job = jobs + cl_group_id.x;
++   constant struct kk_dgc_generate_params *p =
++      (constant struct kk_dgc_generate_params *)job->generate;
++   if (!p)
++      return;
++
++   uint active = dgc_active(p);
++   if (!cl_local_id.x)
++      job->count = active;
++   if (!active)
++      return;
++
++   uint2 largest = 0;
++   for (uint id = cl_local_id.x; id < active; id += cl_local_size.x)
++      largest = max(largest, dgc_generate(p, id));
++
++   largest = (uint2)(sub_group_reduce_max(largest.x), sub_group_reduce_max(largest.y));
++   if (!get_sub_group_local_id())
++      dgc_account(p, get_sub_group_id() ? 0 : active, largest, active);
++}
++
++KERNEL(1024)
++libkk_dgc_indices(constant struct kk_dgc_sequence *seqs,
++                  global uint *out_draws, global struct poly_heap *heap,
++                  uint mode, uint dxgi, uint restart, uint flatshade_first,
++                  uint decompose)
++{
++   const uint id = cl_group_id.x;
++   constant uint *in_draw = seqs[id].action;
++   global uint *out_draw = out_draws + id * 5;
++   if (!in_draw[0] || !in_draw[1]) {
++      if (cl_local_id.x == 0) {
++         for (uint w = 0; w < 5; w++)
++            out_draw[w] = 0;
++      }
++      return;
++   }
++
++   constant uint *index = seqs[id].index;
++   const ulong addr = dgc_load_address(index);
++   const uint format = index[3];
++   /* DXGI_FORMAT_R16_UINT = 57, DXGI_FORMAT_R32_UINT = 42. */
++   const uint bytes = dxgi ? (format == 57 ? 2 : 4) :
++                      format == VK_INDEX_TYPE_UINT16 ? 2 :
++                      format == VK_INDEX_TYPE_UINT32 ? 4 : 1;
++   const uint range = addr ? index[2] / bytes : 0;
++   const uint cut = bytes == 4 ? UINT32_MAX : (1u << (bytes * 8)) - 1;
++
++   POLY_DECL_UNROLL_RESTART_SCRATCH(scratch, 1024);
++   if (decompose) {
++      poly_unroll_geometry(out_draw, heap, in_draw, addr, range, bytes, 4,
++                           restart, cut, flatshade_first, true, mode, scratch);
++      return;
++   }
++
++   /* The compute stages assembling GS/tessellation input need the original
++    * topology. Promote indices but preserve (and widen) restart markers. */
++   local ulong output;
++   if (cl_local_id.x == 0)
++      output = (ulong)poly_setup_unroll_for_draw(heap, in_draw, out_draw,
++                                                 MESA_PRIM_POINTS, bytes, 4);
++   barrier(CLK_LOCAL_MEM_FENCE);
++   if (!output)
++      return;
++
++   global uint *out = (global uint *)output;
++   const uint first = in_draw[2];
++   const uint available = poly_index_buffer_range_el(range, first);
++   for (uint i = cl_local_id.x; i < in_draw[0]; i += cl_local_size.x) {
++      uint value = i < available ? poly_load_index(addr, range, first + i, bytes) : 0;
++      out[i] = restart && value == cut ? UINT32_MAX : value;
++   }
++   if (cl_local_id.x == 0)
++      out_draw[0] = in_draw[0];
++}
+diff --git a/src/kosmickrisp/libkk/kk_dgc.h b/src/kosmickrisp/libkk/kk_dgc.h
+new file mode 100644
+index 00000000..69bf3397
+--- /dev/null
++++ b/src/kosmickrisp/libkk/kk_dgc.h
+@@ -0,0 +1,61 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++#ifndef KK_DGC_H
++#define KK_DGC_H
++
++#ifndef __OPENCL_VERSION__
++#include <stdint.h>
++#endif
++
++/* Indirect input is only dword-aligned, including device addresses. */
++enum kk_dgc_token_op {
++   KK_DGC_PUSH,
++   KK_DGC_SEQUENCE,
++   KK_DGC_VERTEX,
++   KK_DGC_ACTION,
++   KK_DGC_INDEX,
++};
++
++struct kk_dgc_token {
++   uint32_t op;
++   uint32_t src;
++   uint32_t packed;
++   uint32_t words;
++   /* Push destination in words, or vertex binding number. */
++   uint32_t dst;
++};
++
++struct kk_dgc_attrib {
++   uint32_t src;
++   uint32_t stride_dst;
++   uint32_t base_dst;
++   uint32_t clamp_dst;
++   uint32_t offset;
++   uint32_t size;
++};
++
++struct kk_dgc_sequence {
++   uint32_t action[5];
++   uint32_t index[4];
++};
++
++struct kk_dgc_generate_params {
++   uint64_t input, count, predicate, root, roots, seqs;
++   uint64_t unroll_grid, unroll_draws, tokens, attribs, stats;
++   uint32_t ntokens, nattribs, stride, max_count;
++   uint32_t root_qwords, push_word, prepared, inverted;
++};
++
++struct kk_dgc_icb_job {
++   uint64_t encode;
++   uint64_t generate;
++   uint64_t unroll_grid;
++   uint64_t range;
++   uint32_t count;
++   uint32_t first_job;
++   uint32_t first_slot;
++   uint32_t pad;
++};
++
++#endif
+diff --git a/src/kosmickrisp/libkk/meson.build b/src/kosmickrisp/libkk/meson.build
+index 04e17525..6871905a 100644
+--- a/src/kosmickrisp/libkk/meson.build
++++ b/src/kosmickrisp/libkk/meson.build
+@@ -3,6 +3,7 @@
+ # SPDX-License-Identifier: MIT
+ 
+ libkk_shader_files = files(
++  'kk_dgc.cl',
+   'kk_draws.cl',
+   'kk_geometry.cl',
+   'kk_query.cl',
+diff --git a/src/kosmickrisp/vulkan/kk_cb_record.c b/src/kosmickrisp/vulkan/kk_cb_record.c
+index 8f594ce0..8f0f64d2 100644
+--- a/src/kosmickrisp/vulkan/kk_cb_record.c
++++ b/src/kosmickrisp/vulkan/kk_cb_record.c
+@@ -187,6 +187,10 @@ static const char *const kk_cb_op_names[KK_CB_OP_COUNT] = {
+ };
+ 
+ static const char *const kk_precomp_names[LIBKK_NUM_PROGRAMS] = {
++   [LIBKK_DGC_PREPROCESS] = "dgc_preprocess",
++   [LIBKK_DGC_GENERATE] = "dgc_generate",
++   [LIBKK_DGC_GENERATE_BATCH] = "dgc_generate_batch",
++   [LIBKK_DGC_INDICES] = "dgc_indices",
+    [LIBKK_PREDICATE_INDIRECT_GT_DRAW_ID] = "predicate_gt_draw_id",
+    [LIBKK_PREDICATE_INDIRECT_EQ_ZERO] = "predicate_eq_zero",
+    [LIBKK_PREDICATE_INDIRECT_NEQ_ZERO] = "predicate_neq_zero",
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 945a6349..12e85c48 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -12,6 +12,7 @@
+ #include "kk_debug.h"
+ #include "kk_descriptor_set_layout.h"
+ #include "kk_entrypoints.h"
++#include "kk_cmd_generated.h"
+ #include "kk_format.h"
+ #include "kk_image_view.h"
+ #include "kk_query_pool.h"
+@@ -71,6 +72,7 @@ kk_cmd_buffer_release_metal_locked(struct kk_cmd_buffer *cmd)
+    util_dynarray_foreach(&cmd->metal.cmd_bufs, mtl_command_buffer *, cmd_buf)
+       kk_cmd_pool_return_cmd_buf(pool, *cmd_buf);
+    util_dynarray_clear(&cmd->metal.cmd_bufs);
++   kk_cmd_pool_return_icbs(pool, &cmd->metal.icbs);
+    cmd->metal.cmd_buf = NULL;
+    kk_cmd_pool_drop_recording_locked(pool);
+ }
+@@ -266,6 +268,7 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
+    util_dynarray_fini(&cmd->ts_chunks);
+    util_dynarray_fini(&cmd->minmax_uab_sets);
+    util_dynarray_fini(&cmd->metal.cmd_bufs);
++   util_dynarray_fini(&cmd->metal.dgc_icb_jobs);
+ 
+    vk_free(&pool->vk.alloc, cmd);
+ }
+@@ -301,6 +304,8 @@ kk_create_cmd_buffer(struct vk_command_pool *vk_pool,
+    cmd->post_render_writes = UTIL_DYNARRAY_INIT;
+    cmd->minmax_uab_sets = UTIL_DYNARRAY_INIT;
+    cmd->metal.cmd_bufs = UTIL_DYNARRAY_INIT;
++   list_inithead(&cmd->metal.icbs);
++   cmd->metal.dgc_icb_jobs = UTIL_DYNARRAY_INIT;
+ 
+    {
+       mtl_argument_table_descriptor *desc = mtl_new_argument_table_descriptor();
+@@ -656,6 +661,7 @@ cs_start_render(struct kk_cmd_buffer *cmd)
+    state->render.write_available = false;
+    state->render.ds_write_available = false;
+    state->render.storage_write_available = false;
++   state->render.indirect_barrier = false;
+ 
+    uint32_t layer_ids[KK_MAX_MULTIVIEW_VIEW_COUNT] = {};
+    uint32_t count = 0u;
+@@ -691,6 +697,8 @@ cs_get_render(struct kk_cmd_buffer *cmd)
+       cs_start_render(cmd);
+    }
+ 
++   if (cmd->metal.dgc_icb)
++      kk_flush_generated_icb(cmd, false);
+    return cmd->metal.render;
+ }
+ 
+@@ -845,6 +853,8 @@ cs_end(struct kk_cmd_buffer *cmd)
+ 
+    /* Render first as it may open a compute encoder for post render writes. */
+    if (cmd->metal.render) {
++      if (cmd->metal.dgc_icb_jobs.size)
++         kk_flush_generated_icb(cmd, true);
+       end_encoder(cmd, cmd->metal.render);
+       cmd->metal.render = NULL;
+       end_pre_gfx(cmd);
+@@ -926,6 +936,11 @@ kk_barrier_requires_encoder_split(struct kk_cmd_buffer *cmd,
+       render->ds_write_available = true;
+    if (src & storage_write_access)
+       render->storage_write_available = true;
++   if (render->write_available &&
++       (dst & (VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
++               VK_ACCESS_2_COMMAND_PREPROCESS_READ_BIT_EXT |
++               VK_ACCESS_2_MEMORY_READ_BIT)))
++      render->indirect_barrier = true;
+ 
+    if (render->write_available && (dst & texture_read_access))
+       return true;
+@@ -944,6 +959,8 @@ kk_CmdPipelineBarrier2(VkCommandBuffer commandBuffer,
+     * barrier. To take advantage of this we need to remove the chaining of
+     * encoders. */
+    if (cmd->metal.render) {
++      if (cmd->metal.dgc_icb_jobs.size)
++         kk_flush_generated_icb(cmd, true);
+       /* Multisample attachments require render pass split always. Then based on
+        * the barrier and if we are using depth/stencil or not, we may have to
+        * break the render pass. See comment in kk_barrier_requires_encoder_split
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 0a938256..4202aff2 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -133,6 +133,8 @@ struct kk_rendering_state {
+    bool write_available;
+    bool ds_write_available;
+    bool storage_write_available;
++   /* Some indirect input may have been produced inside the active encoder. */
++   bool indirect_barrier;
+    bool sample_locations_enable;
+    uint32_t sample_locations_count;
+    VkSampleLocationEXT sample_locations[KK_MAX_SAMPLES];
+@@ -298,6 +300,10 @@ struct kk_cmd_buffer {
+        * encoders of renderings with pre_gfx work start one (cs_start_render),
+        * so that their pre_gfx pass can be committed right before them. */
+       struct util_dynarray cmd_bufs;
++      struct list_head icbs;
++      struct kk_cmd_icb *dgc_icb;
++      struct util_dynarray dgc_icb_jobs;
++      uint32_t dgc_icb_start, dgc_first_job;
+       /* Queue sequence number of the recording's commit, 0 if not
+        * committed. Its allocators return to the pool with it. Written by
+        * the submitting thread, read atomically by the pool's. */
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+index 8d627ee7..96b5aefa 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -8,6 +8,7 @@
+ 
+ #include "kk_buffer.h"
+ #include "kk_cmd_buffer.h"
++#include "kk_cmd_generated.h"
+ #include "kk_descriptor_set_layout.h"
+ #include "kk_device.h"
+ #include "kk_entrypoints.h"
+@@ -18,15 +19,9 @@
+ 
+ #include "vk_common_entrypoints.h"
+ 
+-/* False when the CS's program has no Metal pipeline (its compile failed):
+- * nothing can be dispatched, and the command buffer carries the error
+- * (kk_cmd_shader_pipeline). */
+-static bool
+-kk_flush_compute_state(struct kk_cmd_buffer *cmd, struct kk_dispatch_record *shape)
++static uint64_t
++kk_compute_root(struct kk_cmd_buffer *cmd)
+ {
+-   mtl_compute_encoder *encoder = cs_get_compute(cmd);
+-
+-   // Fill Metal argument buffer with descriptor set addresses
+    struct kk_descriptor_state *desc = &cmd->state.cs.descriptors;
+ 
+    if (desc->push_dirty)
+@@ -34,17 +29,27 @@ kk_flush_compute_state(struct kk_cmd_buffer *cmd, struct kk_dispatch_record *sha
+    if (desc->root_dirty)
+       kk_upload_descriptor_root(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
+ 
+-   if (desc->root.addr)
+-      kk_cmd_bind_root_to_argument_table(cmd, desc->root.addr);
++   return desc->root.addr;
++}
+ 
+-   /* The CS's program with or without sampler min/max emulation */
+-   const struct kk_pipeline_handles *pipe =
+-      kk_cmd_shader_pipeline(cmd, cmd->state.shaders[MESA_SHADER_COMPUTE], desc);
+-   if (unlikely(pipe == NULL))
+-      return false;
++/* Return NULL and set the command buffer error if the program failed to compile. */
++static const struct kk_pipeline_handles *
++kk_flush_compute_pipeline(struct kk_cmd_buffer *cmd)
++{
++   const struct kk_pipeline_handles *pipe = kk_cmd_shader_pipeline(
++      cmd, cmd->state.shaders[MESA_SHADER_COMPUTE], &cmd->state.cs.descriptors);
++   if (pipe) {
++      mtl_compute_set_pipeline_state(cs_get_compute(cmd), pipe->cs);
++      kk_cb_record_program(&cmd->record, &pipe->record);
++   }
++   return pipe;
++}
+ 
+-   mtl_compute_set_pipeline_state(encoder, pipe->cs);
+-   kk_cb_record_program(&cmd->record, &pipe->record);
++static void
++kk_record_compute_dispatch(struct kk_cmd_buffer *cmd,
++                           const struct kk_pipeline_handles *pipe,
++                           struct kk_dispatch_record *shape)
++{
+    kk_cb_record_count(&cmd->record.dispatches);
+    if (shape->indirect)
+       kk_cb_record_count(&cmd->record.indirect_dispatches);
+@@ -54,9 +59,34 @@ kk_flush_compute_state(struct kk_cmd_buffer *cmd, struct kk_dispatch_record *sha
+    shape->local[1] = local.y;
+    shape->local[2] = local.z;
+    kk_cb_record_dispatch(&cmd->record, shape);
++}
++
++static bool
++kk_flush_compute_state(struct kk_cmd_buffer *cmd, struct kk_dispatch_record *shape)
++{
++   const uint64_t root = kk_compute_root(cmd);
++   if (root)
++      kk_cmd_bind_root_to_argument_table(cmd, root);
++   const struct kk_pipeline_handles *pipe = kk_flush_compute_pipeline(cmd);
++   if (!pipe)
++      return false;
++
++   kk_record_compute_dispatch(cmd, pipe, shape);
+    return true;
+ }
+ 
++static void
++kk_compute_base_group(struct kk_cmd_buffer *cmd, uint32_t x, uint32_t y, uint32_t z)
++{
++   struct kk_descriptor_state *desc = &cmd->state.cs.descriptors;
++   desc->root_dirty |= desc->root.cs.base_group[0] != x ||
++                       desc->root.cs.base_group[1] != y ||
++                       desc->root.cs.base_group[2] != z;
++   desc->root.cs.base_group[0] = x;
++   desc->root.cs.base_group[1] = y;
++   desc->root.cs.base_group[2] = z;
++}
++
+ static void
+ kk_predicate_compute(struct kk_cmd_buffer *cmd, uint64_t indirect_addr_out,
+                      uint64_t indirect_addr_in)
+@@ -91,13 +121,7 @@ kk_CmdDispatchBase(VkCommandBuffer commandBuffer, uint32_t baseGroupX,
+    if (!kk_cmd_has_compute_pipeline(cmd))
+       return;
+ 
+-   struct kk_descriptor_state *desc = &cmd->state.cs.descriptors;
+-   desc->root_dirty |= desc->root.cs.base_group[0] != baseGroupX;
+-   desc->root_dirty |= desc->root.cs.base_group[1] != baseGroupY;
+-   desc->root_dirty |= desc->root.cs.base_group[2] != baseGroupZ;
+-   desc->root.cs.base_group[0] = baseGroupX;
+-   desc->root.cs.base_group[1] = baseGroupY;
+-   desc->root.cs.base_group[2] = baseGroupZ;
++   kk_compute_base_group(cmd, baseGroupX, baseGroupY, baseGroupZ);
+ 
+    struct kk_shader *cs = cmd->state.shaders[MESA_SHADER_COMPUTE];
+    struct mtl_size local_size = cs->info.cs.local_size;
+@@ -151,13 +175,7 @@ kk_CmdDispatchIndirect2KHR(VkCommandBuffer commandBuffer,
+    if (!kk_cmd_has_compute_pipeline(cmd))
+       return;
+ 
+-   struct kk_descriptor_state *desc = &cmd->state.cs.descriptors;
+-   desc->root_dirty |= desc->root.cs.base_group[0] != 0;
+-   desc->root_dirty |= desc->root.cs.base_group[1] != 0;
+-   desc->root_dirty |= desc->root.cs.base_group[2] != 0;
+-   desc->root.cs.base_group[0] = 0;
+-   desc->root.cs.base_group[1] = 0;
+-   desc->root.cs.base_group[2] = 0;
++   kk_compute_base_group(cmd, 0, 0, 0);
+ 
+    struct kk_shader *cs = cmd->state.shaders[MESA_SHADER_COMPUTE];
+    struct mtl_size local_size = cs->info.cs.local_size;
+@@ -188,3 +206,40 @@ kk_CmdDispatchIndirect2KHR(VkCommandBuffer commandBuffer,
+          encoder, pInfo->addressRange.address, local_size);
+    }
+ }
++
++void
++kk_dgc_dispatch(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
++                const VkGeneratedCommandsInfoEXT *info, bool preprocessed)
++{
++   kk_compute_base_group(cmd, 0, 0, 0);
++   const uint64_t root = kk_compute_root(cmd);
++   const struct kk_dgc_output output =
++      kk_dgc_prepare(cmd, layout, info, preprocessed, root, NULL, 0, false);
++   if (unlikely(!output.params))
++      return;
++
++   libkk_dgc_generate(cmd, kk_grid_1d(info->maxSequenceCount), false, output.params);
++   mtl_compute_encoder *encoder = cs_get_compute(cmd);
++   const struct kk_pipeline_handles *pipe = kk_flush_compute_pipeline(cmd);
++   if (!pipe)
++      return;
++
++   const struct mtl_size local = cmd->state.shaders[MESA_SHADER_COMPUTE]->info.cs.local_size;
++   if (!output.roots && root)
++      kk_cmd_bind_root_to_argument_table(cmd, root);
++
++   for (uint32_t i = 0; i < info->maxSequenceCount; i++) {
++      if (output.roots)
++         kk_cmd_bind_root_to_argument_table(
++            cmd, output.roots + (uint64_t)i * sizeof(struct kk_root_descriptor_table));
++      struct kk_dispatch_record shape = {
++         .indirect = true,
++         .indirect_addr = output.sequences + (uint64_t)i * sizeof(struct kk_dgc_sequence),
++      };
++      kk_record_compute_dispatch(cmd, pipe, &shape);
++      mtl_dispatch_threadgroups_with_indirect_buffer(encoder, shape.indirect_addr, local);
++   }
++
++   if (output.roots)
++      kk_cmd_bind_root_to_argument_table(cmd, root);
++}
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 5f7666f2..4e431b32 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -11,6 +11,7 @@
+ 
+ #include "kk_buffer.h"
+ #include "kk_cmd_buffer.h"
++#include "kk_cmd_generated.h"
+ #include "kk_format.h"
+ #include "kk_image_view.h"
+ #include "kk_physical_device.h"
+@@ -1101,7 +1102,8 @@ kk_init_heap(const void *data)
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+ 
+    size_t size = KK_HEAP_SIZE_B;
+-   kk_alloc_bo(dev, &dev->vk.base, size, 0, &dev->heap);
++   if (kk_alloc_bo(dev, &dev->vk.base, size, 0, &dev->heap) != VK_SUCCESS)
++      return;
+ 
+    struct poly_heap *map = (struct poly_heap *)dev->heap->cpu;
+ 
+@@ -1114,11 +1116,16 @@ kk_init_heap(const void *data)
+ 
+ /* The geometry heap for work recorded with pre_gfx (kk_dispatch_precomp) */
+ static uint64_t
+-kk_heap(struct kk_cmd_buffer *cmd, bool pre_gfx)
++kk_get_heap(struct kk_cmd_buffer *cmd, bool pre_gfx, bool required)
+ {
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+ 
+    util_call_once_data(&dev->heap_init_once, kk_init_heap, cmd);
++   if (unlikely(!dev->heap)) {
++      if (required)
++         vk_command_buffer_set_error(&cmd->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      return 0;
++   }
+ 
+    /* Other work ends the render encoder first: its draws are done with what
+     * the heap holds (cs_end), allocations from here on are for the next one.
+@@ -1137,12 +1144,20 @@ kk_heap(struct kk_cmd_buffer *cmd, bool pre_gfx)
+    return dev->heap->gpu;
+ }
+ 
++static uint64_t
++kk_heap(struct kk_cmd_buffer *cmd, bool pre_gfx)
++{
++   return kk_get_heap(cmd, pre_gfx, true);
++}
++
+ /* GPU-generated indices are allocated from the heap, past its header */
+ static struct kk_addr_range
+ kk_heap_indices(struct kk_cmd_buffer *cmd, bool pre_gfx)
+ {
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+    uint64_t heap = kk_heap(cmd, pre_gfx);
++   if (unlikely(!heap))
++      return (struct kk_addr_range){0};
+ 
+    /* TODO_KOSMICKRISP Self-contained until we have rodata at the device. */
+    return (struct kk_addr_range){
+@@ -1171,11 +1186,17 @@ struct kk_draw_command {
+    bool indexed;
+    bool restart;
+    bool flatshade_first;
+-   uint8_t pad_[3];
+-   uint32_t predicate_count;
++   bool generated;
++   bool dynamic_index;
++   bool dxgi_index;
++   bool no_icb;
++   uint8_t predicate_count;
+    enum kk_predicate_op predicate_op[2];
+    uint32_t draw_count;
+    uint64_t predicate_addr[2];
++   uint64_t root_base;
++   uint64_t unroll_grid;
++   uint64_t unroll_draws;
+ 
+    union {
+       struct {
+@@ -1188,7 +1209,7 @@ struct kk_draw_command {
+       VkDrawIndexedIndirectCommand indexed_draws[1];
+    };
+ };
+-static_assert(sizeof(struct kk_draw_command) == 88u, "Packed struct");
++static_assert(sizeof(struct kk_draw_command) == 112u, "Packed struct");
+ 
+ struct kk_draw_data {
+    /* For non-indirect, 0 is vertex/index count, 1 instance count and 2 first
+@@ -1640,7 +1661,7 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+  * nothing can be encoded for this draw, and the command buffer carries the
+  * error (kk_cmd_shader_pipeline). */
+ static bool
+-kk_flush_gfx_state(struct kk_cmd_buffer *cmd)
++kk_flush_gfx_state_for_draw(struct kk_cmd_buffer *cmd, bool generated)
+ {
+    struct kk_graphics_state *gfx = &cmd->state.gfx;
+    struct kk_descriptor_state *desc = &gfx->descriptors;
+@@ -1651,6 +1672,20 @@ kk_flush_gfx_state(struct kk_cmd_buffer *cmd)
+    if (unlikely(pipe == NULL))
+       return false;
+ 
++   if (generated && cmd->metal.dgc_icb && pipe == gfx->pipe &&
++       !cmd->state.dirty_shaders && !gfx->dirty &&
++       !vk_dynamic_graphics_state_any_dirty(&cmd->vk.dynamic_graphics_state)) {
++      /* Changing the root doesn't change inherited Metal state. Each ICB
++       * command binds its own snapshot. */
++      if (desc->push_dirty)
++         kk_cmd_buffer_flush_push_descriptors(cmd, desc);
++      if (desc->root_dirty) {
++         kk_upload_descriptor_root(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
++         kk_cmd_bind_root_to_argument_table(cmd, desc->root.addr);
++      }
++      return true;
++   }
++
+    if (pipe != gfx->pipe) {
+       gfx->pipe = pipe;
+       cmd->state.dirty_shaders |= BITFIELD_BIT(MESA_SHADER_VERTEX);
+@@ -1670,6 +1705,12 @@ kk_flush_gfx_state(struct kk_cmd_buffer *cmd)
+    vk_dynamic_graphics_state_clear_dirty(&cmd->vk.dynamic_graphics_state);
+    return true;
+ }
++
++static bool
++kk_flush_gfx_state(struct kk_cmd_buffer *cmd)
++{
++   return kk_flush_gfx_state_for_draw(cmd, false);
++}
+ #undef IS_SHADER_DIRTY
+ #undef IS_DIRTY
+ 
+@@ -1699,7 +1740,7 @@ kk_convert_to_indirect_draw(struct kk_cmd_buffer *cmd,
+ /* The command buffer's struct kk_counted_draws, cleared at its first use.
+  * Slots are reused after KK_COUNTED_DRAWS_SLOTS recordings with counted
+  * draws: a longer in-flight history only blurs a diagnostic. */
+-static uint64_t
++uint64_t
+ kk_counted_draws_addr(struct kk_cmd_buffer *cmd)
+ {
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+@@ -1803,6 +1844,7 @@ kk_set_unrolled_draw(struct kk_draw_command *data, enum mesa_prim prim,
+    data->flatshade_first = true;
+    data->indirect_command.addr = out_draws;
+    data->indirect_command.stride = sizeof(VkDrawIndexedIndirectCommand);
++   data->unroll_draws = 0;
+ }
+ 
+ /* Indices of a direct draw without an index buffer the CPU writes: the
+@@ -1926,6 +1968,48 @@ kk_unroll_heap(struct kk_cmd_buffer *cmd, uint64_t direct_size_B, bool pre_gfx,
+    return heap;
+ }
+ 
++/* Generated commands can avoid launching a full workgroup for every empty
++ * sequence: the producer writes the grid and clears the unused output slots. */
++static struct kk_grid
++kk_unroll_grid(const struct kk_draw_command *data)
++{
++   return data->unroll_draws ? kk_grid_indirect(data->unroll_grid) :
++                               kk_grid_1d(1024 * data->draw_count);
++}
++
++static uint64_t
++kk_unroll_draws_addr(struct kk_cmd_buffer *cmd, const struct kk_draw_command *data)
++{
++   return data->unroll_draws ? data->unroll_draws : kk_pool_alloc(
++      cmd, data->draw_count * sizeof(VkDrawIndexedIndirectCommand), 4).gpu;
++}
++
++static bool
++kk_unroll_generated_indices(struct kk_cmd_buffer *cmd,
++                            struct kk_draw_command *data, bool pre_gfx,
++                            bool decompose)
++{
++   const uint64_t draws = kk_unroll_draws_addr(cmd, data);
++   if (unlikely(!draws))
++      return false;
++
++   struct kk_addr_range indices;
++   const uint64_t heap = kk_unroll_heap(cmd, UINT64_MAX, pre_gfx, &indices);
++   libkk_dgc_indices(cmd, kk_unroll_grid(data), pre_gfx,
++                     data->indirect_command.addr, draws, heap,
++                     data->prim, data->dxgi_index, data->restart,
++                     data->flatshade_first, decompose);
++   const bool restart = data->restart;
++   const bool flatshade_first = data->flatshade_first;
++   kk_set_unrolled_draw(data, decompose ? u_decomposed_prim(data->prim) :
++                                         data->prim, indices, draws);
++   if (!decompose) {
++      data->restart = restart;
++      data->flatshade_first = flatshade_first;
++   }
++   return true;
++}
++
+ /* Unrolling will always be done through indirect rendering, so if this is
+  * called from non-indirect calls, we will fake it. pre_gfx:
+  * kk_dispatch_precomp, false when a passthrough GS reads the unrolled draw. */
+@@ -1957,9 +2041,8 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+    assert((data->indirect_command.stride % sizeof(uint32_t)) == 0 &&
+           "stride is not aligned");
+ 
+-   struct kk_ptr out_draws = kk_pool_alloc(
+-      cmd, data->draw_count * sizeof(VkDrawIndexedIndirectCommand), 4u);
+-   if (unlikely(!out_draws.gpu))
++   const uint64_t out_draws = kk_unroll_draws_addr(cmd, data);
++   if (unlikely(!out_draws))
+       return false;
+ 
+    struct kk_addr_range indices;
+@@ -1967,7 +2050,7 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+       .index_buffer = data->index_buffer.addr,
+       .heap = kk_unroll_heap(cmd, direct_size_B, pre_gfx, &indices),
+       .in_draw = data->indirect_command.addr,
+-      .out_draw = out_draws.gpu,
++      .out_draw = out_draws,
+       .in_draw_stride_el = data->indirect_command.stride / sizeof(uint32_t),
+       .restart = data->indexed && data->restart,
+       .restart_index = data->restart_index,
+@@ -1980,11 +2063,9 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+       .mode = data->prim,
+    };
+ 
+-   libkk_unroll_geometry_struct(cmd, kk_grid_1d(1024 * data->draw_count),
+-                                pre_gfx, info);
++   libkk_unroll_geometry_struct(cmd, kk_unroll_grid(data), pre_gfx, info);
+ 
+-   kk_set_unrolled_draw(data, u_decomposed_prim(data->prim), indices,
+-                        out_draws.gpu);
++   kk_set_unrolled_draw(data, u_decomposed_prim(data->prim), indices, out_draws);
+ 
+    return true;
+ }
+@@ -1999,9 +2080,8 @@ kk_unroll_adjacency(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+    if (unlikely(!kk_convert_to_indirect_draw(cmd, data)))
+       return false;
+ 
+-   struct kk_ptr out_draws = kk_pool_alloc(
+-      cmd, data->draw_count * sizeof(VkDrawIndexedIndirectCommand), 4u);
+-   if (unlikely(!out_draws.gpu))
++   const uint64_t out_draws = kk_unroll_draws_addr(cmd, data);
++   if (unlikely(!out_draws))
+       return false;
+ 
+    struct kk_addr_range indices;
+@@ -2009,7 +2089,7 @@ kk_unroll_adjacency(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+       .index_buffer = data->index_buffer.addr,
+       .heap = kk_unroll_heap(cmd, direct_size_B, pre_gfx, &indices),
+       .in_draw = data->indirect_command.addr,
+-      .out_draw = out_draws.gpu,
++      .out_draw = out_draws,
+       .in_draw_stride_el = data->indirect_command.stride / sizeof(uint32_t),
+       .index_buffer_size_el =
+          data->indexed ? data->index_buffer.range / data->index_buffer_el_size_B
+@@ -2019,11 +2099,9 @@ kk_unroll_adjacency(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+       .mode = data->prim,
+    };
+ 
+-   libkk_unroll_adjacency_struct(cmd, kk_grid_1d(1024 * data->draw_count),
+-                                 pre_gfx, info);
++   libkk_unroll_adjacency_struct(cmd, kk_unroll_grid(data), pre_gfx, info);
+ 
+-   kk_set_unrolled_draw(data, u_reduced_prim(data->prim), indices,
+-                        out_draws.gpu);
++   kk_set_unrolled_draw(data, u_reduced_prim(data->prim), indices, out_draws);
+ 
+    return true;
+ }
+@@ -2676,14 +2754,165 @@ build_draw_data(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+    return draw;
+ }
+ 
++/* MSL Args in kk_device_lib.c. The ICB's GPU resource ID is the first
++ * argument-buffer member; Metal 4 resolves all buffer pointers by address. */
++struct kk_dgc_icb_args {
++   uint64_t icb, draws, root, samplers, per_draw, indices;
++   uint64_t heap, index_count;
++   uint32_t stride, root_stride, prim, index_bytes;
++};
++
++static bool
++kk_dispatch_icb_jobs(struct kk_cmd_buffer *cmd, mtl_compute_encoder *enc,
++                      const struct kk_dgc_icb_job *jobs, uint32_t count)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   const uint64_t gpu = kk_pool_upload(cmd, jobs, count * sizeof(*jobs), 8).gpu;
++   if (unlikely(!gpu))
++      return false;
++
++   const struct kk_grid grid = kk_grid_1d(32 * count);
++   for (uint32_t i = 0; i < count; i++) {
++      if (jobs[i].generate) {
++         libkk_dgc_generate_batch(cmd, grid, true, gpu);
++         break;
++      }
++   }
++
++   mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH, MTL_STAGE_DISPATCH);
++   mtl_set_address(cmd->argument_table, gpu, 0);
++   mtl_compute_set_pipeline_state(enc, dev->dgc_encode_pipeline);
++   mtl_dispatch_threads(enc, grid.size, (struct mtl_size){32, 1, 1});
++   mtl_set_address(cmd->argument_table, cmd->state.root_addr, 0);
++   return true;
++}
++
+ static void
+-kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
++kk_execute_icb(struct kk_cmd_buffer *cmd, struct kk_cmd_icb *icb, uint64_t range)
+ {
+-   if (unlikely(cmd->skip_render_pass))
+-      return;
++   mtl_render_execute_icb(cmd->metal.render, icb->handle, range);
++   kk_cb_record_count(&cmd->record.draws);
++   kk_cb_record_count(&cmd->record.indirect_draws);
++}
+ 
+-   struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
++void
++kk_flush_generated_icb(struct kk_cmd_buffer *cmd, bool dispatch)
++{
++   struct util_dynarray *jobs = &cmd->metal.dgc_icb_jobs;
++   const uint32_t count = util_dynarray_num_elements(jobs, struct kk_dgc_icb_job);
++   assert(count && cmd->metal.render && cmd->metal.pre_gfx.compute);
++
++   if (cmd->metal.dgc_icb) {
++      const uint64_t range = kk_pool_alloc(cmd, 2 * sizeof(uint32_t), 8).gpu;
++      util_dynarray_element(jobs, struct kk_dgc_icb_job, count - 1)->range = range;
++      if (range)
++         kk_execute_icb(cmd, cmd->metal.dgc_icb, range);
++      cmd->metal.dgc_icb = NULL;
++   }
+ 
++   /* A pipeline or raster state change ends the execution range, but the
++    * pre-render pass can still build that range alongside later ones. */
++   if (dispatch) {
++      kk_dispatch_icb_jobs(cmd, cmd->metal.pre_gfx.compute,
++                            util_dynarray_begin(jobs), count);
++      util_dynarray_clear(jobs);
++   }
++}
++
++static bool
++kk_draw_generated_icb(struct kk_cmd_buffer *cmd, const struct kk_draw_command *data,
++                       uint64_t generate)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   if (!dev->dgc_encode_pipeline)
++      return false;
++
++   struct kk_cmd_icb *icb = list_is_empty(&cmd->metal.icbs) ? NULL :
++      list_last_entry(&cmd->metal.icbs, struct kk_cmd_icb, link);
++   if (!icb || data->draw_count > icb->capacity - icb->used) {
++      if (cmd->metal.dgc_icb)
++         kk_flush_generated_icb(cmd, false);
++      const uint32_t count = icb ?
++         MAX2(data->draw_count, MIN2(4 * icb->capacity, 8192u)) : data->draw_count;
++      icb = kk_cmd_pool_get_icb(kk_cmd_buffer_pool(cmd), count);
++      if (unlikely(!icb))
++         return false;
++      list_addtail(&icb->link, &cmd->metal.icbs);
++   }
++
++   const struct kk_ptr mem = kk_pool_alloc(cmd, sizeof(struct kk_dgc_icb_args), 8);
++   if (unlikely(!mem.gpu))
++      return false;
++
++   uint64_t per_draw = 0;
++   /* On native graphics stages generated draws all have DrawID zero.
++    * Only tessellation and GS need per-sequence CPU-side uploads. */
++   if (data->upload_mask) {
++      const struct kk_per_draw_data zero = {0};
++      per_draw = kk_pool_upload(cmd, &zero, sizeof(zero), 8).gpu;
++      if (unlikely(!per_draw))
++         return false;
++   }
++
++   /* ICB index pointers have no length. Preserve in-range indices and back
++    * any overrun with zero indices, as in the geometry unroll path. */
++   const bool patch_indices = data->indexed &&
++      (dev->vk.enabled_features.robustBufferAccess2 ||
++       dev->vk.enabled_features.pipelineRobustness);
++   const uint64_t heap = patch_indices ? kk_get_heap(cmd, true, false) : 0;
++   if (unlikely(patch_indices && !heap))
++      return false;
++   const struct kk_dgc_icb_args args = {
++      .icb = icb->resource_id,
++      .draws = data->indirect_command.addr,
++      .root = data->root_base ? data->root_base : cmd->state.gfx.descriptors.root.addr,
++      .samplers = dev->samplers.table.bo->gpu,
++      .per_draw = per_draw,
++      .indices = data->index_buffer.addr,
++      .heap = heap,
++      .index_count = data->indexed && data->index_buffer.addr ?
++         data->index_buffer.range / data->index_buffer_el_size_B : 0,
++      .stride = data->indirect_command.stride,
++      .root_stride = data->root_base ? sizeof(struct kk_root_descriptor_table) : 0,
++      .prim = mesa_prim_to_mtl_primitive_type(data->prim),
++      .index_bytes = data->index_buffer_el_size_B,
++   };
++   *(struct kk_dgc_icb_args *)mem.cpu = args;
++   const uint32_t start = icb->used;
++   icb->used += data->draw_count;
++
++   /* Only defer draws whose producer runs in a separate pre-render encoder. */
++   mtl_compute_encoder *enc = cs_get_pre_gfx(cmd);
++   struct kk_dgc_icb_job job = {
++      .encode = mem.gpu,
++      .generate = generate,
++      .unroll_grid = generate ? 0 : data->unroll_grid,
++      .count = data->draw_count,
++   };
++   if (cmd->metal.pre_gfx.compute) {
++      struct util_dynarray *jobs = &cmd->metal.dgc_icb_jobs;
++      if (!cmd->metal.dgc_icb) {
++         cmd->metal.dgc_icb = icb;
++         cmd->metal.dgc_icb_start = start;
++         cmd->metal.dgc_first_job = util_dynarray_num_elements(jobs, struct kk_dgc_icb_job);
++      }
++      job.first_job = cmd->metal.dgc_first_job;
++      job.first_slot = cmd->metal.dgc_icb_start;
++      util_dynarray_append(jobs, job);
++   } else {
++      job.first_slot = start;
++      job.range = kk_pool_alloc(cmd, 2 * sizeof(uint32_t), 8).gpu;
++      if (job.range && kk_dispatch_icb_jobs(cmd, enc, &job, 1) &&
++          kk_flush_gfx_state(cmd))
++         kk_execute_icb(cmd, icb, job.range);
++   }
++   return true;
++}
++
++static void
++kk_draw_topology(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
++{
++   const struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
+    data->restart = dyn->ia.primitive_restart_enable;
+    data->restart_index = dyn->ia.primitive_restart_index;
+    data->flatshade_first =
+@@ -2694,6 +2923,15 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+    if (kk_gs_info(cmd) && !cmd->state.shaders[MESA_SHADER_GEOMETRY] &&
+        mesa_prim_has_adjacency(data->prim))
+       data->flatshade_first = true;
++}
++
++static void
++kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
++{
++   if (unlikely(cmd->skip_render_pass))
++      return;
++
++   kk_draw_topology(cmd, data);
+ 
+    /* The indices direct draws unroll to at most, before predicates make them
+     * indirect */
+@@ -2711,8 +2949,14 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+     * frees what the device heap held for it (kk_heap). */
+    const bool pre_gfx = !geom;
+ 
+-   /* Unroll geometry. Skip draw if we fail. */
+-   if (requires_unroll(cmd, data)) {
++   /* Metal binds the index type and range at encoding time. A generated
++    * binding instead reads its own address/format and writes an ordinary
++    * uint32 indirect draw. Stages doing assembly in compute keep the topology
++    * and see the widened restart markers. */
++   if (data->dynamic_index) {
++      if (!kk_unroll_generated_indices(cmd, data, !geom && !tess, !geom && !tess))
++         return;
++   } else if (requires_unroll(cmd, data)) {
+       if (!kk_unroll_geometry(cmd, data, unroll_size_B, pre_gfx))
+          return;
+       /* Adjacency is unrolled again from what the GPU unrolled */
+@@ -2730,6 +2974,10 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+    if (gs_restart && !kk_convert_to_indirect_draw(cmd, data))
+       return;
+ 
++   if (data->generated && !data->no_icb && !tess && !geom &&
++       kk_draw_generated_icb(cmd, data, 0))
++      return;
++
+    /* After the pre_gfx work: a render encoder yet to start follows it
+     * (kk_CmdBeginRendering) */
+    if (!kk_flush_gfx_state(cmd))
+@@ -2737,10 +2985,16 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+ 
+    for (uint32_t i = 0; i < data->draw_count; i++) {
+       struct kk_draw_data draw_data = build_draw_data(cmd, data, i);
++      const uint64_t generated_root =
++         data->root_base ? data->root_base +
++            (uint64_t)i * sizeof(struct kk_root_descriptor_table) : 0;
++
++      if (generated_root)
++         kk_cmd_bind_root_to_argument_table(cmd, generated_root);
+ 
+       if (data->upload_mask)
+-         kk_upload_per_draw_data(cmd, data->upload_mask, i, &draw_data,
+-                                 gs_restart);
++         kk_upload_per_draw_data(cmd, data->upload_mask, data->generated ? 0 : i,
++                                 &draw_data, gs_restart);
+ 
+       if (tess)
+          draw_data = kk_launch_tess(cmd, draw_data);
+@@ -2749,12 +3003,119 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+ 
+       /* TODO_KOSMICKRISP Remove this once unroll, tess and any compute does not
+        * split render pass */
+-      if (cmd->state.gfx.need_to_start_render_pass &&
+-          !kk_flush_gfx_state(cmd))
+-         return;
++      if (cmd->state.gfx.need_to_start_render_pass) {
++         if (!kk_flush_gfx_state(cmd))
++            return;
++         if (generated_root)
++            kk_cmd_bind_root_to_argument_table(cmd, generated_root);
++      }
+ 
+       kk_dispatch_draw(cmd, draw_data);
+    }
++
++   if (data->root_base)
++      kk_cmd_bind_root_to_argument_table(cmd, cmd->state.gfx.descriptors.root.addr);
++}
++
++void
++kk_dgc_draw(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
++            const VkGeneratedCommandsInfoEXT *info, bool preprocessed)
++{
++   if (unlikely(cmd->skip_render_pass))
++      return;
++
++   /* Keep the producer before the first render encoder, not between an
++    * attachment clear and the first draw. */
++   if (!cmd->metal.render)
++      cmd->state.gfx.render.pre_gfx = true;
++   if (!kk_flush_gfx_state_for_draw(cmd, true))
++      return;
++
++   const struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
++   const struct kk_graphics_state *gfx = &cmd->state.gfx;
++   const struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
++   struct kk_dgc_attrib attribs[KK_MAX_ATTRIBS];
++   uint32_t nattribs = 0;
++   if (layout->vertex) {
++      unsigned slot = 0;
++      u_foreach_bit(i, vs->info.vs.attribs_read) {
++         if (dyn->vi->attributes_valid & BITFIELD_BIT(i)) {
++            const struct vk_vertex_attribute_state a = dyn->vi->attributes[i];
++            for (uint32_t t = 0; t < layout->token_count; t++) {
++               const struct kk_dgc_token tok = layout->tokens[t];
++               if (tok.op != KK_DGC_VERTEX || tok.dst != a.binding)
++                  continue;
++               attribs[nattribs++] = (struct kk_dgc_attrib){
++                  .src = preprocessed ? tok.packed : tok.src,
++                  .stride_dst = offsetof(struct kk_root_descriptor_table,
++                                         draw.buffer_strides[a.binding]) / 4,
++                  .base_dst = offsetof(struct kk_root_descriptor_table,
++                                       draw.attrib_base[slot]) / 8,
++                  .clamp_dst = offsetof(struct kk_root_descriptor_table,
++                                        draw.attrib_clamps[slot]) / 4,
++                  .offset = a.offset,
++                  .size = util_format_get_blocksize(vk_format_to_pipe_format(a.format)),
++               };
++               break;
++            }
++         }
++         slot++;
++      }
++   }
++
++   const bool emulated = cmd->state.shaders[MESA_SHADER_TESS_EVAL] ||
++                         kk_gs_info(cmd);
++   const bool use_unroll_grid = !(layout->index && emulated) &&
++      (info->sequenceCountAddress || cmd->state.cond_render.enabled);
++   const struct kk_dgc_output output =
++      kk_dgc_prepare(cmd, layout, info, preprocessed, gfx->descriptors.root.addr,
++                     attribs, nattribs, use_unroll_grid);
++   if (unlikely(!output.params))
++      return;
++
++   /* The compute stages can end the render encoder for each draw. In that
++    * case only the current sequence can use the encoder's index heap. */
++   const uint32_t step = layout->index && emulated ? 1 : info->maxSequenceCount;
++   const bool indexed =
++      layout->action == VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_INDEXED_EXT;
++   struct kk_draw_command data = {
++      .prim = vk_topology_to_mesa(dyn->ia.primitive_topology),
++      .upload_mask = build_per_draw_upload_mask(cmd),
++      .index_buffer = indexed ? gfx->index.gpu : (struct kk_addr_range){0},
++      .index_buffer_el_size_B = indexed ? gfx->index.bytes_per_index : 0,
++      .indirect = true,
++      .indexed = indexed,
++      .generated = true,
++      .dynamic_index = layout->index,
++      .dxgi_index = layout->dxgi,
++      .root_base = output.roots,
++      .unroll_grid = output.unroll_grid,
++      .unroll_draws = output.unroll_draws,
++      .draw_count = step,
++      .indirect_command = { output.sequences, sizeof(struct kk_dgc_sequence) },
++   };
++
++   const bool pre_gfx = !gfx->render.indirect_barrier;
++   if (pre_gfx && !emulated && !layout->index && data.draw_count <= 256 &&
++       !mesa_prim_has_adjacency(data.prim) &&
++       kk_cmd_buffer_device(cmd)->dgc_encode_pipeline) {
++      kk_draw_topology(cmd, &data);
++      if (!requires_unroll(cmd, &data)) {
++         if (kk_draw_generated_icb(cmd, &data, output.params))
++            return;
++         data.no_icb = true;
++      }
++   }
++
++   libkk_dgc_generate(cmd, kk_grid_1d(info->maxSequenceCount), pre_gfx, output.params);
++   for (uint32_t s = 0; s < info->maxSequenceCount; s += step) {
++      struct kk_draw_command batch = data;
++      batch.root_base = output.roots ? output.roots +
++         (uint64_t)s * sizeof(struct kk_root_descriptor_table) : 0;
++      batch.indirect_command.addr =
++         output.sequences + (uint64_t)s * sizeof(struct kk_dgc_sequence);
++      kk_draw(cmd, &batch);
++   }
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -3138,6 +3499,9 @@ kk_begin_end_xfb(struct kk_cmd_buffer *cmd, uint32_t first_counter,
+ {
+    struct kk_graphics_state *gfx = &cmd->state.gfx;
+ 
++   if (cmd->metal.dgc_icb_jobs.size)
++      kk_flush_generated_icb(cmd, true);
++
+    gfx->xfb.enabled = begin;
+ 
+    if (!gfx->xfb.offsets) {
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_generated.c b/src/kosmickrisp/vulkan/kk_cmd_generated.c
+new file mode 100644
+index 00000000..17b17761
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_cmd_generated.c
+@@ -0,0 +1,286 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++#include "kk_cmd_generated.h"
++
++#include "kk_cmd_buffer.h"
++#include "kk_device.h"
++#include "kk_entrypoints.h"
++#include "kk_physical_device.h"
++#include "kk_pipeline.h"
++
++#include "vk_log.h"
++
++VKAPI_ATTR VkResult VKAPI_CALL
++kk_CreateIndirectCommandsLayoutEXT(VkDevice device,
++                                    const VkIndirectCommandsLayoutCreateInfoEXT *info,
++                                    const VkAllocationCallbacks *allocator,
++                                    VkIndirectCommandsLayoutEXT *out)
++{
++   VK_FROM_HANDLE(kk_device, dev, device);
++   struct kk_dgc_layout *layout = vk_object_zalloc(
++      &dev->vk, allocator, sizeof(*layout) + info->tokenCount * sizeof(layout->tokens[0]),
++      VK_OBJECT_TYPE_INDIRECT_COMMANDS_LAYOUT_EXT);
++   if (!layout)
++      return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
++
++   layout->flags = info->flags;
++   layout->stride = info->indirectStride / 4;
++   layout->token_count = info->tokenCount;
++   for (uint32_t t = 0; t < info->tokenCount; t++) {
++      const VkIndirectCommandsLayoutTokenEXT *in = &info->pTokens[t];
++      struct kk_dgc_token *token = &layout->tokens[t];
++      token->src = in->offset / 4;
++      token->packed = layout->packed_stride;
++      switch (in->type) {
++      case VK_INDIRECT_COMMANDS_TOKEN_TYPE_PUSH_CONSTANT_EXT:
++      case VK_INDIRECT_COMMANDS_TOKEN_TYPE_SEQUENCE_INDEX_EXT: {
++         const VkPushConstantRange *range = &in->data.pPushConstant->updateRange;
++         layout->push = true;
++         token->dst = range->offset / 4;
++         if (in->type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_SEQUENCE_INDEX_EXT) {
++            token->op = KK_DGC_SEQUENCE;
++         } else {
++            token->op = KK_DGC_PUSH;
++            token->words = range->size / 4;
++         }
++         break;
++      }
++      case VK_INDIRECT_COMMANDS_TOKEN_TYPE_VERTEX_BUFFER_EXT:
++         layout->vertex = true;
++         token->op = KK_DGC_VERTEX;
++         token->words = sizeof(VkBindVertexBufferIndirectCommandEXT) / 4;
++         token->dst = in->data.pVertexBuffer->vertexBindingUnit;
++         break;
++      case VK_INDIRECT_COMMANDS_TOKEN_TYPE_INDEX_BUFFER_EXT:
++         layout->index = true;
++         layout->dxgi = in->data.pIndexBuffer->mode ==
++                        VK_INDIRECT_COMMANDS_INPUT_MODE_DXGI_INDEX_BUFFER_EXT;
++         token->op = KK_DGC_INDEX;
++         token->words = sizeof(VkBindIndexBufferIndirectCommandEXT) / 4;
++         break;
++      case VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_EXT:
++      case VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_INDEXED_EXT:
++      case VK_INDIRECT_COMMANDS_TOKEN_TYPE_DISPATCH_EXT:
++         layout->action = in->type;
++         token->op = KK_DGC_ACTION;
++         token->words = in->type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_EXT ?
++                           sizeof(VkDrawIndirectCommand) / 4 :
++                        in->type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_INDEXED_EXT ?
++                           sizeof(VkDrawIndexedIndirectCommand) / 4 :
++                           sizeof(VkDispatchIndirectCommand) / 4;
++         break;
++      default:
++         vk_object_free(&dev->vk, allocator, layout);
++         return vk_error(dev, VK_ERROR_FEATURE_NOT_PRESENT);
++      }
++      layout->packed_stride += token->words;
++   }
++
++   *out = kk_dgc_layout_to_handle(layout);
++   return VK_SUCCESS;
++}
++
++VKAPI_ATTR void VKAPI_CALL
++kk_DestroyIndirectCommandsLayoutEXT(VkDevice device,
++                                     VkIndirectCommandsLayoutEXT handle,
++                                     const VkAllocationCallbacks *allocator)
++{
++   VK_FROM_HANDLE(kk_device, dev, device);
++   VK_FROM_HANDLE(kk_dgc_layout, layout, handle);
++   vk_object_free(&dev->vk, allocator, layout);
++}
++
++static uint64_t
++kk_dgc_sequence_offset(const struct kk_dgc_layout *layout, uint32_t count)
++{
++   return (layout->push || layout->vertex) ?
++             (uint64_t)count * sizeof(struct kk_root_descriptor_table) : 0;
++}
++
++static uint64_t
++kk_dgc_unroll_offset(const struct kk_dgc_layout *layout, uint32_t count)
++{
++   return kk_dgc_sequence_offset(layout, count) +
++          (uint64_t)count * sizeof(struct kk_dgc_sequence);
++}
++
++static uint64_t
++kk_dgc_prepared_offset(const struct kk_dgc_layout *layout, uint32_t count)
++{
++   const uint64_t unroll = layout->action == VK_INDIRECT_COMMANDS_TOKEN_TYPE_DISPATCH_EXT ?
++      0 : sizeof(VkDispatchIndirectCommand) +
++             (uint64_t)count * sizeof(VkDrawIndexedIndirectCommand);
++   return kk_dgc_unroll_offset(layout, count) + unroll;
++}
++
++VKAPI_ATTR void VKAPI_CALL
++kk_GetGeneratedCommandsMemoryRequirementsEXT(
++   VkDevice device, const VkGeneratedCommandsMemoryRequirementsInfoEXT *info,
++   VkMemoryRequirements2 *out)
++{
++   VK_FROM_HANDLE(kk_device, dev, device);
++   VK_FROM_HANDLE(kk_dgc_layout, layout, info->indirectCommandsLayout);
++   const uint32_t count = info->maxSequenceCount;
++   uint64_t size = kk_dgc_prepared_offset(layout, count);
++   if (layout->flags & VK_INDIRECT_COMMANDS_LAYOUT_USAGE_EXPLICIT_PREPROCESS_BIT_EXT)
++      size += ((uint64_t)count * layout->packed_stride + 1) * sizeof(uint32_t);
++
++   out->memoryRequirements = (VkMemoryRequirements) {
++      .size = align64(size, 8),
++      .alignment = 8,
++      .memoryTypeBits = BITFIELD_MASK(kk_device_physical(dev)->mem_type_count),
++   };
++}
++
++static uint64_t
++kk_upload_dgc_tokens(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout)
++{
++   return kk_pool_upload(cmd, layout->tokens,
++                         layout->token_count * sizeof(layout->tokens[0]), 4).gpu;
++}
++
++VKAPI_ATTR void VKAPI_CALL
++kk_CmdPreprocessGeneratedCommandsEXT(VkCommandBuffer commandBuffer,
++                                      const VkGeneratedCommandsInfoEXT *info,
++                                      VkCommandBuffer stateCommandBuffer)
++{
++   VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   VK_FROM_HANDLE(kk_dgc_layout, layout, info->indirectCommandsLayout);
++   if (!info->maxSequenceCount)
++      return;
++
++   /* Only the count and indirect input are needed here. Graphics/compute
++    * state, descriptor addresses and the conditional predicate are applied
++    * by Execute, where Vulkan requires the same state and predicate value.
++    * In particular, the packed buffer holds no references to stateCommandBuffer. */
++   const uint64_t tokens = kk_upload_dgc_tokens(cmd, layout);
++   if (unlikely(!tokens))
++      return;
++   libkk_dgc_preprocess(cmd, kk_grid_1d(info->maxSequenceCount), false,
++                        info->indirectAddress, info->sequenceCountAddress,
++                        info->preprocessAddress +
++                           kk_dgc_prepared_offset(layout, info->maxSequenceCount),
++                        tokens, layout->token_count, layout->stride,
++                        layout->packed_stride, info->maxSequenceCount);
++}
++
++struct kk_dgc_output
++kk_dgc_prepare(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
++               const VkGeneratedCommandsInfoEXT *info, bool preprocessed,
++               uint64_t root, const struct kk_dgc_attrib *attribs,
++               uint32_t nattribs, bool indirect_unroll)
++{
++   const uint32_t max_count = info->maxSequenceCount;
++   const uint64_t base = info->preprocessAddress;
++   const uint64_t sequence_offset = kk_dgc_sequence_offset(layout, max_count);
++   const uint64_t tokens = kk_upload_dgc_tokens(cmd, layout);
++   if (unlikely(!tokens))
++      return (struct kk_dgc_output){0};
++
++   uint64_t attrs = 0;
++   if (nattribs) {
++      attrs = kk_pool_upload(cmd, attribs, nattribs * sizeof(*attribs), 4).gpu;
++      if (unlikely(!attrs))
++         return (struct kk_dgc_output){0};
++   }
++
++   const uint64_t unroll_grid = base + kk_dgc_unroll_offset(layout, max_count);
++   struct kk_dgc_output output = {
++      .roots = layout->push || nattribs ? base : 0,
++      .sequences = base + sequence_offset,
++      .unroll_grid = indirect_unroll ? unroll_grid : 0,
++      .unroll_draws = indirect_unroll ? unroll_grid + sizeof(VkDispatchIndirectCommand) : 0,
++   };
++   const uint64_t prepared = base + kk_dgc_prepared_offset(layout, max_count);
++   const struct kk_dgc_generate_params args = {
++      .input = preprocessed ? prepared + 4 : info->indirectAddress,
++      .count = preprocessed ? prepared : info->sequenceCountAddress,
++      .predicate = cmd->state.cond_render.enabled ? cmd->state.cond_render.address : 0,
++      .root = root,
++      .roots = output.roots,
++      .seqs = output.sequences,
++      .unroll_grid = output.unroll_grid,
++      .unroll_draws = output.unroll_draws,
++      .tokens = tokens,
++      .attribs = attrs,
++      .ntokens = layout->token_count,
++      .nattribs = nattribs,
++      .stride = preprocessed ? layout->packed_stride : layout->stride,
++      .max_count = max_count,
++      .root_qwords = sizeof(struct kk_root_descriptor_table) / 8,
++      .push_word = offsetof(struct kk_root_descriptor_table, push) / 4,
++      .prepared = preprocessed,
++      .inverted = cmd->state.cond_render.inverted,
++      .stats = kk_counted_draws_addr(cmd),
++   };
++
++   static_assert(sizeof(struct kk_root_descriptor_table) % 8 == 0, "root alignment");
++   static_assert(offsetof(struct kk_root_descriptor_table, addr) == 0, "root self address");
++   output.params = kk_pool_upload(cmd, &args, sizeof(args), 8).gpu;
++   return output;
++}
++
++VKAPI_ATTR void VKAPI_CALL
++kk_CmdExecuteGeneratedCommandsEXT(VkCommandBuffer commandBuffer,
++                                   VkBool32 isPreprocessed,
++                                   const VkGeneratedCommandsInfoEXT *info)
++{
++   VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   VK_FROM_HANDLE(kk_dgc_layout, layout, info->indirectCommandsLayout);
++   if (!info->maxSequenceCount)
++      return;
++
++   const bool compute = layout->action == VK_INDIRECT_COMMANDS_TOKEN_TYPE_DISPATCH_EXT;
++   const VkPipelineBindPoint bind_point = compute ? VK_PIPELINE_BIND_POINT_COMPUTE :
++                                                   VK_PIPELINE_BIND_POINT_GRAPHICS;
++   if (kk_cmd_args_missing(cmd, bind_point, info->indirectAddress,
++                           info->indirectAddressSize) ||
++       (info->sequenceCountAddress &&
++        kk_cmd_args_missing(cmd, bind_point, info->sequenceCountAddress, 4)))
++      return;
++
++   if (compute) {
++      if (kk_cmd_has_compute_pipeline(cmd))
++         kk_dgc_dispatch(cmd, layout, info, isPreprocessed);
++   } else if (kk_cmd_has_gfx_pipeline(cmd)) {
++      kk_dgc_draw(cmd, layout, info, isPreprocessed);
++   }
++}
++
++/* No shader stages support indirect pipeline or shader binding. */
++VKAPI_ATTR VkResult VKAPI_CALL
++kk_CreateIndirectExecutionSetEXT(VkDevice device,
++                                  const VkIndirectExecutionSetCreateInfoEXT *info,
++                                  const VkAllocationCallbacks *allocator,
++                                  VkIndirectExecutionSetEXT *set)
++{
++   VK_FROM_HANDLE(kk_device, dev, device);
++   *set = VK_NULL_HANDLE;
++   return vk_error(dev, VK_ERROR_FEATURE_NOT_PRESENT);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++kk_DestroyIndirectExecutionSetEXT(VkDevice device, VkIndirectExecutionSetEXT set,
++                                   const VkAllocationCallbacks *allocator)
++{
++   assert(set == VK_NULL_HANDLE);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++kk_UpdateIndirectExecutionSetPipelineEXT(VkDevice device,
++                                          VkIndirectExecutionSetEXT set,
++                                          uint32_t count,
++                                          const VkWriteIndirectExecutionSetPipelineEXT *writes)
++{
++   UNREACHABLE("No support for indirect execution sets");
++}
++
++VKAPI_ATTR void VKAPI_CALL
++kk_UpdateIndirectExecutionSetShaderEXT(VkDevice device,
++                                        VkIndirectExecutionSetEXT set,
++                                        uint32_t count,
++                                        const VkWriteIndirectExecutionSetShaderEXT *writes)
++{
++   UNREACHABLE("No support for indirect execution sets");
++}
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_generated.h b/src/kosmickrisp/vulkan/kk_cmd_generated.h
+new file mode 100644
+index 00000000..daabd957
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/kk_cmd_generated.h
+@@ -0,0 +1,55 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++#ifndef KK_CMD_GENERATED_H
++#define KK_CMD_GENERATED_H
++
++#include "kosmickrisp/libkk/kk_dgc.h"
++#include "vk_object.h"
++
++struct kk_cmd_buffer;
++
++struct kk_dgc_layout {
++   struct vk_object_base base;
++   VkIndirectCommandsLayoutUsageFlagsEXT flags;
++   uint32_t stride;
++   uint32_t packed_stride;
++   uint32_t token_count;
++   VkIndirectCommandsTokenTypeEXT action;
++   bool push;
++   bool vertex;
++   bool index;
++   bool dxgi;
++   struct kk_dgc_token tokens[];
++};
++
++VK_DEFINE_NONDISP_HANDLE_CASTS(kk_dgc_layout, base, VkIndirectCommandsLayoutEXT,
++                              VK_OBJECT_TYPE_INDIRECT_COMMANDS_LAYOUT_EXT)
++
++struct kk_dgc_output {
++   uint64_t params;
++   uint64_t roots;
++   uint64_t sequences;
++   uint64_t unroll_grid;
++   uint64_t unroll_draws;
++};
++
++struct kk_dgc_output
++kk_dgc_prepare(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
++               const VkGeneratedCommandsInfoEXT *info, bool preprocessed,
++               uint64_t root, const struct kk_dgc_attrib *attribs,
++               uint32_t nattribs, bool indirect_unroll);
++
++void kk_dgc_draw(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
++                 const VkGeneratedCommandsInfoEXT *info, bool preprocessed);
++void kk_dgc_dispatch(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
++                     const VkGeneratedCommandsInfoEXT *info, bool preprocessed);
++void kk_flush_generated_icb(struct kk_cmd_buffer *cmd, bool dispatch);
++
++#define KK_DGC_MAX_COUNT (1u << 20)
++#define KK_DGC_MAX_TOKENS 128u
++#define KK_DGC_MAX_STRIDE 2048u
++
++uint64_t kk_counted_draws_addr(struct kk_cmd_buffer *cmd);
++
++#endif
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.c b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+index d5f67e8d..a63d18f4 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+@@ -228,6 +228,72 @@ kk_cmd_pool_return_cmd_buf(struct kk_cmd_pool *pool,
+    util_dynarray_append(&pool->metal.free_cmd_bufs, cmd_buf);
+ }
+ 
++#define KK_ICB_CHUNK_SLOTS   1024u
++#define KK_ICB_CACHED_SLOTS  (16u * KK_ICB_CHUNK_SLOTS)
++
++static void
++kk_cmd_icb_destroy(struct kk_cmd_pool *pool, struct kk_cmd_icb *icb)
++{
++   list_del(&icb->link);
++   kk_device_remove_allocation_from_residency_set(kk_cmd_pool_device(pool),
++                                                 icb->handle);
++   mtl_release(icb->handle);
++   vk_free(&pool->vk.alloc, icb);
++}
++
++struct kk_cmd_icb *
++kk_cmd_pool_get_icb(struct kk_cmd_pool *pool, uint32_t count)
++{
++   /* Bound the residency cost of one ICB; oversized executes use indirect draws. */
++   if (count > 16384u)
++      return NULL;
++
++   const uint32_t capacity = util_next_power_of_two(MAX2(count, KK_ICB_CHUNK_SLOTS));
++   simple_mtx_lock(&pool->metal.lock);
++   list_for_each_entry(struct kk_cmd_icb, icb, &pool->metal.free_icbs, link) {
++      if (icb->capacity == capacity) {
++         list_del(&icb->link);
++         pool->metal.free_icb_slots -= capacity;
++         simple_mtx_unlock(&pool->metal.lock);
++         icb->used = 0;
++         return icb;
++      }
++   }
++   simple_mtx_unlock(&pool->metal.lock);
++
++   struct kk_cmd_icb *icb = vk_alloc(&pool->vk.alloc, sizeof(*icb), 8,
++                                    VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   if (!icb)
++      return NULL;
++
++   struct kk_device *dev = kk_cmd_pool_device(pool);
++   icb->handle = mtl_new_draw_icb(dev->mtl_handle, capacity, &icb->resource_id);
++   if (!icb->handle) {
++      vk_free(&pool->vk.alloc, icb);
++      return NULL;
++   }
++
++   kk_device_add_allocation_to_residency_set(dev, icb->handle);
++   icb->capacity = capacity;
++   icb->used = 0;
++   return icb;
++}
++
++/* The Metal recording is never executed again once its ICBs return. */
++void
++kk_cmd_pool_return_icbs(struct kk_cmd_pool *pool, struct list_head *icbs)
++{
++   list_for_each_entry_safe(struct kk_cmd_icb, icb, icbs, link) {
++      if (pool->metal.free_icb_slots + icb->capacity > KK_ICB_CACHED_SLOTS) {
++         kk_cmd_icb_destroy(pool, icb);
++      } else {
++         list_del(&icb->link);
++         list_addtail(&icb->link, &pool->metal.free_icbs);
++         pool->metal.free_icb_slots += icb->capacity;
++      }
++   }
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ kk_CreateCommandPool(VkDevice _device,
+                      const VkCommandPoolCreateInfo *pCreateInfo,
+@@ -251,6 +317,8 @@ kk_CreateCommandPool(VkDevice _device,
+ 
+    pool->metal.free_allocators = UTIL_DYNARRAY_INIT;
+    pool->metal.free_cmd_bufs = UTIL_DYNARRAY_INIT;
++   list_inithead(&pool->metal.free_icbs);
++   pool->metal.free_icb_slots = 0;
+    list_inithead(&pool->metal.ended);
+    simple_mtx_init(&pool->metal.lock, mtx_plain);
+    pool->metal.last_begin_ns = 0;
+@@ -299,6 +367,9 @@ kk_cmd_pool_release_mtl_objects_locked(struct kk_cmd_pool *pool)
+       mtl_release(*cmd_buf);
+    }
+    util_dynarray_clear(&pool->metal.free_cmd_bufs);
++   list_for_each_entry_safe(struct kk_cmd_icb, icb, &pool->metal.free_icbs, link)
++      kk_cmd_icb_destroy(pool, icb);
++   pool->metal.free_icb_slots = 0;
+ 
+    /* Free allocators back no live recording. Metal keeps one alive while
+     * a commit's storage is still to come back; nothing encodes into it. */
+@@ -348,6 +419,14 @@ kk_cmd_pool_release_some(struct kk_cmd_pool *pool, int64_t deadline)
+       mtl_release(util_dynarray_pop(&pool->metal.free_cmd_bufs,
+                                     mtl_command_buffer *));
+    }
++   while (!list_is_empty(&pool->metal.free_icbs)) {
++      if (os_time_get_nano() >= deadline)
++         return true;
++      struct kk_cmd_icb *icb =
++         list_first_entry(&pool->metal.free_icbs, struct kk_cmd_icb, link);
++      pool->metal.free_icb_slots -= icb->capacity;
++      kk_cmd_icb_destroy(pool, icb);
++   }
+    kk_cmd_pool_uncharge(pool);
+    while (util_dynarray_num_elements(&pool->metal.free_allocators,
+                                      struct kk_cmd_allocator)) {
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.h b/src/kosmickrisp/vulkan/kk_cmd_pool.h
+index 075a5b23..e4706936 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.h
+@@ -33,6 +33,14 @@ struct kk_cmd_bo {
+    struct list_head link;
+ };
+ 
++struct kk_cmd_icb {
++   struct list_head link;
++   mtl_indirect_command_buffer *handle;
++   uint64_t resource_id;
++   uint32_t capacity;
++   uint32_t used;
++};
++
+ struct kk_cmd_buffer;
+ 
+ struct kk_cmd_pool {
+@@ -57,6 +65,8 @@ struct kk_cmd_pool {
+        * one that a commit returns storage to. */
+       struct util_dynarray free_allocators;
+       struct util_dynarray free_cmd_bufs;
++      struct list_head free_icbs;
++      uint32_t free_icb_slots;
+       /* Ended recordings that own Metal objects (kk_cmd_buffer::metal.ended) */
+       struct list_head ended;
+       /* From Begin until the Metal objects return, and those of them that
+@@ -100,6 +110,9 @@ mtl_command_buffer *kk_cmd_pool_get_cmd_buf(struct kk_cmd_pool *pool);
+ void kk_cmd_pool_return_cmd_buf(struct kk_cmd_pool *pool,
+                                 mtl_command_buffer *cmd_buf);
+ 
++struct kk_cmd_icb *kk_cmd_pool_get_icb(struct kk_cmd_pool *pool, uint32_t count);
++void kk_cmd_pool_return_icbs(struct kk_cmd_pool *pool, struct list_head *icbs);
++
+ void kk_cmd_pool_set_label(struct kk_cmd_pool *pool, const char *label);
+ 
+ #endif /* KK_CMD_POOL_H */
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index ce9b2e8b..ac8f2d92 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -142,6 +142,7 @@ struct kk_device {
+    struct set *live_image_views;
+ 
+    struct kk_precompiled_cache precompiled_cache;
++   mtl_compute_pipeline_state *dgc_encode_pipeline;
+ 
+    bool has_queue;
+    struct kk_queue queue;
+diff --git a/src/kosmickrisp/vulkan/kk_device_lib.c b/src/kosmickrisp/vulkan/kk_device_lib.c
+index 8651af30..c726db53 100644
+--- a/src/kosmickrisp/vulkan/kk_device_lib.c
++++ b/src/kosmickrisp/vulkan/kk_device_lib.c
+@@ -61,15 +61,118 @@ fail:
+    return vk_error(dev, VK_ERROR_INVALID_SHADER_NV);
+ }
+ 
++static const char dgc_encode_msl[] =
++   "#include <metal_stdlib>\n"
++   "#include <metal_command_buffer>\n"
++   "using namespace metal;\n"
++   "struct Heap { device uchar *base; atomic_uint bottom; uint size; };\n"
++   "struct Args {\n"
++   "   command_buffer icb;\n"
++   "   device const uchar *draws, *root, *samplers, *per_draw, *indices;\n"
++   "   device Heap *heap;\n"
++   "   ulong index_count;\n"
++   "   uint stride, root_stride, prim, index_bytes;\n"
++   "};\n"
++   "struct Job {\n"
++   "   device const Args *encode;\n"
++   "   ulong generate;\n"
++   "   device const uint *grid;\n"
++   "   device uint2 *range;\n"
++   "   uint count, first_job, first_slot;\n"
++   "};\n"
++   "template<typename T>\n"
++   "device const T *index_pointer(const device Args &a, uint first, uint count) {\n"
++   "   device const T *in = (device const T *)a.indices;\n"
++   "   ulong available = first < a.index_count ? a.index_count - first : 0;\n"
++   "   if (count <= available)\n"
++   "      return in + first;\n"
++   "   if (!a.heap || ulong(count) * sizeof(T) > a.heap->size)\n"
++   "      return nullptr;\n"
++   "   uint bytes = (count * sizeof(T) + 3) & ~3u;\n"
++   "   uint offset = atomic_load_explicit(&a.heap->bottom, memory_order_relaxed);\n"
++   "   uint aligned;\n"
++   "   do {\n"
++   "      aligned = (offset + 3) & ~3u;\n"
++   "      if (aligned + bytes > a.heap->size)\n"
++   "         return nullptr;\n"
++   "   } while (!atomic_compare_exchange_weak_explicit(&a.heap->bottom, &offset,\n"
++   "              aligned + bytes, memory_order_relaxed, memory_order_relaxed));\n"
++   "   device T *out = (device T *)(a.heap->base + aligned);\n"
++   "   for (uint i = 0; i < count; ++i)\n"
++   "      out[i] = i < available ? in[ulong(first) + i] : 0;\n"
++   "   return out;\n"
++   "}\n"
++   "static void encode(const device Args &a, uint start, uint id) {\n"
++   "   render_command cmd(a.icb, start + id);\n"
++   "   cmd.reset();\n"
++   "   device const uint *d = (device const uint *)(a.draws + id * a.stride);\n"
++   "   if (!d[0] || !d[1]) return;\n"
++   "   device const uchar *root = a.root + id * a.root_stride;\n"
++   "   cmd.set_vertex_buffer(root, 0);\n"
++   "   cmd.set_fragment_buffer(root, 0);\n"
++   "   cmd.set_vertex_buffer(a.samplers, 1);\n"
++   "   cmd.set_fragment_buffer(a.samplers, 1);\n"
++   "   if (a.per_draw) {\n"
++   "      cmd.set_vertex_buffer(a.per_draw, 2);\n"
++   "      cmd.set_fragment_buffer(a.per_draw, 2);\n"
++   "   }\n"
++   "   primitive_type prim = primitive_type(a.prim);\n"
++   "   if (a.index_bytes == 4) {\n"
++   "      if (device const uint *idx = index_pointer<uint>(a, d[2], d[0]))\n"
++   "         cmd.draw_indexed_primitives(prim, d[0], idx, d[1], d[3], d[4]);\n"
++   "   } else if (a.index_bytes == 2) {\n"
++   "      if (device const ushort *idx = index_pointer<ushort>(a, d[2], d[0]))\n"
++   "         cmd.draw_indexed_primitives(prim, d[0], idx, d[1], d[3], d[4]);\n"
++   "   } else {\n"
++   "      cmd.draw_primitives(prim, d[2], d[0], d[1], d[3]);\n"
++   "   }\n"
++   "}\n"
++   "static uint count(const device Job &j) { return j.grid ? *j.grid : j.count; }\n"
++   "kernel void kk_dgc_encode(const device Job *jobs [[buffer(0)]],\n"
++   "                          uint index [[threadgroup_position_in_grid]],\n"
++   "                          uint lane [[thread_index_in_threadgroup]]) {\n"
++   "   const device Job &job = jobs[index];\n"
++   "   uint offset = 0;\n"
++   "   for (uint j = job.first_job + lane; j < index; j += 32) offset += count(jobs[j]);\n"
++   "   offset = simd_sum(offset);\n"
++   "   uint active = count(job);\n"
++   "   if (!lane && job.range) *job.range = uint2(job.first_slot, offset + active);\n"
++   "   for (uint id = lane; id < active; id += 32) encode(*job.encode, job.first_slot + offset, id);\n"
++   "}\n";
++
++static mtl_compute_pipeline_state *
++build_dgc_encode_pipeline(struct kk_device *dev)
++{
++   mtl_library *library = mtl_new_library(
++      dev->mtl_compiler_handle, dgc_encode_msl,
++      kk_device_physical(dev)->info.msl_version,
++      MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
++   if (!library)
++      return NULL;
++
++   mtl_function_descriptor *fn =
++      mtl_new_library_function_descriptor(library, "kk_dgc_encode");
++   mtl_compute_pipeline_state *pipeline =
++      mtl_new_compute_pipeline_state(dev->mtl_compiler_handle, fn, 32);
++   mtl_release(fn);
++   mtl_release(library);
++   return pipeline;
++}
++
+ VkResult
+ kk_device_init_lib(struct kk_device *dev)
+ {
+-   return build_precompiled_shaders(dev);
++   VkResult result = build_precompiled_shaders(dev);
++   if (result == VK_SUCCESS && dev->vk.enabled_features.deviceGeneratedCommands)
++      dev->dgc_encode_pipeline = build_dgc_encode_pipeline(dev);
++
++   return result;
+ }
+ 
+ void
+ kk_device_finish_lib(struct kk_device *dev)
+ {
++   mtl_release(dev->dgc_encode_pipeline);
+    for (uint32_t i = 0; i < LIBKK_NUM_PROGRAMS; ++i)
+       mtl_release(dev->precompiled_cache.shaders[i].pipeline);
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 75fb94fb..22ac39ed 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -7,6 +7,7 @@
+ 
+ #include "kk_physical_device.h"
+ 
++#include "kk_cmd_generated.h"
+ #include "kk_debug.h"
+ #include "kk_entrypoints.h"
+ #include "kk_image.h"
+@@ -188,6 +189,7 @@ kk_get_device_extensions(const struct kk_instance *instance,
+       .EXT_debug_marker = true,
+       .EXT_depth_clip_control = true,
+       .EXT_depth_clip_enable = true,
++      .EXT_device_generated_commands = true,
+       .EXT_extended_dynamic_state3 = true,
+       .EXT_external_memory_metal = true,
+       .EXT_external_memory_host = true,
+@@ -493,6 +495,9 @@ kk_get_device_features(
+       /* VK_EXT_depth_clip_enable */
+       .depthClipEnable = true,
+ 
++      /* VK_EXT_device_generated_commands */
++      .deviceGeneratedCommands = true,
++
+       /* VK_EXT_extended_dynamic_state3 */
+       .extendedDynamicState3DepthClampEnable = true,
+       .extendedDynamicState3DepthClipEnable = true,
+@@ -941,6 +946,17 @@ kk_get_device_properties(
+       .transformFeedbackRasterizationStreamSelect = true,
+       .transformFeedbackDraw = true,
+ 
++      /* VK_EXT_device_generated_commands: no indirect execution sets. */
++      .maxIndirectSequenceCount = KK_DGC_MAX_COUNT,
++      .maxIndirectCommandsTokenCount = KK_DGC_MAX_TOKENS,
++      .maxIndirectCommandsTokenOffset = KK_DGC_MAX_STRIDE - 1,
++      .maxIndirectCommandsIndirectStride = KK_DGC_MAX_STRIDE,
++      .supportedIndirectCommandsInputModes =
++         VK_INDIRECT_COMMANDS_INPUT_MODE_VULKAN_INDEX_BUFFER_EXT |
++         VK_INDIRECT_COMMANDS_INPUT_MODE_DXGI_INDEX_BUFFER_EXT,
++      .supportedIndirectCommandsShaderStages =
++         VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT,
++
+       /* VK_KHR_vertex_attribute_divisor */
+       .maxVertexAttribDivisor = UINT32_MAX,
+       .supportsNonZeroFirstInstance = true,
+diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_query_pool.c
+index 448e6342..c59170f9 100644
+--- a/src/kosmickrisp/vulkan/kk_query_pool.c
++++ b/src/kosmickrisp/vulkan/kk_query_pool.c
+@@ -14,6 +14,7 @@
+ #include "kk_bo.h"
+ #include "kk_buffer.h"
+ #include "kk_cmd_buffer.h"
++#include "kk_cmd_generated.h"
+ #include "kk_device.h"
+ #include "kk_entrypoints.h"
+ #include "kk_physical_device.h"
+@@ -556,6 +557,8 @@ kk_CmdWriteTimestamp2(VkCommandBuffer commandBuffer,
+    mtl_counter_heap *heap = NULL;
+ 
+    if (cmd->metal.render) {
++      if (cmd->metal.dgc_icb)
++         kk_flush_generated_icb(cmd, false);
+       /* If we've already issued a timestamp write for a render stage, reuse it
+        * because reissuing might return a 0 timestamp
+        */
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 91a56fa8..7401eae5 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -1621,6 +1621,7 @@ struct kk_metal_render_key {
+    enum mtl_pixel_format rt_formats[MAX_DRAW_BUFFERS];
+    uint32_t raster_sample_count;
+    uint32_t max_amplification;
++   bool support_icb;
+ };
+ 
+ struct kk_metal_compute_key {
+@@ -1643,7 +1644,7 @@ kk_metal_render_key_create(struct kk_shader *vs,
+                            const struct msl_compile_data *vs_data,
+                            const struct msl_compile_data *fs_data,
+                            const blake3_hash vs_source,
+-                           const blake3_hash fs_source)
++                           const blake3_hash fs_source, bool support_icb)
+ {
+    struct kk_metal_render_key *key = calloc(1, sizeof(*key));
+    if (key == NULL)
+@@ -1660,6 +1661,7 @@ kk_metal_render_key_create(struct kk_shader *vs,
+       vs->info.vs.has_ms ? vs->info.vs.sample_count : 1u;
+    key->max_amplification =
+       vs->info.vs.view_mask ? util_bitcount(vs->info.vs.view_mask) : 0u;
++   key->support_icb = support_icb;
+ 
+    if (key->vs_entrypoint == NULL || key->fs_entrypoint == NULL) {
+       kk_metal_render_key_free(key);
+@@ -1683,8 +1685,9 @@ kk_metal_render_key_hash(const void *key)
+                                     hash);
+    hash = _mesa_hash_data_with_seed(&k->raster_sample_count,
+                                     sizeof(k->raster_sample_count), hash);
+-   return _mesa_hash_data_with_seed(&k->max_amplification,
++   hash = _mesa_hash_data_with_seed(&k->max_amplification,
+                                     sizeof(k->max_amplification), hash);
++   return _mesa_hash_data_with_seed(&k->support_icb, sizeof(k->support_icb), hash);
+ }
+ 
+ static bool
+@@ -1697,6 +1700,7 @@ kk_metal_render_key_equal(const void *a, const void *b)
+           x->topology == y->topology &&
+           x->raster_sample_count == y->raster_sample_count &&
+           x->max_amplification == y->max_amplification &&
++          x->support_icb == y->support_icb &&
+           memcmp(x->rt_formats, y->rt_formats, sizeof(x->rt_formats)) == 0 &&
+           strcmp(x->vs_entrypoint, y->vs_entrypoint) == 0 &&
+           strcmp(x->fs_entrypoint, y->fs_entrypoint) == 0;
+@@ -2155,8 +2159,10 @@ kk_compile_graphics_pipeline(struct kk_device *device, mtl_compiler *compiler,
+ 
+    /* A render pipeline built from the same two programs and state is the same
+     * Metal pipeline (kk_metal_caches_init) */
++   const bool support_icb = device->dgc_encode_pipeline &&
++                            pipe->gfx.pre_render_count == 0;
+    struct kk_metal_render_key *key = kk_metal_render_key_create(
+-      vs, vs_data, fs_data, vs_source, fs_source);
++      vs, vs_data, fs_data, vs_source, fs_source, support_icb);
+    if (key == NULL) {
+       mtl_release(fragment_library);
+       mtl_release(vertex_library);
+@@ -2205,7 +2211,7 @@ kk_compile_graphics_pipeline(struct kk_device *device, mtl_compiler *compiler,
+             pipeline_descriptor, vs->info.vs.sample_count);
+       }
+ 
+-      render = mtl_new_render_pipeline(compiler, pipeline_descriptor);
++      render = mtl_new_render_pipeline(compiler, pipeline_descriptor, support_icb);
+ 
+       mtl_release(pipeline_descriptor);
+       mtl_release(fragment_function);
+diff --git a/src/kosmickrisp/vulkan/meson.build b/src/kosmickrisp/vulkan/meson.build
+index 83a48c2d..ef14917b 100644
+--- a/src/kosmickrisp/vulkan/meson.build
++++ b/src/kosmickrisp/vulkan/meson.build
+@@ -64,6 +64,8 @@ kk_files = files(
+   'kk_cmd_copy.c',
+   'kk_cmd_dispatch.c',
+   'kk_cmd_draw.c',
++  'kk_cmd_generated.c',
++  'kk_cmd_generated.h',
+   'kk_cmd_meta.c',
+   'kk_cmd_pool.h',
+   'kk_cmd_pool.c',

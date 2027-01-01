@@ -1,0 +1,19 @@
+#version 450
+// STEAMAC-B1: user functions with the names and parameters of Metal's own, but other results.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Output { float values[]; } output_data;
+
+vec2 unpack_snorm2x16_to_float(uint u) { return vec2(float(u & 0xffffu), float(u >> 16u)); }
+uint popcount(uint u) { return u + 1u; }
+float fmod(float a, float b) { return a * 10.0 + b; }
+
+void main()
+{
+    // The buffer starts out as zeros
+    uint zero = uint(output_data.values[0]);
+    vec2 v = unpack_snorm2x16_to_float(zero + 0x00050003u);
+    output_data.values[1] = v.y;
+    output_data.values[2] = float(popcount(zero + 7u));
+    output_data.values[3] = fmod(float(zero) + 4.0, 2.0);
+    output_data.values[0] = v.x;
+}

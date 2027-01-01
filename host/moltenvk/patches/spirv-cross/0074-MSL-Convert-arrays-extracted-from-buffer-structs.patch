@@ -1,0 +1,103 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] MSL: Convert arrays extracted from buffer structs (STEAMAC-11M/11N)
+
+A struct with an explicit layout declares native arrays, an array value is
+a spvUnsafeArray. OpCompositeExtract of an array from such a loaded struct
+assigned one to the other, "_383 = _391._m0;", which does not compile.
+
+Copy the elements into the temporary.
+
+Generated-by: LLM
+---
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -8129,7 +8129,32 @@
+ 			statement("return select(select(select(x, T(0), x == T(0)), T(1), x > T(0)), T(-1), x < T(0));");
+ 			end_scope();
+ 			statement("");
++			break;
++
++		case SPVFuncImplArrayFromNative:
++		{
++			static const char *src_spaces[] = { "thread", "constant", "device", "threadgroup" };
++			for (auto *space : src_spaces)
++			{
++				statement("template<typename T, typename U>");
++				statement("inline void spvArrayFromNative(thread T& dst, const ", space, " U& src)");
++				begin_scope();
++				statement("dst = src;");
++				end_scope();
++				statement("");
++				statement("template<typename T, size_t Num, typename U, size_t N>");
++				statement("inline void spvArrayFromNative(thread spvUnsafeArray<T, Num>& dst, const ", space,
++				          " U (&src)[N])");
++				begin_scope();
++				statement("for (size_t i = 0; i < N; i++)");
++				begin_scope();
++				statement("spvArrayFromNative(dst.elements[i], src[i]);");
++				end_scope();
++				end_scope();
++				statement("");
++			}
+ 			break;
++		}
+ 
+ 		case SPVFuncImplArrayCopy:
+ 		case SPVFuncImplArrayCopyMultidim:
+@@ -11521,6 +11546,46 @@
+ 
+ 	switch (opcode)
+ 	{
++	case OpCompositeExtract:
++	{
++		// Structs with an explicit layout hold native arrays, the value extracted here is an array template.
++		auto &type = get<SPIRType>(ops[0]);
++		bool native_array = false;
++		if (is_array(type) && !msl_options.force_native_arrays && !using_builtin_array() &&
++		    !maybe_get<SPIRConstant>(ops[2]))
++		{
++			const SPIRType *composite = &expression_type(ops[2]);
++			for (uint32_t i = 3; i < instruction.length; i++)
++			{
++				if (!composite->array.empty())
++					composite = &get<SPIRType>(composite->parent_type);
++				else if (composite->basetype == SPIRType::Struct)
++				{
++					native_array = type_is_explicit_layout(*composite);
++					composite = &get<SPIRType>(composite->member_types[ops[i]]);
++				}
++			}
++		}
++		if (native_array)
++		{
++			AccessChainMeta meta;
++			auto expr = access_chain_internal(ops[2], &ops[3], instruction.length - 3,
++			                                  ACCESS_CHAIN_INDEX_IS_LITERAL_BIT | ACCESS_CHAIN_FORCE_COMPOSITE_BIT,
++			                                  &meta);
++			native_array = !meta.storage_is_packed && meta.storage_physical_type == 0;
++			if (native_array)
++			{
++				add_spv_func_and_recompile(SPVFuncImplUnsafeArray);
++				add_spv_func_and_recompile(SPVFuncImplArrayFromNative);
++				emit_uninitialized_temporary_expression(ops[0], ops[1]);
++				statement("spvArrayFromNative(", to_expression(ops[1]), ", ", expr, ");");
++				break;
++			}
++		}
++		CompilerGLSL::emit_instruction(instruction);
++		break;
++	}
++
+ 	case OpCompositeConstruct:
+ 	{
+ 		auto &type = get<SPIRType>(ops[0]);
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -935,6 +935,7 @@
+ 		SPVFuncImplSSign,
+ 		SPVFuncImplArrayCopy,
+ 		SPVFuncImplArrayCopyMultidim,
++		SPVFuncImplArrayFromNative, // Assign the native array of a buffer struct to an array template
+ 		SPVFuncImplTexelBufferCoords,
+ 		SPVFuncImplImage2DAtomicCoords, // Emulate texture2D atomic operations
+ 		SPVFuncImplGradientCube,

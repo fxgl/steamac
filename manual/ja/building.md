@@ -76,32 +76,29 @@ VM のオプション: `./run.sh --display 1920x1080 --cpus 10 --mem 24576` (全
 によるものです。Metal は結果をディスクにキャッシュするため、そのエフェクトで再びカクつくことはありません。ゲームや VM を
 再起動した後も同様です (Venus 経由での測定: 新しいプロセスでパイプラインあたり 102 ms → 0.95 ms)。
 
-Steam の Shader Pre-Caching と “Allow background processing of Vulkan shaders” (Settings → Downloads) は、
-VM ではデフォルトでオンです。Proton にトランスコード済みのカットシーン動画をもたらすのは事前キャッシュです: Steam は
-ゲームごとにそれらをダウンロードし (`steamapps/shadercache/<appid>/transcoded_video.foz`。たとえば
-Heroes of Might and Magic: Olden Era では 836 MB、Diplomacy is Not an Option では 3.8 GB)、
-`STEAM_COMPAT_TRANSCODED_MEDIA_PATH` を Proton に渡します。Proton は自身でデコードできない動画にそれらを再生します。
-事前キャッシュをオフにすると、それらの動画にはプレースホルダーが表示されます。DXVK 自身のキャッシュ (DXVK 2.7) はゲームの
-Wine プレフィックスにあり、どちらの場合も機能します。代償として、Steam の fossilize_replay が処理するすべてのパイプラインが
-Mac 上の Metal でコンパイルされます (約 70–100 ms)。また Steam は、あるゲームのシェーダー更新の後と、
-MoltenVK を変更するランチャーの更新の後にはすべてのゲームについて、再び処理を行います (Venus ドライバーの ID は
-MoltenVK の `pipelineCacheUUID` のハッシュです)。バックグラウンド処理によって、その大部分は Steam が
-アイドルの間に行われます。残りはゲームの起動時に “Processing Vulkan shaders” として表示され、**Skip**
-でスキップできます。オフにするには: Steam → Settings → Downloads → Enable Shader Pre-caching (および/または Allow
-background processing of Vulkan shaders)。
+Steam の Shader Pre-Caching (Settings → Downloads) は、標準の Steam と同じく VM でもオンです。Proton に
+トランスコード済みのカットシーン動画をもたらします: Steam はゲームごとにそれらをダウンロードし
+(`steamapps/shadercache/<appid>/transcoded_video.foz`。たとえば Heroes of Might and Magic: Olden Era では
+836 MB、Diplomacy is Not an Option では 3.8 GB)、`STEAM_COMPAT_TRANSCODED_MEDIA_PATH` を Proton に渡します。
+Proton は自身でデコードできない動画の代わりにそれらを再生します。オフにするとプレースホルダーが表示されます。
+また、他のプレイヤーが Proton で記録したパイプラインも届き、`steam-shader-precache` がバックグラウンドで
+ゲームごとに 1 回、ドライバーの変更後にはもう一度コンパイルします。DXVK 自身のキャッシュ (DXVK 2.7) は
+ゲームの Wine プレフィックスにあり、どちらの場合も機能します。
+
+“Allow background processing of Vulkan shaders” は、これも標準の Steam と同じくオフです。この処理は、Proton で
+動くゲームでも Linux 版のアーカイブをコンパイルし、その間ゲームの起動を遅らせます。アーカイブには 100 万を超える
+パイプラインが含まれることがあり、Metal では 1 つあたり約 70–100 ms かかるため、数日分の作業になります。
+それでもドライバーの変更後の最初の起動時に、Steam は一度この処理を始めます (“Processing Vulkan shaders”、**Skip**)。
+Proton で動くゲームでは進行状況エージェントがすぐに終わらせ、ゲームが起動します。
 
 ゲームモードでは、Steam とランチャーの Vulkan シェーダー処理にそれぞれ 1 GiB のソフトしきい値があり、
 超えると SteamOS がメモリの回収を始めます。Steam の画面やゲームには適用されません。
 大きなアーカイブの処理には時間がかかることがあります。
 
-標準の Steam ではバックグラウンド処理はオフです (`~/.local/share/Steam/config/config.vdf` に
-`EnableShaderBackgroundProcessing` がない場合は 0 として扱われます)。Steam の起動前に、
-`/usr/lib/steamac/steam-shader-defaults` (`steam.service` の ExecStartPre) が、まだ値がなければ
-`"EnableShaderBackgroundProcessing" "1"` を `ShaderCacheManager` ブロックに書き込みます。
-これは Steam のインストールごとに 1 回だけ行われるため (マーカー `config/steamac-shader-defaults`)、Steam の
-設定で行った選択は維持されます。ランチャー 1.4 は両方の設定をオフで出荷していました (`"DisableShaderCache" "1"`、
-`"EnableShaderBackgroundProcessing" "0"`)。更新後の最初の Steam 起動時に、このスクリプトは
-両方を 1 回だけオンに戻しますが、それは両方がまだ正確にその値である場合に限ります。
+ランチャー 1.5 から 1.14.1 はバックグラウンド処理をオンにし、ランチャー 1.4 は両方の設定をオフにしていました。
+Steam の起動前に、`/usr/lib/steamac/steam-shader-defaults` (`steam.service` の ExecStartPre) が、
+`~/.local/share/Steam/config/config.vdf` の `ShaderCacheManager` に書き込まれたその値を 1 回だけ取り消します
+(マーカー `config/steamac-shader-defaults`)。それ以外の値と、その後 Steam で行った選択は維持されます。
 
 ゲームモードでは、Steam UI を従来の 1920 × 1080 上限ではなく、仮想ディスプレイのネイティブ解像度で
 表示します (Retina を含む)。解像度はランチャーの仮想ディスプレイのサイズ上限に従います。

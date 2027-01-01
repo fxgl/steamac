@@ -1,11 +1,12 @@
 /* STEAMAC-9E/79: Rift Apart requested a texture-buffer width of 536346624,
  * exceeding Metal's 268435456 limit and Vulkan's advertised 67108864.
- * Reject oversized explicit/VK_WHOLE_SIZE views before lazy Metal construction.
- * On an unfixed driver, descriptor update reaches the original Metal assertion.
+ * Narrow oversized explicit/VK_WHOLE_SIZE views before lazy Metal construction: Venus creates
+ * views without waiting, so a failure ends the guest process at the next descriptor update
+ * (Spider-Man, 419430400 texels). On an unfixed driver, that update reaches the original Metal assertion.
  * Controls exercise the advertised maximum, including an emulated alignment prefix.
  * game (STEAMAC-G): the 209715200-texel view of Spider-Man: Miles Morales, above the
  * advertised limit but within Metal's, must work. prefix: a view of Metal's maximum
- * whose alignment prefix would widen the texture past it must fail, not abort.
+ * whose alignment prefix would widen the texture past it must be narrowed, not abort.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,8 +86,7 @@ int main(int argc, char **argv)
 		vkDestroyDescriptorSetLayout(dev, layout, NULL);
 		vkDestroyBufferView(dev, view, NULL);
 	}
-	const int ok = valid ? result == VK_SUCCESS && view != VK_NULL_HANDLE :
-		result == VK_ERROR_OUT_OF_DEVICE_MEMORY && view == VK_NULL_HANDLE;
+	const int ok = result == VK_SUCCESS && view != VK_NULL_HANDLE;
 	printf("%s texel_limits %s: VkResult %d, handle %s\n", ok ? "OK" : "FAIL", name, result, view ? "non-null" : "null");
 	vkDestroyBuffer(dev, buffer, NULL);
 	vkFreeMemory(dev, memory, NULL);

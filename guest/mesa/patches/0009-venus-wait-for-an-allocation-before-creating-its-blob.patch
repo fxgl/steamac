@@ -1,0 +1,48 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] venus: wait for an allocation before creating its blob
+
+The first vkMapMemory of an allocation made the renderer wait for the ring
+(vkWaitRingSeqnoMESA) and then create the blob. The VMM creates blobs one at a
+time for all guest processes, so a game whose ring was compiling shaders froze
+the whole guest until it was done (STEAMAC-8).
+
+Wait in the calling thread, which has to wait anyway.
+
+Generated-by: LLM
+---
+--- a/src/virtio/vulkan/vn_device_memory.c
++++ b/src/virtio/vulkan/vn_device_memory.c
+@@ -76,27 +76,17 @@
+ static inline VkResult
+ vn_device_memory_bo_init(struct vn_device *dev, struct vn_device_memory *mem)
+ {
+-   struct vn_renderer_submit_batch *batch = NULL;
+-   struct vn_renderer_submit_batch local_batch;
+-   uint32_t local_data[8];
+-   if (vn_device_memory_needs_wait_alloc(dev, mem)) {
+-      struct vn_cs_encoder local_enc =
+-         VN_CS_ENCODER_INITIALIZER_LOCAL(local_data, sizeof(local_data));
+-      vn_encode_vkWaitRingSeqnoMESA(&local_enc, 0,
+-                                    vn_ring_get_id(dev->primary_ring),
+-                                    mem->bo_ring_seqno);
+-      local_batch = (struct vn_renderer_submit_batch){
+-         .cs_data = local_data,
+-         .cs_size = vn_cs_encoder_get_len(&local_enc),
+-      };
+-      batch = &local_batch;
+-   }
++   /* Wait here, not with a vkWaitRingSeqnoMESA the renderer handles before it
++    * creates the blob: it creates blobs for the whole guest, one at a time.
++    */
++   if (vn_device_memory_needs_wait_alloc(dev, mem))
++      vn_ring_wait_seqno(dev->primary_ring, mem->bo_ring_seqno);
+ 
+    const struct vk_device_memory *mem_vk = &mem->base.vk;
+    const VkMemoryType *mem_type = &dev->physical_device->memory_properties
+                                       .memoryTypes[mem_vk->memory_type_index];
+    return vn_renderer_bo_create_from_device_memory(
+-      dev->renderer, batch, mem_vk->size, mem->base.id,
++      dev->renderer, NULL, mem_vk->size, mem->base.id,
+       mem_type->propertyFlags, mem_vk->export_handle_types, &mem->base_bo);
+ }
+ 
