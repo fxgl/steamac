@@ -96,30 +96,52 @@ for patch in "$here"/patches/*.patch; do
     git -C "$src" apply --whitespace=fix "$patch"
 done
 
-cross="$work/cross-mingw.ini"
-write_cross x86_64 x86_64 "$cross.tmp"
-setup=--reconfigure
-if cmp -s "$cross.tmp" "$cross"; then
-    rm "$cross.tmp"
-else
-    mv -f "$cross.tmp" "$cross"
-    setup=--wipe
-fi
-meson setup "$setup" "$client" "$src" --cross-file "$cross" \
-    -Dbuildtype=release -Dexpat=disabled -Dgallium-drivers= -Dglx=disabled -Dneptune=true \
-    -Dopengl=false -Dplatforms= -Dvulkan-drivers= -Dwrap_mode=nodownload -Dxmlconfig=disabled \
-    -Dzlib=disabled -Dzstd=disabled -Dnpt_umd=off
-ninja -j "${JOBS:-4}" -C "$client" src/virtio/neptune/d3d11.dll src/virtio/neptune/dxgi.dll \
-    src/virtio/neptune/d3d12.dll src/virtio/neptune/nptunix/nptunix.dll
-
+build_client() {
+    local arch=$1 build=$2 bridge=$3
+    local cross="$work/cross-$arch.ini" setup=--reconfigure
+    write_cross "$arch" "$arch" "$cross.tmp"
+    if cmp -s "$cross.tmp" "$cross"; then
+        rm "$cross.tmp"
+    else
+        mv -f "$cross.tmp" "$cross"
+        setup=--wipe
+    fi
+    meson setup "$setup" "$build" "$src" --cross-file "$cross" \
+        -Dbuildtype=release -Dexpat=disabled -Dgallium-drivers= -Dglx=disabled -Dneptune=true \
+        -Dopengl=false -Dplatforms= -Dvulkan-drivers= -Dwrap_mode=nodownload -Dxmlconfig=disabled \
+        -Dzlib=disabled -Dzstd=disabled -Dnpt_umd=off
+    ninja -j "${JOBS:-4}" -C "$build" src/virtio/neptune/d3d11.dll src/virtio/neptune/dxgi.dll \
+        src/virtio/neptune/d3d12.dll "src/virtio/neptune/nptunix/$bridge.dll"
+}
+build_client x86_64 "$client" nptunix
+build_client aarch64 "$client-aarch64" nptunix-arm64
 build_unix "$src" "$work/nptunix.so"
+
+rm -rf "$out"
 install -d "$out/x86_64-windows" "$out/aarch64-windows" "$out/aarch64-unix"
-for dll in d3d11 dxgi d3d12; do
-    install -m 644 "$client/src/virtio/neptune/$dll.dll" "$out/x86_64-windows/$dll.dll"
-done
-for arch in x86_64 aarch64; do
-    install -m 644 "$client/src/virtio/neptune/nptunix/nptunix.dll" "$out/$arch-windows/nptunix.dll"
-done
+install -m 644 "$client/src/virtio/neptune/nptunix/nptunix.dll" "$out/x86_64-windows/"
+install -m 644 "$client/src/virtio/neptune/nptunix/nptunix.dll" \
+    "$client-aarch64/src/virtio/neptune/nptunix/nptunix-arm64.dll" "$out/aarch64-windows/"
 install -m 644 "$work/nptunix.so" "$out/aarch64-unix/nptunix.so"
+install -m 644 "$work/nptunix.so" "$out/aarch64-unix/nptunix-arm64.so"
+
+# Proton for ARM64 has one system32 for x86-64 and ARM64 processes, so one file has to serve both. The
+# d3d11, dxgi and d3d12 a game loads hold no code: ARM64X images that forward an x86-64 process to
+# npt-x64-*.dll and an ARM64 one to npt-arm64-*.dll.
+"$mingw/bin/aarch64-w64-mingw32-clang" -c -x c /dev/null -o "$work/empty-arm64.obj"
+"$mingw/bin/arm64ec-w64-mingw32-clang" -c -x c /dev/null -o "$work/empty-arm64ec.obj"
+for dll in d3d11 dxgi d3d12; do
+    install -m 644 "$client/src/virtio/neptune/$dll.dll" "$out/x86_64-windows/npt-x64-$dll.dll"
+    install -m 644 "$client-aarch64/src/virtio/neptune/$dll.dll" "$out/aarch64-windows/npt-arm64-$dll.dll"
+    for arch in x64 arm64; do
+        awk -v target="npt-$arch-$dll" 'BEGIN { print "EXPORTS" } /^[[:space:]]+[A-Za-z]/ {
+            print $1 "=" target "." $1, ($NF ~ /^@/ ? $NF : "")
+        }' "$src/src/virtio/neptune/$dll.def" > "$work/$dll-$arch.def"
+    done
+    "$mingw/bin/lld-link" -machine:arm64x -dll -noentry -noimplib -def:"$work/$dll-x64.def" \
+        -defarm64native:"$work/$dll-arm64.def" -out:"$out/aarch64-windows/$dll.dll" \
+        "$work/empty-arm64.obj" "$work/empty-arm64ec.obj" -include:_load_config_used \
+        "$mingw/aarch64-w64-mingw32/lib/"{libmingwex,libmingw32}.a
+done
 artifacts finish neptune "$inputs"
 echo ">> $out"

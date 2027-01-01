@@ -95,8 +95,10 @@ OUTPUTS = {
         "usr/share/drirc.d")),
     "mesa-x86": (OUT / "mesa-venus/usr/share/guestos", OUT / "mesa-venus/usr/lib/steamac"),
     "neptune": tuple(OUT / "neptune-payload" / p for p in (
-        "x86_64-windows/d3d11.dll", "x86_64-windows/dxgi.dll", "x86_64-windows/d3d12.dll",
-        "x86_64-windows/nptunix.dll", "aarch64-windows/nptunix.dll", "aarch64-unix/nptunix.so")),
+        *(f"aarch64-windows/{dll}.dll" for dll in ("d3d11", "dxgi", "d3d12", "npt-arm64-d3d11", "npt-arm64-dxgi",
+                                                   "npt-arm64-d3d12", "nptunix", "nptunix-arm64")),
+        *(f"x86_64-windows/{dll}.dll" for dll in ("npt-x64-d3d11", "npt-x64-dxgi", "npt-x64-d3d12", "nptunix")),
+        "aarch64-unix/nptunix.so", "aarch64-unix/nptunix-arm64.so")),
     "layer": (OUT / "steamac-layer.img", OUT / "steamac-layer.img.rustc-version"),
 }
 OUTPUTS |= {

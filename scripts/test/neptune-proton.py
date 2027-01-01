@@ -220,7 +220,13 @@ fi
         "getcompatpath", "run", "waitforexitandrun", "getcompatpath", "run", "runinprefix"
     ]
     assert not (prefix / "pfx/drive_c/windows/system32/vulkan_dzn.dll").exists()
-    assert (bundle / "tool" / stage["DXVK"] / "d3d11.dll").read_text() == "x86_64-windows/d3d11.dll"
+    # x86-64 and ARM64 processes share system32: it has the forwarders and the clients of both.
+    assert (bundle / "tool" / stage["DXVK"] / "d3d11.dll").read_text() == "aarch64-windows/d3d11.dll"
+    for client in (*stage["CLIENTS"], Path("x86_64-windows/nptunix.dll"), Path("aarch64-windows/nptunix-arm64.dll")):
+        assert (prefix / "pfx/drive_c/windows/system32" / client.name).read_text() == client.as_posix()
+    for bridge in ("aarch64-windows/nptunix.dll", "aarch64-windows/nptunix-arm64.dll",
+                   "aarch64-unix/nptunix.so", "aarch64-unix/nptunix-arm64.so"):
+        assert (bundle / "tool/transport" / bridge).read_text() == bridge
     assert not (bundle / "tool/driver").exists()
 
     # Even a failed update within this boot must leave the saved selection usable on stock.

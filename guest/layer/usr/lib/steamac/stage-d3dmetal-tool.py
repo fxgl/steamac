@@ -28,6 +28,9 @@ DRIVER = ("steamac-gptk.dll", "vulkan-1.dll", "vulkan_dzn.dll", "DXIL.dll", "dzn
           "d3d10.dll", "d3d10_1.dll", "gptk-dxgi.dll", "gptk-d3d11.dll")
 
 DIRECT = ("d3d11.dll", "dxgi.dll", "d3d12.dll")
+# DIRECT only forwards to these, by the architecture of the process (guest/neptune/build.sh).
+CLIENTS = (*(Path("x86_64-windows") / f"npt-x64-{dll}" for dll in DIRECT),
+           *(Path("aarch64-windows") / f"npt-arm64-{dll}" for dll in DIRECT))
 
 RUN = r"""#!/bin/sh
 set -eu
@@ -50,7 +53,7 @@ if [ -d "$here/driver" ]; then
     export STEAMAC_DOZEN_HWND=1
 else
     # DXVK's d3d10core imports D3D11CoreCreateDevice, which Neptune doesn't export.
-    export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}d3d11,dxgi,d3d12=n;d3d10core=;nptunix=b"
+    export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}d3d11,dxgi,d3d12=n;d3d10core=;nptunix,nptunix-arm64=b"
 fi
 export WINEDLLPATH="$here/transport${WINEDLLPATH:+:$WINEDLLPATH}"
 system32=$STEAM_COMPAT_DATA_PATH/pfx/drive_c/windows/system32
@@ -102,7 +105,8 @@ if [ -d "$here/driver" ]; then
         cp "$system32/register-dozen.bat" "$marker"
     fi
 else
-    install_driver "$system32" "$here/transport/x86_64-windows/nptunix.dll"
+    install_driver "$system32" "$here/clients/"* "$here/transport/x86_64-windows/nptunix.dll" \
+        "$here/transport/aarch64-windows/nptunix-arm64.dll"
 fi
 # Prefix setup can start Wine too. Only mark the game launch for the progress agent.
 case "${1:-}" in
@@ -115,10 +119,14 @@ exec "$here/proton" "$@"
 def payload_files(payload, *, unified=True, probes=False):
     """Files required before booting a VM on the user's disk."""
     if not unified:
-        yield payload / "aarch64-unix/nptunix.so"
-        yield payload / "aarch64-windows/nptunix.dll"
-        for name in (*DIRECT, "nptunix.dll"):
-            yield payload / "x86_64-windows" / name
+        for bridge in ("nptunix", "nptunix-arm64"):
+            yield payload / "aarch64-unix" / f"{bridge}.so"
+            yield payload / "aarch64-windows" / f"{bridge}.dll"
+        yield payload / "x86_64-windows/nptunix.dll"
+        for name in DIRECT:
+            yield payload / "aarch64-windows" / name
+        for path in CLIENTS:
+            yield payload / path
         return
     yield payload / "register.bat"
     yield payload / "aarch64-unix/nptunix.so"
@@ -152,13 +160,14 @@ def stage_tool(steam, payload, dxmt, *, unified=True, scratch_root=None,
         raise ValueError("unsupported SteamOS Proton 11 layout")
 
     name = "Game Porting Toolkit (GPTK)" if unified else "SteamMac D3DMetal"
-    overlays = {OVERLAYS[dll]: payload / "x86_64-windows" / dll for dll in (OVERLAYS if unified else DIRECT)}
+    arch = "x86_64-windows" if unified else "aarch64-windows"
+    overlays = {OVERLAYS[dll]: payload / arch / dll for dll in (OVERLAYS if unified else DIRECT)}
     if unified:
         for target in list(overlays):
             overlays[target.parent.with_name("i386-windows") / target.name] = payload / "i386-windows" / target.name
     destination.parent.mkdir(parents=True, exist_ok=True)
     private_dirs = {parent for path in overlays for parent in path.parents}
-    private_files = dxmt["SKIP"] | {"run", "transport", "driver", READY}
+    private_files = dxmt["SKIP"] | {"run", "transport", "driver", "clients", READY}
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".d3dmetal-stage-") as folder:
         scratch = Path(folder)
         bundle = scratch / "bundle"
@@ -186,12 +195,18 @@ def stage_tool(steam, payload, dxmt, *, unified=True, scratch_root=None,
             register = tool / "driver/x86_64-windows/register-dozen.bat"
             with register.open("w", newline="\r\n") as batch:
                 batch.write((payload / "register.bat").read_text())
+        else:
+            (tool / "clients").mkdir()
+            for path in CLIENTS:
+                shutil.copyfile(payload / path, tool / "clients" / path.name)
         for arch in carriers:
-            dll = "nptunix.so" if arch == "aarch64-unix" else "nptunix.dll"
+            suffix = "so" if arch == "aarch64-unix" else "dll"
             source = "x86_64-windows" if unified and arch == "aarch64-windows" else arch
-            target = tool / "transport" / arch / dll
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(payload / source / dll, target)
+            (tool / "transport" / arch).mkdir(parents=True, exist_ok=True)
+            bridges = ("nptunix",) if unified or arch == "x86_64-windows" else ("nptunix", "nptunix-arm64")
+            for bridge in bridges:
+                dll = f"{bridge}.{suffix}"
+                shutil.copyfile(payload / source / dll, tool / "transport" / arch / dll)
         dxmt["apply_fixups"](stock, tool)
 
         launcher = tool / "run"

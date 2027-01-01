@@ -394,7 +394,7 @@ if mingw.resolve() != default_mingw.resolve():
     llvm_url = 'https://github.com/llvm/llvm-project'
     mingw_version = 'toolchain override: ' + llvm_version
     mingw_url = 'https://github.com/mingw-w64/mingw-w64'
-pe_location = f'{neptune_layer}/x86_64-windows/*.dll, {neptune_layer}/aarch64-windows/nptunix.dll'
+pe_location = f'{neptune_layer}/x86_64-windows/*.dll, {neptune_layer}/aarch64-windows/*.dll'
 add('Neptune-guest-LLVM', llvm_version, 'Apache-2.0 WITH LLVM-exception', pe_location, llvm_url,
     [('LICENSE.TXT', require(mingw / 'LICENSE.TXT').read_bytes())])
 mingw_docs = mingw / 'x86_64-w64-mingw32/share/mingw32'

@@ -1,0 +1,55 @@
+Subject: [PATCH] neptune: name the bridge of ARM64 processes
+
+A Wine tree for ARM64 keeps the builtins of x86-64 and ARM64 processes in
+aarch64-windows. The client of an ARM64 process loads nptunix-arm64.dll, so
+both bridges fit there. Their Unix side is the same library.
+
+diff --git a/src/virtio/neptune/npt_common_wine.c b/src/virtio/neptune/npt_common_wine.c
+index 4a51090..a9a31a9 100644
+--- a/src/virtio/neptune/npt_common_wine.c
++++ b/src/virtio/neptune/npt_common_wine.c
+@@ -59,7 +59,13 @@ npt_unixlib_ensure_init(void)
+       return cur == 2 ? 0 : -1;
+    }
+ 
++   /* Both clients run in the same Wine tree, which keeps the builtins of x86-64
++    * and ARM64 processes in one directory: the ARM64 bridge has its own name. */
++#ifdef __aarch64__
++   HMODULE bridge = LoadLibraryA("nptunix-arm64.dll");
++#else
+    HMODULE bridge = LoadLibraryA("nptunix.dll");
++#endif
+    if (!bridge) {
+       npt_log_impl("neptune: LoadLibrary(nptunix.dll) failed: %lu\n",
+                     (unsigned long)GetLastError());
+diff --git a/src/virtio/neptune/nptunix/meson.build b/src/virtio/neptune/nptunix/meson.build
+index 32512f2..2aa12ff 100644
+--- a/src/virtio/neptune/nptunix/meson.build
++++ b/src/virtio/neptune/nptunix/meson.build
+@@ -119,20 +119,22 @@ if npt_is_windows
+     gnu_symbol_visibility : 'hidden',
+     install : false,
+   )
++  npt_bridge = host_machine.cpu_family() == 'aarch64' ? 'nptunix-arm64.dll' : 'nptunix.dll'
+   nptunix_dll = custom_target(
+-    'nptunix.dll',
++    npt_bridge,
+     input  : nptunix_dll_unpatched,
+-    output : 'nptunix.dll',
++    output : npt_bridge,
+     command : [
+       find_program('python3'), '-c',
+       'import sys; d = open(sys.argv[1], "rb").read(); ' +
+       'old = b"nptunix_unpatched.dll" + bytes(1); ' +
+-      'new = b"nptunix.dll" + bytes(len(old) - len(b"nptunix.dll")); ' +
++      'name = sys.argv[3].encode(); ' +
++      'new = name + bytes(len(old) - len(name)); ' +
+       'assert d.count(old) >= 1, "embedded module name not found"; ' +
+       'd = d.replace(old, new); ' +
+       'open(sys.argv[2], "wb").write(' +
+         'd[:0x40] + b"Wine builtin DLL" + bytes(16) + d[0x60:])',
+-      '@INPUT@', '@OUTPUT@',
++      '@INPUT@', '@OUTPUT@', npt_bridge,
+     ],
+     build_by_default : true,
+     install : true,

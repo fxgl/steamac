@@ -54,7 +54,9 @@ fi
 # Only the direct Neptune client for D3D11/12; no Dozen or host framework files.
 NEPTUNE=$WORK/out/neptune-payload
 neptune_target=$ST/usr/lib/steamac/neptune-payload
-for f in x86_64-windows/{d3d11,dxgi,d3d12,nptunix}.dll aarch64-windows/nptunix.dll aarch64-unix/nptunix.so; do
+for f in x86_64-windows/{npt-x64-{d3d11,dxgi,d3d12},nptunix}.dll \
+    aarch64-windows/{d3d11,dxgi,d3d12,npt-arm64-{d3d11,dxgi,d3d12},nptunix,nptunix-arm64}.dll \
+    aarch64-unix/nptunix{,-arm64}.so; do
     [[ -f $NEPTUNE/$f && -s $NEPTUNE/$f && ! -L $NEPTUNE/$f ]] \
         || { echo "[layer] missing or invalid $NEPTUNE/$f: run guest/neptune/build.sh" >&2; exit 1; }
     install -D -m 0644 "$NEPTUNE/$f" "$neptune_target/$f"
