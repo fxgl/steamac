@@ -13,7 +13,7 @@ index 000000000000..000000000000 100644
 +static bool
 +materialize_projected_uv(struct nir_to_msl_ctx *ctx, nir_tex_instr *tex)
 +{
-+   if ((ctx->disabled_workarounds & BITFIELD64_BIT(20)) ||
++   if ((ctx->disabled_workarounds & BITFIELD64_BIT(21)) ||
 +       !(ctx->disabled_workarounds & BITFIELD64_BIT(19)) ||
 +       ctx->shader->info.stage != MESA_SHADER_FRAGMENT ||
 +       (tex->op != nir_texop_txl && tex->op != nir_texop_txb) ||
@@ -68,7 +68,7 @@ index 000000000000..000000000000 100644
     }
 +   /* Keep this fallback for Apple7 when the sample-rate workaround is disabled. */
 +   if (pdev->info.gpu_apple_family != 7)
-+      settings->disabled_workarounds |= BITFIELD64_BIT(20);
++      settings->disabled_workarounds |= BITFIELD64_BIT(21);
     /* M5 only workarounds */
     if (pdev->info.gpu_apple_family >= 10) {
        settings->disabled_workarounds &= ~BITFIELD64_BIT(2);
