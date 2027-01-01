@@ -676,6 +676,7 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0171       A fragment loop marked Unroll is unrolled only while the result stays below 8192 instructions.
   0174       Sampling an undefined image (OpUndef in dead code) gives an undefined result instead of taking the
              descriptor at offset 0 or aborting. From PlayPort.
+  0176       Lower FP16 cooperative matrices on Apple7 and later.
   0178       The same for loads, stores, queries and atomics of an undefined storage image. From PlayPort. REPRO_CASE=undef-images.
   0182       Background programs that wait for a place in the compile queue get it in the order they came: a late
              one could take the place of an earlier one again and again. test/compile_admission.sh.

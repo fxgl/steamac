@@ -75,6 +75,7 @@ MIT (LICENSES/MIT.txt) - KosmicKrisp patch adaptations in host/kosmickrisp/patch
   0164: Ethan Hurst and Protium contributors, https://github.com/0xLeathery/protium (v0.7.5-beta.4)
   0165, 0166: Ethan Hurst and Protium contributors, https://github.com/0xLeathery/protium (v0.7.5-beta.4)
   0174, 0178: The Playport authors, https://github.com/playportdev/playport (db3d0a6ac, patches/mesa)
+  0176: Copyright (c) 2026 MacLauncher contributors, MIT text in the patch.
 
 Not covered by any license of this project:
   Apple Game Porting Toolkit (including D3DMetal.framework) - not bundled or distributed
