@@ -61,8 +61,14 @@
 # Patch 0027 refuses device memory once all contexts together hold 3/4 of Metal's working set
 # (only for an allocation whose guest waits for the result, guest/mesa 0007) and logs which
 # program holds how much from 4 GiB on. VKR_GPU_LIMIT_MIB overrides the limit, 0 disables it.
+# Patch 0028 ends a guest context that passes a null handle where Vulkan needs an object (a game
+# that ignored the refusal of 0027 took the VM with it, STEAMAC-Q1/Q2). test/guest_failures.c null-*.
+# Patch 0029 retires the fences of a context the server ended: macOS poll() reports POLLHUP only
+# when asked, so a program that lost its context waited forever. guest_failures.c null-bind.
 # With --neptune, 0030 destroys a context without blocking the other contexts' commands and
-# 0031 keeps a new context's socket open until the client has it;
+# 0031 keeps a new context's socket open until the client has it; 0032 lets a context wait for
+# its ring without the lock and the thread all others need (all of SteamOS froze while one game
+# compiled shaders, STEAMAC-8; with guest/mesa 0009), test/map_while_compiling.c;
 # test/exit_while_compiling.c checks 0030 in a guest.
 #
 # Installation never rewrites a file in place (a running VM may have the dylib mapped): meson
@@ -170,9 +176,20 @@ if [ ! -x "$work/venv/bin/python3" ]; then
 fi
 "$work/venv/bin/pip" -q install "pyyaml==$PYYAML_VERSION" "mako==$MAKO_VERSION"
 
+# Generate the renderer headers from the pinned 1.1.3 generator plus DGC.
+# Meson can reuse a previous subproject checkout, including the applied diff.
+meson subprojects download --sourcedir "$src" venus-protocol
+protocol="$src/subprojects/venus-protocol-1.1.3"
+protocol_diff="$here/patches/venus-protocol-dgc.diff"
+if patch -d "$protocol" -p1 --dry-run -f --fuzz=0 < "$protocol_diff" >/dev/null; then
+	patch -d "$protocol" -p1 -f --fuzz=0 --no-backup-if-mismatch < "$protocol_diff"
+else
+	patch -d "$protocol" -p1 --dry-run -R -f --fuzz=0 < "$protocol_diff"
+fi
+
 rm -rf "$build" "$worker" "$stage"
 PATH="$work/venv/bin:$PATH" meson setup "$build" "$src" \
-	--prefix="$out" --libdir=lib --buildtype=release --force-fallback-for=directx-native \
+	--prefix="$out" --libdir=lib --buildtype=release --force-fallback-for=directx-native,venus-protocol \
 	-Dvenus=true -Dvulkan-dload=true \
 	-Drender-server-mode=thread -Drender-server-worker=thread \
 	-Dneptune="$neptune" -Dvtest=false -Dtests=false -Dvideo=false \

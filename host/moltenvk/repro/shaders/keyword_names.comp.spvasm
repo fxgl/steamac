@@ -1,0 +1,52 @@
+; Instruction results named "half", "short" and "class", each used more than once, so that
+; SPIRV-Cross declares a temporary with that name (STEAMAC-VB: "int2 half = _573 / int2(2);").
+; values[i] = v * v + v with v = 1, 2, 3 (the buffer starts out as zeros).
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+               OpName %main "main"
+               OpName %a "half"
+               OpName %b "short"
+               OpName %c "class"
+               OpDecorate %arr ArrayStride 4
+               OpMemberDecorate %block 0 Offset 0
+               OpDecorate %block BufferBlock
+               OpDecorate %buf DescriptorSet 0
+               OpDecorate %buf Binding 0
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+      %float = OpTypeFloat 32
+        %int = OpTypeInt 32 1
+        %arr = OpTypeRuntimeArray %float
+      %block = OpTypeStruct %arr
+  %ptr_block = OpTypePointer Uniform %block
+  %ptr_float = OpTypePointer Uniform %float
+        %buf = OpVariable %ptr_block Uniform
+          %i_0 = OpConstant %int 0
+          %i_1 = OpConstant %int 1
+          %i_2 = OpConstant %int 2
+       %main = OpFunction %void None %fn
+      %label = OpLabel
+         %p0 = OpAccessChain %ptr_float %buf %i_0 %i_0
+         %p1 = OpAccessChain %ptr_float %buf %i_0 %i_1
+         %p2 = OpAccessChain %ptr_float %buf %i_0 %i_2
+         %f0 = OpLoad %float %p0
+         %i0 = OpConvertFToS %int %f0
+          %a = OpIAdd %int %i0 %i_1
+          %b = OpIAdd %int %a %i_1
+          %c = OpIAdd %int %b %i_1
+         %aa = OpIMul %int %a %a
+         %as = OpIAdd %int %aa %a
+         %af = OpConvertSToF %float %as
+         %bb = OpIMul %int %b %b
+         %bs = OpIAdd %int %bb %b
+         %bf = OpConvertSToF %float %bs
+         %cc = OpIMul %int %c %c
+         %cs = OpIAdd %int %cc %c
+         %cf = OpConvertSToF %float %cs
+               OpStore %p0 %af
+               OpStore %p1 %bf
+               OpStore %p2 %cf
+               OpReturn
+               OpFunctionEnd

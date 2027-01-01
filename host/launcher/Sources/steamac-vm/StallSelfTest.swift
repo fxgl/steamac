@@ -211,6 +211,24 @@ enum StallSelfTest {
                 expectHidden("queued guest heartbeat recovered")
                     ?? (stallDiagnostic == nil ? nil : "recovered heartbeat incorrectly reported as a guest hang")
             },
+            // macOS holds a hidden window's process back: every poll over a second late,
+            // none by the 2 s above. Late heartbeats are no guest hang (STEAMAC-8 1844cc7e).
+            Step(name: "09c-host-throttled", action: {
+                heartbeats.store(false, ordering: .relaxed)
+                stallDiagnostic = nil
+                for i in 0..<6 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 1.2) { Thread.sleep(forTimeInterval: 1.1) }
+                }
+            }, wait: 7.4) {
+                stallDiagnostic == nil ? nil : "throttled host incorrectly reported as a guest hang"
+            },
+            Step(name: "09d-host-throttled-heartbeat-back", action: {
+                stallDiagnostic = nil
+                heartbeats.store(true, ordering: .relaxed)
+                heartbeat()
+            }, wait: 1.8) {
+                expectHidden("heartbeat back after a throttled host")
+            },
             // Establish a heartbeat at the transition, rather than relying on a
             // 60 Hz activity generator or screenshot latency for a 5 s deadline.
             Step(name: "10-steam-ui-heartbeat-lost-3s", action: {

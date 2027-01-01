@@ -1,0 +1,46 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] MSL: Rename instruction results named after keywords (STEAMAC-VB)
+
+A shader's OpName can call an instruction result "half". Only variables,
+functions and members were checked, against a list without the scalar types
+and C++ keywords, and "int2 half = _573 / int2(2);" does not compile. The
+draw was missing.
+
+Check the names of instruction results as well, and add those words.
+
+Generated-by: LLM
+---
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -19645,6 +19645,16 @@
+ 		"thread",
+ 		"threadgroup",
+ 		"signed",
++		// Scalar types and C++ keywords that SPIR-V producers may use as names.
++		"half", "bfloat", "short", "char", "wchar_t", "long", "uchar", "ushort", "ulong",
++		"size_t", "ptrdiff_t", "ray_data", "object_data", "thread_scope",
++		"alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "catch", "class",
++		"compl", "const_cast", "constexpr", "decltype", "default", "delete", "dynamic_cast", "enum",
++		"explicit", "export", "extern", "friend", "goto", "inline", "mutable", "namespace", "new",
++		"noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private", "protected",
++		"public", "register", "reinterpret_cast", "sizeof", "static", "static_assert", "static_cast",
++		"template", "this", "throw", "try", "typedef", "typeid", "typename", "union", "unsigned",
++		"using", "virtual", "volatile", "xor", "xor_eq",
+ 	};
+ 
+ 	return keywords;
+@@ -19814,6 +19824,14 @@
+ 		if (keywords.find(dec.alias) != end(keywords))
+ 			dec.alias += "0";
+ 	});
++
++	// The results of instructions have names too. Nothing parsed them into the typed IDs yet.
++	for (auto &meta : ir.meta)
++	{
++		auto &dec = meta.second.decoration;
++		if (ir.ids[meta.first].get_type() == TypeNone && keywords.find(dec.alias) != end(keywords))
++			dec.alias += "0";
++	}
+ 
+ 	ir.for_each_typed_id<SPIRFunction>([&](uint32_t self, SPIRFunction &) {
+ 		auto *meta = ir.find_meta(self);

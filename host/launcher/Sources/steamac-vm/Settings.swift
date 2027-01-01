@@ -39,7 +39,7 @@ final class LauncherSettings: ObservableObject {
         // 3D
         case gameEngine, vulkanDriver, wmtr, wmtrLibrary, gptk, gptkFramework
         // Shaders
-        case shaderCacheGiB, asyncShaderCompile, shaderCompilesBackground
+        case shaderCacheGiB, asyncShaderCompile, shaderCompilesBackground, compileShadersAhead
 
         var nextStart: Bool {
             switch self {
@@ -452,6 +452,8 @@ final class LauncherSettings: ObservableObject {
     /// The "Compiling shaders" card counts Steam's background pre-compilation and windows not on
     /// screen too (off: only what the screen waits for, ShaderCompileMonitor); applies now.
     @Published var shaderCompilesBackground = true { didSet { save(.shaderCompilesBackground, shaderCompilesBackground) } }
+    /// SteamOS compiles installed games' shaders while no game runs (ShaderPrecache); applies now.
+    @Published var compileShadersAhead = true { didSet { save(.compileShadersAhead, compileShadersAhead) } }
 
     init() {
         let domain = LauncherSettings.domain
@@ -481,6 +483,7 @@ final class LauncherSettings: ObservableObject {
         bool(.showShaderCompiles, &showShaderCompiles)
         bool(.asyncShaderCompile, &asyncShaderCompile)
         bool(.shaderCompilesBackground, &shaderCompilesBackground)
+        bool(.compileShadersAhead, &compileShadersAhead)
         bool(.openFullscreen, &openFullscreen)
         bool(.perfStats, &perfStats)
         bool(.sendCrashReports, &sendCrashReports)
@@ -583,6 +586,7 @@ final class LauncherSettings: ObservableObject {
         case .showShaderCompiles: guard let b else { return false }; showShaderCompiles = b
         case .asyncShaderCompile: guard let b else { return false }; asyncShaderCompile = b
         case .shaderCompilesBackground: guard let b else { return false }; shaderCompilesBackground = b
+        case .compileShadersAhead: guard let b else { return false }; compileShadersAhead = b
         case .openFullscreen: guard let b else { return false }; openFullscreen = b
         case .perfStats: guard let b else { return false }; perfStats = b
         case .sendCrashReports: guard let b else { return false }; sendCrashReports = b
@@ -668,6 +672,7 @@ final class LauncherSettings: ObservableObject {
         showOverlay = fresh.showOverlay; showStallIndicator = fresh.showStallIndicator
         showShaderCompiles = fresh.showShaderCompiles; asyncShaderCompile = fresh.asyncShaderCompile
         shaderCompilesBackground = fresh.shaderCompilesBackground
+        compileShadersAhead = fresh.compileShadersAhead
         openFullscreen = fresh.openFullscreen; perfStats = fresh.perfStats; sendCrashReports = fresh.sendCrashReports
         muteInBackground = fresh.muteInBackground; pauseInBackground = fresh.pauseInBackground
         shareClipboard = fresh.shareClipboard; shareConcealedClipboard = fresh.shareConcealedClipboard

@@ -98,6 +98,10 @@ override the setting for one run.
 
 KosmicKrisp compilation indicator and progress, cache size and usage. **Clear** removes shaders last used by one game. **Clear Shader Cache…** removes all entries. If the launcher reports a failure, retry after other launchers finish writing.
 
+**Compile shaders ahead of time** compiles the shaders of installed games in the background while no game runs. Turn it off to
+save CPU time and battery: games then compile them when they first need them. It applies within half a minute. After you clear
+shaders, they are compiled ahead of time again.
+
 **Compile shaders without stopping the game** takes effect at the next VM start.
 
 ## Controls

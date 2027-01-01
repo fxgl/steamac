@@ -1,0 +1,38 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] Narrow texel views past the width Metal allows
+
+A texel buffer view wider than Metal's limit failed with
+VK_ERROR_OUT_OF_DEVICE_MEMORY. Venus guests never see that result, and the
+first descriptor update with the missing view ends their context: Marvel's
+Spider-Man makes one of 419430400 texels (STEAMAC-G).
+
+Narrow the view, as KosmicKrisp does (0059).
+
+Generated-by: LLM
+---
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKBuffer.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKBuffer.mm
+@@ -368,13 +368,16 @@
+ 	// Metal aborts, rather than returning nil, for unrepresentable texture widths.
+ 	// Games create larger views than the advertised limit all the same (STEAMAC-G: 209715200
+ 	// texels in Spider-Man: Miles Morales), so accept what this Mac's Metal can represent.
+-	uint32_t maxElements = getDeviceProperties().limits.maxTexelBufferElements;
+-	if (blockCount > maxElements && blockCount + _textureOffset > getMaxTextureBufferWidth(getMTLDevice())) {
+-		setConfigurationResult(reportError(VK_ERROR_OUT_OF_DEVICE_MEMORY,
+-										   "vkCreateBufferView(): Format %d, offset %llu, range %llu resolves to %zu texels, exceeding maxTexelBufferElements %u.",
+-										   pCreateInfo->format, pCreateInfo->offset, pCreateInfo->range,
+-										   blockCount, maxElements));
+-		return;
++	// Narrow a view past that, rather than fail: Venus creates views without waiting for the
++	// result, and a later descriptor update with a missing one ends the guest process
++	// (Spider-Man: 419430400 texels). Texels past the width read as out of bounds.
++	size_t maxBlocks = max<size_t>(getDeviceProperties().limits.maxTexelBufferElements,
++								   getMaxTextureBufferWidth(getMTLDevice())) - _textureOffset;
++	if (blockCount > maxBlocks) {
++		reportWarning(VK_SUCCESS, "vkCreateBufferView(): Format %d, offset %llu, range %llu resolves to %zu texels, narrowed to %zu.",
++					  pCreateInfo->format, pCreateInfo->offset, pCreateInfo->range, blockCount, maxBlocks);
++		blockCount = maxBlocks;
++		byteCount = blockCount * bytesPerBlock;
+ 	}
+ 
+ 	_textureSize.width = uint32_t(blockCount * fmtBlockSize.width);

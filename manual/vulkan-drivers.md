@@ -201,6 +201,8 @@ ARM64EC Wine; both the native PE DLLs and the native Unix library are required.
 Eligible titles are installed Windows games (`libraryfolders.vdf` and `appcache/appinfo.vdf`:
 type game/demo/application, oslist with windows but not linux) without a user-owned tool choice.
 Every other game keeps Steam's default tool, **Proton 11.0 ARM64**, with DXVK/vkd3d-proton on Venus.
+A game with a Linux version keeps that one, unless Valve's own test on ARM found it unsupported and the
+Steam Deck runs the game with Proton (`appinfo.vdf`; BeamNG.drive): then it gets that Proton.
 The old blanket mappings are removed on the first Steam start; subsequent profile changes or
 newly installed games are applied at the next Steam start. User edits in Steam remain untouched.
 This is not just a DLL choice: some games crash under x86-64 Proton 10.0 + FEX regardless of the
