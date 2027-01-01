@@ -1,0 +1,374 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] venus: support VK_EXT_device_generated_commands
+
+Forward generated command layouts, execution sets and recording to a
+renderer that advertises the extension. Cache preprocessing requirements
+for immutable inputs so repeated draws avoid a synchronous call.
+
+Build with venus-protocol 1.1.3 plus venus-protocol-dgc.diff.
+
+Generated-by: LLM
+---
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -77,6 +77,7 @@
+   'vn_device.c',
+   'vn_device_memory.c',
+   'vn_feedback.c',
++  'vn_generated_commands.c',
+   'vn_host_copy.c',
+   'vn_icd.c',
+   'vn_image.c',
+--- a/src/virtio/vulkan/vn_command_buffer.c
++++ b/src/virtio/vulkan/vn_command_buffer.c
+@@ -1962,6 +1962,45 @@
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
++vn_CmdPreprocessGeneratedCommandsEXT(
++   VkCommandBuffer commandBuffer,
++   const VkGeneratedCommandsInfoEXT *pGeneratedCommandsInfo,
++   VkCommandBuffer stateCommandBuffer)
++{
++   struct vn_command_buffer *state =
++      vn_command_buffer_from_handle(stateCommandBuffer);
++   struct vn_command_buffer *cmd =
++      vn_command_buffer_from_handle(commandBuffer);
++
++   /* The renderer records the preprocessing command with the current
++    * state of a command buffer that is still being recorded. Send its
++    * pending commands first, and preprocess before it can change again.
++    */
++   if (state != cmd) {
++      vn_cmd_submit(state);
++      if (state->base.vk.state == MESA_VK_COMMAND_BUFFER_STATE_INVALID) {
++         cmd->base.vk.state = MESA_VK_COMMAND_BUFFER_STATE_INVALID;
++         return;
++      }
++   }
++
++   VN_CMD_ENQUEUE(vkCmdPreprocessGeneratedCommandsEXT, commandBuffer,
++                  pGeneratedCommandsInfo, stateCommandBuffer);
++   if (state != cmd)
++      vn_cmd_submit(cmd);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_CmdExecuteGeneratedCommandsEXT(
++   VkCommandBuffer commandBuffer,
++   VkBool32 isPreprocessed,
++   const VkGeneratedCommandsInfoEXT *pGeneratedCommandsInfo)
++{
++   VN_CMD_ENQUEUE(vkCmdExecuteGeneratedCommandsEXT, commandBuffer,
++                  isPreprocessed, pGeneratedCommandsInfo);
++}
++
++VKAPI_ATTR void VKAPI_CALL
+ vn_CmdDispatchBase(VkCommandBuffer commandBuffer,
+                    uint32_t baseGroupX,
+                    uint32_t baseGroupY,
+--- /dev/null
++++ b/src/virtio/vulkan/vn_generated_commands.c
+@@ -0,0 +1,224 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "vn_device.h"
++#include "vn_pipeline.h"
++
++#include "vn_protocol_driver_generated_commands.h"
++
++#define VN_DGC_CACHE_SIZE 32
++
++struct vn_dgc_requirements {
++   vn_object_id pipeline_id;
++   uint32_t sequence_count;
++   uint32_t draw_count;
++   VkMemoryRequirements requirements;
++};
++
++struct vn_indirect_commands_layout {
++   struct vn_object_base base;
++   simple_mtx_t mutex;
++   /* The layout and pipeline are immutable. Use Venus object IDs rather
++    * than guest handles, whose storage can be reused after destruction.
++    */
++   struct vn_dgc_requirements cache[VN_DGC_CACHE_SIZE];
++};
++VK_DEFINE_NONDISP_HANDLE_CASTS(vn_indirect_commands_layout,
++                               base.vk,
++                               VkIndirectCommandsLayoutEXT,
++                               VK_OBJECT_TYPE_INDIRECT_COMMANDS_LAYOUT_EXT)
++
++struct vn_indirect_execution_set {
++   struct vn_object_base base;
++};
++VK_DEFINE_NONDISP_HANDLE_CASTS(vn_indirect_execution_set,
++                               base.vk,
++                               VkIndirectExecutionSetEXT,
++                               VK_OBJECT_TYPE_INDIRECT_EXECUTION_SET_EXT)
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_CreateIndirectCommandsLayoutEXT(
++   VkDevice device,
++   const VkIndirectCommandsLayoutCreateInfoEXT *pCreateInfo,
++   const VkAllocationCallbacks *pAllocator,
++   VkIndirectCommandsLayoutEXT *pIndirectCommandsLayout)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   const VkAllocationCallbacks *alloc =
++      pAllocator ? pAllocator : &dev->base.vk.alloc;
++   struct vn_indirect_commands_layout *layout =
++      vk_zalloc(alloc, sizeof(*layout), VN_DEFAULT_ALIGN,
++                VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   if (!layout)
++      return vn_error(dev->instance, VK_ERROR_OUT_OF_HOST_MEMORY);
++
++   vn_object_base_init(&layout->base,
++                       VK_OBJECT_TYPE_INDIRECT_COMMANDS_LAYOUT_EXT,
++                       &dev->base);
++
++   VkIndirectCommandsLayoutEXT handle =
++      vn_indirect_commands_layout_to_handle(layout);
++   VkResult result = vn_call_vkCreateIndirectCommandsLayoutEXT(
++      dev->primary_ring, device, pCreateInfo, NULL, &handle);
++   if (result != VK_SUCCESS) {
++      vn_object_base_fini(&layout->base);
++      vk_free(alloc, layout);
++      return vn_result(dev->instance, result);
++   }
++
++   simple_mtx_init(&layout->mutex, mtx_plain);
++   *pIndirectCommandsLayout = handle;
++   return VK_SUCCESS;
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_DestroyIndirectCommandsLayoutEXT(
++   VkDevice device,
++   VkIndirectCommandsLayoutEXT indirectCommandsLayout,
++   const VkAllocationCallbacks *pAllocator)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   struct vn_indirect_commands_layout *layout =
++      vn_indirect_commands_layout_from_handle(indirectCommandsLayout);
++   if (!layout)
++      return;
++
++   vn_async_vkDestroyIndirectCommandsLayoutEXT(
++      dev->primary_ring, device, indirectCommandsLayout, NULL);
++   simple_mtx_destroy(&layout->mutex);
++   vn_object_base_fini(&layout->base);
++   vk_free(pAllocator ? pAllocator : &dev->base.vk.alloc, layout);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_CreateIndirectExecutionSetEXT(
++   VkDevice device,
++   const VkIndirectExecutionSetCreateInfoEXT *pCreateInfo,
++   const VkAllocationCallbacks *pAllocator,
++   VkIndirectExecutionSetEXT *pIndirectExecutionSet)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   const VkAllocationCallbacks *alloc =
++      pAllocator ? pAllocator : &dev->base.vk.alloc;
++   struct vn_indirect_execution_set *set =
++      vk_zalloc(alloc, sizeof(*set), VN_DEFAULT_ALIGN,
++                VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   if (!set)
++      return vn_error(dev->instance, VK_ERROR_OUT_OF_HOST_MEMORY);
++
++   vn_object_base_init(&set->base, VK_OBJECT_TYPE_INDIRECT_EXECUTION_SET_EXT,
++                       &dev->base);
++
++   VkIndirectExecutionSetEXT handle = vn_indirect_execution_set_to_handle(set);
++   VkResult result = vn_call_vkCreateIndirectExecutionSetEXT(
++      dev->primary_ring, device, pCreateInfo, NULL, &handle);
++   if (result != VK_SUCCESS) {
++      vn_object_base_fini(&set->base);
++      vk_free(alloc, set);
++      return vn_result(dev->instance, result);
++   }
++
++   *pIndirectExecutionSet = handle;
++   return VK_SUCCESS;
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_DestroyIndirectExecutionSetEXT(
++   VkDevice device,
++   VkIndirectExecutionSetEXT indirectExecutionSet,
++   const VkAllocationCallbacks *pAllocator)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   struct vn_indirect_execution_set *set =
++      vn_indirect_execution_set_from_handle(indirectExecutionSet);
++   if (!set)
++      return;
++
++   vn_async_vkDestroyIndirectExecutionSetEXT(
++      dev->primary_ring, device, indirectExecutionSet, NULL);
++   vn_object_base_fini(&set->base);
++   vk_free(pAllocator ? pAllocator : &dev->base.vk.alloc, set);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_UpdateIndirectExecutionSetPipelineEXT(
++   VkDevice device,
++   VkIndirectExecutionSetEXT indirectExecutionSet,
++   uint32_t executionSetWriteCount,
++   const VkWriteIndirectExecutionSetPipelineEXT *pExecutionSetWrites)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   vn_async_vkUpdateIndirectExecutionSetPipelineEXT(
++      dev->primary_ring, device, indirectExecutionSet, executionSetWriteCount,
++      pExecutionSetWrites);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_UpdateIndirectExecutionSetShaderEXT(
++   VkDevice device,
++   VkIndirectExecutionSetEXT indirectExecutionSet,
++   uint32_t executionSetWriteCount,
++   const VkWriteIndirectExecutionSetShaderEXT *pExecutionSetWrites)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   vn_async_vkUpdateIndirectExecutionSetShaderEXT(
++      dev->primary_ring, device, indirectExecutionSet, executionSetWriteCount,
++      pExecutionSetWrites);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_GetGeneratedCommandsMemoryRequirementsEXT(
++   VkDevice device,
++   const VkGeneratedCommandsMemoryRequirementsInfoEXT *pInfo,
++   VkMemoryRequirements2 *pMemoryRequirements)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   const VkGeneratedCommandsPipelineInfoEXT *pipeline_info =
++      vk_find_struct_const(pInfo->pNext, GENERATED_COMMANDS_PIPELINE_INFO_EXT);
++
++   /* Execution sets are mutable. Only cache queries whose full input and
++    * output are covered by the cache key and VkMemoryRequirements.
++    */
++   if (pInfo->indirectExecutionSet || pMemoryRequirements->pNext ||
++       (pInfo->pNext && (pInfo->pNext != pipeline_info || pipeline_info->pNext))) {
++      vn_call_vkGetGeneratedCommandsMemoryRequirementsEXT(
++         dev->primary_ring, device, pInfo, pMemoryRequirements);
++      return;
++   }
++
++   struct vn_indirect_commands_layout *layout =
++      vn_indirect_commands_layout_from_handle(pInfo->indirectCommandsLayout);
++   const struct vn_pipeline *pipeline = pipeline_info
++      ? vn_pipeline_from_handle(pipeline_info->pipeline) : NULL;
++   const vn_object_id pipeline_id = pipeline ? pipeline->base.id : 0;
++   const uint32_t sequence_count = pInfo->maxSequenceCount;
++   const uint32_t draw_count = pInfo->maxDrawCount;
++   const unsigned slot = (pipeline_id + sequence_count + 17 * draw_count) %
++                         VN_DGC_CACHE_SIZE;
++   struct vn_dgc_requirements *entry = &layout->cache[slot];
++
++   simple_mtx_lock(&layout->mutex);
++   const bool hit = entry->requirements.alignment &&
++                    entry->pipeline_id == pipeline_id &&
++                    entry->sequence_count == sequence_count &&
++                    entry->draw_count == draw_count;
++   if (hit)
++      pMemoryRequirements->memoryRequirements = entry->requirements;
++   simple_mtx_unlock(&layout->mutex);
++   if (hit)
++      return;
++
++   pMemoryRequirements->memoryRequirements = (VkMemoryRequirements){0};
++   vn_call_vkGetGeneratedCommandsMemoryRequirementsEXT(
++      dev->primary_ring, device, pInfo, pMemoryRequirements);
++
++   simple_mtx_lock(&layout->mutex);
++   *entry = (struct vn_dgc_requirements){
++      .pipeline_id = pipeline_id,
++      .sequence_count = sequence_count,
++      .draw_count = draw_count,
++      .requirements = pMemoryRequirements->memoryRequirements,
++   };
++   simple_mtx_unlock(&layout->mutex);
++}
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -220,6 +220,7 @@
+       VkPhysicalDeviceDepthClipControlFeaturesEXT depth_clip_control;
+       VkPhysicalDeviceDepthClipEnableFeaturesEXT depth_clip_enable;
+       VkPhysicalDeviceDescriptorHeapFeaturesEXT descriptor_heap;
++      VkPhysicalDeviceDeviceGeneratedCommandsFeaturesEXT device_generated_commands;
+       VkPhysicalDeviceDynamicRenderingUnusedAttachmentsFeaturesEXT
+          dynamic_rendering_unused_attachments;
+       VkPhysicalDeviceExtendedDynamicState3FeaturesEXT
+@@ -400,6 +401,7 @@
+    VN_ADD_PNEXT_EXT(feats2, DEPTH_CLIP_CONTROL_FEATURES_EXT, local_feats.depth_clip_control, exts->EXT_depth_clip_control);
+    VN_ADD_PNEXT_EXT(feats2, DEPTH_CLIP_ENABLE_FEATURES_EXT, local_feats.depth_clip_enable, exts->EXT_depth_clip_enable);
+    VN_ADD_PNEXT_EXT(feats2, DESCRIPTOR_HEAP_FEATURES_EXT, local_feats.descriptor_heap, exts->EXT_descriptor_heap);
++   VN_ADD_PNEXT_EXT(feats2, DEVICE_GENERATED_COMMANDS_FEATURES_EXT, local_feats.device_generated_commands, exts->EXT_device_generated_commands);
+    VN_ADD_PNEXT_EXT(feats2, DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_FEATURES_EXT, local_feats.dynamic_rendering_unused_attachments, exts->EXT_dynamic_rendering_unused_attachments);
+    VN_ADD_PNEXT_EXT(feats2, EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT, local_feats.extended_dynamic_state_3, exts->EXT_extended_dynamic_state3);
+    VN_ADD_PNEXT_EXT(feats2, FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT, local_feats.fragment_shader_interlock, exts->EXT_fragment_shader_interlock);
+@@ -670,6 +672,7 @@
+          conservative_rasterization;
+       VkPhysicalDeviceCustomBorderColorPropertiesEXT custom_border_color;
+       VkPhysicalDeviceDescriptorHeapPropertiesEXT descriptor_heap;
++      VkPhysicalDeviceDeviceGeneratedCommandsPropertiesEXT device_generated_commands;
+       VkPhysicalDeviceExtendedDynamicState3PropertiesEXT
+          extended_dynamic_state_3;
+       VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT
+@@ -769,6 +772,7 @@
+    VN_ADD_PNEXT_EXT(props2, CONSERVATIVE_RASTERIZATION_PROPERTIES_EXT, local_props.conservative_rasterization, exts->EXT_conservative_rasterization);
+    VN_ADD_PNEXT_EXT(props2, CUSTOM_BORDER_COLOR_PROPERTIES_EXT, local_props.custom_border_color, exts->EXT_custom_border_color);
+    VN_ADD_PNEXT_EXT(props2, DESCRIPTOR_HEAP_PROPERTIES_EXT, local_props.descriptor_heap, exts->EXT_descriptor_heap);
++   VN_ADD_PNEXT_EXT(props2, DEVICE_GENERATED_COMMANDS_PROPERTIES_EXT, local_props.device_generated_commands, exts->EXT_device_generated_commands);
+    VN_ADD_PNEXT_EXT(props2, EXTENDED_DYNAMIC_STATE_3_PROPERTIES_EXT, local_props.extended_dynamic_state_3, exts->EXT_extended_dynamic_state3);
+    VN_ADD_PNEXT_EXT(props2, GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT, local_props.graphics_pipeline_library, exts->EXT_graphics_pipeline_library);
+    VN_ADD_PNEXT_EXT(props2, LEGACY_VERTEX_ATTRIBUTES_PROPERTIES_EXT, local_props.legacy_vertex_attributes, exts->EXT_legacy_vertex_attributes);
+@@ -857,6 +861,7 @@
+    VN_SET_VK_PROPS_EXT(props, &local_props.conservative_rasterization, exts->EXT_conservative_rasterization);
+    VN_SET_VK_PROPS_EXT(props, &local_props.custom_border_color, exts->EXT_custom_border_color);
+    VN_SET_VK_PROPS_EXT(props, &local_props.descriptor_heap, exts->EXT_descriptor_heap);
++   VN_SET_VK_PROPS_EXT(props, &local_props.device_generated_commands, exts->EXT_device_generated_commands);
+    VN_SET_VK_PROPS_EXT(props, &local_props.extended_dynamic_state_3, exts->EXT_extended_dynamic_state3);
+    VN_SET_VK_PROPS_EXT(props, &local_props.graphics_pipeline_library, exts->EXT_graphics_pipeline_library);
+    VN_SET_VK_PROPS_EXT(props, &local_props.legacy_vertex_attributes, exts->EXT_legacy_vertex_attributes);
+@@ -873,6 +878,10 @@
+ 
+    /* clang-format on */
+ 
++   /* Venus does not expose VK_EXT_shader_object. */
++   props->maxIndirectShaderObjectCount = 0;
++   props->supportedIndirectCommandsShaderStagesShaderBinding = 0;
++
+    /* maint7 layered api props will be filled upon query time */
+    if (exts->KHR_maintenance7) {
+       struct vn_layered_api_properties *layer =
+@@ -1378,6 +1387,7 @@
+       .EXT_depth_clip_enable = true,
+       .EXT_depth_range_unrestricted = true,
+       .EXT_descriptor_heap = !VN_DEBUG(NO_DESC_HEAP),
++      .EXT_device_generated_commands = true,
+       .EXT_extended_dynamic_state3 = true,
+       .EXT_dynamic_rendering_unused_attachments = true,
+       .EXT_external_memory_acquire_unmodified = true,
+--- a/src/virtio/vulkan/vn_pipeline.c
++++ b/src/virtio/vulkan/vn_pipeline.c
+@@ -640,9 +640,13 @@
+                                         alloc, true);
+ }
+ 
++/* An indirectly bindable pipeline can be installed in an execution set by
++ * a void command. Report creation failure before the guest can do that.
++ */
+ #define VN_PIPELINE_CREATE_SYNC_MASK                                         \
+    (VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT |             \
+-    VK_PIPELINE_CREATE_2_EARLY_RETURN_ON_FAILURE_BIT)
++    VK_PIPELINE_CREATE_2_EARLY_RETURN_ON_FAILURE_BIT |                        \
++    VK_PIPELINE_CREATE_2_INDIRECT_BINDABLE_BIT_EXT)
+ 
+ static struct vn_graphics_pipeline_fix_tmp *
+ vn_graphics_pipeline_fix_tmp_alloc(const VkAllocationCallbacks *alloc,

@@ -6,14 +6,15 @@ diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/ni
 index 000000000000..000000000000 100644
 --- a/src/kosmickrisp/compiler/nir_to_msl.c
 +++ b/src/kosmickrisp/compiler/nir_to_msl.c
-@@ -2183,6 +2183,25 @@
+@@ -2183,6 +2183,26 @@
            "}\n\n");
  }
  
 +static bool
 +materialize_projected_uv(struct nir_to_msl_ctx *ctx, nir_tex_instr *tex)
 +{
-+   if ((ctx->disabled_workarounds & BITFIELD64_BIT(19)) ||
++   if ((ctx->disabled_workarounds & BITFIELD64_BIT(20)) ||
++       !(ctx->disabled_workarounds & BITFIELD64_BIT(19)) ||
 +       ctx->shader->info.stage != MESA_SHADER_FRAGMENT ||
 +       (tex->op != nir_texop_txl && tex->op != nir_texop_txb) ||
 +       tex->sampler_dim != GLSL_SAMPLER_DIM_2D ||
@@ -32,7 +33,7 @@ index 000000000000..000000000000 100644
  static void
  tex_to_msl(struct nir_to_msl_ctx *ctx, nir_tex_instr *tex)
  {
-@@ -2197,6 +2216,13 @@
+@@ -2197,6 +2217,13 @@
     const bool sparse = tex->backend_flags & MSL_TEX_FLAG_SPARSE;
     const char *sp = sparse ? "sparse_" : "";
     const char *sparse_end = sparse ? ")" : "";
@@ -46,7 +47,7 @@ index 000000000000..000000000000 100644
     P_IND(ctx, "t%d = ", tex->def.index);
     if (tex->backend_flags & MSL_TEX_FLAG_MINMAX) {
        nir_src *params = nir_tex_get_src(tex, nir_tex_src_backend1);
-@@ -2258,7 +2284,11 @@
+@@ -2258,7 +2285,11 @@
        }
        src_to_msl(ctx, sampler);
        P(ctx, ", ");
@@ -65,9 +66,9 @@ index 000000000000..000000000000 100644
        settings->disabled_workarounds |= BITFIELD64_BIT(12);
        settings->disabled_workarounds |= BITFIELD64_BIT(18);
     }
-+   /* Only Apple7 has reproduced the projected sample link failure. */
++   /* Keep this fallback for Apple7 when the sample-rate workaround is disabled. */
 +   if (pdev->info.gpu_apple_family != 7)
-+      settings->disabled_workarounds |= BITFIELD64_BIT(19);
++      settings->disabled_workarounds |= BITFIELD64_BIT(20);
     /* M5 only workarounds */
     if (pdev->info.gpu_apple_family >= 10) {
        settings->disabled_workarounds &= ~BITFIELD64_BIT(2);

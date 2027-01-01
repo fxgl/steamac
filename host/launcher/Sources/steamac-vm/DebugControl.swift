@@ -25,6 +25,7 @@ import Foundation
 ///   activate              bring the app to the front (tests of the background mute / pause)
 ///   keepalive off|on      stop / resume the paused game's keepalives (guest auto-thaw test)
 ///   set KEY VALUE         change a setting as the Settings window would (LauncherSettings.Key names)
+///   clear-shaders [APPID] clear the shader store, or one game's shaders (0: Steam's), as Settings > Shaders
 ///   close                 the window's close button (Settings > General "When closing the window")
 ///   suspend | resume      menu Suspend / Resume (Resume also wakes a sleeping SteamOS)
 ///   wake                  as when the Mac wakes from sleep (the time goes to the guest on fx.clock,
@@ -235,6 +236,10 @@ enum DebugControl {
             guard args.count >= 2 else { break }
             let value = args.dropFirst().joined(separator: " ")
             if !LauncherSettings.shared.set(args[0], value) { log("control: set: unknown key or bad value") }
+        case "clear-shaders":
+            let app = args.first.flatMap { Int($0) }
+            guard args.isEmpty || app != nil else { log("control: clear-shaders [APPID]"); break }
+            DispatchQueue.global().async { _ = ShaderStore.clear(app: app) }
         case "report": MainActor.assumeIsolated { ReportControl.handle(args) }
         case "update": UpdateChecker.shared.control(args)
         case "stats": GameStatsStore.shared.control(args, tracker: gameStats)

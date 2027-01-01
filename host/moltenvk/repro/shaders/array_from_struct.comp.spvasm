@@ -1,0 +1,94 @@
+; An array taken out of a struct loaded from a buffer inside a loop and used after it, so that
+; SPIRV-Cross declares its temporary ahead of the loop and assigns it later (STEAMAC-11M/11N:
+; "_383 = _391._m0;", no conversion from int2[3] to spvUnsafeArray<int2, 3>).
+; values[i] = float(array[i].x + i + 1): 1, 2, 3 (the buffer starts out as zeros). Then the
+; same array stored to a variable at once: values[3] = float(array[2].y + 4).
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+               OpDecorate %arr ArrayStride 8
+               OpDecorate %floats ArrayStride 4
+               OpMemberDecorate %inner 0 Offset 0
+               OpMemberDecorate %block 0 Offset 0
+               OpDecorate %block BufferBlock
+               OpMemberDecorate %oblock 0 Offset 0
+               OpDecorate %oblock BufferBlock
+               OpDecorate %ibuf DescriptorSet 0
+               OpDecorate %ibuf Binding 0
+               OpDecorate %obuf DescriptorSet 0
+               OpDecorate %obuf Binding 0
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %bool = OpTypeBool
+      %float = OpTypeFloat 32
+        %int = OpTypeInt 32 1
+       %int2 = OpTypeVector %int 2
+        %i_0 = OpConstant %int 0
+        %i_1 = OpConstant %int 1
+        %i_2 = OpConstant %int 2
+        %i_3 = OpConstant %int 3
+        %i_4 = OpConstant %int 4
+        %arr = OpTypeArray %int2 %i_3
+     %floats = OpTypeRuntimeArray %float
+      %inner = OpTypeStruct %arr
+      %block = OpTypeStruct %inner
+     %oblock = OpTypeStruct %floats
+  %ptr_block = OpTypePointer Uniform %block
+ %ptr_oblock = OpTypePointer Uniform %oblock
+  %ptr_inner = OpTypePointer Uniform %inner
+  %ptr_float = OpTypePointer Uniform %float
+    %ptr_arr = OpTypePointer Function %arr
+   %ptr_int2 = OpTypePointer Function %int2
+       %ibuf = OpVariable %ptr_block Uniform
+       %obuf = OpVariable %ptr_oblock Uniform
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+      %local = OpVariable %ptr_arr Function
+     %local2 = OpVariable %ptr_arr Function
+        %pi2 = OpAccessChain %ptr_inner %ibuf %i_0
+               OpBranch %loop
+       %loop = OpLabel
+          %i = OpPhi %int %i_0 %entry %next %cont
+               OpLoopMerge %done %cont None
+               OpBranch %body
+       %body = OpLabel
+         %pi = OpAccessChain %ptr_inner %ibuf %i_0
+         %in = OpLoad %inner %pi
+         %ar = OpCompositeExtract %arr %in 0
+       %next = OpIAdd %int %i %i_1
+       %more = OpSLessThan %bool %next %i_2
+               OpBranch %cont
+       %cont = OpLabel
+               OpBranchConditional %more %loop %done
+       %done = OpLabel
+               OpStore %local %ar
+        %in2 = OpLoad %inner %pi2
+        %ar2 = OpCompositeExtract %arr %in2 0
+               OpStore %local2 %ar2
+        %l2 = OpAccessChain %ptr_int2 %local2 %i_2
+         %v2 = OpLoad %int2 %l2
+         %y2 = OpCompositeExtract %int %v2 1
+         %s3 = OpIAdd %int %y2 %i_4
+         %f3 = OpConvertSToF %float %s3
+         %l0 = OpAccessChain %ptr_int2 %local %i_0
+         %v0 = OpLoad %int2 %l0
+         %x0 = OpCompositeExtract %int %v0 0
+         %x1 = OpCompositeExtract %int %ar 1 0
+         %x2 = OpCompositeExtract %int %ar 2 0
+         %s0 = OpIAdd %int %x0 %i_1
+         %s1 = OpIAdd %int %x1 %i_2
+         %s2 = OpIAdd %int %x2 %i_3
+         %f0 = OpConvertSToF %float %s0
+         %f1 = OpConvertSToF %float %s1
+         %f2 = OpConvertSToF %float %s2
+         %p0 = OpAccessChain %ptr_float %obuf %i_0 %i_0
+         %p1 = OpAccessChain %ptr_float %obuf %i_0 %i_1
+         %p2 = OpAccessChain %ptr_float %obuf %i_0 %i_2
+               OpStore %p0 %f0
+               OpStore %p1 %f1
+               OpStore %p2 %f2
+         %p3 = OpAccessChain %ptr_float %obuf %i_0 %i_3
+               OpStore %p3 %f3
+               OpReturn
+               OpFunctionEnd

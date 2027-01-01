@@ -6,6 +6,93 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>FX Steam Launcher</title>
         <item>
+            <title>1.15.0</title>
+            <pubDate>Thu, 31 Dec 2026 23:57:07 +0300</pubDate>
+            <link>https://fxgl.github.io/steamac/</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
+            <sparkle:version>1.15.0</sparkle:version>
+            <sparkle:shortVersionString>1.15.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[BeamNG.drive now runs with its whole world, SteamOS no longer freezes while a game compiles shaders, and you decide whether shaders are compiled ahead of time.
+
+- **BeamNG.drive:** trees, buildings, fences and roads no longer go missing with KosmicKrisp. The game could also crash the whole of SteamOS in 1.14; now such an error closes only the game. SteamOS picks the Proton version of the game by itself, because the Linux version does not work here. Other Direct3D 12 games that let the GPU choose what to draw benefit too. Thanks to lex for a fix for the Linux version (#197).
+- **No more freezes while shaders compile:** a game that compiled shaders could stop everything else in SteamOS, for many seconds in the worst case. In our test the longest wait of another program fell from 16 s to under 0.1 s with KosmicKrisp, and from 86 s with MoltenVK.
+- **Compiling shaders ahead of time:** you can turn it off in **Settings → Shaders → Compile shaders ahead of time**, for example to save battery. It goes on where it stopped instead of starting over, and starts again after you clear a game's shaders. Shaders are now listed under the game they belong to, and the card shows how many are left. After you have played a game, SteamOS can prepare more of its shaders than before.
+- **Faster game starts:** SteamOS no longer compiles shaders of a game's Linux version that you don't use. For BeamNG.drive and Counter-Strike 2 that could take days.
+- **Missing objects:** fixed shaders that did not compile, with MoltenVK and, on M1 and M2, with KosmicKrisp. The latter was reported with Red Dead Redemption 2. Thanks to DanielFontes (#238).
+- **Graphics limits:** games that ask for more than Metal allows go on with slightly lower quality instead of closing. This was reported with BioShock Infinite and Marvel's Spider-Man.
+- **Memory:** some games recorded far too much work for the GPU at once and used tens of gigabytes. This was reported with Foundation.
+- **Games that stopped right after the start:** SteamOS now repairs the cache of translated x86 code when a game was closed at the wrong moment.
+- **“SteamOS is not responding”** no longer appears just because the window is hidden.
+
+We have not tested Red Dead Redemption 2, BioShock Infinite, Marvel's Spider-Man and Foundation ourselves: please tell us how they run.
+
+**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and frame generation: macOS 26+). Signed with Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL sources: `FX-Steam-Launcher-1.15.0-gpl-sources.tar`.
+
+---
+
+В BeamNG.drive теперь виден весь мир, SteamOS больше не зависает, пока игра компилирует шейдеры, а подготовку шейдеров заранее можно отключить.
+
+- **BeamNG.drive:** на KosmicKrisp больше не пропадают деревья, здания, заборы и дороги. Кроме того, в 1.14 игра могла уронить всю SteamOS; теперь при такой ошибке закрывается только она сама. SteamOS сама выбирает для игры Proton, потому что версия для Linux здесь не работает. Это поможет и другим играм на Direct3D 12, где GPU сам решает, что рисовать. Спасибо lex за исправление для версии для Linux (#197).
+- **Нет зависаний при компиляции шейдеров:** игра, которая компилировала шейдеры, могла остановить всё остальное в SteamOS, в худшем случае на много секунд. В нашем тесте самое долгое ожидание другой программы сократилось с 16 с до менее чем 0,1 с на KosmicKrisp и с 86 с на MoltenVK.
+- **Компиляция шейдеров заранее:** её можно отключить в разделе **Настройки → Шейдеры → Компилировать шейдеры заранее**, например чтобы беречь батарею. Она продолжается с того места, где остановилась, а после очистки шейдеров игры начинается заново. Шейдеры теперь учитываются у той игры, к которой относятся, а карточка показывает, сколько осталось. После того как вы поиграли, SteamOS может подготовить больше шейдеров этой игры, чем раньше.
+- **Игры запускаются быстрее:** SteamOS больше не компилирует шейдеры версии для Linux, если вы ею не пользуетесь. Для BeamNG.drive и Counter-Strike 2 это могло занимать дни.
+- **Пропавшие объекты:** исправили шейдеры, которые не компилировались на MoltenVK, а на M1 и M2 — и на KosmicKrisp. О последнем сообщали в Red Dead Redemption 2. Спасибо DanielFontes (#238).
+- **Ограничения графики:** если игре нужно больше, чем позволяет Metal, она продолжает работать с чуть меньшим качеством, а не закрывается. Сообщали о BioShock Infinite и Marvel's Spider-Man.
+- **Память:** некоторые игры отправляли GPU слишком много работы за один раз и занимали десятки гигабайт. Сообщали о Foundation.
+- **Игры, которые закрывались сразу после запуска:** SteamOS теперь восстанавливает кеш переведённого кода x86, если игру закрыли в неудачный момент.
+- **Сообщение «SteamOS не отвечает»** больше не появляется только из-за того, что окно скрыто.
+
+Red Dead Redemption 2, BioShock Infinite, Marvel's Spider-Man и Foundation мы сами не проверяли: напишите, как они работают.
+
+**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и генерации кадров — macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов — в `FX-Steam-Launcher-1.15.0-gpl-sources.tar`.
+
+---
+
+BeamNG.drive 现在能显示完整的世界，游戏编译着色器时 SteamOS 不再卡住，并且可以关闭着色器的提前编译。
+
+- **BeamNG.drive：** 使用 KosmicKrisp 时，树木、建筑、围栏和道路不再缺失。在 1.14 中，该游戏还可能导致整个 SteamOS 崩溃；现在出现此类错误时只会关闭游戏本身。由于 Linux 版本在这里无法运行，SteamOS 会自动为它选择 Proton。其他由 GPU 决定绘制内容的 Direct3D 12 游戏也会受益。感谢 lex 为 Linux 版本提供的修复 (#197)。
+- **编译着色器时不再卡住：** 以前，正在编译着色器的游戏可能让 SteamOS 中的其他程序全部停住，最坏时长达许多秒。在我们的测试中，其他程序的最长等待时间在 KosmicKrisp 上从 16 秒降至 0.1 秒以内，在 MoltenVK 上则是从 86 秒降下来的。
+- **提前编译着色器：** 可在 **设置 → 着色器 → 提前编译着色器** 中关闭，例如为了节省电量。中断后会从停下的地方继续，清除某个游戏的着色器后会重新开始。着色器现在归入其所属的游戏，提示卡会显示剩余数量。玩过某个游戏后，SteamOS 能为它准备比以前更多的着色器。
+- **游戏启动更快：** SteamOS 不再编译您未使用的 Linux 版本的着色器。对于 BeamNG.drive 和 Counter-Strike 2，这可能需要数天。
+- **物体缺失：** 修复了在 MoltenVK 上无法编译的着色器，以及在 M1 和 M2 上使用 KosmicKrisp 时无法编译的着色器。后者的报告来自 Red Dead Redemption 2。感谢 DanielFontes (#238)。
+- **图形限制：** 游戏的需求超出 Metal 的限制时，会以略低的画质继续运行，而不是关闭。报告来自 BioShock Infinite 和 Marvel's Spider-Man。
+- **内存：** 部分游戏一次向 GPU 提交过多工作，会占用数十 GB 内存。报告来自 Foundation。
+- **启动后立即退出的游戏：** 如果游戏在不恰当的时刻被关闭，SteamOS 现在会修复已转译 x86 代码的缓存。
+- **“SteamOS 没有响应”** 不再仅仅因为窗口被隐藏而出现。
+
+我们尚未亲自测试 Red Dead Redemption 2、BioShock Infinite、Marvel's Spider-Man 和 Foundation，欢迎告诉我们它们的运行情况。
+
+**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 和帧生成需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL 源码见 `FX-Steam-Launcher-1.15.0-gpl-sources.tar`。
+
+---
+
+BeamNG.drive の世界がすべて表示されるようになり、ゲームがシェーダーをコンパイルしている間も SteamOS が固まらなくなりました。シェーダーの事前コンパイルはオフにできます。
+
+- **BeamNG.drive：** KosmicKrisp で木、建物、フェンス、道路が消えなくなりました。1.14 ではこのゲームが SteamOS 全体をクラッシュさせることもありましたが、今後はゲームだけが終了します。Linux 版はここでは動作しないため、SteamOS が自動的に Proton を選びます。描画内容を GPU が決めるほかの Direct3D 12 ゲームにも効果があります。Linux 版の修正を提供してくださった lex さんに感謝します (#197)。
+- **シェーダーのコンパイル中に固まらない：** これまでは、シェーダーをコンパイルしているゲームが SteamOS のほかのプログラムをすべて止め、長いときは何秒も続くことがありました。テストでは、ほかのプログラムの最長の待ち時間が、KosmicKrisp では 16 秒から 0.1 秒未満に、MoltenVK でも 86 秒から大きく短縮されました。
+- **シェーダーの事前コンパイル：** **Settings → Shaders → Compile shaders ahead of time** でオフにできます。バッテリーを節約したいときなどに便利です。中断したところから再開し、ゲームのシェーダーを削除すると最初からやり直します。シェーダーはそれを使うゲームごとに表示され、カードには残りの数が表示されます。一度プレイしたゲームでは、これまでより多くのシェーダーを準備できます。
+- **ゲームの起動が速く：** 使っていない Linux 版のシェーダーを SteamOS がコンパイルしなくなりました。BeamNG.drive や Counter-Strike 2 では何日もかかることがありました。
+- **表示されない物体：** MoltenVK でコンパイルできなかったシェーダーと、M1・M2 の KosmicKrisp でコンパイルできなかったシェーダーを修正しました。後者は Red Dead Redemption 2 で報告されたものです。DanielFontes さんに感謝します (#238)。
+- **グラフィックスの上限：** Metal の上限を超える要求をしたゲームは、終了せずに、わずかに低い画質で動作を続けます。BioShock Infinite と Marvel's Spider-Man で報告されています。
+- **メモリ：** 一部のゲームが一度に大量の処理を GPU に渡し、数十 GB を使っていました。Foundation で報告されています。
+- **起動直後に終了するゲーム：** ゲームが悪いタイミングで終了した場合、変換済み x86 コードのキャッシュを SteamOS が修復するようになりました。
+- **「SteamOS が応答していません」という表示**が、ウインドウを隠しただけでは出なくなりました。
+
+Red Dead Redemption 2、BioShock Infinite、Marvel's Spider-Man、Foundation は、私たち自身では確認していません。動作の様子をお知らせください。
+
+**動作環境：** Apple シリコン搭載 Mac、macOS 15+（KosmicKrisp とフレーム生成は macOS 26+）。Developer ID（FX GAMES FZ LLC）で署名され、Apple の公証を受けています。1.9.11 以降では **FX Steam Launcher → Check for Updates…** を選んでください。GPL および LGPL のソース：`FX-Steam-Launcher-1.15.0-gpl-sources.tar`。
+
+]]></description>
+            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.0/FX-Steam-Launcher-1.15.0.dmg" length="103252960" type="application/octet-stream" sparkle:edSignature="XpLEPxflaaEqyP2IsZSQBO3Kokq9gkWNhxBVW5nhTPe+vwEmOknZtHUsLG2KQeiTeMq6oafxoCIEneAqmE55CQ=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.0/FX.Steam.Launcher1.15.0-1.14.1.delta" sparkle:deltaFrom="1.14.1" length="2309482" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Ao/5R1+hd5OqI1YSKIHaJSs9WLIodtiNTQXgYnxe5seR3xlOEIUnXf4uvOaDhlf+AjcyjRX6p2mfm8SmRiQXDw=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.0/FX.Steam.Launcher1.15.0-1.14.0.delta" sparkle:deltaFrom="1.14.0" length="2353478" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="hhc2VW5ht3KvPYok3qj1UBD69TizyhHzZtZrUhhOinebDSznGNaMpi0OcnxtOBBv4J+5ZDreRq3L0dUhtuGBAg=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.0/FX.Steam.Launcher1.15.0-1.12.1.delta" sparkle:deltaFrom="1.12.1" length="4499358" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Z+h5p/6z5asADQadxPiTYN41blGeveTw9qZaTpy8GO05sj8RDw9Phb4T4Ga7oWJSsHgRledwsUwk031udE4pCQ=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.14.1</title>
             <pubDate>Wed, 30 Dec 2026 01:54:21 +0300</pubDate>
             <link>https://fxgl.github.io/steamac/</link>
@@ -155,64 +242,9 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
                 <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.14.0/FX.Steam.Launcher1.14.0-1.11.1.delta" sparkle:deltaFrom="1.11.1" length="17061346" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="+GxqJajQIlJ1lazBIAeqpJpptWL7oeDwWl729ZTr0VEhxV0mYmjHp2U8Tt4cDwEkbzYhqFuTQvsYj1hX4DnoCA=="/>
             </sparkle:deltas>
         </item>
-        <item>
-            <title>1.12.1</title>
-            <pubDate>Thu, 24 Dec 2026 20:08:08 +0300</pubDate>
-            <link>https://fxgl.github.io/steamac/</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
-            <sparkle:version>1.12.1</sparkle:version>
-            <sparkle:shortVersionString>1.12.1</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[A graphics fix for 1.12.0. We recommend it to everyone who uses KosmicKrisp.
-
-- **Steam interface and games:** fixed a KosmicKrisp bug in 1.12.0 that could make parts of the picture disappear. We believe the same bug caused the Steam interface to freeze and SteamOS to lose its graphics.
-- **Shader compilation:** KosmicKrisp no longer holds up a frame for some shaders that can safely finish compiling in the background.
-- **Problem reports:** graphics errors now include more detail about the drawing command involved, so we can check that the freezes are gone.
-
-**Requirements:** Apple silicon Mac, macOS 15+. Signed with Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL sources: `FX-Steam-Launcher-1.12.1-gpl-sources.tar`.
-
----
-
-Исправление графики для 1.12.0. Рекомендуем обновиться всем, кто использует KosmicKrisp.
-
-- **Интерфейс Steam и игры:** исправили ошибку KosmicKrisp в 1.12.0, из-за которой могли пропадать части изображения. Мы считаем, что из-за неё же зависал интерфейс Steam и в SteamOS отказывала графика.
-- **Компиляция шейдеров:** KosmicKrisp больше не задерживает кадр из-за некоторых шейдеров, которые можно спокойно докомпилировать в фоне.
-- **Отчёты о проблемах:** в сообщениях об ошибках графики теперь больше сведений о команде отрисовки. Так мы сможем проверить, что зависания исчезли.
-
-**Требования:** Mac на Apple Silicon, macOS 15+. Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов — в `FX-Steam-Launcher-1.12.1-gpl-sources.tar`.
-
----
-
-针对 1.12.0 的图形修复。建议所有使用 KosmicKrisp 的用户更新。
-
-- **Steam 界面和游戏：** 修复了 1.12.0 中 KosmicKrisp 可能导致部分画面消失的问题。我们认为，Steam 界面卡死和 SteamOS 图形失效也是由它引起的。
-- **着色器编译：** 对于部分可以安全地在后台完成编译的着色器，KosmicKrisp 不再让画面等待。
-- **问题报告：** 图形错误报告现在包含更多绘制命令的信息，便于我们确认卡死问题是否已经解决。
-
-**系统要求：** Apple 芯片 Mac，macOS 15+。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL 源码见 `FX-Steam-Launcher-1.12.1-gpl-sources.tar`。
-
----
-
-1.12.0 のグラフィックス修正版です。KosmicKrisp をお使いの方全員に更新をおすすめします。
-
-- **Steam の画面とゲーム：** 1.12.0 の KosmicKrisp で画面の一部が消えることがある不具合を修正しました。Steam の画面が固まったり、SteamOS のグラフィックスが停止したりする問題も、同じ不具合が原因だったと考えています。
-- **シェーダーのコンパイル：** バックグラウンドで安全にコンパイルを続けられる一部のシェーダーについて、KosmicKrisp がフレームを待たせなくなりました。
-- **問題の報告：** グラフィックスエラーの報告に、描画コマンドの詳しい情報が含まれるようになりました。フリーズが解消したかどうかの確認に役立てます。
-
-**動作環境：** Apple シリコン搭載 Mac、macOS 15 以降。Developer ID（FX GAMES FZ LLC）で署名し、Apple の公証を取得しています。1.9.11 以降では「FX Steam Launcher → アップデートを確認…」を選択してください。GPL・LGPL のソースコードは `FX-Steam-Launcher-1.12.1-gpl-sources.tar` に収録しています。
-
-]]></description>
-            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.12.1/FX-Steam-Launcher-1.12.1.dmg" length="102520579" type="application/octet-stream" sparkle:edSignature="2ifdwnCxGN5YN7SpVm0bluGvleP1sEYS6Mfy9fVbfwVSO/m1yxv1k2r/aVe+lDE5rATeQTZ3zUl6tSXUBcZdCQ=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.12.1/FX.Steam.Launcher1.12.1-1.12.0.delta" sparkle:deltaFrom="1.12.0" length="177666" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Y0MX4X8R5sfUJol4mtm68KUJot/8bhpPYqS38wIegGz6WcLd1B2KIp82szS2kC5jKMIX86H3YUL6LS0RizXYDw=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.12.1/FX.Steam.Launcher1.12.1-1.11.1.delta" sparkle:deltaFrom="1.11.1" length="15218414" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="kg4ID9P30vjT5Vfd2simZYfY1SWMeF+z2zWiicUM7PuVPMmKvDkoVAuLmSdPmdMWIi7dcNLqMp7j+dWyUEcTDw=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.12.1/FX.Steam.Launcher1.12.1-1.11.0.delta" sparkle:deltaFrom="1.11.0" length="15375050" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="+DYJ1r92bNZncKv4hikoembZWCtqsOvXeAy8zijEVrBeONNdMW5rpjPZYrmA3KLfBfzhd8gVW91INtZiRspPAQ=="/>
-            </sparkle:deltas>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: YCA0P6hYM1KH46JKkwlaFgicIauixMlKYktnMDxN3Ic7uGU3cVry+xCPpefRTtiIQaNCgrdXrfuUd2dFhQsYDQ==
-length: 35911
+edSignature: Hs9FJNmPdJAYZh0PLYM+XOqkAkV2I0FMRfkjt6viJnqdK0rfsQl6pC9Wc1I0hI87AOBWAar50jgwCYvBL5KIDQ==
+length: 44829
 -->

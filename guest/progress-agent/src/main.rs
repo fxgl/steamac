@@ -29,6 +29,8 @@
 //!                                 first heartbeat and every 10 s thereafter: MiB from
 //!                                 /proc/meminfo; stall = percent of the last 10 s Steam and
 //!                                 gamescope waited for memory (session.slice PSI, full)
+//!   shaders <appid> <done> <total> [<name>]   pipelines a replayer compiled ahead of the game, of how
+//!                                 many (shaders.rs), on change; bare `shaders` = none runs
 //!   logs-begin / logs / logs-end / logs-failed   log bundle answering the
 //!                                 host's `collect-logs <id>` (collect.rs; the
 //!                                 launcher's Report a Problem)
@@ -43,7 +45,7 @@
 //!   profiles-ok <sha256> applied|pending  exact received JSON digest; pending needs a Steam restart
 //!   game-exit <appid>             last Steam scope disappeared (games.rs);
 //!                                 app ids 0 and 769 are excluded from per-game statistics
-//!   cursor-ready                  port opened; host resends cursor and memory pressure policies
+//!   cursor-ready                  port opened; host resends cursor, shader and memory pressure policies
 //!   cursor 0|1                    the focused game's cursor visible (cursor.rs; DXMT path overlay)
 //!   cursor-image <w> <h> <xhot> <yhot> <base64>   the X cursor bitmap (BGRA), on change
 //!   cursor-pos <x> <y> <win_w> <win_h>           its position in the focused game's X window
@@ -56,7 +58,8 @@
 //! (compact.rs: root drop_caches + compact_memory via fx-reclaim-memory.service so
 //! free page reporting gives the freed RAM back to the Mac); `memory-pressure
 //! warning|critical|normal` (memory.rs: pause shader replay on a renewable 35 s lease,
-//! independent of reclaim); `freeze-game <appid>` /
+//! independent of reclaim); `shaders-ahead 1|0`, `shaders-cleared <appid>` (shaders.rs: shader
+//! replay on or off, and from the start for a game, 0 = every game); `freeze-game <appid>` /
 //! `thaw-game` / `still-background` (freeze.rs: pause the focused game while the
 //! launcher is in the background); `profiles <base64-json>`, `launch <appid>`,
 //! `restart-steam`, `game-icon <appid>` (profiles.rs: serialized background worker);
@@ -121,6 +124,7 @@ mod codec;
 mod collect;
 mod compact;
 mod cursor;
+mod fexcache;
 mod focus;
 mod pad;
 mod port;
@@ -139,6 +143,7 @@ mod profiles;
 mod keyboard;
 mod memory;
 mod replay;
+mod shaders;
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
@@ -365,6 +370,7 @@ fn serve_host(port: &mut Port, collector: &mut collect::Collector, freezer: &mut
             "collect-logs" => collector.request(arg, port, games.diagnostic_appid()),
             "compact-disk" | "reclaim-memory" => compact.request(cmd, arg),
             "memory-pressure" => memory::pressure(arg),
+            "shaders-ahead" | "shaders-cleared" => shaders::request(cmd, arg),
             "profiles" | "launch" | "restart-steam" | "game-icon" => profiles.request(cmd, arg),
             "freeze-game" => match arg.parse::<u32>() {
                 // Only the game that has the focus (the host may be a step behind).
@@ -484,6 +490,7 @@ fn main() {
         Some("pad") => std::process::exit(pad::run()),
         Some("clipboard") => std::process::exit(clipboard::run()),
         Some("collect") => std::process::exit(collect::run_cli()),
+        Some("fex-caches") => return fexcache::before_steam(),
         Some("memory-guard") => {
             if let Err(e) = guard::run() {
                 eprintln!("fx-progress: memory guard: {e}");
@@ -532,6 +539,7 @@ fn main() {
     let mut collector = collect::Collector::new();
     let mut freezer = freeze::Freezer::new();
     let mut games = games::Games::new();
+    let mut shaders = shaders::Shaders::new(boot_time());
     let mut cursor_state = cursor::Cursor::new();
     let profiles = profiles::Requests::new();
     let compact = compact::Compact::new();
@@ -583,6 +591,7 @@ fn main() {
             if let Some(hb) = heartbeat.as_mut() {
                 if hb.pump(&mut rep.port) {
                     games.pump(Instant::now(), &mut rep.port, &mut names);
+                    shaders.pump(Instant::now(), &mut rep.port);
                 }
             }
             pfds.clear();

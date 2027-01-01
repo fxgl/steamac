@@ -136,7 +136,7 @@ grep -q 'fx-progress-agent sleep suspend$' "$ST/usr/lib/systemd/system/systemd-s
 # Sanity: the pieces the initramfs and the A/B flow depend on.
 for f in usr/bin/splctl usr/lib/rauc/post-install.sh usr/lib/steamac/kernelsetup.sh \
          usr/lib/steamac/rauc-shims/steamos-chroot usr/lib/steamac/steam-gfx-env \
-         usr/lib/steamac/steam-shader-defaults usr/lib/steamac/steam-client usr/lib/steamac/steam-gfx-path \
+         usr/lib/steamac/steam-client usr/lib/steamac/steam-gfx-path \
          usr/lib/steamac/nested-desktop usr/lib/steamac/desktop-bin/kwin_wayland_wrapper \
          usr/lib/steamac/desktop-bin/steamosctl usr/lib/steamos/gamescope-session \
          usr/lib/steamac/compact-disk usr/lib/steamac/reclaim-memory; do

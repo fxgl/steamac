@@ -1,0 +1,187 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: pull sample-rate inputs on M1 and M2
+
+Metal's compiler turns a texture read at the quotient of two components of a
+[[sample_perspective]] input into a projected sample it has no code for on M1
+and M2: "Undefined symbols: llvm.agx2.sample.itrproj.1xf". The render pipeline
+fails and its draws are missing (Red Dead Redemption 2 on M1 Pro and M2 Ultra,
+thousands of times a session; MoltenVK had the same, STEAMAC-8J and CA, its
+patches 0051 and 0059).
+
+Measured on an M1 Max with 30 shaders: every way to sample and every kind of
+texture fails with such an input, and with interpolate_at_sample; no other
+interpolation qualifier does, and interpolate_at_offset(get_sample_position())
+never does. So these inputs are pulled that way, the same value, instead of
+keeping each kind of texture read from being fused. Other inputs and Macs
+with M3 and later are not touched.
+
+DanielFontes found the failure and a first workaround for reads with a level
+or a bias (#238).
+
+Co-authored-by: DanielFontes <3082083+DanielFontes@users.noreply.github.com>
+Generated-by: LLM
+---
+diff --git a/docs/drivers/kosmickrisp/workarounds.rst b/docs/drivers/kosmickrisp/workarounds.rst
+index 63f8f5e2..f9f1c27a 100644
+--- a/docs/drivers/kosmickrisp/workarounds.rst
++++ b/docs/drivers/kosmickrisp/workarounds.rst
+@@ -49,6 +49,24 @@ info on what was updated.
+ Workarounds
+ ===========
+ 
++KK_WORKAROUND_19
++----------------
++| macOS version: 27.3.1
++| Metal ticket: Not reported
++| Metal ticket status:
++| CTS test failure: None. Red Dead Redemption 2 (M1, M2)
++| Comments:
++
++On M1 and M2 the render pipeline of a fragment shader that samples a texture at the
++quotient of two components of a ``[[sample_perspective]]`` input fails to link:
++``Undefined symbols: llvm.agx2.sample.itrproj.1xf``. Every kind of texture and of
++sampling is affected, and ``interpolate_at_sample`` as well; the other interpolation
++qualifiers are not. Worked around by pulling these inputs with
++``interpolate_at_offset(get_sample_position(id))``, the same value.
++
++| Log:
++| 2026-12-31: Workaround implemented
++
+ KK_WORKAROUND_18
+ ----------------
+ | macOS version: 26.x
+diff --git a/src/kosmickrisp/compiler/msl_nir_lower_common.c b/src/kosmickrisp/compiler/msl_nir_lower_common.c
+index c4f6645d..9ef8fbd0 100644
+--- a/src/kosmickrisp/compiler/msl_nir_lower_common.c
++++ b/src/kosmickrisp/compiler/msl_nir_lower_common.c
+@@ -538,6 +538,11 @@ msl_nir_fake_guard_for_discards(struct nir_shader *nir)
+                                      nir_metadata_control_flow, NULL);
+ }
+ 
++struct sample_shading_state {
++   bool pull_sample_inputs;
++   bool uses_interpolant[NUM_TOTAL_VARYING_SLOTS];
++};
++
+ /* Returns true if gl_SampleID is required. */
+ static bool
+ gather_fs_input_interpolant_usage(nir_builder *b, nir_intrinsic_instr *intr,
+@@ -546,12 +551,15 @@ gather_fs_input_interpolant_usage(nir_builder *b, nir_intrinsic_instr *intr,
+    if (intr->intrinsic != nir_intrinsic_load_interpolated_input)
+       return false;
+ 
+-   bool *uses_interpolant = (bool *)data;
++   struct sample_shading_state *state = data;
+    struct nir_io_semantics io = nir_intrinsic_io_semantics(intr);
+    nir_intrinsic_instr *interpolation = nir_src_as_intrinsic(intr->src[0]);
+    bool at_sample =
+-      interpolation->intrinsic == nir_intrinsic_load_barycentric_at_sample;
+-   uses_interpolant[io.location] |=
++      interpolation->intrinsic == nir_intrinsic_load_barycentric_at_sample ||
++      (state->pull_sample_inputs &&
++       interpolation->intrinsic == nir_intrinsic_load_barycentric_sample &&
++       nir_intrinsic_interp_mode(interpolation) != INTERP_MODE_NOPERSPECTIVE);
++   state->uses_interpolant[io.location] |=
+       at_sample ||
+       interpolation->intrinsic == nir_intrinsic_load_barycentric_at_offset;
+    return at_sample;
+@@ -583,10 +591,10 @@ lower_sample_shading(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+    if (intr->intrinsic != nir_intrinsic_load_interpolated_input)
+       return false;
+ 
+-   bool *uses_interpolant = (bool *)data;
++   const struct sample_shading_state *state = data;
+    struct nir_io_semantics io = nir_intrinsic_io_semantics(intr);
+    nir_intrinsic_instr *interpolation = nir_src_as_intrinsic(intr->src[0]);
+-   if (!uses_interpolant[io.location] ||
++   if (!state->uses_interpolant[io.location] ||
+        interpolation->intrinsic != nir_intrinsic_load_barycentric_sample)
+       return false;
+ 
+@@ -600,18 +608,21 @@ lower_sample_shading(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+ }
+ 
+ bool
+-msl_nir_lower_sample_shading(nir_shader *nir)
++msl_nir_lower_sample_shading(nir_shader *nir, uint64_t disabled_workarounds)
+ {
+    assert(nir->info.stage == MESA_SHADER_FRAGMENT);
+ 
+-   bool uses_interpolant[NUM_TOTAL_VARYING_SLOTS] = {};
++   struct sample_shading_state state = {
++      /* KK_WORKAROUND_19 */
++      .pull_sample_inputs = !(disabled_workarounds & BITFIELD64_BIT(19)),
++   };
+ 
+    if (nir_shader_intrinsics_pass(nir, gather_fs_input_interpolant_usage,
+-                                  nir_metadata_all, uses_interpolant))
++                                  nir_metadata_all, &state))
+       BITSET_SET(nir->info.system_values_read, SYSTEM_VALUE_SAMPLE_ID);
+ 
+    return nir_shader_intrinsics_pass(
+-      nir, lower_sample_shading, nir_metadata_control_flow, uses_interpolant);
++      nir, lower_sample_shading, nir_metadata_control_flow, &state);
+ }
+ 
+ static bool
+diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
+index 01f88048..ab0117e8 100644
+--- a/src/kosmickrisp/compiler/nir_to_msl.c
++++ b/src/kosmickrisp/compiler/nir_to_msl.c
+@@ -1217,6 +1217,13 @@ msl_interpolant_method(struct nir_to_msl_ctx *ctx, nir_src *src)
+       P(ctx, ".interpolate_at_centroid()");
+       break;
+    case nir_intrinsic_load_barycentric_at_sample:
++      /* KK_WORKAROUND_19 */
++      if (!(ctx->disabled_workarounds & BITFIELD64_BIT(19))) {
++         P(ctx, ".interpolate_at_offset(get_sample_position(");
++         src_to_msl(ctx, &interpolation_intrin->src[0u]);
++         P(ctx, "))");
++         break;
++      }
+       P(ctx, ".interpolate_at_sample(");
+       src_to_msl(ctx, &interpolation_intrin->src[0u]);
+       P(ctx, ")");
+diff --git a/src/kosmickrisp/compiler/nir_to_msl.h b/src/kosmickrisp/compiler/nir_to_msl.h
+index 136fd291..a339d4f6 100644
+--- a/src/kosmickrisp/compiler/nir_to_msl.h
++++ b/src/kosmickrisp/compiler/nir_to_msl.h
+@@ -101,7 +101,8 @@ bool msl_ensure_vertex_point_size_output(nir_shader *nir);
+ bool msl_nir_fs_io_types(nir_shader *nir);
+ bool msl_nir_vs_io_types(nir_shader *nir);
+ bool msl_nir_fake_guard_for_discards(struct nir_shader *nir);
+-bool msl_nir_lower_sample_shading(nir_shader *nir);
++bool msl_nir_lower_sample_shading(nir_shader *nir,
++                                  uint64_t disabled_workarounds);
+ void msl_nir_lower_clip_cull_distance(nir_shader *nir,
+                                       unsigned num_cull_distances);
+ bool msl_nir_lower_instance_id(nir_shader *nir);
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 22ac39ed..ee315a51 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1236,6 +1236,10 @@ kk_parse_environment_options(struct kk_physical_device *pdev)
+    if (pdev->info.gpu_apple_family < 9) {
+       settings->disabled_workarounds |= BITFIELD64_BIT(18);
+    }
++   /* M1 and M2 only workarounds */
++   if (pdev->info.gpu_apple_family >= 9) {
++      settings->disabled_workarounds |= BITFIELD64_BIT(19);
++   }
+ }
+ 
+ VkResult
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 7401eae5..d4024c83 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -571,7 +571,8 @@ kk_lower_fs(struct kk_device *dev, nir_shader *nir,
+     * output read. I believe we do not need to lower it always, that is why it
+     * goes here but need to double check. */
+    if (nir->info.fs.uses_sample_shading)
+-      NIR_PASS(_, nir, msl_nir_lower_sample_shading);
++      NIR_PASS(_, nir, msl_nir_lower_sample_shading,
++               pdev->settings.disabled_workarounds);
+ 
+    if (state->cb)
+       kk_lower_fs_blend(nir, state);

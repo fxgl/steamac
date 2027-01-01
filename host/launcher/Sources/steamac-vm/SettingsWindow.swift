@@ -1308,6 +1308,10 @@ private struct ShadersTab: View {
                                detail: String(localized: "The card also counts shaders compiled ahead of time: Steam's shader pre-caching for installed games, and windows not on screen. Off: only shaders the screen is waiting for."))
                     }
                 }
+                Toggle(isOn: $settings.compileShadersAhead) {
+                    Label2(title: "Compile shaders ahead of time", systemImage: "clock.arrow.circlepath",
+                           detail: String(localized: "SteamOS compiles the shaders of installed games in the background while no game runs, so that games stutter less. Off: a game compiles them when it first needs them."))
+                }
                 AsyncShaderSetting()
             }
             Section {
