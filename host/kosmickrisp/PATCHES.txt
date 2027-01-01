@@ -662,3 +662,7 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0162       steamac: on M1 and M2 the position of a variable sample id comes from a table of constant
              ones. With 0160 and 0161 Metal's compiler crashed the VM of 1.15.0 (STEAMAC-13C/KG,
              "second-level indirections not handled in EI uniform ABI"). REPRO_CASE=projected-samples.
+  0163       steamac: no Metal indirect command buffers on M1 and M2 with macOS 26, where Metal's
+             compiler crashed the VM on some vertex shaders of pipelines that support them
+             (STEAMAC-13C, 1.15.0 and 1.15.1). Generated draws take one indirect draw per sequence.
+             REPRO_CASE=generated-commands.

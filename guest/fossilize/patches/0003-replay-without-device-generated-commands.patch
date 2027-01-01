@@ -1,0 +1,31 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] replay: without device-generated commands
+
+0001 replays with every feature the device has. With
+VK_EXT_device_generated_commands KosmicKrisp makes every pipeline support
+Metal's indirect command buffers, and on M1 and M2 Metal's compiler crashed the
+VM on some of them (STEAMAC-13C/KG). All 53 reports of steamac 1.15.0 and 1.15.1
+came from a replay, none from a game.
+
+Metal's compiler cache does not tell the two kinds of pipeline apart, so a game
+that does use the extension still finds its shaders compiled.
+
+Generated-by: LLM
+---
+diff --git a/cli/device.cpp b/cli/device.cpp
+index 05e6e73..c623601 100644
+--- a/cli/device.cpp
++++ b/cli/device.cpp
+@@ -162,6 +162,12 @@ static bool filter_extension(const char *ext, bool want_amd_shader_info,
+ 		// Cannot enable both EXT and KHR versions, validation complains.
+ 		return false;
+ 	}
++	else if (strcmp(ext, VK_EXT_DEVICE_GENERATED_COMMANDS_EXTENSION_NAME) == 0)
++	{
++		// steamac: on KosmicKrisp every pipeline of a device with this feature supports Metal's
++		// indirect command buffers, which crashed Metal on M1 and M2. The compiled code is the same.
++		return false;
++	}
+ 	else if (api_version < VK_API_VERSION_1_1 && ext_is_vulkan_11_only)
+ 	{
+ 		return false;

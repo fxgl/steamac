@@ -4,6 +4,7 @@
 #        feature (the first application info decided both, and a Vulkan 1.1 one dropped every
 #        SPIR-V 1.6 module of DXVK).
 #   0002 skip compute entries known to exceed the replay device's shared memory (STEAMAC-57).
+#   0003 leave out device-generated commands: with them Metal crashed the VM on M1 and M2 (STEAMAC-13C).
 # steam-shader-precache (guest/layer) runs it over Steam's pipeline caches while no game runs,
 # so KosmicKrisp compiles the Metal programs into the Mac's caches before a game needs them.
 # Steam's own steamrtarm64/fossilize_replay (client of 2026-12) cannot: it fails to parse the

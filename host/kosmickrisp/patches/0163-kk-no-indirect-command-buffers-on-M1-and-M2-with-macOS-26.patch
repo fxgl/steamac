@@ -1,0 +1,88 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: no indirect command buffers on M1 and M2 with macOS 26
+
+Metal writes to address 0 in AGX::VertexProgramVariant::finalize(), ending the
+process, here the VM, for some vertex shaders of pipelines that support indirect
+command buffers. 0160 makes every pipeline of a device with
+deviceGeneratedCommands support them. Seen with steamac 1.15.0 and 1.15.1 on an
+M1 Pro with macOS 26.6.2 and an M2 with 26.7.3 (STEAMAC-13C), both while
+Fossilize replayed a game's pipelines.
+
+It is not the crash of 0162: nothing is logged, and it is the vertex stage.
+AGX::ExecuteIndirectUniformABI::setProgramSharedRegisterCount() rejects the
+program and the constructor of its state returns before it allocates the buffer
+of the indirect state loader, which finalize() then copies the loader into. The
+shader is not known, and hundreds of others do not reproduce it on macOS 27.2.1.
+
+Without the encoder pipeline no pipeline supports indirect command buffers and
+generated draws keep one indirect draw per possible sequence, as tessellation
+and geometry shaders already do: the same image, slower where applications allow
+for many more draws than there are.
+
+Generated-by: LLM
+---
+diff --git a/docs/drivers/kosmickrisp/workarounds.rst b/docs/drivers/kosmickrisp/workarounds.rst
+index d5a9012..d218473 100644
+--- a/docs/drivers/kosmickrisp/workarounds.rst
++++ b/docs/drivers/kosmickrisp/workarounds.rst
+@@ -49,6 +49,23 @@ info on what was updated.
+ Workarounds
+ ===========
+ 
++KK_WORKAROUND_21
++----------------
++| macOS version: 26.6.2, 26.7.3
++| Metal ticket: Not reported
++| Metal ticket status:
++| CTS test failure: None. Any application that enables deviceGeneratedCommands (M1, M2)
++| Comments:
++
++On M1 and M2 Metal writes to address 0 in ``AGX::VertexProgramVariant::finalize`` for some
++vertex shaders of pipelines that support indirect command buffers, which ends the process:
++``AGX::ExecuteIndirectUniformABI::setProgramSharedRegisterCount`` rejects the program, and its
++state loader is then used without the buffer for it. Not reproduced on macOS 27. Worked around
++by not using indirect command buffers: generated draws take one indirect draw per sequence.
++
++| Log:
++| 2027-01-01: Workaround implemented
++
+ KK_WORKAROUND_20
+ ----------------
+ | macOS version: 27.2.1, 27.3.1, 27.4.0
+diff --git a/src/kosmickrisp/vulkan/kk_device_lib.c b/src/kosmickrisp/vulkan/kk_device_lib.c
+index c726db5..46b407c 100644
+--- a/src/kosmickrisp/vulkan/kk_device_lib.c
++++ b/src/kosmickrisp/vulkan/kk_device_lib.c
+@@ -163,7 +163,11 @@ VkResult
+ kk_device_init_lib(struct kk_device *dev)
+ {
+    VkResult result = build_precompiled_shaders(dev);
+-   if (result == VK_SUCCESS && dev->vk.enabled_features.deviceGeneratedCommands)
++
++   /* KK_WORKAROUND_21: without the encoder no pipeline supports indirect command
++    * buffers and generated draws take one indirect draw per sequence. */
++   if (result == VK_SUCCESS && dev->vk.enabled_features.deviceGeneratedCommands &&
++       (kk_device_physical(dev)->settings.disabled_workarounds & BITFIELD64_BIT(21)))
+       dev->dgc_encode_pipeline = build_dgc_encode_pipeline(dev);
+ 
+    return result;
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index e025087..6512a34 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1224,6 +1224,7 @@ kk_parse_environment_options(struct kk_physical_device *pdev)
+       settings->disabled_workarounds |= BITFIELD64_BIT(8);
+       settings->disabled_workarounds |= BITFIELD64_BIT(12);
+       settings->disabled_workarounds |= BITFIELD64_BIT(18);
++      settings->disabled_workarounds |= BITFIELD64_BIT(21);
+    }
+    /* M5 only workarounds */
+    if (pdev->info.gpu_apple_family >= 10) {
+@@ -1240,6 +1241,7 @@ kk_parse_environment_options(struct kk_physical_device *pdev)
+    if (pdev->info.gpu_apple_family >= 9) {
+       settings->disabled_workarounds |= BITFIELD64_BIT(19);
+       settings->disabled_workarounds |= BITFIELD64_BIT(20);
++      settings->disabled_workarounds |= BITFIELD64_BIT(21);
+    }
+ }
+ 
