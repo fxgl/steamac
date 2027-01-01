@@ -23,12 +23,17 @@
 //                 their rings busy creating pipelines while this thread binds VK_NULL_HANDLE:
 //                 the host must log the CS error for that command only, the busy rings
 //                 "... stopped: the context went fatal on another thread"
+//   null-*        (only when named; each kills the context on purpose) what a program does that
+//                 ignores a refused vkCreate*/vkAllocateMemory: a required handle is null. The
+//                 host must end this context ("... is null [context ...]"), not the VM, and
+//                 the program must abort, not wait for its fences forever
+//   unbound-view  (only when named) a view of an image that never got memory
 //
 // Host failure triggers: a fragment shader doing double-precision math (Metal has no double:
 // the MSL does not compile) and a compute workgroup of 2048 invocations (Metal's limit is 1024).
 //
 // Build (arm64 Linux): host/virglrenderer/test/build-guest-failures.sh
-// Run: guest_failures [TEST...]   (default: all but fatal-attribution, in this process)
+// Run: guest_failures [TEST...]   (default: all that do not kill the context, in this process)
 #define _GNU_SOURCE
 #include <stdbool.h>
 #include <pthread.h>
@@ -664,6 +669,104 @@ static void test_fatal_attribution(void)
         pthread_join(t[i], NULL);
 }
 
+static VkCommandBuffer begin_cmd(void)
+{
+    VkCommandBufferAllocateInfo ai = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = cmd_pool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount = 1,
+    };
+    VkCommandBuffer cmd;
+    CHECK(vkAllocateCommandBuffers(dev, &ai, &cmd));
+    VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    CHECK(vkBeginCommandBuffer(cmd, &bi));
+    return cmd;
+}
+
+static void view_of(VkImage image)
+{
+    VkImageViewCreateInfo vci = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
+    };
+    VkImageView view;
+    vkCreateImageView(dev, &vci, NULL, &view);
+}
+
+static VkBuffer small_buffer(void)
+{
+    VkBufferCreateInfo bci = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = 4096,
+        .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+    };
+    VkBuffer buffer;
+    CHECK(vkCreateBuffer(dev, &bci, NULL, &buffer));
+    return buffer;
+}
+
+static void test_null_image_view(void)
+{
+    view_of(VK_NULL_HANDLE);
+}
+
+static void test_null_buffer_view(void)
+{
+    VkBufferViewCreateInfo ci = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .range = VK_WHOLE_SIZE,
+    };
+    VkBufferView view;
+    vkCreateBufferView(dev, &ci, NULL, &view);
+}
+
+static void test_null_bind(void)
+{
+    vkBindBufferMemory(dev, small_buffer(), VK_NULL_HANDLE, 0);
+}
+
+static void test_null_copy(void)
+{
+    VkCommandBuffer cmd = begin_cmd();
+    const VkBufferCopy region = { 0, 0, 4096 };
+    vkCmdCopyBuffer(cmd, small_buffer(), VK_NULL_HANDLE, 1, &region);
+    vkEndCommandBuffer(cmd); // sends the commands
+}
+
+static void test_null_upload(void)
+{
+    VkCommandBuffer cmd = begin_cmd();
+    const VkBufferImageCopy region = {
+        .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+        .imageExtent = { 16, 16, 1 },
+    };
+    vkCmdCopyBufferToImage(cmd, small_buffer(), VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL, 1,
+                           &region);
+    vkEndCommandBuffer(cmd); // sends the commands
+}
+
+static void test_unbound_view(void)
+{
+    VkImageCreateInfo ici = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = { 64, 64, 1 },
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+    };
+    VkImage image;
+    CHECK(vkCreateImage(dev, &ici, NULL, &image));
+    view_of(image);
+}
+
 static const struct {
     const char *name;
     void (*run)(void);
@@ -677,6 +780,12 @@ static const struct {
     { "mem-huge", test_mem_huge, false },
     { "image-buffer", test_image_buffer, false },
     { "fatal-attribution", test_fatal_attribution, true },
+    { "null-image-view", test_null_image_view, true },
+    { "null-buffer-view", test_null_buffer_view, true },
+    { "null-bind", test_null_bind, true },
+    { "null-copy", test_null_copy, true },
+    { "null-upload", test_null_upload, true },
+    { "unbound-view", test_unbound_view, true },
 };
 
 int main(int argc, char **argv)

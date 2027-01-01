@@ -2,12 +2,17 @@
 //! Charge its streaming reads to a separate memory cgroup before it brings a
 //! multi-GiB archive into the guest page cache. Keep Steam's stop/restart semantics:
 //! the worker and any children it forks stay under the same delegated unit.
+//!
+//! For a game that runs with Proton, Steam also replays the archive of its Linux version, whose
+//! pipelines Proton never asks for, and holds the game's start back until it is done or skipped.
+//! That is over a million pipelines for some games (BeamNG.drive), days of work here. Such a
+//! replay is ended; Steam then goes on with the Proton archives and starts the game.
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::fd::FromRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 // Watch the executable, not every file opened by Steam. During installation or
@@ -45,10 +50,48 @@ fn watch(exe: &Path) -> io::Result<File> {
     }
 }
 
+/// The title whose Linux version's archive a master replayer was given:
+/// ".../shadercache/<appid>/fozpipelinesv6/steam_pipeline_cache.foz", and that directory.
+fn linux_archive(cmdline: &[u8]) -> Option<(u32, PathBuf)> {
+    let args: Vec<&[u8]> = cmdline.split(|&b| b == 0).collect();
+    if !args.contains(&b"--master-process".as_slice()) {
+        return None;
+    }
+    let dir = Path::new(std::str::from_utf8(args.get(1)?).ok()?.strip_suffix("/steam_pipeline_cache.foz")?);
+    let appid = dir.strip_prefix(dir.parent()?.parent()?).ok()?.to_str()?.strip_suffix("/fozpipelinesv6")?;
+    Some((appid.parse().ok()?, dir.to_path_buf()))
+}
+
+/// Steam starts the title with Proton: it is mapped to a tool other than a Linux runtime, and the
+/// archives recorded with Proton were downloaded ("steamapprun_pipeline_cache.<hash>/").
+fn runs_with_proton(config: &str, appid: u32, dir: &Path) -> bool {
+    let proton = crate::appname::compat_tool(config, appid)
+        .is_some_and(|tool| !tool.is_empty() && !tool.to_ascii_lowercase().contains("linuxruntime"));
+    proton && fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|entry| {
+        entry.file_name().to_string_lossy().starts_with("steamapprun_pipeline_cache.")
+            && entry.path().join("steam_pipeline_cache.foz").exists()
+    }))
+}
+
+fn useless(pid: &str) -> bool {
+    let Some((appid, dir)) = fs::read(format!("/proc/{pid}/cmdline")).ok().and_then(|c| linux_archive(&c)) else {
+        return false;
+    };
+    fs::read_to_string(crate::appname::steam_root().join("config/config.vdf"))
+        .is_ok_and(|config| runs_with_proton(&config, appid, &dir))
+}
+
 fn move_replayers(unit: &Path, exe: &Path) -> io::Result<()> {
     for pid in fs::read_to_string(unit.join("client/cgroup.procs"))?.lines() {
         // Never select by comm (truncated to 15 bytes), command line or app id.
         if !fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|path| path == exe) {
+            continue;
+        }
+        if useless(pid) {
+            eprintln!("fx-progress: ending Steam's replay of a Linux version's shaders for a Proton game");
+            if let Ok(pid) = pid.parse() {
+                unsafe { libc::kill(pid, libc::SIGTERM) };
+            }
             continue;
         }
         if let Err(e) = fs::write(unit.join("replay/cgroup.procs"), pid) {
@@ -83,5 +126,44 @@ pub fn run() -> io::Result<()> {
             std::thread::sleep(Duration::from_millis(ms));
             move_replayers(&unit, &exe)?;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONFIG: &str = r#""InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" {
+        "284160" { "name" "proton-stable" "config" "" "priority" "250" }
+        "570" { "name" "SteamLinuxRuntime_sniper" "config" "" "priority" "250" }
+    } "284161" { "name" "not a mapping" } } } } }"#;
+
+    fn cmdline(archive: &str, master: &str) -> Vec<u8> {
+        ["fossilize_replay", archive, master, "--quiet-slave", ""].join("\0").into_bytes()
+    }
+
+    #[test]
+    fn the_archive_of_a_linux_version_is_recognized() {
+        let dir = "/home/steamos/.local/share/Steam/steamapps/shadercache/284160/fozpipelinesv6";
+        let archive = format!("{dir}/steam_pipeline_cache.foz");
+        assert_eq!(linux_archive(&cmdline(&archive, "--master-process")), Some((284160, PathBuf::from(dir))));
+        assert_eq!(linux_archive(&cmdline(&archive, "--slave-process")), None);
+        let own = format!("{dir}/steamapprun_pipeline_cache.eb3c3503f5dca012/steam_pipeline_cache.foz");
+        assert_eq!(linux_archive(&cmdline(&own, "--master-process")), None);
+        assert_eq!(linux_archive(b""), None);
+    }
+
+    #[test]
+    fn it_is_only_useless_to_a_game_that_runs_with_proton() {
+        let dir = std::env::temp_dir().join(format!("fx-replay-{}", std::process::id()));
+        let bucket = dir.join("steamapprun_pipeline_cache.eb3c3503f5dca012");
+        fs::create_dir_all(&bucket).unwrap();
+        assert!(!runs_with_proton(CONFIG, 284160, &dir)); // not downloaded
+        fs::write(bucket.join("steam_pipeline_cache.foz"), "").unwrap();
+        assert!(runs_with_proton(CONFIG, 284160, &dir));
+        assert!(!runs_with_proton(CONFIG, 570, &dir)); // back to the Linux version
+        assert!(!runs_with_proton(CONFIG, 730, &dir)); // never mapped
+        assert!(!runs_with_proton(CONFIG, 284161, &dir));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

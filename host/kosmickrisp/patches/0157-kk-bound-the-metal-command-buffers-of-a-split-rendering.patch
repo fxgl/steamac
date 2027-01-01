@@ -1,0 +1,35 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: bound the Metal command buffers of a split rendering
+
+Past the first 32 Metal command buffers of a recording, a rendering
+only starts another once 8 of its render encoders were split for
+pre_gfx work. The count was never reset: from then on each of its render
+encoders started one. Foundation recorded 9,257, with 113 GB of
+allocator storage (STEAMAC-P4).
+
+Reset the count with each Metal command buffer started.
+
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -476,6 +476,7 @@
+       return;
+ 
+    mtl_command_allocator *allocator = cmd->metal.pre_gfx.allocator;
++   cmd->state.gfx.render.pre_gfx_splits = 0;
+    cmd->metal.pre_gfx.allocator = cmd->metal.allocator;
+    cmd->metal.pre_gfx.cmd_buf = cmd->metal.cmd_buf;
+    cmd->metal.pre_gfx.encoder_count = cmd->metal.encoder_count;
+@@ -562,7 +563,10 @@
+  * them into one command buffer, 77 GB. Past the first
+  * KK_PRE_GFX_CMD_BUFS Metal command buffers of a recording, a rendering only
+  * starts one once pre_gfx work ended KK_PRE_GFX_SPLITS of its render encoders:
+- * by then the splits cost what the Metal command buffer would have. */
++ * by then the splits cost what the Metal command buffer would have. Each one
++ * takes as many again: a rendering that something else keeps splitting too,
++ * e.g. a texture barrier before each draw, started one per render encoder
++ * (STEAMAC-P4, Foundation: 9,257 of them, 113 GB). */
+ #define KK_PRE_GFX_CMD_BUFS 32u
+ #define KK_PRE_GFX_SPLITS   8u
+ 

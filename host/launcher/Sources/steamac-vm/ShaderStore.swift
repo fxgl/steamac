@@ -5,7 +5,7 @@ import Foundation
 /// compiled shaders of every graphics path in one place, one budget (Settings > Shaders), evicted
 /// by last use. Opened in the VM process before the Vulkan drivers start: they find its C functions
 /// with dlsym(RTLD_DEFAULT, ...) and keep their own caches when it is missing or not open. The game
-/// in focus is reported so its entries are counted to it.
+/// in focus, or else the one compiled ahead, is reported so its entries are counted to it.
 ///
 /// STEAMAC_SHADER_STORE_DIR replaces the directory (A/B runs, tests); the default is
 /// ~/Library/Caches/<defaults domain>/shader-store, so a separate STEAMAC_DEFAULTS_DOMAIN gets a
@@ -82,15 +82,24 @@ enum ShaderStore {
         removeLegacyMesaCache(settings: settings)
     }
 
-    static func setApp(_ appid: Int?) {
+    /// The game on screen, nil for Steam itself. Main thread only, as `compiledAhead`.
+    static var focusedApp: Int? { didSet { if focusedApp != oldValue { setApp() } } }
+    /// The game whose shaders SteamOS compiles ahead of it (ShaderCompileMonitor): that goes on while
+    /// Steam is on screen, and the shaders are the game's. The game on screen comes first.
+    static var compiledAhead: Int? { didSet { if compiledAhead != oldValue { setApp() } } }
+
+    private static func setApp() {
         guard isOpen else { return }
-        symbol("steamac_store_set_app", SetAppFn.self)?(UInt32(clamping: appid ?? 0))
+        symbol("steamac_store_set_app", SetAppFn.self)?(UInt32(clamping: focusedApp ?? compiledAhead ?? 0))
     }
 
     static func setBudget(gib: Int) {
         guard isOpen else { return }
         symbol("steamac_store_set_budget", SetBudgetFn.self)?(UInt64(max(1, gib)) << 30)
     }
+
+    /// After a successful `clear`, on the main queue.
+    static var onCleared: ((_ app: Int?) -> Void)?
 
     /// nil clears everything. App 0 owns shaders last used outside a game.
     static func clear(app: Int?) -> Bool {
@@ -103,6 +112,7 @@ enum ShaderStore {
         }
         let scope = app.map { "shaders for app \($0)" } ?? "all shaders"
         log("shader store: \(ok ? "cleared" : "failed to clear") \(scope)")
+        if ok { DispatchQueue.main.async { onCleared?(app) } }
         return ok
     }
 
