@@ -59,6 +59,7 @@ impl Games {
                 true
             } else {
                 port.send(&format!("game-exit {appid}"));
+                crate::fexcache::after_exit(&self.steam_root, *appid);
                 false
             }
         });

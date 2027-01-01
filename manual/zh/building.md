@@ -68,31 +68,25 @@ Rust 工具链和经过验证的客户机 Mesa 和 Neptune 产物。构建 initr
 新特效首次出现时的卡顿来自 Metal 着色器编译（每管线约 50–100 ms）；Metal
 把结果缓存在磁盘上，之后不再卡，即使重启游戏或虚拟机（经 Venus 实测：新进程中每管线 102 ms → 0.95 ms）。
 
-虚拟机中 Steam Shader Pre-Caching 与“允许 Vulkan 着色器后台处理”（设置 → 下载）
-默认开启。Proton 的转码过场视频靠预缓存而来：Steam
-按游戏下载（`steamapps/shadercache/<appid>/transcoded_video.foz`，如 Heroes of Might and
-Magic: Olden Era 836 MB、Diplomacy is Not an Option 3.8 GB），经
-`STEAM_COMPAT_TRANSCODED_MEDIA_PATH` 传给 Proton，由它播放 Proton 自身解不了的视频；
-关闭预缓存后这些视频只显示占位。DXVK 自身缓存（DXVK 2.7）在游戏的
-Wine prefix 中，两种情况都有效。代价：Steam 的 fossilize_replay 处理的每条管线都要由
-Mac 上 Metal 编译（约 70–100 ms），Steam 在游戏着色器更新后会重新处理全部游戏，
-启动器更新导致 MoltenVK 变化后也会全部重来（Venus 驱动身份是
-MoltenVK `pipelineCacheUUID` 的哈希）。
-后台处理在 Steam 空闲时完成大部；剩余部分在游戏启动时显示为“Processing Vulkan shaders”，可用
-**Skip** 跳过。关闭：Steam → 设置 → 下载 → Enable Shader Pre-caching（和/或 Allow
-background processing of Vulkan shaders）。
+虚拟机中 Steam Shader Pre-Caching（设置 → 下载）与原版 Steam 一样开启。它为 Proton 带来转码过场视频：
+Steam 按游戏下载（`steamapps/shadercache/<appid>/transcoded_video.foz`，如 Heroes of Might and
+Magic: Olden Era 836 MB、Diplomacy is Not an Option 3.8 GB），经 `STEAM_COMPAT_TRANSCODED_MEDIA_PATH`
+传给 Proton，由它播放 Proton 自身解不了的视频；关闭后这些视频只显示占位。它还带来其他玩家用 Proton
+记录的管线，由 `steam-shader-precache` 在后台编译：每个游戏一次，驱动变化后重来一次。
+DXVK 自身缓存（DXVK 2.7）在游戏的 Wine prefix 中，两种情况都有效。
+
+“允许 Vulkan 着色器后台处理”与原版 Steam 一样关闭。它编译游戏 Linux 版的存档，即使游戏通过 Proton 运行，
+并在此期间推迟游戏启动。这样的存档可能有一百多万条管线：在 Metal 上每条约 70–100 ms，需要数天。
+驱动变化后首次启动游戏时，Steam 仍会处理一次（“Processing Vulkan shaders”，可用 **Skip** 跳过）；
+对通过 Proton 运行的游戏，进度代理会立即结束它，游戏随即启动。
 
 在游戏模式下，SteamOS 为 Steam 和启动器的 Vulkan 着色器回放进程分别设置 1 GiB 的内存软阈值。
 超过阈值后系统开始回收内存，不限制 Steam 界面和游戏。处理大型存档可能需要更长时间。
 
-原生 Steam 保持后台处理关闭（`~/.local/share/Steam/config/config.vdf` 中没有
-`EnableShaderBackgroundProcessing` 即视为 0）。Steam 启动前，
-`/usr/lib/steamac/steam-shader-defaults`（`steam.service` 的 ExecStartPre）在
-`ShaderCacheManager` 段中尚无值时写入
-`"EnableShaderBackgroundProcessing" "1"`，每个 Steam 安装只写一次（标记 `config/steamac-shader-defaults`），因此在 Steam
-设置中的选择会被保留。
-启动器 1.4 把两项都关了（`"DisableShaderCache" "1"`、
-`"EnableShaderBackgroundProcessing" "0"`）；更新后首次启动 Steam 时，脚本一次性把两项改回开启，但仅当两处仍恰好是这两个值时。
+启动器 1.5 至 1.14.1 曾开启后台处理，启动器 1.4 曾关闭这两项设置。Steam 启动前，
+`/usr/lib/steamac/steam-shader-defaults`（`steam.service` 的 ExecStartPre）一次性撤销它们写入
+`~/.local/share/Steam/config/config.vdf` 中 `ShaderCacheManager` 的值（标记 `config/steamac-shader-defaults`）。
+其他值以及之后在 Steam 中的选择都会保留。
 
 游戏模式默认以虚拟显示器的原生分辨率渲染 Steam UI（包括 Retina），而不是 Steam 单独的
 1920 × 1080 UI 上限。Steam 启动前，`/usr/lib/steamac/steam-native-resolution` 在 `config.vdf`

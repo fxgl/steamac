@@ -1,0 +1,519 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] render-server: a waiting context does not block the guest
+
+A Venus guest that maps memory or signals a sync file sends
+vkWaitRingSeqnoMESA, which the context's server thread runs until the ring
+got there. A game creating pipelines keeps its ring busy for seconds.
+Meanwhile
+
+ - the thread held the renderer lock every context's commands, fences and
+   resources need;
+ - a blob request of that context queued behind the wait, and the VMM waits
+   for its reply on the thread that serves the whole guest;
+ - 30 more commands filled the socket, and the VMM waited to send.
+
+All of SteamOS froze for as long as the compile took (STEAMAC-8).
+
+Venus contexts no longer take the renderer lock, blobs are created on a
+channel with a thread of its own, and the socket holds 1 MiB. Memory that is
+not allocated yet is still created in order (guests without mesa 0009).
+
+Generated-by: LLM
+---
+--- a/server/render_context.c
++++ b/server/render_context.c
+@@ -214,7 +214,83 @@
+    return ok;
+ }
+ 
++static int
++render_context_resource_thread(void *arg)
++{
++   struct render_context *ctx = arg;
++
++   u_thread_setname("virgl-resource");
++
++   const uint32_t attached = 1;
++   if (!render_socket_send_reply(&ctx->resource_socket, &attached, sizeof(attached)))
++      return 0;
++
++   for (;;) {
++      /* The end of the context, nothing to log */
++      char next;
++      if (recv(ctx->resource_socket.fd, &next, 1, MSG_PEEK) == 0)
++         break;
++
++      union render_context_op_request req;
++      size_t size;
++      if (!render_socket_receive_request(&ctx->resource_socket, &req, sizeof(req), &size))
++         break;
++      if (req.header.op != RENDER_CONTEXT_OP_CREATE_RESOURCE ||
++          size != sizeof(req.create_resource)) {
++         render_log("resource channel: bad request (op %u)", req.header.op);
++         break;
++      }
++
++      const struct render_context_op_create_resource_request *create =
++         &req.create_resource;
++      struct render_context_op_create_resource_reply reply = {
++         .fd_type = VIRGL_RESOURCE_FD_INVALID,
++      };
++      int fd = -1;
++      bool ok = render_state_create_resource(ctx->ctx_id, create->res_id, create->blob_id,
++                                             create->blob_size, create->blob_flags,
++                                             &reply.fd_type, &fd, &reply.map_info,
++                                             &reply.vulkan_info, &reply.export_format);
++      if (ok) {
++         ok = render_socket_send_reply_with_fds(&ctx->resource_socket, &reply,
++                                                sizeof(reply), &fd, 1);
++         close(fd);
++      } else {
++         reply.fd_type = VIRGL_RESOURCE_FD_INVALID;
++         ok = render_socket_send_reply(&ctx->resource_socket, &reply, sizeof(reply));
++      }
++      if (!ok)
++         break;
++   }
++
++   return 0;
++}
++
+ static bool
++render_context_dispatch_attach_resource_socket(
++   struct render_context *ctx,
++   UNUSED const union render_context_op_request *request,
++   const int *fds,
++   int fd_count)
++{
++   if (fd_count != 1 || ctx->resource_thread_created) {
++      render_log("attach_resource_socket: %d fds, attached %d", fd_count,
++                 ctx->resource_thread_created);
++      return false;
++   }
++
++   render_socket_init(&ctx->resource_socket, fds[0]);
++   if (thrd_create(&ctx->resource_thread, render_context_resource_thread, ctx) !=
++       thrd_success) {
++      render_log("attach_resource_socket: thrd_create failed");
++      return false;
++   }
++   ctx->resource_thread_created = true;
++
++   return true;
++}
++
++static bool
+ render_context_dispatch_init(struct render_context *ctx,
+                              const union render_context_op_request *request,
+                              const int *fds,
+@@ -285,6 +361,7 @@
+       RENDER_CONTEXT_DISPATCH(SUBMIT_CMD, submit_cmd, 0),
+       RENDER_CONTEXT_DISPATCH(SUBMIT_FENCE, submit_fence, 0),
+       RENDER_CONTEXT_DISPATCH(ATTACH_FENCE_SOCKET, attach_fence_socket, 1),
++      RENDER_CONTEXT_DISPATCH(ATTACH_RESOURCE_SOCKET, attach_resource_socket, 1),
+ #undef RENDER_CONTEXT_DISPATCH
+    };
+ 
+@@ -351,6 +428,12 @@
+    if (ctx->fence_socket_fd >= 0)
+       close(ctx->fence_socket_fd);
+ 
++   if (ctx->resource_thread_created) {
++      shutdown(ctx->resource_socket.fd, SHUT_RDWR);
++      thrd_join(ctx->resource_thread, NULL);
++      render_socket_fini(&ctx->resource_socket);
++   }
++
+    /* destroy the context first to join its sync threads and ring threads */
+    render_state_destroy_context(ctx->ctx_id);
+ 
+--- a/server/render_context.h
++++ b/server/render_context.h
+@@ -44,6 +44,12 @@
+    int fence_socket_fd;
+    thrd_t fence_thread;
+    bool fence_thread_created;
++
++   /* optional channel for creating resources
++    * (RENDER_CONTEXT_OP_ATTACH_RESOURCE_SOCKET), with a thread of its own */
++   struct render_socket resource_socket;
++   thrd_t resource_thread;
++   bool resource_thread_created;
+ };
+ 
+ struct render_context_args {
+--- a/server/render_protocol.h
++++ b/server/render_protocol.h
+@@ -40,6 +40,7 @@
+    RENDER_CONTEXT_OP_SUBMIT_CMD,
+    RENDER_CONTEXT_OP_SUBMIT_FENCE,
+    RENDER_CONTEXT_OP_ATTACH_FENCE_SOCKET,
++   RENDER_CONTEXT_OP_ATTACH_RESOURCE_SOCKET,
+ 
+    RENDER_CONTEXT_OP_COUNT,
+ };
+@@ -235,6 +236,24 @@
+  * ("everything before me was consumed") and must stay on the main socket.
+  */
+ struct render_context_op_attach_fence_socket_request {
++   struct render_context_op_header header;
++};
++
++/* Attach a side channel for creating resources.
++ *
++ * One fd follows: a socket like the context's own that only carries
++ * render_context_op_create_resource_request and its replies, served by a
++ * thread of its own.  The client waits for that reply on the thread that serves
++ * the whole guest, so it must not queue behind a command that waits for a ring.
++ *
++ * The server first sends a uint32_t of its own.  Until then the client keeps its
++ * copy of the fd open: macOS can shut down a socket that only a message in
++ * flight refers to, and the client would wait for a reply forever.
++ *
++ * A reply without an fd means "not now": the memory may not be allocated yet.
++ * The client then asks on the context's socket, behind the earlier commands.
++ */
++struct render_context_op_attach_resource_socket_request {
+    struct render_context_op_header header;
+ };
+ 
+@@ -248,6 +267,7 @@
+    struct render_context_op_submit_cmd_request submit_cmd;
+    struct render_context_op_submit_fence_request submit_fence;
+    struct render_context_op_attach_fence_socket_request attach_fence_socket;
++   struct render_context_op_attach_resource_socket_request attach_resource_socket;
+ };
+ 
+ #ifdef __APPLE__
+--- a/server/render_socket.c
++++ b/server/render_socket.c
+@@ -45,7 +45,17 @@
+    if (ret) {
+       render_log("failed to create socket pair");
+       return false;
++   }
++
++#ifdef __APPLE__
++   /* The default holds 8 KiB, some 30 commands: the client, which serves the whole
++    * guest, then waited for a context whose command waits for a ring. */
++   const int buffer_size = 1 << 20;
++   for (int i = 0; i < 2; i++) {
++      setsockopt(out_fds[i], SOL_SOCKET, SO_SNDBUF, &buffer_size, sizeof(buffer_size));
++      setsockopt(out_fds[i], SOL_SOCKET, SO_RCVBUF, &buffer_size, sizeof(buffer_size));
+    }
++#endif
+ 
+    return true;
+ }
+--- a/server/render_state.c
++++ b/server/render_state.c
+@@ -75,6 +75,11 @@
+    mtx_t *_state_mtx __attribute__((cleanup(render_state_unlock), unused)) =             \
+       render_state_lock(&state.state_mutex)
+ 
++/* A Venus context is only used by its own server threads, which are gone before it
++ * is destroyed, and by its ring threads, which never took this lock. Its commands
++ * can wait for one of its rings (vkWaitRingSeqnoMESA), so they must not take it
++ * either: while one game's ring compiled shaders, no other guest process could use
++ * the GPU. */
+ #define SCOPE_LOCK_RENDERER()                                                            \
+    mtx_t *_renderer_mtx __attribute__((cleanup(render_state_unlock), unused)) =          \
+       render_state_lock(&state.renderer_mutex)
+@@ -340,12 +345,13 @@
+    if (!ctx)
+       return false;
+ 
+-   SCOPE_LOCK_RENDERER();
+-   switch (ctx->backend) {
+ #ifdef ENABLE_VENUS
+-   case RENDER_BACKEND_VENUS:
++   if (ctx->backend == RENDER_BACKEND_VENUS)
+       return vkr_renderer_submit_cmd(ctx_id, cmd, size);
+ #endif
++
++   SCOPE_LOCK_RENDERER();
++   switch (ctx->backend) {
+ #ifdef ENABLE_NEPTUNE
+    case RENDER_BACKEND_NEPTUNE:
+       return npt_renderer_submit_cmd(ctx_id, cmd, size);
+@@ -365,12 +371,13 @@
+    if (!ctx)
+       return false;
+ 
+-   SCOPE_LOCK_RENDERER();
+-   switch (ctx->backend) {
+ #ifdef ENABLE_VENUS
+-   case RENDER_BACKEND_VENUS:
++   if (ctx->backend == RENDER_BACKEND_VENUS)
+       return vkr_renderer_submit_fence(ctx_id, flags, ring_idx, fence_id);
+ #endif
++
++   SCOPE_LOCK_RENDERER();
++   switch (ctx->backend) {
+ #ifdef ENABLE_NEPTUNE
+    case RENDER_BACKEND_NEPTUNE:
+       return npt_renderer_submit_fence(ctx_id, flags, ring_idx, fence_id);
+@@ -396,14 +403,15 @@
+    if (!ctx)
+       return false;
+ 
+-   SCOPE_LOCK_RENDERER();
+-   switch (ctx->backend) {
+ #ifdef ENABLE_VENUS
+-   case RENDER_BACKEND_VENUS:
++   if (ctx->backend == RENDER_BACKEND_VENUS)
+       return vkr_renderer_create_resource(ctx_id, res_id, blob_id, blob_size, blob_flags,
+                                           out_fd_type, out_res_fd, out_map_info,
+                                           out_vulkan_info);
+ #endif
++
++   SCOPE_LOCK_RENDERER();
++   switch (ctx->backend) {
+ #ifdef ENABLE_NEPTUNE
+    case RENDER_BACKEND_NEPTUNE:
+       return npt_renderer_create_resource(ctx_id, res_id, blob_id, blob_size,
+@@ -426,12 +434,13 @@
+    if (!ctx)
+       return false;
+ 
+-   SCOPE_LOCK_RENDERER();
+-   switch (ctx->backend) {
+ #ifdef ENABLE_VENUS
+-   case RENDER_BACKEND_VENUS:
++   if (ctx->backend == RENDER_BACKEND_VENUS)
+       return vkr_renderer_import_resource(ctx_id, res_id, fd_type, fd, size);
+ #endif
++
++   SCOPE_LOCK_RENDERER();
++   switch (ctx->backend) {
+ #ifdef ENABLE_NEPTUNE
+    case RENDER_BACKEND_NEPTUNE:
+       return npt_renderer_import_resource(ctx_id, res_id, fd_type, fd, size);
+@@ -448,13 +457,15 @@
+    if (!ctx)
+       return;
+ 
+-   SCOPE_LOCK_RENDERER();
+-   switch (ctx->backend) {
+ #ifdef ENABLE_VENUS
+-   case RENDER_BACKEND_VENUS:
++   if (ctx->backend == RENDER_BACKEND_VENUS) {
+       vkr_renderer_destroy_resource(ctx_id, res_id);
+-      break;
++      return;
++   }
+ #endif
++
++   SCOPE_LOCK_RENDERER();
++   switch (ctx->backend) {
+ #ifdef ENABLE_NEPTUNE
+    case RENDER_BACKEND_NEPTUNE:
+       npt_renderer_destroy_resource(ctx_id, res_id);
+--- a/src/proxy/proxy_context.c
++++ b/src/proxy/proxy_context.c
+@@ -477,6 +477,71 @@
+    (void)fd;
+    return 0;
+ #endif
++}
++
++static void
++proxy_context_resource_socket_attach(struct proxy_context *ctx)
++{
++   int fds[2];
++   if (!proxy_socket_pair(fds))
++      return;
++
++   const struct render_context_op_attach_resource_socket_request req = {
++      .header.op = RENDER_CONTEXT_OP_ATTACH_RESOURCE_SOCKET,
++   };
++   const bool ok =
++      proxy_socket_send_request_with_fds(&ctx->socket, &req, sizeof(req), &fds[1], 1);
++   if (ok) {
++      proxy_socket_init(&ctx->resource_socket, fds[0]);
++      ctx->resource_peer_fd = fds[1];
++   } else {
++      close(fds[0]);
++      close(fds[1]);
++   }
++}
++
++static void
++proxy_context_resource_socket_detach(struct proxy_context *ctx)
++{
++   if (ctx->resource_socket.fd >= 0)
++      proxy_socket_fini(&ctx->resource_socket);
++   ctx->resource_socket.fd = -1;
++   if (ctx->resource_peer_fd >= 0)
++      close(ctx->resource_peer_fd);
++   ctx->resource_peer_fd = -1;
++}
++
++/* Whether the server serves the channel. It says so when it has its end, right after
++ * it created the context. */
++static bool
++proxy_context_resource_socket_ready(struct proxy_context *ctx)
++{
++   if (ctx->resource_socket.fd < 0)
++      return false;
++   if (ctx->resource_peer_fd < 0)
++      return true;
++
++   struct pollfd poll_fds[2] = {
++      [0] = { .fd = ctx->resource_socket.fd, .events = POLLIN },
++      [1] = { .fd = ctx->socket.fd, .events = POLLHUP },
++   };
++   int ret;
++   do {
++      ret = poll(poll_fds, ARRAY_SIZE(poll_fds), 1000);
++   } while (ret < 0 && (errno == EINTR || errno == EAGAIN));
++   if (!ret)
++      return false; /* still busy: ask in order this time */
++
++   uint32_t attached;
++   if (ret < 0 || !(poll_fds[0].revents & POLLIN) ||
++       !proxy_socket_receive_reply(&ctx->resource_socket, &attached, sizeof(attached))) {
++      proxy_context_resource_socket_detach(ctx);
++      return false;
++   }
++
++   close(ctx->resource_peer_fd);
++   ctx->resource_peer_fd = -1;
++   return true;
+ }
+ 
+ static int
+@@ -500,15 +565,24 @@
+       .blob_size = blob_size,
+       .blob_flags = blob_flags,
+    };
+-   if (!proxy_socket_send_request(&ctx->socket, &req, sizeof(req))) {
++   struct render_context_op_create_resource_reply reply;
++   int reply_fd;
++   int reply_fd_count = 0;
++   if (proxy_context_resource_socket_ready(ctx) &&
++       (!proxy_socket_send_request(&ctx->resource_socket, &req, sizeof(req)) ||
++        !proxy_socket_receive_reply_with_fds(&ctx->resource_socket, &reply, sizeof(reply),
++                                             &reply_fd, 1, &reply_fd_count))) {
++      reply_fd_count = 0;
++      proxy_context_resource_socket_detach(ctx);
++   }
++
++   if (!reply_fd_count && !proxy_socket_send_request(&ctx->socket, &req, sizeof(req))) {
+       proxy_log("failed to get blob %" PRIu64, blob_id);
+       return -1;
+    }
+ 
+-   struct render_context_op_create_resource_reply reply;
+-   int reply_fd;
+-   int reply_fd_count;
+-   if (!proxy_socket_receive_reply_with_fds(&ctx->socket, &reply, sizeof(reply),
++   if (!reply_fd_count &&
++       !proxy_socket_receive_reply_with_fds(&ctx->socket, &reply, sizeof(reply),
+                                             &reply_fd, 1, &reply_fd_count)) {
+       proxy_log("failed to get reply of blob %" PRIu64, blob_id);
+       return -1;
+@@ -676,6 +750,7 @@
+ 
+    if (ctx->fence_socket_fd >= 0)
+       close(ctx->fence_socket_fd);
++   proxy_context_resource_socket_detach(ctx);
+ 
+    if (ctx->sync_thread.fence_eventfd >= 0) {
+       if (ctx->sync_thread.created) {
+@@ -843,6 +918,9 @@
+       return false;
+    }
+ 
++   if (ctx->capset_id == VIRTGPU_DRM_CAPSET_VENUS)
++      proxy_context_resource_socket_attach(ctx);
++
+    return true;
+ }
+ 
+@@ -875,6 +953,8 @@
+    proxy_socket_init(&ctx->socket, ctx_fd);
+    ctx->capset_id = capset_id;
+    ctx->fence_socket_fd = -1;
++   ctx->resource_socket.fd = -1;
++   ctx->resource_peer_fd = -1;
+    ctx->shmem.fd = -1;
+    mtx_init(&ctx->timeline_mutex, mtx_plain);
+    mtx_init(&ctx->free_fences_mutex, mtx_plain);
+--- a/src/proxy/proxy_context.h
++++ b/src/proxy/proxy_context.h
+@@ -41,6 +41,12 @@
+     * from the submit_fence caller thread. */
+    int fence_socket_fd;
+ 
++   /* Channel for creating resources (RENDER_CONTEXT_OP_ATTACH_RESOURCE_SOCKET), Venus
++    * only; fd -1 when there is none */
++   struct proxy_socket resource_socket;
++   /* our copy of the server's end until the server has its own, then -1 */
++   int resource_peer_fd;
++
+    /* this tracks resources early attached in get_blob */
+    struct hash_table *resource_table;
+ 
+--- a/src/venus/vkr_renderer.c
++++ b/src/venus/vkr_renderer.c
+@@ -15,10 +15,13 @@
+    const struct vkr_renderer_callbacks *cbs;
+ 
+    /* track the vkr_context */
++   mtx_t contexts_mutex;
+    struct list_head contexts;
+ };
+ 
+-struct vkr_renderer_state vkr_state;
++struct vkr_renderer_state vkr_state = {
++   .contexts_mutex = _MTX_INITIALIZER_NP,
++};
+ 
+ atomic_uint_fast64_t vkr_dispatch_count;
+ _Thread_local bool vkr_fatal_raised_here;
+@@ -108,12 +111,18 @@
+ static struct vkr_context *
+ vkr_renderer_lookup_context(uint32_t ctx_id)
+ {
++   struct vkr_context *found = NULL;
++
++   mtx_lock(&vkr_state.contexts_mutex);
+    list_for_each_entry (struct vkr_context, ctx, &vkr_state.contexts, head) {
+-      if (ctx->ctx_id == ctx_id)
+-         return ctx;
++      if (ctx->ctx_id == ctx_id) {
++         found = ctx;
++         break;
++      }
+    }
++   mtx_unlock(&vkr_state.contexts_mutex);
+ 
+-   return NULL;
++   return found;
+ }
+ 
+ bool
+@@ -140,7 +149,9 @@
+    if (!ctx)
+       return false;
+ 
++   mtx_lock(&vkr_state.contexts_mutex);
+    list_addtail(&ctx->head, &vkr_state.contexts);
++   mtx_unlock(&vkr_state.contexts_mutex);
+ 
+    return true;
+ }
+@@ -149,8 +160,11 @@
+ vkr_renderer_unlink_context(uint32_t ctx_id)
+ {
+    struct vkr_context *ctx = vkr_renderer_lookup_context(ctx_id);
+-   if (ctx)
++   if (ctx) {
++      mtx_lock(&vkr_state.contexts_mutex);
+       list_del(&ctx->head);
++      mtx_unlock(&vkr_state.contexts_mutex);
++   }
+    return ctx;
+ }
+ 

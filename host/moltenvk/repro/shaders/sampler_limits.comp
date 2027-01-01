@@ -1,0 +1,10 @@
+#version 450
+/* sampler_limits.c: one workgroup per sampler, each reads the level its LOD clamp selects */
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) uniform sampler2D tex[64];
+layout(set = 0, binding = 1) buffer B { float values[]; };
+layout(push_constant) uniform P { uint first; };
+void main()
+{
+	values[first + gl_WorkGroupID.x] = textureLod(tex[gl_WorkGroupID.x], vec2(0.5), 0.0).x;
+}

@@ -34,6 +34,9 @@
  *      of a recording may have one per render pass: at most 40 and 600 MB (1.7 GB with one each). Then 60 render
  *      passes of all cells: past those the unroll kernels end the render pass, up to 8 times in each. Every draw loads
  *      what the ones before it left, all colors must be right.
+ *   9. STEAMAC-P4 in Foundation: the same 600 draws in one render pass, a barrier before each that Metal can only have
+ *      between render encoders. Once 8 unrolls had split a rendering, every later render encoder of it took a Metal
+ *      command buffer of its own (9,257 of them, 113 GB): at most one per 8 splits now, 120 and 900 MB.
  * The GPU times come from the records.
  */
 #include <stdbool.h>
@@ -227,6 +230,35 @@ static void record_passes(VkCommandBuffer cmd, const struct target *t, VkBuffer 
 	CK(vkBeginCommandBuffer(cmd, &bi));
 	for (uint32_t i = 0; i < passes; i++)
 		draw_some_cells(cmd, t, 0, index_buf, VK_NULL_HANDLE, all ? 12 : i % 12, i > 0);
+	CK(vkEndCommandBuffer(cmd));
+}
+
+/* 9. `draws` indexed draws (the cells in turn) in one render pass, a texture barrier before each */
+static void record_barriers(VkCommandBuffer cmd, const struct target *t, VkBuffer index_buf, uint32_t draws)
+{
+	VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+		.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+	CK(vkBeginCommandBuffer(cmd, &bi));
+	VkRenderingAttachmentInfo att = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = t->view,
+		.imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+		.storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+	VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = { { 0, 0 }, { W, H } }, .layerCount = 1,
+		.colorAttachmentCount = 1, .pColorAttachments = &att };
+	vkCmdBeginRendering(cmd, &ri);
+	vkCmdBindIndexBuffer(cmd, index_buf, 0, VK_INDEX_TYPE_UINT16);
+	VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+		.dstAccessMask = VK_ACCESS_SHADER_READ_BIT };
+	for (uint32_t i = 0; i < draws; i++) {
+		uint32_t cell = i % 12, topo = cell_topology(cell);
+		if (cell == 7) /* cell 6's draw has both */
+			continue;
+		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+				     VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, NULL, 0, NULL);
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipes[topo]);
+		vkCmdPushConstants(cmd, pl, VK_SHADER_STAGE_VERTEX_BIT, 0, 4, &topo);
+		vkCmdDrawIndexed(cmd, topo == 2 ? 6 : 4, cell == 6 ? 2 : 1, topo == 2 ? 4 : 0, (int32_t)cell * 8, 0);
+	}
+	vkCmdEndRendering(cmd);
 	CK(vkEndCommandBuffer(cmd));
 }
 
@@ -455,8 +487,8 @@ static int child(const char *spv_dir)
 	VkCommandPool pool;
 	CK(vkCreateCommandPool(dev, &cpci, NULL, &pool));
 	VkCommandBufferAllocateInfo cbai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
-		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 9 };
-	VkCommandBuffer cmds[9];
+		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 10 };
+	VkCommandBuffer cmds[10];
 	CK(vkAllocateCommandBuffers(dev, &cbai, cmds));
 	int fails = 0;
 
@@ -548,6 +580,12 @@ static int child(const char *spv_dir)
 		CK(vkQueueWaitIdle(queue));
 		fails += check_cells(&targets[0], 0, all ? "60 render passes of all cells" : "600 render passes of one draw");
 	}
+	memset(targets[0].host, 0, targets[0].layout.offset + targets[0].layout.size);
+	record_barriers(cmds[9], &targets[0], index_buf, GAME_PASSES);
+	si.pCommandBuffers = &cmds[9];
+	CK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
+	CK(vkQueueWaitIdle(queue));
+	fails += check_cells(&targets[0], 0, "600 draws with barriers in one render pass");
 	fflush(stdout);
 	/* KosmicKrisp logs the records when the command buffers' feedback comes, the device's destruction waits for it */
 	vkDestroyDevice(dev, NULL);
@@ -573,17 +611,22 @@ int main(int argc, char **argv)
 	char line[4096], records[6][4096] = { "", "", "", "", "", "" };
 	unsigned count = 0;
 	bool unroll_logged = false;
-	unsigned long long storage = 0;
-	unsigned metal_buffers = 0;
+	unsigned long long storage = 0, storage_last = 0;
+	unsigned metal_buffers = 0, metal_buffers_last = 0;
 	while (f && fgets(line, sizeof(line), f)) {
 		/* KK 0138: command buffer B's largest unrolled draw, whose size no other line has */
 		if (strstr(line, "kk: unrolled draws=") && strstr(line, "largest direct indices=120 instances=1 prim=4 "))
 			unroll_logged = true;
 		const char *passes = strstr(line, "kk: command storage before=end-recording"), *bytes, *pre, *metal;
-		if (passes && strstr(line, " render=600 ") && (bytes = strstr(line, " bytes=")) &&
-		    (pre = strstr(line, " pre-bytes=")) && (metal = strstr(line, " metal-buffers="))) {
-			storage = strtoull(bytes + 7, NULL, 10) + strtoull(pre + 11, NULL, 10);
-			metal_buffers = strtoul(metal + 15, NULL, 10);
+		if (passes && (bytes = strstr(line, " bytes=")) && (pre = strstr(line, " pre-bytes=")) &&
+		    (metal = strstr(line, " metal-buffers="))) {
+			/* the last recording is 9. */
+			storage_last = strtoull(bytes + 7, NULL, 10) + strtoull(pre + 11, NULL, 10);
+			metal_buffers_last = strtoul(metal + 15, NULL, 10);
+			if (strstr(line, " render=600 ")) {
+				storage = storage_last;
+				metal_buffers = metal_buffers_last;
+			}
 		}
 		if (strstr(line, "kk: command buffer") && strstr(line, "of provoking_last") && strstr(line, "draws") &&
 		    count < 6) {
@@ -627,6 +670,10 @@ int main(int argc, char **argv)
 	bool bounded = metal_buffers > 0 && metal_buffers <= 40 && storage <= 600ull * 1000 * 1000;
 	printf("%-4s 600 render passes with an unroll each: %u Metal command buffers, %llu MB of command storage\n",
 	       bounded ? "OK" : "FAIL", metal_buffers, storage / 1000000);
+	fails += !bounded;
+	bounded = metal_buffers_last > 0 && metal_buffers_last <= 120 && storage_last <= 900ull * 1000 * 1000;
+	printf("%-4s 600 draws with barriers in one render pass: %u Metal command buffers, %llu MB of command storage\n",
+	       bounded ? "OK" : "FAIL", metal_buffers_last, storage_last / 1000000);
 	fails += !bounded;
 	if (fails) { printf("provoking_last: %d failure(s)\n", fails); return 1; }
 	return 0;

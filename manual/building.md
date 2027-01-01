@@ -76,32 +76,29 @@ Stutters when a new effect first appears come from Metal shader compilation (~50
 pipeline); Metal caches the result on disk, so the effect does not stutter again, even after
 restarting the game or VM (measured via Venus: 102 ms → 0.95 ms per pipeline in a new process).
 
-Steam Shader Pre-Caching and “Allow background processing of Vulkan shaders” (Settings → Downloads)
-are on by default in the VM. Pre-caching is what brings Proton the transcoded cutscene videos: Steam
-downloads them per game (`steamapps/shadercache/<appid>/transcoded_video.foz`, e.g. 836 MB for
-Heroes of Might and Magic: Olden Era, 3.8 GB for Diplomacy is Not an Option) and passes
-`STEAM_COMPAT_TRANSCODED_MEDIA_PATH` to Proton, which plays them for videos it cannot decode itself;
-with pre-caching off those videos show a placeholder. DXVK's own cache (DXVK 2.7) lives in the game's
-Wine prefix and works either way. The cost: every pipeline Steam's fossilize_replay processes is
-compiled by Metal on the Mac (~70–100 ms), and Steam processes again after its shader updates for a
-game and, for every game, after a launcher update that changes MoltenVK (the Venus driver identity is
-a hash of MoltenVK's `pipelineCacheUUID`). Background processing does most of that while Steam is
-idle; what is left shows as “Processing Vulkan shaders” when a game starts and can be skipped with
-**Skip**. To turn it off: Steam → Settings → Downloads → Enable Shader Pre-caching (and/or Allow
-background processing of Vulkan shaders).
+Steam Shader Pre-Caching (Settings → Downloads) is on in the VM, as in stock Steam. It brings Proton
+the transcoded cutscene videos: Steam downloads them per game
+(`steamapps/shadercache/<appid>/transcoded_video.foz`, e.g. 836 MB for Heroes of Might and Magic:
+Olden Era, 3.8 GB for Diplomacy is Not an Option) and passes `STEAM_COMPAT_TRANSCODED_MEDIA_PATH` to
+Proton, which plays them for videos it cannot decode itself; with pre-caching off those videos show a
+placeholder. It also brings the pipelines other players recorded with Proton, which
+`steam-shader-precache` compiles in the background: once per game, and again after a driver change.
+DXVK's own cache (DXVK 2.7) lives in the game's Wine prefix and works either way.
+
+“Allow background processing of Vulkan shaders” is off, also as in stock Steam. It compiles the archive
+of a game's Linux version, even for a game that runs with Proton, and delays the game's start meanwhile.
+Such an archive can have more than a million pipelines: days of work at ~70–100 ms each on Metal.
+Steam still offers it once when a game starts after a driver change (“Processing Vulkan shaders”, **Skip**);
+for a game that runs with Proton the progress agent ends that at once and the game starts.
 
 In Gaming Mode, SteamOS starts reclaiming memory above 1 GiB for Steam's Vulkan shader
 replayer and separately above 1 GiB for the launcher's replayer. These are soft thresholds,
 not limits on Steam or games. Large archives can take longer to process.
 
-Stock Steam keeps background processing off (`EnableShaderBackgroundProcessing` absent from
-`~/.local/share/Steam/config/config.vdf` reads as 0). Before Steam starts,
-`/usr/lib/steamac/steam-shader-defaults` (ExecStartPre of `steam.service`) writes
-`"EnableShaderBackgroundProcessing" "1"` to the `ShaderCacheManager` block if there is no value yet,
-once per Steam installation (marker `config/steamac-shader-defaults`), so a choice made in Steam's
-settings stays. Launcher 1.4 shipped both settings off (`"DisableShaderCache" "1"`,
-`"EnableShaderBackgroundProcessing" "0"`); on the first Steam start after updating, the script turns
-both back on once, but only if both are still exactly those values.
+Launchers 1.5 to 1.14.1 turned background processing on, launcher 1.4 turned both settings off. Before
+Steam starts, `/usr/lib/steamac/steam-shader-defaults` (ExecStartPre of `steam.service`) takes back what
+they wrote to `ShaderCacheManager` in `~/.local/share/Steam/config/config.vdf`, once (marker
+`config/steamac-shader-defaults`). Other values, and later choices in Steam, stay.
 
 Gaming Mode defaults the Steam UI to the virtual display's native resolution, including Retina,
 instead of Steam's separate 1920 × 1080 UI cap. Before Steam starts,

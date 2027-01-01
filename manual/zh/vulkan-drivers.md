@@ -86,6 +86,8 @@ DXMT 的 winemetal 调用通过 virtio-gpu 到达 **Mac 上虚拟机进程内部
 D3D12（vkd3d-proton）和原生 Vulkan 仍走 Venus；此路径**仅支持 D3D11/D3D10**，不支持 D3D9。
 DXMT 仍有兼容性缺口，包括**不支持流输出（stream output）**；首次启动会编译着色器并可能卡顿，
 不能假定 Steam 的 Vulkan 着色器缓存覆盖 Metal。
+有 Linux 版的游戏仍使用 Linux 版；但若 Valve 自己在 ARM 上的测试判定该版本不受支持，而 Steam Deck 用 Proton 运行该游戏
+（`appinfo.vdf`，如 BeamNG.drive），则使用该 Proton。
 
 **安全：开启期间，客户机程序可以以您的用户权限在 Mac 上执行代码。**
 进程内执行器与 DXMT 使用宿主原始地址的协议并不是虚拟机安全边界。

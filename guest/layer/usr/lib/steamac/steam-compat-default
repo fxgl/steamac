@@ -1,5 +1,12 @@
 #!/usr/bin/python3
-"""Apply a Steam profile's engine to installed Windows-only games before Steam starts.
+"""Give games the compatibility tool they need before Steam starts.
+
+A game with a Linux and a Windows version gets Proton where Valve's own tests say so: the Linux version
+is unsupported on its ARM machine, the Steam Frame, which Steam takes this one for (and starts that
+version all the same), and the Steam Deck runs the game with Proton. This is for every game of the
+account, before it is installed: Steam downloads the version its tool needs.
+
+Installed Windows-only games get their profile's engine.
 
 The boot must authorize the engine and its tool must be ready. Per-game choices
 override the profile default; Vulkan uses Steam's own selection. DXMT prefers
@@ -115,8 +122,9 @@ def installed_apps(steam):
     return {path[3] for path in values if len(path) == 4 and path[0] == "libraryfolders" and path[2] == "apps"}
 
 
-def read_appinfo(path, wanted):
-    """appid -> its appinfo KV (nested dicts, lowercase keys) for the appids in `wanted`.
+def read_appinfo(path, wanted, words=()):
+    """appid -> its appinfo KV (nested dicts, lowercase keys) for the appids in `wanted` (None: all)
+    whose entry has every one of `words`.
 
     appcache/appinfo.vdf: magic 0x07564428 (v28, keys inline) or 0x07564429 (v29, keys index a string
     table at the offset after the header); per app: appid, size, then size bytes (state, last updated,
@@ -171,9 +179,29 @@ def read_appinfo(path, wanted):
         if appid == 0:
             return found
         size, = struct.unpack_from("<I", data, pos + 4)
-        if str(appid) in wanted:
+        if (wanted is None or str(appid) in wanted) and all(data.find(word, pos, pos + 8 + size) >= 0 for word in words):
             found[str(appid)], _ = kv(pos + 8 + 60)
         pos += 8 + size
+
+
+def failed_linux_versions(steam):
+    """Appid -> the Deck's Proton, for the games whose Linux version failed Valve's test on ARM."""
+    info = steam / "appcache/appinfo.vdf"
+    if not info.exists():
+        return {}
+    chosen = {}
+    for appid, kv in read_appinfo(info, None, (b"UnsupportedGraphicsPerformance",)).items():
+        common = kv.get("appinfo", {}).get("common", {})
+        systems = {os_name.strip() for os_name in str(common.get("oslist", "")).lower().split(",")}
+        frame, deck = (common.get(f"steam_{device}_compatibility", {}) for device in ("frame", "deck"))
+        runtime = str(deck.get("configuration", {}).get("recommended_runtime", ""))
+        if (str(common.get("type", "")).lower() in GAME_TYPES and {"windows", "linux"} <= systems
+                and frame.get("configuration", {}).get("recommended_runtime") == "native"
+                and any(str(test.get("token", "")).endswith("_UnsupportedGraphicsPerformance")
+                        for test in frame.get("tests", {}).values())
+                and runtime.startswith("proton")):
+            chosen[appid] = runtime
+    return chosen
 
 
 def windows_games(steam, candidates):
@@ -240,8 +268,9 @@ def desired_mappings(steam):
     words = shlex.split(cmdline.read_text())
     can_dxmt = "steamac.gfx=dxmt" in words
     can_gptk = "steamac.gptk=1" in words
+    chosen = failed_linux_versions(steam)
     if not (can_dxmt or can_gptk):
-        return {}
+        return chosen
 
     default, overrides = profile_engines()
     engines = set(overrides.values())
@@ -258,11 +287,11 @@ def desired_mappings(steam):
             else:
                 log("no " + label + " compatibility tool available; selected games stay on Steam's default tool")
     if not tools:
-        return {}
+        return chosen
 
     candidates = None if default in tools else {appid for appid, engine in overrides.items() if engine in tools}
-    return {appid: tools[engine] for appid in windows_games(steam, candidates)
-            if (engine := overrides.get(appid, default)) in tools}
+    return chosen | {appid: tools[engine] for appid in windows_games(steam, candidates)
+                     if (engine := overrides.get(appid, default)) in tools}
 
 
 def main():

@@ -93,8 +93,15 @@ def appinfo_v29(apps):
         return out + b"\x08"
 
     body = b""
-    for appid, (kind, oslist) in apps.items():
-        data = kv({"appinfo": {"appid": int(appid), "common": {"name": "x", "type": kind, "oslist": oslist}}})
+    for appid, (kind, oslist, *tested) in apps.items():
+        common = {"name": "x", "type": kind, "oslist": oslist}
+        if tested:
+            deck, frame, result = tested
+            common["steam_deck_compatibility"] = {"configuration": {"recommended_runtime": deck}}
+            common["steam_frame_compatibility"] = {
+                "tests": {"0": {"display": 4, "token": "#SteamFrame_TestResult_" + result}},
+                "configuration": {"recommended_runtime": frame}}
+        data = kv({"appinfo": {"appid": int(appid), "common": common}})
         entry = struct.pack("<IIQ", 2, 0, 0) + b"\0" * 20 + struct.pack("<I", 1) + b"\0" * 20 + data
         body += struct.pack("<II", int(appid), len(entry)) + entry
     body += struct.pack("<I", 0)
@@ -179,6 +186,25 @@ class CompatDefaultTests(unittest.TestCase):
         self.run_mode("vulkan")
         self.assertEqual(self.mapped(), {})
         self.assertFalse(self.marker.exists())
+
+    def test_a_linux_version_that_failed_valves_arm_test_is_not_used(self):
+        failed, fine = "UnsupportedGraphicsPerformance", "DefaultConfigurationIsPerformant"
+        (self.steam / "appcache/appinfo.vdf").write_bytes(appinfo_v29({
+            "284160": ("Game", "windows,linux", "proton-stable", "native", failed),  # not installed
+            "1942280": ("Game", "windows,linux", "proton-stable", "native", fine),
+            "730": ("Game", "windows,linux", "native", "native", failed),            # nothing better known
+            "400": ("Game", "windows,linux", "proton-stable", "proton-stable", failed),
+            "570": ("Game", "windows,linux"),                                        # not tested
+            "12120": ("Game", "windows", "proton-stable", "native", failed),
+            "1": ("Tool", "windows,linux", "proton-stable", "native", failed)}))
+        self.write(CONFIG % "")
+        for mode in ("vulkan", "dxmt", "vulkan"):
+            self.run_mode(mode)
+            self.assertEqual({appid: fields["name"] for appid, fields in self.mapped().items()},
+                             {"284160": "proton-stable"})
+        self.set_tool("284160", "proton_9")  # the user's own choice
+        self.run_mode("vulkan")
+        self.assertEqual(self.mapped()["284160"]["name"], "proton_9")
 
     def test_never_the_wildcard(self):
         self.write(CONFIG % "")
