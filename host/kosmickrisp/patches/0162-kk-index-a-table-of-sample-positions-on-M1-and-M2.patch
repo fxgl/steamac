@@ -1,0 +1,130 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: index a table of sample positions on M1 and M2
+
+Metal's compiler on M1 and M2 crashes the process, here the VM, when a pipeline
+that supports indirect command buffers passes get_sample_position() of a
+variable sample id to interpolate_at_offset():
+
+  AGX: second-level indirections not handled in EI uniform ABI
+  AGX::FragmentProgramVariantESLState::finalize(), write to address 0
+
+0161 reads every sample-rate input that way, and 0160 makes the pipelines of
+devices with deviceGeneratedCommands support indirect command buffers, so
+steamac 1.15.0 crashed on M1 and M2, for some before Steam was up
+(STEAMAC-13C, KG). An application's own interpolateAtOffset(gl_SamplePosition)
+did it with 0160 alone.
+
+Constant ids are fine, so the position comes from a table of them. Arithmetic
+on the position does not help, and a switch or selects over constant ids do not
+compile. Shaders that do not read a sample position stay the same.
+
+Generated-by: LLM
+---
+diff --git a/docs/drivers/kosmickrisp/workarounds.rst b/docs/drivers/kosmickrisp/workarounds.rst
+index f9f1c27a..d5a9012d 100644
+--- a/docs/drivers/kosmickrisp/workarounds.rst
++++ b/docs/drivers/kosmickrisp/workarounds.rst
+@@ -49,6 +49,24 @@ info on what was updated.
+ Workarounds
+ ===========
+ 
++KK_WORKAROUND_20
++----------------
++| macOS version: 27.2.1, 27.3.1, 27.4.0
++| Metal ticket: Not reported
++| Metal ticket status:
++| CTS test failure: None. Any application that enables deviceGeneratedCommands (M1, M2)
++| Comments:
++
++On M1 and M2 Metal's compiler crashes the process in
++``AGX::FragmentProgramVariantESLState::finalize`` when a pipeline that supports indirect
++command buffers passes ``get_sample_position`` of a sample id that is not a constant to
++``interpolate_at_offset``, after ``AGX: second-level indirections not handled in EI uniform
++ABI``. Arithmetic on the position does not help. Worked around by indexing a table of the
++positions of constant ids. A ``switch`` or a chain of selects over them fails to compile.
++
++| Log:
++| 2027-01-01: Workaround implemented
++
+ KK_WORKAROUND_19
+ ----------------
+ | macOS version: 27.3.1
+diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
+index ab0117e8..5ff2513b 100644
+--- a/src/kosmickrisp/compiler/nir_to_msl.c
++++ b/src/kosmickrisp/compiler/nir_to_msl.c
+@@ -1201,6 +1201,27 @@ memory_modes_to_msl(struct nir_to_msl_ctx *ctx, nir_variable_mode modes)
+       P(ctx, "mem_flags::mem_none");
+ }
+ 
++/* The position of the sample id, or of the current one if id is NULL. */
++static void
++msl_sample_position(struct nir_to_msl_ctx *ctx, nir_src *id)
++{
++   /* KK_WORKAROUND_20, only for GPUs with up to 4 samples */
++   const bool table = !(ctx->disabled_workarounds & BITFIELD64_BIT(20)) &&
++                      (id == NULL || !nir_src_is_const(*id));
++   if (table) {
++      P(ctx, "array<float2, 4>{{get_sample_position(0), get_sample_position(1), "
++             "get_sample_position(2), get_sample_position(3)}}[");
++   } else {
++      P(ctx, "get_sample_position(");
++   }
++
++   if (id != NULL)
++      src_to_msl(ctx, id);
++   else
++      P(ctx, "gl_SampleID");
++   P(ctx, table ? " & 3]" : ")");
++}
++
+ static void
+ msl_interpolant_method(struct nir_to_msl_ctx *ctx, nir_src *src)
+ {
+@@ -1219,9 +1240,9 @@ msl_interpolant_method(struct nir_to_msl_ctx *ctx, nir_src *src)
+    case nir_intrinsic_load_barycentric_at_sample:
+       /* KK_WORKAROUND_19 */
+       if (!(ctx->disabled_workarounds & BITFIELD64_BIT(19))) {
+-         P(ctx, ".interpolate_at_offset(get_sample_position(");
+-         src_to_msl(ctx, &interpolation_intrin->src[0u]);
+-         P(ctx, "))");
++         P(ctx, ".interpolate_at_offset(");
++         msl_sample_position(ctx, &interpolation_intrin->src[0u]);
++         P(ctx, ")");
+          break;
+       }
+       P(ctx, ".interpolate_at_sample(");
+@@ -1438,7 +1459,8 @@ intrinsic_to_msl(struct nir_to_msl_ctx *ctx, nir_intrinsic_instr *instr)
+       P(ctx, "gl_BaryCoord;\n");
+       break;
+    case nir_intrinsic_load_sample_pos:
+-      P(ctx, "get_sample_position(gl_SampleID);\n");
++      msl_sample_position(ctx, NULL);
++      P(ctx, ";\n");
+       break;
+    case nir_intrinsic_load_amplification_id_kk:
+       P(ctx, "mtl_AmplificationID;\n");
+@@ -1476,9 +1498,8 @@ intrinsic_to_msl(struct nir_to_msl_ctx *ctx, nir_intrinsic_instr *instr)
+       break;
+    }
+    case nir_intrinsic_load_sample_pos_from_id: {
+-      P(ctx, "get_sample_position(");
+-      src_to_msl(ctx, &instr->src[0]);
+-      P(ctx, ");\n");
++      msl_sample_position(ctx, &instr->src[0]);
++      P(ctx, ";\n");
+       break;
+    }
+    case nir_intrinsic_load_output: {
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index ee315a51..e025087b 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1239,6 +1239,7 @@ kk_parse_environment_options(struct kk_physical_device *pdev)
+    /* M1 and M2 only workarounds */
+    if (pdev->info.gpu_apple_family >= 9) {
+       settings->disabled_workarounds |= BITFIELD64_BIT(19);
++      settings->disabled_workarounds |= BITFIELD64_BIT(20);
+    }
+ }
+ 
