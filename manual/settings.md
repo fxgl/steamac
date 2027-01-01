@@ -284,6 +284,11 @@ values match `[A-Za-z0-9_.,:;+-]*` (empty is allowed). Assignments are sorted by
 duplicate name wins. Invalid input stays visible with an error and is not saved or sent. An empty field
 means the profile adds no overrides.
 
+With KosmicKrisp, try `STEAMAC_VENUS_DISCRETE=1` if a Vulkan game assumes that an integrated
+GPU can map textures with multiple mip levels directly. Venus then reports a discrete GPU to
+processes launched with this option. Memory and texture limits stay the same. Remove the option
+to restore the default.
+
 Expand **Statistics sharing** under **My Games** to find **Share game statistics**. It is off until you agree; see [Game statistics](privacy-and-updates.md#game-statistics). At launch the launcher requests a recommendation only if **Share game statistics** and the game’s **Share** switch are both on. It sends the Steam App ID and the same Mac hardware limits as a manual lookup.
 With **Auto**, the table shows the selected engine. Hover over the stars to read the ratings; click the selected star again to clear your rating. Automatic graphics changes are saved after the game exits, not applied to the running game.
 

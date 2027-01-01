@@ -52,6 +52,7 @@ SteamOS から利用されます。Steam、Proton、FEX は Valve のハード�
 - メモリへの**サスペンド**、**デスクトップモード**、**クリップボード**と**フォルダー**の共有、
   ローカルネットワークでの **Moonlight** ストリーミングと **Steam Remote Play**。
 - 2 種類の Vulkan ドライバー：**KosmicKrisp**（Metal 4、macOS 26 以降ではデフォルト）と **MoltenVK**（Metal 3）。
+  KosmicKrisp では[ゲームの起動オプション](manual/ja/settings.md)で GPU の種類をディスクリートに設定できます。
 - **DXMT**（Direct3D 11 を Metal で直接実行、実験的）：デフォルトでは無効です。
   **Settings → 3D → DXMT → Allow DXMT** を有効にすると、ゲームごとのプロファイルで選択できます。
 - macOS 26 以降の対応 Mac では、4 種類のエンジンで [MetalFX のフレーム生成](manual/ja/settings.md#metalfx)を利用できます。全体またはゲームごとに設定できます。

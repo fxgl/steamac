@@ -1,0 +1,26 @@
+Subject: [PATCH] venus: allow an explicit discrete device type for an integrated KK renderer
+
+Some applications infer that complex linear images can be mapped directly
+from the device type even when the image format limits say otherwise.
+Allow the user to select the upload path in the guest process. Leave the
+underlying layered API, heap flags, image properties and host untouched.
+
+Generated-by: LLM
+---
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -538,6 +538,14 @@ vn_physical_device_sanitize_properties(struct vn_physical_device *physical_dev)
+    physical_dev->renderer_driver_id = props->driverID;
+    physical_dev->renderer_driver_version = props->driverVersion;
+ 
++   /* Opt in per process, before Venus replaces the renderer driver ID. */
++   if (props->driverID == VK_DRIVER_ID_MESA_KOSMICKRISP &&
++       props->deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
++      const char *opt = os_get_option("STEAMAC_VENUS_DISCRETE");
++      if (opt && strcmp(opt, "1") == 0)
++         props->deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
++   }
++
+    const uint32_t version_override = vk_get_version_override();
+    if (version_override) {
+       props->apiVersion = version_override;

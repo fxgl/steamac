@@ -52,6 +52,7 @@ Updates install from inside the app (**Check for Updates…** in the app menu).
 - **Suspend** to memory, **Desktop Mode**, a shared **clipboard** and **folder**, **Moonlight** streaming
   and **Steam Remote Play** on your network.
 - Two Vulkan drivers: **KosmicKrisp** (Metal 4, macOS 26+, the default there) and **MoltenVK** (Metal 3).
+  With KosmicKrisp, [per-game launch options](manual/settings.md#per-game-profiles) can select a discrete GPU type.
 - **DXMT** (Direct3D 11 straight to Metal, experimental): off by default; after
   **Settings → 3D → DXMT → Allow DXMT** a per-game profile can select it.
 - [MetalFX frame generation](manual/settings.md#metalfx) works with all four engines on supported Macs running macOS 26 or later. Set it globally or per game.

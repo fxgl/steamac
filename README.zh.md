@@ -49,6 +49,7 @@ FX Steam Launcher 是一款 macOS 应用：它下载 Valve 签名的 SteamOS 映
 - 挂起到内存、**桌面模式**、共享**剪贴板**与**文件夹**、**Moonlight** 串流以及局域网内的
   **Steam 远程畅玩**。
 - 两个 Vulkan 驱动：**KosmicKrisp**（Metal 4，macOS 26+ 上的默认驱动）和 **MoltenVK**（Metal 3）。
+  使用 KosmicKrisp 时，可通过[游戏启动选项](manual/zh/settings.md)将 GPU 类型设为独立显卡。
 - **DXMT**（Direct3D 11 直接到 Metal，实验性）：默认关闭；在 **设置 → 3D → DXMT → 允许 DXMT** 之后，
   可在按游戏配置中选择。
 - 在运行 macOS 26 或更高版本的兼容 Mac 上，四种引擎均支持 [MetalFX 帧生成](manual/zh/settings.md#metalfx)，可全局设置或为每个游戏单独设置。
