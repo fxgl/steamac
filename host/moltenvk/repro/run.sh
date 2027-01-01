@@ -619,12 +619,13 @@ run_projected_samples() {
 	pspv=$work/projected-spv
 	mkdir -p "$pspv"
 	glslangValidator -V --quiet "$here/shaders/projected.vert" -o "$pspv/projected.vert.spv"
-	for shape in 0 1 2 3 4 5 6 7; do
+	for shape in 0 1 2 3 4 5 6 7 8; do
 		glslangValidator -V --quiet -DSHAPE=$shape "$here/shaders/projected.frag" -o "$pspv/projected-$shape-0.frag.spv"
 		glslangValidator -V --quiet -DSHAPE=$shape -DREFERENCE "$here/shaders/projected.frag" -o "$pspv/projected-$shape-1.frag.spv"
 	done
 	build projected_samples
 	"$work/projected_samples" "$pspv"
+	"$work/projected_samples" "$pspv" generated-commands
 }
 
 if [ "${REPRO_CASE:-}" = projected-samples ]; then
