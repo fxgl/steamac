@@ -1,0 +1,19 @@
+From: Protium
+Subject: [PATCH] wsi/metal: Keep a third drawable available for FIFO
+
+Port of Protium v0.7.5-beta.4 Mesa patch 0003 for direct Metal surfaces.
+The application still gets its requested swapchain image count.
+
+Generated-by: LLM
+
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index 000000000000..000000000000 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -168,5 +168,5 @@
+       metal_layer.framebufferOnly = framebuffer_only;
+ 
+-      metal_layer.maximumDrawableCount = image_count;
++      metal_layer.maximumDrawableCount = image_count < 3 ? 3 : image_count;
+       metal_layer.drawableSize = (CGSize){.width = width, .height = height};
+       metal_layer.opaque = enable_opaque;
