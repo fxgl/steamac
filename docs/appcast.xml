@@ -6,6 +6,73 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>FX Steam Launcher</title>
         <item>
+            <title>1.15.2</title>
+            <pubDate>Sat, 02 Jan 2027 01:13:09 +0300</pubDate>
+            <link>https://fxgl.github.io/steamac/</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
+            <sparkle:version>1.15.2</sparkle:version>
+            <sparkle:shortVersionString>1.15.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[Fixes the rest of the crash on M1 and M2 that came with 1.15.0. Recommended for everyone with an M1 or M2.
+
+- **Crash on M1 and M2:** with KosmicKrisp, SteamOS could still close while the launcher compiled shaders ahead of time, when Steam was starting or shortly after you left a game. 1.15.1 fixed most of these crashes, this version the one that was left. We saw it on macOS 26 and could not reproduce it on our own Mac: if SteamOS still closes, please send a report.
+- **BeamNG.drive on M1 and M2 with macOS 26:** trees, buildings and roads stay, but scenes with a lot of them may run slower than in 1.15.1. On macOS 27 nothing changes.
+
+After the update, shaders of your installed games are compiled once more in the background.
+
+**If SteamOS closes before you can update:** download the DMG below and replace the app in Applications. Your games and saves stay.
+
+**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and frame generation: macOS 26+). Signed with Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL sources: `FX-Steam-Launcher-1.15.2-gpl-sources.tar`.
+
+---
+
+Исправляет оставшуюся часть падения на M1 и M2, которое появилось в 1.15.0. Рекомендуем всем, у кого M1 или M2.
+
+- **Падение на M1 и M2:** на KosmicKrisp SteamOS всё ещё могла закрыться, пока лаунчер заранее собирает шейдеры: при запуске Steam или вскоре после выхода из игры. Большую часть таких падений исправила 1.15.1, эта версия исправляет оставшееся. Мы видели его на macOS 26 и не смогли повторить на своём Mac: если SteamOS всё равно закрывается, пришлите отчёт.
+- **BeamNG.drive на M1 и M2 с macOS 26:** деревья, здания и дороги останутся, но сцены, где их много, могут идти медленнее, чем в 1.15.1. На macOS 27 ничего не меняется.
+
+После обновления шейдеры установленных игр один раз соберутся заново в фоне.
+
+**Если SteamOS закрывается раньше, чем вы успеваете обновиться:** скачайте DMG ниже и замените приложение в папке «Программы». Игры и сохранения останутся.
+
+**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и генерации кадров — macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов — в `FX-Steam-Launcher-1.15.2-gpl-sources.tar`.
+
+---
+
+修复了 1.15.0 引入的 M1 和 M2 崩溃问题的剩余部分。建议所有 M1 和 M2 用户更新。
+
+- **M1 和 M2 上的崩溃：** 使用 KosmicKrisp 时，启动器提前编译着色器期间，SteamOS 仍可能关闭，例如在 Steam 启动时或退出游戏后不久。1.15.1 修复了其中大部分崩溃，本版本修复了剩下的一种。我们在 macOS 26 上收到过报告，但未能在自己的 Mac 上重现：如果 SteamOS 仍会关闭，请发送报告。
+- **搭载 macOS 26 的 M1 和 M2 上的 BeamNG.drive：** 树木、建筑和道路仍会显示，但此类物体较多的场景可能比 1.15.1 慢。macOS 27 上没有变化。
+
+更新后，已安装游戏的着色器会在后台重新编译一次。
+
+**如果 SteamOS 在您更新之前就关闭：** 请下载下方的 DMG，并替换“应用程序”文件夹中的应用。您的游戏和存档会保留。
+
+**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 和帧生成需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL 源码见 `FX-Steam-Launcher-1.15.2-gpl-sources.tar`。
+
+---
+
+1.15.0 で発生した M1・M2 でのクラッシュのうち、残っていたものを修正しました。M1 または M2 をお使いのすべての方にお勧めします。
+
+- **M1・M2 でのクラッシュ：** KosmicKrisp で、ランチャーがシェーダーを事前にコンパイルしている間、つまり Steam の起動中やゲームの終了直後に、SteamOS が終了することがまだありました。大部分は 1.15.1 で修正済みで、このバージョンでは残っていたものを修正しました。macOS 26 で報告されたもので、手元の Mac では再現できていません。それでも SteamOS が終了する場合は、レポートをお送りください。
+- **macOS 26 を搭載した M1・M2 での BeamNG.drive：** 木、建物、道路は引き続き表示されますが、それらが多い場面では 1.15.1 より遅くなることがあります。macOS 27 では変わりません。
+
+更新後、インストール済みゲームのシェーダーがバックグラウンドで一度だけ再コンパイルされます。
+
+**更新する前に SteamOS が終了してしまう場合：** 下の DMG をダウンロードし、「アプリケーション」フォルダのアプリを置き換えてください。ゲームとセーブデータは残ります。
+
+**動作環境：** Apple シリコン搭載 Mac、macOS 15+（KosmicKrisp とフレーム生成は macOS 26+）。Developer ID（FX GAMES FZ LLC）で署名され、Apple の公証を受けています。1.9.11 以降では **FX Steam Launcher → Check for Updates…** を選んでください。GPL および LGPL のソース：`FX-Steam-Launcher-1.15.2-gpl-sources.tar`。
+
+]]></description>
+            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.2/FX-Steam-Launcher-1.15.2.dmg" length="103208117" type="application/octet-stream" sparkle:edSignature="qN1Tj9XIu5gAf7mhKvjrVN1KB+y3u0ko23eZQndnhfTafa/BayeXXss4NFTe92qb1BeHxCafGnzX/1uRdfm+Dw=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.2/FX.Steam.Launcher1.15.2-1.15.1.delta" sparkle:deltaFrom="1.15.1" length="93770" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="IEtqATG5qbHAktBlLuSd2tnv6TYpQl227wr6xUD3fRgP3HeI+X22AznLq/Y7AYquu9Uwq6pcSdL4LrM0sJX0Bw=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.2/FX.Steam.Launcher1.15.2-1.15.0.delta" sparkle:deltaFrom="1.15.0" length="302714" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="RnBOuiqsH8iZ8K4fligZH0Sl8iVlbWgGQY7oq+KsyrdjguSE5u/7BZF/IZQGgmKdCFbnwDNk+7iI/a/rvxVYBw=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.2/FX.Steam.Launcher1.15.2-1.14.1.delta" sparkle:deltaFrom="1.14.1" length="2352634" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="V2L+7t30WwFiD3mQb/TxrIPx88KzDG2J93QZT04/beOqPtZAO82l/JBhZFPCc25a1SvwW//QeQ8/RT7JKXCiCg=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.15.1</title>
             <pubDate>Fri, 01 Jan 2027 14:02:12 +0300</pubDate>
             <link>https://fxgl.github.io/steamac/</link>
@@ -151,80 +218,9 @@ Red Dead Redemption 2、BioShock Infinite、Marvel's Spider-Man、Foundation は
                 <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.0/FX.Steam.Launcher1.15.0-1.12.1.delta" sparkle:deltaFrom="1.12.1" length="4499358" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Z+h5p/6z5asADQadxPiTYN41blGeveTw9qZaTpy8GO05sj8RDw9Phb4T4Ga7oWJSsHgRledwsUwk031udE4pCQ=="/>
             </sparkle:deltas>
         </item>
-        <item>
-            <title>1.14.1</title>
-            <pubDate>Wed, 30 Dec 2026 01:54:21 +0300</pubDate>
-            <link>https://fxgl.github.io/steamac/</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
-            <sparkle:version>1.14.1</sparkle:version>
-            <sparkle:shortVersionString>1.14.1</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[Fixes for a crash when quitting games, for missing menu text and for a full SteamOS disk. Recommended for everyone on 1.14.0.
-
-- **Quitting a game on Vulkan (KosmicKrisp):** SteamOS no longer crashes when you quit a game while its shaders are still compiling. This could happen in any game on KosmicKrisp since 1.14.0; it was reported with GTA V Enhanced and Red Dead Redemption 2.
-- **Missing text and images (KosmicKrisp):** 1.14.0 could leave out things that a game draws only once, such as the text of a menu, and they did not come back. The first drawing to such an image now waits for its shaders. Tested with Black Mesa. Thanks to lex (#229).
-- **Wrong terrain (KosmicKrisp):** some shaders got a wrong constant, which showed as tall vertical walls on the ground in The Division 2. Thanks to Daniel Neto (#227).
-- **Crash with MoltenVK:** fixed a crash of SteamOS when a game freed graphics memory before the images that used it. It was reported with Detroit: Become Human; we have not tested the game itself.
-- **Full SteamOS disk:** if Steam cannot start because the SteamOS disk is full, the launcher now says so and offers to enlarge the disk. Games and saves stay. Steam also starts again by itself after it had to repair its files.
-- **Full Mac disk:** the warning now also appears while SteamOS starts.
-- **Shorter shader preparation for native Linux games:** shaders that only the Windows version of a game uses are no longer prepared when the Linux version is installed. With Black Mesa on an M5 Max it took 52 s instead of 271 s. Thanks to lex (#230).
-
-**Requirements:** Apple silicon Mac, macOS 15+ (frame generation: macOS 26+). Signed with Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL sources: `FX-Steam-Launcher-1.14.1-gpl-sources.tar`.
-
----
-
-Исправления: сбой при выходе из игры, пропавший текст в меню и заполненный диск SteamOS. Рекомендуем всем, у кого 1.14.0.
-
-- **Выход из игр на Vulkan (KosmicKrisp):** SteamOS больше не падает, если выйти из игры, пока компилируются её шейдеры. С версии 1.14.0 это могло случиться в любой игре на KosmicKrisp; сообщали о GTA V Enhanced и Red Dead Redemption 2.
-- **Пропавший текст и изображения (KosmicKrisp):** 1.14.0 могла пропустить то, что игра рисует только один раз, например текст меню, и он больше не появлялся. Теперь первая отрисовка такого изображения дожидается своих шейдеров. Проверяли в Black Mesa. Спасибо lex (#229).
-- **Неправильный рельеф (KosmicKrisp):** некоторые шейдеры получали неверную константу, и в The Division 2 на земле появлялись высокие вертикальные стены. Спасибо Daniel Neto (#227).
-- **Сбой с MoltenVK:** исправили падение SteamOS, когда игра освобождала видеопамять раньше изображений, которые её использовали. Сообщали о Detroit: Become Human; саму игру мы не проверяли.
-- **Заполненный диск SteamOS:** если Steam не может запуститься из-за нехватки места на диске SteamOS, лаунчер теперь сообщает об этом и предлагает увеличить диск. Игры и сохранения остаются. Кроме того, Steam сам запускается снова после восстановления своих файлов.
-- **Заполненный диск Mac:** предупреждение теперь видно и во время запуска SteamOS.
-- **Быстрее готовятся шейдеры игр для Linux:** если установлена версия для Linux, шейдеры, нужные только версии для Windows, больше не готовятся. В Black Mesa на M5 Max это заняло 52 с вместо 271 с. Спасибо lex (#230).
-
-**Требования:** Mac на Apple Silicon, macOS 15+ (для генерации кадров — macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов — в `FX-Steam-Launcher-1.14.1-gpl-sources.tar`.
-
----
-
-修复退出游戏时的崩溃、菜单文字缺失以及 SteamOS 磁盘已满的问题。建议所有 1.14.0 用户更新。
-
-- **退出 Vulkan（KosmicKrisp）游戏：** 在着色器仍在编译时退出游戏，不再导致 SteamOS 崩溃。自 1.14.0 起，任何使用 KosmicKrisp 的游戏都可能出现此问题；我们收到了关于 GTA V Enhanced 和 Red Dead Redemption 2 的报告。
-- **文字和图像缺失（KosmicKrisp）：** 1.14.0 可能漏掉游戏只绘制一次的内容，例如菜单文字，而且之后不会恢复。现在，对此类图像的首次绘制会等待其着色器。已用 Black Mesa 测试。感谢 lex (#229)。
-- **地形错误（KosmicKrisp）：** 部分着色器得到了错误的常量，在 The Division 2 中表现为地面上出现高大的竖直墙面。感谢 Daniel Neto (#227)。
-- **使用 MoltenVK 时的崩溃：** 修复了游戏先释放显存、后销毁使用该显存的图像时 SteamOS 崩溃的问题。报告来自 Detroit: Become Human；我们尚未测试该游戏本身。
-- **SteamOS 磁盘已满：** 如果 Steam 因 SteamOS 磁盘已满而无法启动，启动器现在会给出提示，并可直接扩大磁盘。游戏和存档会保留。此外，Steam 在修复自身文件后会自动重新启动。
-- **Mac 磁盘已满：** 现在 SteamOS 启动期间也会显示提醒。
-- **Linux 原生游戏的着色器准备更快：** 安装 Linux 版本时，不再准备仅 Windows 版本使用的着色器。在 M5 Max 上，Black Mesa 的准备时间从 271 秒缩短到 52 秒。感谢 lex (#230)。
-
-**系统要求：** Apple 芯片 Mac，macOS 15+（帧生成需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL 源码见 `FX-Steam-Launcher-1.14.1-gpl-sources.tar`。
-
----
-
-ゲーム終了時のクラッシュ、メニューの文字の欠落、SteamOS ディスクの容量不足に関する修正です。1.14.0 をお使いのすべての方におすすめします。
-
-- **Vulkan（KosmicKrisp）のゲームの終了：** シェーダーのコンパイル中にゲームを終了しても、SteamOS がクラッシュしなくなりました。1.14.0 以降、KosmicKrisp を使うすべてのゲームで起こる可能性がありました。GTA V Enhanced と Red Dead Redemption 2 で報告されています。
-- **文字や画像の欠落（KosmicKrisp）：** 1.14.0 では、メニューの文字など、ゲームが一度しか描画しないものが抜け落ち、そのまま表示されないことがありました。こうした画像への最初の描画は、シェーダーの準備を待つようになりました。Black Mesa で確認しました。lex さんに感謝します (#229)。
-- **地形の表示の誤り（KosmicKrisp）：** 一部のシェーダーに誤った定数が渡され、The Division 2 では地面に高い垂直の壁が現れていました。Daniel Neto さんに感謝します (#227)。
-- **MoltenVK でのクラッシュ：** ゲームがグラフィックスメモリを、それを使う画像より先に解放したときに SteamOS がクラッシュする問題を修正しました。Detroit: Become Human で報告されたもので、ゲーム自体での確認はしていません。
-- **SteamOS ディスクの容量不足：** SteamOS のディスクがいっぱいで Steam を起動できない場合、ランチャーがそれを知らせ、ディスクの拡張を提案します。ゲームとセーブデータは残ります。また、Steam は自身のファイルを修復したあと、自動的に再起動します。
-- **Mac のディスクの容量不足：** SteamOS の起動中にも警告が表示されるようになりました。
-- **Linux ネイティブのゲームのシェーダー準備を短縮：** Linux 版がインストールされている場合、Windows 版だけが使うシェーダーは準備しなくなりました。M5 Max 上の Black Mesa では 271 秒から 52 秒になりました。lex さんに感謝します (#230)。
-
-**動作環境：** Apple シリコン搭載 Mac、macOS 15+（フレーム生成は macOS 26+）。Developer ID（FX GAMES FZ LLC）で署名され、Apple の公証を受けています。1.9.11 以降では **FX Steam Launcher → Check for Updates…** を選んでください。GPL および LGPL のソース：`FX-Steam-Launcher-1.14.1-gpl-sources.tar`。
-
-]]></description>
-            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.14.1/FX-Steam-Launcher-1.14.1.dmg" length="103133781" type="application/octet-stream" sparkle:edSignature="woe+VkiLeF3hDNJM6rIzyAU4DzzHAShbg7ciDK7tEVQrvpceGpBj21Whv0TLudj3MOHMw1g5R+ktKjo6oqZoAw=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.14.1/FX.Steam.Launcher1.14.1-1.14.0.delta" sparkle:deltaFrom="1.14.0" length="850082" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="F1xk/PF9KkFjBZdCk1l8RpnaFKTECIKLF+KgPiTQPvCoAozHBmYlORR5w+u+qGLyWkHTRG4j7I66uVuD93w+Dg=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.14.1/FX.Steam.Launcher1.14.1-1.12.1.delta" sparkle:deltaFrom="1.12.1" length="3792042" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Z3qO8guKdm03l1/fPlSihz+/yCKNSKc6+tH84UoLVFsxeeViRa4wfaaTcdqqkpTTVxgpS1g+ih2PHSr+QuXwBw=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.14.1/FX.Steam.Launcher1.14.1-1.12.0.delta" sparkle:deltaFrom="1.12.0" length="3826342" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="vz8fioWhq4JkJt3SSub7CcIKqrf6RKOkE2CjeMDYBShMi1bqbRIa+Rdz+ST4LFPdIDaEEQ1PlAxPRLtK5oMVDg=="/>
-            </sparkle:deltas>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: cmnF7zifqbPxxPQntncH+7oDesAY7m4TQkW2DcMm2XYxky86CoxRq+xsuprzJnj75acHOMFxfH6G6kZF5Ew7CA==
-length: 35177
+edSignature: S2Ssjy/CHUtCZBBscK7UPONDuQeV6xDc5LAneIpF4DOqKVmFMYiVH0XpDUx3llq5e1sSVrmM74bmmMkQqq/TAw==
+length: 31821
 -->
