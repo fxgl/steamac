@@ -1,0 +1,15 @@
+--- a/src/virtio/neptune/npt_overrides_d3d12_device.c
++++ b/src/virtio/neptune/npt_overrides_d3d12_device.c
+@@ -1015,5 +1015,11 @@
+           !(desc->Flags & D3D12_HEAP_FLAG_ALLOW_WRITE_WATCH) &&
+           !(desc->Flags & D3D12_HEAP_FLAG_DENY_BUFFERS) &&
+-          (desc->Alignment == 0 || desc->Alignment == 0x10000ull) &&
++          /* A READBACK heap may request 4 MiB alignment even though only
++           * buffers can be placed on it. Keep the shared mapping: a copy
++           * made at Map time cannot see subsequent GPU writes. */
++          (desc->Alignment == 0 || desc->Alignment == 0x10000ull ||
++           (desc->Properties.Type == D3D12_HEAP_TYPE_READBACK &&
++            desc->Alignment == D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT &&
++            desc->SizeInBytes % desc->Alignment == 0)) &&
+           (dev12_iid_equal(riid, &NPT_IID_ID3D12Heap) ||
+            dev12_iid_equal(riid, &NPT_IID_ID3D12Heap1));

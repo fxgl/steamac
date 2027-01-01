@@ -277,6 +277,69 @@ done:
     return ok;
 }
 
+/* A READBACK heap may be 4 MiB aligned. Map before the GPU writes, then
+ * verify both submissions through the same pointer without another Map. */
+static BOOL check_persistent_readback(ID3D12Device *device, ID3D12CommandQueue *queue,
+                                      ID3D12Fence *fence, HANDLE event)
+{
+    const UINT64 alignment = D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT;
+    D3D12_HEAP_DESC heap_desc = {
+        .SizeInBytes = 2 * alignment, .Alignment = alignment,
+        .Properties = { .Type = D3D12_HEAP_TYPE_READBACK, .CreationNodeMask = 1, .VisibleNodeMask = 1 }
+    };
+    D3D12_RESOURCE_DESC desc = {
+        .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER, .Width = 256,
+        .Height = 1, .DepthOrArraySize = 1, .MipLevels = 1, .SampleDesc = {1, 0},
+        .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR
+    };
+    D3D12_HEAP_PROPERTIES props = { .Type = D3D12_HEAP_TYPE_UPLOAD, .CreationNodeMask = 1, .VisibleNodeMask = 1 };
+    ID3D12Heap *heap = NULL;
+    ID3D12Resource *upload = NULL, *readback = NULL;
+    ID3D12CommandAllocator *allocator = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    D3D12_RANGE empty = {0, 0};
+    UINT *src = NULL, *dst = NULL;
+    BOOL ok = FALSE;
+    if (FAILED(ID3D12Device_CreateHeap(device, &heap_desc, &IID_ID3D12Heap, (void **)&heap)) ||
+        FAILED(ID3D12Device_CreatePlacedResource(device, heap, alignment, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                  NULL, &IID_ID3D12Resource, (void **)&readback)) ||
+        FAILED(ID3D12Device_CreateCommittedResource(device, &props, 0, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                     NULL, &IID_ID3D12Resource, (void **)&upload)) ||
+        FAILED(ID3D12Device_CreateCommandAllocator(device, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                    &IID_ID3D12CommandAllocator, (void **)&allocator)) ||
+        FAILED(ID3D12Device_CreateCommandList(device, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, NULL,
+                                              &IID_ID3D12GraphicsCommandList, (void **)&list)) ||
+        FAILED(ID3D12Resource_Map(upload, 0, &empty, (void **)&src)) || !src ||
+        FAILED(ID3D12Resource_Map(readback, 0, NULL, (void **)&dst)) || !dst)
+        goto done;
+    ID3D12GraphicsCommandList_CopyBufferRegion(list, readback, 0, upload, 0, sizeof(UINT));
+    if (FAILED(ID3D12GraphicsCommandList_Close(list)))
+        goto done;
+    ID3D12CommandList *command = (ID3D12CommandList *)list;
+    UINT64 value = ID3D12Fence_GetCompletedValue(fence);
+    for (UINT i = 0; i < 2; ++i) {
+        UINT expected = 0xabcdef00u + i;
+        *src = expected;
+        ID3D12CommandQueue_ExecuteCommandLists(queue, 1, &command);
+        ++value;
+        if (FAILED(ID3D12CommandQueue_Signal(queue, fence, value)) ||
+            FAILED(ID3D12Fence_SetEventOnCompletion(fence, value, event)) ||
+            WaitForSingleObject(event, 10000) != WAIT_OBJECT_0 ||
+            ID3D12Fence_GetCompletedValue(fence) != value || *dst != expected)
+            goto done;
+    }
+    ok = TRUE;
+done:
+    if (dst) ID3D12Resource_Unmap(readback, 0, &empty);
+    if (src) ID3D12Resource_Unmap(upload, 0, NULL);
+    if (list) ID3D12GraphicsCommandList_Release(list);
+    if (allocator) ID3D12CommandAllocator_Release(allocator);
+    if (upload) ID3D12Resource_Release(upload);
+    if (readback) ID3D12Resource_Release(readback);
+    if (heap) ID3D12Heap_Release(heap);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     BOOL unified = argc == 2 && !strcmp(argv[1], "--unified");
@@ -487,6 +550,11 @@ int main(int argc, char **argv)
         goto done;
     }
     puts("D3D12 queue fence signalled");
+    if (!check_persistent_readback(device, queue, fence, event)) {
+        puts("Persistent readback on a 4 MiB aligned heap failed");
+        goto done;
+    }
+    puts("Persistent readback on a 4 MiB aligned heap passed");
     status = 0;
 
 done:
