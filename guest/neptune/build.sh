@@ -93,7 +93,8 @@ fi
 git -C "$src" checkout -q -f --detach "$NEPTUNE_CLIENT_COMMIT"
 for patch in "$here"/patches/*.patch; do
     # The generated protocol header has trailing spaces on lines removed by 0003.
-    git -C "$src" apply --whitespace=fix "$patch"
+    # Track files added by patches so the next forced checkout removes them.
+    git -C "$src" apply --index --whitespace=fix "$patch"
 done
 
 build_client() {
