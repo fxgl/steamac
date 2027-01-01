@@ -206,6 +206,25 @@ class CompatDefaultTests(unittest.TestCase):
         self.run_mode("vulkan")
         self.assertEqual(self.mapped()["284160"]["name"], "proton_9")
 
+    def test_explicit_gptk_for_an_installed_linux_fallback(self):
+        self.write(CONFIG % "")
+        self.gptk_fixture()
+        failed = ("Game", "windows,linux", "proton-stable", "native", "UnsupportedGraphicsPerformance")
+        (self.steam / "appcache/appinfo.vdf").write_bytes(appinfo_v29({
+            "894020": failed, "3564860": failed, "284160": failed,
+            "270880": ("Game", "windows,linux")}))
+        self.profiles.write_text(json.dumps({"v": 1, "gfx": "gptk", "games": {
+            a: {"gfx": "gptk"} for a in ("894020", "284160", "270880")}}))
+        self.apply(GPTK_BOOT)
+        self.assertEqual(self.mapped()["894020"]["name"], "proton-stable")
+        self.stage_gptk()
+        self.apply(GPTK_BOOT)
+        self.assertEqual({a: m["name"] for a, m in self.mapped().items()},
+                         {"894020": GPTK, "3564860": "proton-stable", "284160": "proton-stable"})
+        self.set_tool("894020", "proton_9")
+        self.apply(GPTK_BOOT)
+        self.assertEqual(self.mapped()["894020"]["name"], "proton_9")
+
     def test_never_the_wildcard(self):
         self.write(CONFIG % "")
         self.run_mode("dxmt")
