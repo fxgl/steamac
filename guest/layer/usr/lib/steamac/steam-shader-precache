@@ -14,7 +14,8 @@ Every CHECK_SECONDS while the session runs: when no game (app-steam-app<appid>-*
 Steam's own 0 and 769) runs and the host isn't under memory pressure, replay the archives of each
 title that changed since their last complete replay, with /usr/lib/steamac/fossilize-replay at
 nice 10. The titles played last come first. A game starting or host memory pressure stops the
-whole replay process group. A game that is started before its own pipelines are done keeps their
+whole replay process group. Defer Vulkan replay when only GPTK or DXMT is active in the game scope.
+A game that is started before its own pipelines are done keeps their
 replay going, on half the CPUs at nice 19: it needs them within its first minutes, and what is not
 there by then is missing from the picture until it is compiled. The launcher shows the Mac side as
 "Compiling shaders…" (its count of KosmicKrisp programs).
@@ -175,7 +176,7 @@ def vulkan_cache_id():
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def games_running(root=None):
+def games_running(root=None, *, game_pids=None):
     """Appids of the Steam game scopes (as the progress agent's games.rs finds them) with a process."""
     found = set()
     root = Path(root or os.environ.get("STEAMAC_CGROUP_ROOT") or "/sys/fs/cgroup")
@@ -191,8 +192,11 @@ def games_running(root=None):
                 appid, _, suffix = name[len("app-steam-app"):-len(".scope")].partition("-")
                 if appid.isdigit() and suffix and int(appid) not in NOT_GAMES:
                     try:
-                        if (entry / "cgroup.procs").read_text().strip():
+                        pids = (entry / "cgroup.procs").read_text().split()
+                        if pids:
                             found.add(appid)
+                            if game_pids is not None:
+                                game_pids.update(pids)
                     except OSError:
                         pass
             elif depth < 4 and (name.endswith(".slice") or name.endswith(".service")) and entry.is_dir():
@@ -316,6 +320,66 @@ def pending(state, cache_id, games=()):
     return sorted(out, key=newest, reverse=True)
 
 
+def venus_activity(maps):
+    """Optional Venus submit signal. Fall back to the bridges on stock drivers."""
+    for line in maps.splitlines():
+        if line.endswith(b"/memfd:fx-venus-submit-v1 (deleted)"):
+            fields = line.split()
+            if len(fields) == 7:
+                return {b"r--p": "vulkan", b"---p": "idle"}.get(fields[1])
+
+
+def graphics_path(pids):
+    """Look for loaded bridges in the running scope.
+
+    Wine's explorer can load Venus for display discovery even in a GPTK session.
+    Require Wine's Vulkan bridge with Venus in the same process for positive
+    Vulkan evidence.
+    """
+    proc = Path(os.environ.get("STEAMAC_PROC_ROOT", "/proc"))
+    metal = uncertain = False
+    for pid in pids:
+        try:
+            maps = (proc / pid / "maps").read_bytes()
+        except FileNotFoundError:
+            continue  # Short-lived helper.
+        except OSError:
+            uncertain = True
+            continue
+        neptune = b"/nptunix.so\n" in maps or b"/nptunix-arm64.so\n" in maps
+        bridge = neptune or b"/winemetal.so\n" in maps
+        if b"/libvulkan_virtio.so\n" in maps:
+            activity = venus_activity(maps) if b"/memfd:fx-venus-submit-v1 " in maps else None
+            if activity == "vulkan":
+                return "vulkan"
+            if activity == "idle":
+                metal |= bridge
+                continue
+            # Direct Neptune D3D12 can also load Wine Vulkan and Venus.
+            # Keep this PID ambiguous; another PID may still show Vulkan use.
+            if neptune and any(dll in maps for dll in (
+                    b"/d3d12.dll\n", b"/npt-x64-d3d12.dll\n", b"/npt-arm64-d3d12.dll\n")):
+                metal = True
+                continue
+            if b"/winevulkan.so\n" in maps or b"/winevulkan.dll\n" in maps:
+                return "vulkan"
+            uncertain |= bridge
+        metal |= bridge
+    return "metal" if metal and not uncertain else "unknown"
+
+
+def uses_gptk(pids):
+    """The GPTK wrapper sets this after prefix setup. Do not retain or log the environment."""
+    proc = Path(os.environ.get("STEAMAC_PROC_ROOT", "/proc"))
+    for pid in pids:
+        try:
+            if b"STEAMAC_GPTK_RUN=1" in (proc / pid / "environ").read_bytes().split(b"\0"):
+                return True
+        except OSError:
+            continue  # Exited or inaccessible.
+    return False
+
+
 def steam_replaying():
     proc = Path(os.environ.get("STEAMAC_PROC_ROOT", "/proc"))
     for pid in proc.glob("[0-9]*"):
@@ -337,11 +401,16 @@ def pause_reason(appid=None, beside_game=False):
         return "host memory pressure"
     if steam_replaying():
         return "Steam is replaying shaders"
-    games = games_running()
+    pids = set()
+    games = games_running(game_pids=pids)
     if games - {appid}:
         return "a game is running"
     if games and not beside_game:
         return "its game started"
+    if games and appid is not None:
+        gfx = graphics_path(pids)
+        if gfx == "metal" or (gfx != "vulkan" and uses_gptk(pids)):
+            return "waiting for Vulkan use by a GPTK or DXMT title"
     return None
 
 

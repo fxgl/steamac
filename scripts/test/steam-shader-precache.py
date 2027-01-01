@@ -18,7 +18,8 @@ path = Path(__file__).resolve().parents[2] / "guest/layer/usr/lib/steamac/steam-
 loader = importlib.machinery.SourceFileLoader("steam_shader_precache", str(path))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 precache = importlib.util.module_from_spec(spec)
-loader.exec_module(precache)
+with patch.object(sys, "path", [str(path.parent), *sys.path]):
+    loader.exec_module(precache)
 
 # Steam's archive of the pipelines recorded in one Proton build
 BUCKET = "steamapprun_pipeline_cache.eb3c3503f5dca012/steam_pipeline_cache.foz"
@@ -139,6 +140,38 @@ class PrecacheTests(unittest.TestCase):
         self.assertTrue(precache.run_once(state))
         self.assertIn("1174180", state)
 
+    def test_gptk_pauses_own_replay_until_exit(self):
+        self.foz("284160", BUCKET)
+        scope = self.scope(284160, procs="123\n456\n")
+        env = self.proc / "456" / "environ"
+        env.parent.mkdir(parents=True)
+        env.write_bytes(b"X=1\0STEAMAC_GPTK_RUN=1\0Y=2\0")
+        state = {}
+        self.assertFalse(precache.run_once(state))
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(state)
+        (scope / "cgroup.procs").write_text("")
+        self.assertTrue(precache.run_once(state))
+        self.assertIn("284160", state)
+
+    def test_gptk_marker_must_match_exactly(self):
+        self.scope(284160)
+        env = self.proc / "123" / "environ"
+        env.parent.mkdir(parents=True)
+        env.write_bytes(b"XSTEAMAC_GPTK_RUN=1\0STEAMAC_GPTK_RUN=10\0")
+        self.assertIsNone(precache.pause_reason("284160", True))
+        env.write_bytes(b"STEAMAC_GPTK_RUN=1\0")
+        self.assertIn("GPTK", precache.pause_reason("284160", True))
+
+    def test_gptk_marker_yields_to_vulkan_evidence(self):
+        self.scope(284160)
+        pid = self.proc / "123"
+        pid.mkdir(parents=True)
+        (pid / "environ").write_bytes(b"STEAMAC_GPTK_RUN=1\0")
+        (pid / "maps").write_text("/lib/winevulkan.so\n/lib/libvulkan_virtio.so\n")
+        with patch.object(precache, "uses_gptk", side_effect=AssertionError):
+            self.assertIsNone(precache.pause_reason("284160", True))
+
     def test_steam_scopes_are_not_games(self):
         self.scope(0)
         self.scope(769)
@@ -188,6 +221,108 @@ class PrecacheTests(unittest.TestCase):
             precache.run_once(precache.load_state())
         self.assertIn("--num-threads 4 ", self.replayed()[-1])
         self.assertTrue(self.done("2005010"))
+
+    def test_gptk_marker_appearing_after_prefix_setup_stops_replay(self):
+        self.scope(2005010)
+        env = self.proc / "123" / "environ"
+        env.parent.mkdir(parents=True)
+        self.interrupt_replay(env, "STEAMAC_GPTK_RUN=1", finished=False)
+
+    def test_metal_replay_waits_for_exit(self):
+        self.foz("2005010", BUCKET)
+        scope = self.scope(2005010, "123\n456\n")
+        maps = self.proc / "456" / "maps"
+        maps.parent.mkdir(parents=True)
+        state = {}
+        for bridge in ("nptunix.so", "winemetal.so"):
+            maps.write_text(f"1000-2000 r-xp 0 00:01 1 /Steam Library/aarch64-unix/{bridge}\n")
+            self.assertFalse(precache.run_once(state))
+            self.assertEqual(self.replayed(), [])
+            self.assertEqual(state, {})
+        (scope / "cgroup.procs").write_text("")
+        self.assertTrue(precache.run_once(state))
+        self.assertTrue(state["2005010"]["done"])
+        self.assertEqual(len(self.replayed()), 1)
+
+    def test_tool_mapping_alone_never_blocks_idle_or_live_replay(self):
+        config = self.steam / "config/config.vdf"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        self.foz("284160", BUCKET)
+        self.foz("1167630", BUCKET)
+        (self.proc / "123").mkdir(parents=True)
+        maps = self.proc / "123/maps"
+        for tool in ("steamac_dxmt_arm64ec", "steamac_dxmt_x86_64", "steamac_d3dmetal_test"):
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { '
+                              '"CompatToolMapping" { "284160" { "name" "' + tool + '" } } } } } }')
+            self.assertEqual(len(precache.pending({}, "")), 2)
+            scope = self.scope(284160)
+            maps.write_text("")
+            self.assertIsNone(precache.pause_reason("284160", True))
+            maps.write_text("/path/winemetal.so\n")
+            self.assertTrue(precache.pause_reason("284160", True))
+            maps.write_text("/path/winevulkan.so\n/usr/lib/libvulkan_virtio.so\n")
+            self.assertIsNone(precache.pause_reason("284160", True))
+            self.assertIn("284160", [t[0] for t in precache.pending({}, "", {"284160"})])
+            (scope / "cgroup.procs").write_text("")
+            self.assertIsNone(precache.pause_reason("284160", True))
+        config.write_text('"InstallConfigStore" {}')
+        self.assertEqual(len(precache.pending({}, "")), 2)
+
+    def test_neptune_d3d12_and_vulkan_helper(self):
+        config = self.steam / "config/config.vdf"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { '
+                          '"CompatToolMapping" { "1091500" { "name" "steamac_d3dmetal_test" } } } } } }')
+        self.scope(1091500, "123\n456\n")
+        for pid in ("123", "456"):
+            (self.proc / pid).mkdir(parents=True, exist_ok=True)
+        vk = "/path/winevulkan.dll\n/path/winevulkan.so\n/usr/lib/libvulkan_virtio.so\n"
+        game = self.proc / "123/maps"
+        helper = self.proc / "456/maps"
+        helper.write_text("/usr/lib/libvulkan_virtio.so\n")
+        for bridge, client in (("nptunix.so", "d3d12.dll"),
+                               ("nptunix.so", "npt-x64-d3d12.dll"),
+                               ("nptunix-arm64.so", "npt-arm64-d3d12.dll")):
+            game.write_text(f"/path/{bridge}\n/path/{client}\n" + vk)
+            self.assertTrue(precache.pause_reason("1091500", True))
+            self.assertEqual(precache.graphics_path(["123"]), "metal")
+        helper.write_text(vk)
+        self.assertIsNone(precache.pause_reason("1091500", True))
+        marker = "1000-2000 ---p 00000000 00:01 123 /memfd:fx-venus-submit-v1 (deleted)\n"
+        helper.write_text(vk + marker)
+        self.assertTrue(precache.pause_reason("1091500", True))
+        helper.write_text(vk + marker.replace("---p", "r--p"))
+        self.assertIsNone(precache.pause_reason("1091500", True))
+        helper.write_text("")
+        game.write_text("/path/winemetal.so\n/path/d3d12.dll\n" + vk)
+        self.assertIsNone(precache.pause_reason("1091500", True))
+
+    def test_vulkan_or_unknown_keeps_own_replay(self):
+        self.scope(2005010, "123\n456\n")
+        for pid in ("123", "456"):
+            (self.proc / pid).mkdir(parents=True)
+        maps = self.proc / "123" / "maps"
+        maps.write_text("/path/nptunix.so.old\n/path/notwinemetal.so\n")
+        self.assertIsNone(precache.pause_reason("2005010", True))
+        maps.write_text("/path/winemetal.so\n")
+        other = self.proc / "456" / "maps"
+        other.write_text("/usr/lib/libvulkan_virtio.so\n")
+        self.assertTrue(precache.pause_reason("2005010", True))  # Wine desktop helper.
+        other.write_text("/usr/lib/libvulkan_virtio.so\n/path/winevulkan.so\n")
+        self.assertIsNone(precache.pause_reason("2005010", True))
+        other.write_text("")
+        maps.write_text("/path/nptunix.so\n/usr/lib/libvulkan_virtio.so\n")
+        self.assertIsNone(precache.pause_reason("2005010", True))
+        maps.write_text("/path/winemetal.so\n")
+        other.unlink()
+        other.mkdir()  # Unreadable as a file.
+        self.assertIsNone(precache.pause_reason("2005010", True))
+
+    def test_metal_bridge_loaded_during_replay_stops_and_retries(self):
+        self.scope(2005010)
+        maps = self.proc / "123" / "maps"
+        maps.parent.mkdir(parents=True)
+        self.interrupt_replay(maps, "/path/nptunix.so\n", finished=False)
 
     def test_another_game_stops_the_replay_beside_a_game(self):
         self.foz("2005010", BUCKET)
