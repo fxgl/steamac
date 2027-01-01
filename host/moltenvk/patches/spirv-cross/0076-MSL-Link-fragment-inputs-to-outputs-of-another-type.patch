@@ -1,0 +1,194 @@
+From: Steamac maintainers <steamac@fxgam.es>
+Subject: [PATCH] MSL: Link fragment inputs to vertex outputs of another type or to none
+
+STEAMAC-2M (Drunken Goddess Reflux): the fragment shader reads uint at the location where the
+vertex shader writes float4. Vulkan leaves the value undefined and D3D links stages by register, but
+Metal fails the pipeline and its draws are missing. With pad_stage_interface_components such an input
+is declared with the vertex output type and read as its bits, flat. An input whose
+msl_shader_input has vecsize 0 is written by no vertex output and becomes a zero-initialized local.
+Interface blocks are left alone.
+
+Also declares the zero array of a missing array input (0034 for vertex inputs): it was used undeclared.
+
+Requires MoltenVK 0076. Regression: host/moltenvk/repro/sentry-2m-link.sh.
+
+---
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 394d5b8..ada1c23 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -3074,6 +3074,7 @@ string CompilerMSL::compile()
+ 	sync_entry_point_aliases_and_names();
+ 
+ 	zero_missing_vertex_attributes();
++	link_fragment_inputs();
+ 
+ 	build_function_control_flow_graphs_and_analyze();
+ 	update_active_builtins();
+@@ -3365,8 +3366,75 @@ void CompilerMSL::zero_missing_vertex_attributes()
+ 				return;
+ 		missing.push_back(var_id);
+ 	});
++	zero_input_variables(missing);
++}
++
++// Fragment inputs whose vertex output is missing or has another numeric type (pad_stage_interface_components).
++// Vulkan leaves the values undefined and D3D links stages by register, while Metal fails the pipeline.
++// The former read zeros. The latter are declared with the vertex output's type and read as its bits, flat.
++// Interface blocks are left alone.
++void CompilerMSL::link_fragment_inputs()
++{
++	if (!msl_options.pad_stage_interface_components || get_execution_model() != ExecutionModelFragment)
++		return;
++
++	SmallVector<uint32_t> missing;
++	ir.for_each_typed_id<SPIRVariable>([&](uint32_t var_id, SPIRVariable &var) {
++		if (var.storage != StorageClassInput || has_decoration(var_id, DecorationBuiltIn) ||
++		    !has_decoration(var_id, DecorationLocation))
++			return;
++		auto &type = get_variable_data_type(var);
++		if (type.basetype == SPIRType::Struct)
++			return;
++
++		uint32_t location = get_decoration(var_id, DecorationLocation);
++		uint32_t component = get_decoration(var_id, DecorationComponent);
++		uint32_t count = type_to_location_count(type);
++		uint32_t missing_count = 0;
++		bool reinterpreted = false;
++		for (uint32_t i = 0; i < count; i++)
++		{
++			auto itr = inputs_by_location.find({ location + i, component });
++			if (itr == end(inputs_by_location))
++				continue;
++			if (itr->second.vecsize == 0)
++			{
++				missing_count++;
++				continue;
++			}
++			auto basetype = type.basetype;
++			bool is_integer = basetype == SPIRType::Int || basetype == SPIRType::UInt;
++			if (is_integer && itr->second.format == MSL_SHADER_VARIABLE_FORMAT_FLOAT)
++				basetype = SPIRType::Float;
++			else if (basetype == SPIRType::Float && itr->second.format == MSL_SHADER_VARIABLE_FORMAT_INT32)
++				basetype = SPIRType::Int;
++			else if (basetype == SPIRType::Float && itr->second.format == MSL_SHADER_VARIABLE_FORMAT_UINT32)
++				basetype = SPIRType::UInt;
++			if (basetype != type.basetype)
++			{
++				reinterpreted_fragment_inputs[{ location + i, component }] = basetype;
++				reinterpreted = true;
++			}
++		}
+ 
+-	for (uint32_t var_id : missing)
++		if (count && missing_count == count)
++			missing.push_back(var_id);
++		else if (reinterpreted)
++		{
++			// Bits of another type cannot be interpolated.
++			set_decoration(var_id, DecorationFlat);
++			unset_decoration(var_id, DecorationNoPerspective);
++			unset_decoration(var_id, DecorationCentroid);
++			unset_decoration(var_id, DecorationSample);
++		}
++	});
++	zero_input_variables(missing);
++}
++
++// Turn Input variables into zero-initialized Private ones.
++void CompilerMSL::zero_input_variables(const SmallVector<uint32_t> &var_ids)
++{
++	for (uint32_t var_id : var_ids)
+ 	{
+ 		// New ids (also those of a null array's or struct's elements) may reallocate the id table: the variable is
+ 		// looked up after allocating them.
+@@ -3375,7 +3443,8 @@ void CompilerMSL::zero_missing_vertex_attributes()
+ 		SPIRType ptr_type = get<SPIRType>(get<SPIRVariable>(var_id).basetype);
+ 		ptr_type.storage = StorageClassPrivate;
+ 		set<SPIRType>(ptr_type_id, ptr_type);
+-		ir.make_constant_null(null_id, ptr_type.parent_type, false);
++		// Listed by type: an array never written is a LUT, which declare_constant_arrays() has to find.
++		ir.make_constant_null(null_id, ptr_type.parent_type, true);
+ 		auto &var = get<SPIRVariable>(var_id);
+ 		var.basetype = ptr_type_id;
+ 		var.storage = StorageClassPrivate;
+@@ -4264,6 +4333,9 @@ std::string CompilerMSL::to_fragment_output_value(const SPIRType &type, SPIRType
+ std::string CompilerMSL::to_vertex_input_value(const SPIRType &type, SPIRType::BaseType physical_basetype,
+                                               const std::string &expr)
+ {
++	// A fragment input linked to a vertex output of another numeric type, see link_fragment_inputs().
++	if (!reinterpreted_fragment_inputs.empty() && type.basetype != physical_basetype)
++		return bitcast_expression(type, physical_basetype, expr);
+ 	if (msl_options.vertex_attribute_type_compatibility && get_execution_model() == ExecutionModelVertex &&
+ 	    !msl_options.vertex_for_tessellation && !msl_options.for_mesh_pipeline &&
+ 	    type.basetype != physical_basetype)
+@@ -4500,9 +4572,13 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+ 		}
+ 		else
+ 		{
++			auto &physical_type = get<SPIRType>(type_id);
++			auto physical_basetype = physical_type.basetype;
++			string swizzle = physical_type.vecsize > type_components ? vector_swizzle(type_components, 0) : "";
+ 			entry_func.fixup_hooks_in.push_back([=, &var]() {
+-				statement(to_name(var.self), " = ", qual_var_name, vector_swizzle(type_components, start_component),
+-				          ";");
++				statement(to_name(var.self), " = ",
++				          to_vertex_input_value(this->get<SPIRType>(value_type_id), physical_basetype,
++				                                join(qual_var_name, swizzle)), ";");
+ 			});
+ 		}
+ 	}
+@@ -6671,6 +6747,12 @@ uint32_t CompilerMSL::ensure_stage_interface_type(StorageClass storage, uint32_t
+ 	if (itr == variables.end())
+ 		return type_id;
+ 	uint32_t width = itr->second.vecsize;
++	if (input)
++	{
++		auto reinterpreted = reinterpreted_fragment_inputs.find({location, component});
++		if (reinterpreted != reinterpreted_fragment_inputs.end())
++			return build_fragment_output_type(type_id, std::max(width, type.vecsize), reinterpreted->second);
++	}
+ 	if (width <= type.vecsize || width > 4 || component + width > 4)
+ 		return type_id;
+ 	return build_extended_vector_type(type_id, width);
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 6e8c12d..15b142a 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -96,6 +96,7 @@ struct MSLShaderInterfaceVariable
+ 	BuiltIn builtin = BuiltInMax;
+ 	// With pad_stage_interface_components, this is the physical raster-interface width.
+ 	// Logical shader types are retained; only absent producer lanes are zero-filled.
++	// Zero for a fragment input that no vertex output writes.
+ 	uint32_t vecsize = 0;
+ 	MSLShaderVariableRate rate = MSL_SHADER_VARIABLE_RATE_PER_VERTEX;
+ 	uint32_t offset = 0;
+@@ -417,7 +418,9 @@ public:
+ 		bool pad_fragment_output_components = false;
+ 
+ 		// Honor explicitly linked vector widths for ordinary vertex outputs and fragment inputs.
+-		// The caller must match base types, locations and components and exclude overlapping variables.
++		// The caller must match locations and components and exclude overlapping variables.
++		// A fragment input whose msl_shader_input has another 32-bit numeric category (format) is declared
++		// with the vertex output's and read as bits; one with a vecsize of zero is not written and reads zeros.
+ 		bool pad_stage_interface_components = false;
+ 
+ 		// Specifies whether the iOS target version supports the [[base_vertex]] and [[base_instance]] attributes.
+@@ -1125,6 +1128,8 @@ protected:
+ 
+ 	void preprocess_op_codes();
+ 	void zero_missing_vertex_attributes();
++	void link_fragment_inputs();
++	void zero_input_variables(const SmallVector<uint32_t> &var_ids);
+ 	void localize_global_variables();
+ 	void extract_global_variables_from_functions();
+ 	void mark_packable_structs();
+@@ -1422,6 +1427,8 @@ protected:
+ 	std::set<SPVFuncImpl> spv_function_implementations;
+ 	// Must be ordered to ensure declarations are in a specific order.
+ 	std::map<LocationComponentPair, MSLShaderInterfaceVariable> inputs_by_location;
++	// Fragment inputs declared with their vertex output's numeric type, see link_fragment_inputs().
++	std::map<LocationComponentPair, SPIRType::BaseType> reinterpreted_fragment_inputs;
+ 	std::unordered_map<uint32_t, MSLShaderInterfaceVariable> inputs_by_builtin;
+ 	std::map<LocationComponentPair, MSLShaderInterfaceVariable> outputs_by_location;
+ 	std::unordered_map<uint32_t, MSLShaderInterfaceVariable> outputs_by_builtin;

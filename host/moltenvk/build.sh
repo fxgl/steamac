@@ -212,6 +212,10 @@
 #   SPIRV-Cross 0074 (STEAMAC-11M/11N): arrays extracted from a loaded buffer struct are copied
 #   into the array template; the assignment did not compile.
 #   SPIRV-Cross 0075 (STEAMAC-B1): a shader's own functions named like the Metal library's are renamed.
+#   MoltenVK + SPIRV-Cross 0076 (STEAMAC-2M, Drunken Goddess Reflux): a fragment input whose vertex
+#   output is float where it is uint (or the reverse) reads the output's bits, and one that no vertex
+#   output writes reads zeros, instead of failing the pipeline. Not for interface blocks. See
+#   repro/sentry-2m-link.sh.
 #   Xcode        command line tools + Metal toolchain (built and tested with Xcode 26.3)
 #
 # Build is UTM's (scripts/build_dependencies.sh build_moltenvk): ./fetchDependencies --macos
@@ -645,6 +649,7 @@ mvk_version=$(sed -n 's/.*"api_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1
 	echo "  0073 = steamac: rename instruction results named after types and C++ keywords (STEAMAC-VB)"
 	echo "  0074 = steamac: convert arrays extracted from buffer structs (STEAMAC-11M/11N)"
 	echo "  0075 = steamac: rename functions named like the Metal library's (STEAMAC-B1)"
+	echo "  0076 = steamac: link fragment inputs to outputs of another type or to none (STEAMAC-2M)"
 	echo
 	echo "Geometry shader emulation limits: no GS instancing (Invocations > 1); B8G8R8A8 and packed"
 	echo "  (2_10_10_10, 11_11_10) vertex formats are not swizzled/unpacked by the object stage; vertex outputs are"

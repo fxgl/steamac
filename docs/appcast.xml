@@ -6,6 +6,65 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>FX Steam Launcher</title>
         <item>
+            <title>1.15.1</title>
+            <pubDate>Fri, 01 Jan 2027 14:02:12 +0300</pubDate>
+            <link>https://fxgl.github.io/steamac/</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
+            <sparkle:version>1.15.1</sparkle:version>
+            <sparkle:shortVersionString>1.15.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[Fixes a crash of the whole of SteamOS on Macs with M1 and M2 that came with 1.15.0. Recommended for everyone on 1.15.0.
+
+- **Crash on M1 and M2:** with KosmicKrisp, SteamOS could close while shaders compiled, for some people already while Steam was starting. This is fixed. Trees and buildings in BeamNG.drive and the fix for Red Dead Redemption 2 from 1.15.0 stay.
+- **Missing objects with MoltenVK:** some shaders whose parts did not match each other did not compile, and what they draw was missing. This was reported with Drunken Goddess Reflux. We have not tested the game itself: please tell us how it looks.
+
+**If 1.15.0 closes before you can update:** download the DMG below and replace the app in Applications. Your games and saves stay.
+
+**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and frame generation: macOS 26+). Signed with Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL sources: `FX-Steam-Launcher-1.15.1-gpl-sources.tar`.
+
+---
+
+Исправляет падение всей SteamOS на Mac с M1 и M2, которое появилось в 1.15.0. Рекомендуем всем, у кого стоит 1.15.0.
+
+- **Падение на M1 и M2:** на KosmicKrisp SteamOS могла закрыться во время компиляции шейдеров, у некоторых — уже при запуске Steam. Это исправлено. Деревья и здания в BeamNG.drive и исправление для Red Dead Redemption 2 из 1.15.0 остались.
+- **Пропавшие объекты на MoltenVK:** некоторые шейдеры, части которых не соответствовали друг другу, не компилировались, и то, что они рисуют, пропадало. Об этом сообщали в Drunken Goddess Reflux. Саму игру мы не проверяли: напишите, как она выглядит.
+
+**Если 1.15.0 закрывается раньше, чем вы успеваете обновиться:** скачайте DMG ниже и замените приложение в папке «Программы». Игры и сохранения останутся.
+
+**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и генерации кадров — macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов — в `FX-Steam-Launcher-1.15.1-gpl-sources.tar`.
+
+---
+
+修复了 1.15.0 在 M1 和 M2 Mac 上导致整个 SteamOS 崩溃的问题。建议所有 1.15.0 用户更新。
+
+- **M1 和 M2 上的崩溃：** 使用 KosmicKrisp 时，SteamOS 可能在编译着色器期间关闭，部分用户在 Steam 启动时就会遇到。现已修复。1.15.0 中 BeamNG.drive 的树木和建筑以及针对 Red Dead Redemption 2 的修复均保留。
+- **使用 MoltenVK 时物体缺失：** 部分着色器的各阶段互不匹配，无法编译，其绘制的内容因此缺失。报告来自 Drunken Goddess Reflux。我们尚未测试该游戏本身，欢迎告诉我们显示效果如何。
+
+**如果 1.15.0 在您更新之前就关闭：** 请下载下方的 DMG，并替换“应用程序”文件夹中的应用。您的游戏和存档会保留。
+
+**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 和帧生成需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL 源码见 `FX-Steam-Launcher-1.15.1-gpl-sources.tar`。
+
+---
+
+1.15.0 で発生していた、M1 および M2 搭載 Mac で SteamOS 全体がクラッシュする問題を修正しました。1.15.0 をお使いのすべての方にお勧めします。
+
+- **M1・M2 でのクラッシュ：** KosmicKrisp で、シェーダーのコンパイル中に SteamOS が終了することがあり、Steam の起動中に発生した方もいました。これを修正しました。1.15.0 で追加された BeamNG.drive の木や建物の表示と、Red Dead Redemption 2 向けの修正はそのままです。
+- **MoltenVK で表示されない物体：** 各段階の入出力が一致しない一部のシェーダーがコンパイルできず、描画されるはずのものが表示されませんでした。Drunken Goddess Reflux で報告されたものです。ゲーム自体は確認していませんので、表示の様子をお知らせください。
+
+**更新する前に 1.15.0 が終了してしまう場合：** 下の DMG をダウンロードし、「アプリケーション」フォルダのアプリを置き換えてください。ゲームとセーブデータは残ります。
+
+**動作環境：** Apple シリコン搭載 Mac、macOS 15+（KosmicKrisp とフレーム生成は macOS 26+）。Developer ID（FX GAMES FZ LLC）で署名され、Apple の公証を受けています。1.9.11 以降では **FX Steam Launcher → Check for Updates…** を選んでください。GPL および LGPL のソース：`FX-Steam-Launcher-1.15.1-gpl-sources.tar`。
+
+]]></description>
+            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.1/FX-Steam-Launcher-1.15.1.dmg" length="103254764" type="application/octet-stream" sparkle:edSignature="dYDB18WDgjmTMxCoa2JSITSEYDf/KT2Jd2NKrmcFAnPQeG625xRRE3umv2qDZDPhd0Rz5qeFfflEyEtFyJvoDQ=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.1/FX.Steam.Launcher1.15.1-1.15.0.delta" sparkle:deltaFrom="1.15.0" length="263290" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="YWhrBCIek4+eRU3Lt3r5sSPKXpQT5vMoUng1i0lXhx7Uwczief1wDyWHoqqidCfbt4vWZs+RK1PPzqvAu6NkCw=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.1/FX.Steam.Launcher1.15.1-1.14.1.delta" sparkle:deltaFrom="1.14.1" length="2327250" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="NaamH8H/ACANHNY6IPy5kzMLUtwZm5KxE3zZmikRidQZooRGL5XLwfbct+nbdT67vYWTK65FVvOp071uHR28Aw=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.1/FX.Steam.Launcher1.15.1-1.14.0.delta" sparkle:deltaFrom="1.14.0" length="2369882" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="lZgI1YxCCMz6hQ1fGu/IGN7PWAgsGkNBnLue2/0wzOEDoEy5WsXUf6PaDi3wn/VCa1t9WARVHpWTxg+LcoifBQ=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.15.0</title>
             <pubDate>Thu, 31 Dec 2026 23:57:07 +0300</pubDate>
             <link>https://fxgl.github.io/steamac/</link>
@@ -163,88 +222,9 @@ Red Dead Redemption 2、BioShock Infinite、Marvel's Spider-Man、Foundation は
                 <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.14.1/FX.Steam.Launcher1.14.1-1.12.0.delta" sparkle:deltaFrom="1.12.0" length="3826342" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="vz8fioWhq4JkJt3SSub7CcIKqrf6RKOkE2CjeMDYBShMi1bqbRIa+Rdz+ST4LFPdIDaEEQ1PlAxPRLtK5oMVDg=="/>
             </sparkle:deltas>
         </item>
-        <item>
-            <title>1.14.0</title>
-            <pubDate>Tue, 29 Dec 2026 18:50:44 +0300</pubDate>
-            <link>https://fxgl.github.io/steamac/</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
-            <sparkle:version>1.14.0</sparkle:version>
-            <sparkle:shortVersionString>1.14.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[Frame generation for all graphics engines, shaders prepared before you play, and shortcuts for your games.
-
-- **Frame generation (new):** MetalFX adds a frame between every two frames of the game, so 60 FPS can be shown as 120. It works with DXMT, KosmicKrisp, MoltenVK and GPTK and needs macOS 26 or later. Turn it on in **Settings → Display → Frame generation**, or for a single game in its settings. On a screen of 100 Hz or more the game is held to half the refresh rate; on a slower one the game itself has to stay at half or below. The launcher shows how many frames the game draws and how many reach the screen. Expect a little more input lag, artifacts on thin lines and object edges in fast motion, and, when the GPU is already busy, fewer frames drawn by the game itself. Thanks to Naozumi for the first version (#222).
-- **Fewer stutters in games on Vulkan (KosmicKrisp):** shaders are now prepared more completely before a game starts, and again after a driver update. If you start a game early, the preparation continues in the background. What is still missing compiles on helper threads instead of holding up the frame, so the first minutes have fewer pauses and fewer missing surfaces. We tested on an M1 Max with Boltgun and Counter-Strike 2: the longest pause in seven minutes of Counter-Strike 2 fell from 2.2 s to 0.3 s. A game whose shader archive on Steam is incomplete can still miss some surfaces in its first minutes.
-- **Game shortcuts (new):** drag a game's icon from **My Games** to the Dock, the desktop or a folder. The shortcut starts SteamOS if needed and opens the game.
-- **Settings and statistics:** the settings are redesigned. Each game shows its average FPS per graphics engine and a Mac compatibility badge (#219). Controllers can be assigned to players.
-- **Memory:** games with thousands of shaders take less memory. If the virtual machine runs out of memory, SteamOS closes the game instead of freezing, and a game that asks for too much graphics memory no longer takes Steam's graphics down with it.
-- **Graphics fixes:** streamed textures in KosmicKrisp no longer lose their contents or hang the graphics (#224, #225). MoltenVK accepts the very large buffers that some games need. A program that closes while compiling shaders no longer stops the others.
-- **Quitting games on DXMT:** a game no longer keeps running behind a black screen after you quit it. We tested with Boltgun and Death's Door.
-- **Controllers:** rumble works again on macOS 27 with controllers that lost it (#216). Fixed a crash when a controller disconnects.
-- **Disk space:** the launcher warns you before the Mac's disk is full.
-
-**Requirements:** Apple silicon Mac, macOS 15+ (frame generation: macOS 26+). Signed with Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL sources: `FX-Steam-Launcher-1.14.0-gpl-sources.tar`.
-
----
-
-Генерация кадров для всех графических движков, подготовка шейдеров до начала игры и ярлыки игр.
-
-- **Генерация кадров (новое):** MetalFX добавляет кадр между каждыми двумя кадрами игры, и 60 FPS могут превратиться на экране в 120. Работает с DXMT, KosmicKrisp, MoltenVK и GPTK, нужна macOS 26 или новее. Включается в **Настройки → Экран → Генерация кадров** или отдельно в карточке игры. На экране от 100 Гц игра ограничивается половиной его частоты, на более медленном она сама должна держаться не выше половины. Лаунчер показывает, сколько кадров рисует игра и сколько выходит на экран. Задержка управления немного вырастет, в быстром движении на тонких линиях и краях предметов возможны искажения, а если видеокарта уже загружена, сама игра будет рисовать меньше кадров. Спасибо Naozumi за первую версию (#222).
-- **Меньше рывков в играх на Vulkan (KosmicKrisp):** шейдеры теперь полнее готовятся до запуска игры и заново после обновления драйвера. Если запустить игру раньше, подготовка продолжится в фоне. То, чего ещё не хватает, компилируется в отдельных потоках и не задерживает кадр, поэтому в первые минуты меньше пауз и пропавших поверхностей. Проверяли на M1 Max в Boltgun и Counter-Strike 2: самая долгая пауза за семь минут Counter-Strike 2 сократилась с 2,2 до 0,3 с. Если архив шейдеров игры в Steam неполный, в первые минуты часть поверхностей всё ещё может пропадать.
-- **Ярлыки игр (новое):** перетащите значок игры из раздела **Мои игры** в Dock, на рабочий стол или в папку. Ярлык при необходимости запустит SteamOS и откроет игру.
-- **Настройки и статистика:** настройки переработаны. Для каждой игры видны средний FPS на разных графических движках и отметка о совместимости с Mac (#219). Контроллеры можно распределять между игроками.
-- **Память:** игры с тысячами шейдеров занимают меньше памяти. Если у виртуальной машины кончается память, SteamOS закрывает игру, а не зависает. Игра, которой нужно слишком много видеопамяти, больше не лишает графики Steam.
-- **Исправления графики:** подгружаемые текстуры в KosmicKrisp больше не теряют содержимое и не приводят к зависанию графики (#224, #225). MoltenVK принимает очень большие буферы, которые нужны некоторым играм. Программа, закрытая во время компиляции шейдеров, больше не останавливает остальные.
-- **Выход из игр на DXMT:** игра больше не остаётся запущенной за чёрным экраном после выхода. Проверяли в Boltgun и Death's Door.
-- **Контроллеры:** вибрация снова работает на macOS 27 у контроллеров, где она пропала (#216). Исправили сбой при отключении контроллера.
-- **Место на диске:** лаунчер предупреждает, когда диск Mac почти заполнен.
-
-**Требования:** Mac на Apple Silicon, macOS 15+ (для генерации кадров — macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов — в `FX-Steam-Launcher-1.14.0-gpl-sources.tar`.
-
----
-
-所有图形引擎均支持帧生成，着色器在游戏开始前准备好，并可为游戏创建快捷方式。
-
-- **帧生成（新功能）：** MetalFX 在游戏的每两帧之间插入一帧，60 FPS 可以显示为 120。支持 DXMT、KosmicKrisp、MoltenVK 和 GPTK，需要 macOS 26 或更高版本。可在 **设置 → 显示 → 帧生成** 中开启，也可在单个游戏的设置中开启。在 100 Hz 及以上的屏幕上，游戏会被限制为刷新率的一半；在较慢的屏幕上，游戏自身帧率必须不超过一半。启动器会显示游戏绘制的帧数和实际显示的帧数。输入延迟会略有增加，快速运动时细线和物体边缘可能出现瑕疵；如果 GPU 已经满载，游戏自身绘制的帧数会减少。感谢 Naozumi 提供最初版本 (#222)。
-- **Vulkan（KosmicKrisp）游戏卡顿更少：** 着色器现在会在游戏启动前更完整地准备好，并在驱动更新后重新准备。如果提前启动游戏，准备工作会在后台继续。仍然缺少的着色器由辅助线程编译，不再让画面等待，因此最初几分钟的停顿和缺失的表面更少。我们在 M1 Max 上用 Boltgun 和 Counter-Strike 2 进行了测试：Counter-Strike 2 七分钟内最长的停顿从 2.2 秒降至 0.3 秒。如果游戏在 Steam 上的着色器存档不完整，最初几分钟仍可能缺少部分表面。
-- **游戏快捷方式（新功能）：** 将 **我的游戏** 中的游戏图标拖到程序坞、桌面或文件夹。快捷方式会在需要时启动 SteamOS 并打开游戏。
-- **设置和统计：** 重新设计了设置界面。每个游戏都会显示在各图形引擎上的平均 FPS 和 Mac 兼容性标记 (#219)。可以将手柄分配给不同玩家。
-- **内存：** 拥有数千个着色器的游戏占用的内存更少。虚拟机内存不足时，SteamOS 会关闭游戏，而不是卡死。请求过多显存的游戏不再导致 Steam 的图形失效。
-- **图形修复：** KosmicKrisp 中流式加载的纹理不再丢失内容，也不再导致图形卡死 (#224, #225)。MoltenVK 可接受部分游戏所需的超大缓冲区。在编译着色器时关闭的程序不再使其他程序停住。
-- **退出使用 DXMT 的游戏：** 退出后，游戏不再停留在黑屏后面继续运行。我们用 Boltgun 和 Death's Door 进行了测试。
-- **手柄：** 在 macOS 27 上失去振动的手柄现在可以正常振动 (#216)。修复了手柄断开连接时的崩溃。
-- **磁盘空间：** Mac 磁盘将满时，启动器会提前提醒。
-
-**系统要求：** Apple 芯片 Mac，macOS 15+（帧生成需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL 源码见 `FX-Steam-Launcher-1.14.0-gpl-sources.tar`。
-
----
-
-すべてのグラフィックスエンジンでのフレーム生成、プレイ前のシェーダー準備、ゲームのショートカットに対応しました。
-
-- **フレーム生成（新機能）：** MetalFX がゲームの 2 フレームの間に 1 フレームを追加し、60 FPS を 120 で表示できます。DXMT、KosmicKrisp、MoltenVK、GPTK で動作し、macOS 26 以降が必要です。**Settings → Display → Frame generation**、または各ゲームの設定で有効にできます。100 Hz 以上の画面ではゲームをリフレッシュレートの半分に制限します。それより遅い画面では、ゲーム自体が半分以下で動作している必要があります。ランチャーには、ゲームが描画したフレーム数と実際に表示されたフレーム数が表示されます。入力遅延が少し増え、速い動きでは細い線や物体の輪郭が乱れることがあります。GPU にすでに余裕がない場合は、ゲーム自体が描画するフレーム数が減ります。最初のバージョンを作成した Naozumi さんに感謝します (#222)。
-- **Vulkan（KosmicKrisp）のゲームのカクつきを軽減：** シェーダーをゲームの起動前により完全に準備し、ドライバーの更新後にも準備し直すようになりました。早めにゲームを起動しても、準備はバックグラウンドで続きます。まだ足りないシェーダーは補助スレッドでコンパイルし、フレームを待たせません。そのため、最初の数分間の停止や表示されない面が減ります。M1 Max 上の Boltgun と Counter-Strike 2 でテストし、Counter-Strike 2 の 7 分間で最も長い停止は 2.2 秒から 0.3 秒に短縮されました。Steam にあるゲームのシェーダーアーカイブが不完全な場合、最初の数分間は一部の面が表示されないことがあります。
-- **ゲームのショートカット（新機能）：** **My Games** のゲームのアイコンを Dock、デスクトップ、フォルダにドラッグしてください。ショートカットは必要に応じて SteamOS を起動し、ゲームを開きます。
-- **設定と統計：** 設定画面を一新しました。ゲームごとに、グラフィックスエンジン別の平均 FPS と Mac との互換性バッジが表示されます (#219)。コントローラーをプレイヤーに割り当てられます。
-- **メモリ：** 数千のシェーダーを使うゲームのメモリ使用量が減りました。仮想マシンのメモリが不足すると、SteamOS は固まらずにゲームを終了します。グラフィックスメモリを要求しすぎるゲームが、Steam のグラフィックスまで停止させることはなくなりました。
-- **グラフィックスの修正：** KosmicKrisp でストリーミングされるテクスチャの内容が失われたり、グラフィックスが固まったりしなくなりました (#224, #225)。MoltenVK は、一部のゲームが必要とする非常に大きなバッファを受け付けます。シェーダーのコンパイル中に終了したプログラムが、ほかのプログラムを止めることはなくなりました。
-- **DXMT のゲームの終了：** 終了したゲームが黒い画面の裏で動き続けることがなくなりました。Boltgun と Death's Door で確認しました。
-- **コントローラー：** macOS 27 で振動しなくなっていたコントローラーが、再び振動するようになりました (#216)。コントローラーの切断時に起きるクラッシュを修正しました。
-- **ディスク容量：** Mac のディスクがいっぱいになる前に、ランチャーが警告します。
-
-**動作環境：** Apple シリコン搭載 Mac、macOS 15 以降（フレーム生成は macOS 26 以降）。Developer ID（FX GAMES FZ LLC）で署名し、Apple の公証を取得しています。1.9.11 以降では「FX Steam Launcher → アップデートを確認…」を選択してください。GPL・LGPL のソースコードは `FX-Steam-Launcher-1.14.0-gpl-sources.tar` に収録しています。
-
-]]></description>
-            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.14.0/FX-Steam-Launcher-1.14.0.dmg" length="103120477" type="application/octet-stream" sparkle:edSignature="sHepCUhPiY4i7a3jt4D0+bb9omAhsIXZlVM8vMvnd2j+mBxUNx0nTjkqkqV6eP3j5iiVPncaq9J0Na8+h+m0CA=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.14.0/FX.Steam.Launcher1.14.0-1.12.1.delta" sparkle:deltaFrom="1.12.1" length="3748266" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="sw8PrNXYCzKfy9WtnEfcLoChZgbku+dWVz6UKhuWfj82+08CoqRoCMa7+37obMSzIZnzcMFIMNgayGaEcsTyCg=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.14.0/FX.Steam.Launcher1.14.0-1.12.0.delta" sparkle:deltaFrom="1.12.0" length="3789786" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="zXODh89N8TmEQTIHZJ+/cnnrsIJ8/xYrFyFNtSo4wwjFbWOtgwON7KVwfvK5rv7bR/aXv0Murh02sXUBA/SfDw=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.14.0/FX.Steam.Launcher1.14.0-1.11.1.delta" sparkle:deltaFrom="1.11.1" length="17061346" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="+GxqJajQIlJ1lazBIAeqpJpptWL7oeDwWl729ZTr0VEhxV0mYmjHp2U8Tt4cDwEkbzYhqFuTQvsYj1hX4DnoCA=="/>
-            </sparkle:deltas>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: Hs9FJNmPdJAYZh0PLYM+XOqkAkV2I0FMRfkjt6viJnqdK0rfsQl6pC9Wc1I0hI87AOBWAar50jgwCYvBL5KIDQ==
-length: 44829
+edSignature: cmnF7zifqbPxxPQntncH+7oDesAY7m4TQkW2DcMm2XYxky86CoxRq+xsuprzJnj75acHOMFxfH6G6kZF5Ew7CA==
+length: 35177
 -->
