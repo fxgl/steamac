@@ -314,8 +314,6 @@
 # produce exact normal results, and normal inputs must produce exact subnormal results.
 # nan_const.c (KosmicKrisp only, 0155): float NaN constants keep raw bits: payloads,
 # signaling NaNs, -0, runtime bitmask, and f16 (when shaderFloat16 is supported).
-# doom_eternal.c (KosmicKrisp only, #172): only the game's Vulkan application name gets both
-# depthBounds and wideLines. Check the reported range and create the device with both enabled.
 # All run with Metal API validation in assert mode (MTL_DEBUG_LAYER), so a Metal validation error
 # fails the run instead of aborting a VM later.
 # All applicable tests must pass on MoltenVK. On KosmicKrisp all but 5 and 10 must pass (1 sizes the descriptor pool with
@@ -852,12 +850,6 @@ if [ "${REPRO_CASE:-}" = device-lost ]; then
 	"$work/device_lost"
 	exit
 fi
-if [ "${REPRO_CASE:-}" = doom-eternal ]; then
-	[ "$driver" = kosmickrisp ] || { echo "doom-eternal requires KosmicKrisp" >&2; exit 2; }
-	build doom_eternal
-	"$work/doom_eternal"
-	exit
-fi
 run_fp16_denorm() {
 	spv_path=$work/fp16_denorm.comp.spv
 	spirv-as --target-env vulkan1.3 "$here/shaders/fp16_denorm/preserve.comp.spvasm" -o "$spv_path"
@@ -1187,8 +1179,6 @@ fi
 if [ "$driver" = kosmickrisp ]; then
 	build device_lost
 	"$work/device_lost"
-	build doom_eternal
-	"$work/doom_eternal"
 	run_fp16_denorm
 	run_nan_const
 fi

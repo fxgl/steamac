@@ -37,7 +37,7 @@ Switching changes the Venus driver identity (pipeline cache UUID), so Steam and 
 shader caches. A pipeline the host driver cannot build is a placeholder in virglrenderer: its draws
 and dispatches are dropped, the driver never sees `VK_NULL_HANDLE`.
 
-**DOOM Eternal (782330) on KosmicKrisp.** With patch 0132 and Proton Stable, open the game's
+**DOOM Eternal (782330) on KosmicKrisp.** With Proton Stable, open the game's
 **Properties → General → Launch Options** in Steam. Save your current options, then paste this line
 to bypass the id launcher’s GPU check and let the host allocate descriptor sets.
 

@@ -1,0 +1,142 @@
+From: steamac <steamac@local>
+Subject: [PATCH] venus: create devices without depthBounds and wideLines when the device lacks them (#172)
+
+DOOM Eternal enables both features without asking whether the device has them.
+Metal has no wide lines, and depth bounds from Apple10 (M5) on, so
+vkCreateDevice failed with VK_ERROR_FEATURE_NOT_PRESENT.
+
+Take the two out of the request and log it, for every application. The
+features stay unsupported in every query. Replaces kosmickrisp 0132, which
+claimed them to DOOM Eternal by its name, and works with MoltenVK too.
+
+diff --git a/src/virtio/vulkan/vn_device.c b/src/virtio/vulkan/vn_device.c
+index 516a14c..df5c32e 100644
+--- a/src/virtio/vulkan/vn_device.c
++++ b/src/virtio/vulkan/vn_device.c
+@@ -12,6 +12,7 @@
+ 
+ #include "util/disk_cache.h"
+ #include "util/hex.h"
++#include "vk_enum_to_str.h"
+ #include "vn_protocol_driver_device.h"
+ 
+ #include "vn_android.h"
+@@ -573,6 +574,81 @@ out_destroy_device:
+    return result;
+ }
+ 
++/* Some applications enable depthBounds and wideLines without asking whether
++ * the device has them (idTech 7). Everything else about such a device works:
++ * without the features the bounds test passes and lines are one pixel wide.
++ * Create it without them instead of failing. The device does not claim them,
++ * neither before nor after, so applications that ask are not affected.
++ *
++ * Returns false when out of memory. *chain is for the caller to free.
++ */
++static bool
++vn_device_drop_missing_features(struct vn_physical_device *physical_dev,
++                                const VkAllocationCallbacks *alloc,
++                                VkDeviceCreateInfo *create_info,
++                                VkPhysicalDeviceFeatures *features,
++                                void **chain)
++{
++   const struct vk_features *supported =
++      &physical_dev->base.vk.supported_features;
++   const VkPhysicalDeviceFeatures2 *features2 = vk_find_struct_const(
++      create_info->pNext, PHYSICAL_DEVICE_FEATURES_2);
++   const VkPhysicalDeviceFeatures *enabled =
++      features2 ? &features2->features : create_info->pEnabledFeatures;
++
++   *chain = NULL;
++   if (!enabled)
++      return true;
++
++   const bool depth_bounds = enabled->depthBounds && !supported->depthBounds;
++   const bool wide_lines = enabled->wideLines && !supported->wideLines;
++   if (!depth_bounds && !wide_lines)
++      return true;
++
++   *features = *enabled;
++   if (depth_bounds)
++      features->depthBounds = VK_FALSE;
++   if (wide_lines)
++      features->wideLines = VK_FALSE;
++   vn_log(physical_dev->instance,
++          "the application enables%s%s, which the device does not have: "
++          "created without",
++          depth_bounds ? " depthBounds" : "", wide_lines ? " wideLines" : "");
++
++   if (!features2) {
++      create_info->pEnabledFeatures = features;
++      return true;
++   }
++
++   /* Copy the chain up to the features, which is the application's */
++   size_t size = 0;
++   vk_foreach_struct_const(sType, s, create_info->pNext) {
++      size += align64(vk_structure_type_size(sType), 8);
++      if (s == (const void *)features2)
++         break;
++   }
++   uint8_t *copy = vk_alloc(alloc, size, VN_DEFAULT_ALIGN,
++                            VK_SYSTEM_ALLOCATION_SCOPE_COMMAND);
++   if (!copy)
++      return false;
++   *chain = copy;
++
++   const void **link = &create_info->pNext;
++   vk_foreach_struct_const(sType, s, create_info->pNext) {
++      const size_t bytes = vk_structure_type_size(sType);
++      VkBaseInStructure *dst = (void *)copy;
++      memcpy(dst, s, bytes);
++      *link = dst;
++      link = (const void **)&dst->pNext;
++      copy += align64(bytes, 8);
++      if (s == (const void *)features2) {
++         ((VkPhysicalDeviceFeatures2 *)dst)->features = *features;
++         break;
++      }
++   }
++   return true;
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vn_CreateDevice(VkPhysicalDevice physicalDevice,
+                 const VkDeviceCreateInfo *pCreateInfo,
+@@ -588,10 +664,21 @@ vn_CreateDevice(VkPhysicalDevice physicalDevice,
+    struct vn_device *dev;
+    VkResult result;
+ 
++   VkDeviceCreateInfo local_create_info = *pCreateInfo;
++   VkPhysicalDeviceFeatures local_features;
++   void *local_chain;
++   if (!vn_device_drop_missing_features(physical_dev, alloc,
++                                        &local_create_info, &local_features,
++                                        &local_chain))
++      return vn_error(instance, VK_ERROR_OUT_OF_HOST_MEMORY);
++   pCreateInfo = &local_create_info;
++
+    dev = vk_zalloc(alloc, sizeof(*dev), VN_DEFAULT_ALIGN,
+                    VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+-   if (!dev)
++   if (!dev) {
++      vk_free(alloc, local_chain);
+       return vn_error(instance, VK_ERROR_OUT_OF_HOST_MEMORY);
++   }
+ 
+    struct vk_device_dispatch_table dispatch_table;
+    vk_device_dispatch_table_from_entrypoints(&dispatch_table,
+@@ -601,11 +688,13 @@ vn_CreateDevice(VkPhysicalDevice physicalDevice,
+    result = vn_device_base_init(&dev->base, &physical_dev->base,
+                                 &dispatch_table, pCreateInfo, alloc);
+    if (result != VK_SUCCESS) {
++      vk_free(alloc, local_chain);
+       vk_free(alloc, dev);
+       return vn_error(instance, result);
+    }
+ 
+    result = vn_device_init(dev, physical_dev, pCreateInfo, alloc);
++   vk_free(alloc, local_chain);
+    if (result != VK_SUCCESS) {
+       vn_device_base_fini(&dev->base);
+       vk_free(alloc, dev);

@@ -26,7 +26,7 @@ Metal 初始化前，启动器检查运行时编译器的模块缓存是否可�
 
 切换改变 Venus 驱动身份（管线缓存 UUID），Steam 与游戏重建着色器缓存。宿主驱动建不出的管线在 virglrenderer 中是占位：其绘制与派发被丢弃，驱动永远见不到 `VK_NULL_HANDLE`。
 
-**在 KosmicKrisp 上运行 DOOM Eternal（782330）。** 使用包含补丁 0132 的版本和 Proton Stable，在 Steam 中打开此游戏的**属性 → 通用 → 启动选项**。保存原有选项，然后粘贴以下命令，跳过 id 启动器的显卡检查，并让宿主机驱动分配描述符集。
+**在 KosmicKrisp 上运行 DOOM Eternal（782330）。** 使用 Proton Stable，在 Steam 中打开此游戏的**属性 → 通用 → 启动选项**。保存原有选项，然后粘贴以下命令，跳过 id 启动器的显卡检查，并让宿主机驱动分配描述符集。
 
 ```sh
 VN_PERF=no_async_present,no_async_set_alloc bash -c 'exec "${@/launcher\/idTechLauncher.exe/DOOMEternalx64vk.exe}"' -- %command%
