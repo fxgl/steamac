@@ -290,12 +290,12 @@ def desired_mappings(steam):
         return chosen
 
     candidates = None if default in tools else {appid for appid, engine in overrides.items() if engine in tools}
-    # These dual-platform games already use Proton. Honor an explicit GPTK
-    # choice for them too, without changing the default for native games.
-    if "gptk" in tools:
-        for appid in installed_apps(steam) & chosen.keys():
-            if overrides.get(appid) == "gptk":
-                chosen[appid] = tools["gptk"]
+    # These dual-platform games already use Proton. Honor explicit choices
+    # only with a ready tool; stock Proton for DXMT bootstrap is not DXMT.
+    for appid in installed_apps(steam) & chosen.keys():
+        tool = tools.get(overrides.get(appid))
+        if tool and tool != BOOTSTRAP:
+            chosen[appid] = tool
     return chosen | {appid: tools[engine] for appid in windows_games(steam, candidates)
                      if (engine := overrides.get(appid, default)) in tools}
 

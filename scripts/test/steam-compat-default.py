@@ -225,6 +225,27 @@ class CompatDefaultTests(unittest.TestCase):
         self.apply(GPTK_BOOT)
         self.assertEqual(self.mapped()["894020"]["name"], "proton_9")
 
+    def test_explicit_dxmt_for_an_installed_linux_fallback(self):
+        self.write(CONFIG % "")
+        failed = ("Game", "windows,linux", "proton-stable", "native", "UnsupportedGraphicsPerformance")
+        (self.steam / "appcache/appinfo.vdf").write_bytes(appinfo_v29({
+            "894020": failed, "3564860": failed, "284160": failed,
+            "270880": ("Game", "windows,linux")}))
+        self.profiles.write_text(json.dumps({"v": 1, "gfx": "dxmt", "games": {
+            a: {"gfx": "dxmt"} for a in ("894020", "284160", "270880")}}))
+        self.apply(DXMT_BOOT)
+        self.assertEqual(self.mapped()["894020"]["name"], "proton-stable")
+        for variant, name in (("x86_64", X86), ("arm64ec", NATIVE)):
+            self.thin_tool(variant)
+            self.apply(DXMT_BOOT)
+            self.assertEqual({a: m["name"] for a, m in self.mapped().items()},
+                             {"894020": name, "3564860": "proton-stable", "284160": "proton-stable"})
+        self.run_mode("vulkan")
+        self.assertEqual(self.mapped()["894020"]["name"], "proton-stable")
+        self.set_tool("894020", "proton_9")
+        self.apply(DXMT_BOOT)
+        self.assertEqual(self.mapped()["894020"]["name"], "proton_9")
+
     def test_never_the_wildcard(self):
         self.write(CONFIG % "")
         self.run_mode("dxmt")
