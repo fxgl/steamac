@@ -9,6 +9,7 @@ MESA_OPTS=(
     --buildtype=release
     -Db_ndebug=true
     --wrap-mode=nodownload
+    --force-fallback-for=venus-protocol
     -Dvulkan-drivers=virtio
     -Dgallium-drivers=
     -Dplatforms=x11,wayland
@@ -86,11 +87,19 @@ GL_OPTS=(
 mesa_source() {
     [ -d /tmp/mesa-patched ] && return
     cp -a /src/mesa /tmp/mesa-patched.tmp
-    local p
+    local p subprojects=/tmp/mesa-patched.tmp/subprojects protocol
     for p in /patches/*.patch; do
         echo "applying $(basename "$p")"
         patch -d /tmp/mesa-patched.tmp -p1 --forward --no-backup-if-mismatch < "$p"
     done
+    # Patch the writable generator copy, never the pinned source volume.
+    protocol=$subprojects/$(sed -n 's/^directory *= *//p' "$subprojects/venus-protocol.wrap")
+    p=/venus-protocol-dgc.diff
+    if patch -d "$protocol" -p1 --dry-run -f --fuzz=0 < "$p" >/dev/null; then
+        patch -d "$protocol" -p1 -f --fuzz=0 --no-backup-if-mismatch < "$p"
+    else
+        patch -d "$protocol" -p1 --dry-run -R -f --fuzz=0 < "$p"
+    fi
     mv /tmp/mesa-patched.tmp /tmp/mesa-patched
 }
 

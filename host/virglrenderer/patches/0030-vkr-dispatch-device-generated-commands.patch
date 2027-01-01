@@ -1,0 +1,478 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] vkr: dispatch device-generated commands
+
+Track generated command layouts and execution sets and forward their
+commands to the Vulkan driver. Keep placeholder pipelines away from
+requirements queries, preprocessing and execution.
+
+Build with venus-protocol 1.1.3 plus venus-protocol-dgc.diff.
+
+Generated-by: LLM
+---
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -85,6 +85,7 @@
+    'venus/vkr_descriptor_set.c',
+    'venus/vkr_device.c',
+    'venus/vkr_device_memory.c',
++   'venus/vkr_generated_commands.c',
+    'venus/vkr_host_copy.c',
+    'venus/vkr_image.c',
+    'venus/vkr_instance.c',
+@@ -107,6 +108,7 @@
+       'vkr_command_buffer_gen.h',
+       'vkr_descriptor_set_gen.h',
+       'vkr_device_memory_gen.h',
++      'vkr_generated_commands_gen.h',
+       'vkr_image_gen.h',
+       'vkr_pipeline_gen.h',
+       'vkr_query_pool_gen.h',
+--- a/src/venus/vkr_command_buffer.c
++++ b/src/venus/vkr_command_buffer.c
+@@ -6,6 +6,7 @@
+ #include "vkr_command_buffer.h"
+ 
+ #include "vkr_command_buffer_gen.h"
++#include "vkr_generated_commands.h"
+ #include "vkr_pipeline.h"
+ 
+ #ifdef __clang__
+@@ -1198,7 +1199,66 @@
+    VKR_CMD_CALL(CmdPushDescriptorSet2, args, args->pPushDescriptorSetInfo);
+ }
+ 
++static bool
++vkr_generated_commands_placeholder_bound(const struct vkr_command_buffer *cmd,
++                                         VkShaderStageFlags stages)
++{
++   if (stages & VK_SHADER_STAGE_COMPUTE_BIT)
++      return cmd->placeholder_bound[VKR_BIND_POINT_COMPUTE];
++
++   const VkShaderStageFlags ray_stages =
++      VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_ANY_HIT_BIT_KHR |
++      VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR | VK_SHADER_STAGE_MISS_BIT_KHR |
++      VK_SHADER_STAGE_INTERSECTION_BIT_KHR | VK_SHADER_STAGE_CALLABLE_BIT_KHR;
++   if (stages & ray_stages)
++      return cmd->placeholder_bound[VKR_BIND_POINT_RAY_TRACING];
++
++   return cmd->placeholder_bound[VKR_BIND_POINT_GRAPHICS];
++}
++
+ static void
++vkr_dispatch_vkCmdPreprocessGeneratedCommandsEXT(
++   struct vn_dispatch_context *dispatch,
++   struct vn_command_vkCmdPreprocessGeneratedCommandsEXT *args)
++{
++   const struct vkr_command_buffer *cmd =
++      vkr_command_buffer_from_handle(args->commandBuffer);
++   const VkGeneratedCommandsInfoEXT *info = args->pGeneratedCommandsInfo;
++   VKR_REQUIRE(dispatch, info->indirectCommandsLayout);
++   VKR_REQUIRE(dispatch, args->stateCommandBuffer);
++   VKR_REQUIRE(dispatch, cmd->device->proc_table.CmdPreprocessGeneratedCommandsEXT);
++
++   const struct vkr_command_buffer *state =
++      vkr_command_buffer_from_handle(args->stateCommandBuffer);
++   if (!vkr_generated_commands_pipeline_ready(dispatch->data, info->pNext) ||
++       vkr_generated_commands_placeholder_bound(state, info->shaderStages))
++      return;
++
++   /* Pass handles from args after VKR_CMD_CALL has replaced them. */
++   VKR_CMD_CALL(CmdPreprocessGeneratedCommandsEXT, args,
++                args->pGeneratedCommandsInfo, args->stateCommandBuffer);
++}
++
++static void
++vkr_dispatch_vkCmdExecuteGeneratedCommandsEXT(
++   struct vn_dispatch_context *dispatch,
++   struct vn_command_vkCmdExecuteGeneratedCommandsEXT *args)
++{
++   const struct vkr_command_buffer *cmd =
++      vkr_command_buffer_from_handle(args->commandBuffer);
++   const VkGeneratedCommandsInfoEXT *info = args->pGeneratedCommandsInfo;
++   VKR_REQUIRE(dispatch, info->indirectCommandsLayout);
++   VKR_REQUIRE(dispatch, cmd->device->proc_table.CmdExecuteGeneratedCommandsEXT);
++
++   if (!vkr_generated_commands_pipeline_ready(dispatch->data, info->pNext) ||
++       vkr_generated_commands_placeholder_bound(cmd, info->shaderStages))
++      return;
++
++   VKR_CMD_CALL(CmdExecuteGeneratedCommandsEXT, args, args->isPreprocessed,
++                args->pGeneratedCommandsInfo);
++}
++
++static void
+ vkr_dispatch_vkCmdBuildAccelerationStructuresIndirectKHR(
+    UNUSED struct vn_dispatch_context *dispatch,
+    struct vn_command_vkCmdBuildAccelerationStructuresIndirectKHR *args)
+@@ -1585,6 +1645,12 @@
+    dispatch->dispatch_vkCmdPushDescriptorSet2 = vkr_dispatch_vkCmdPushDescriptorSet2;
+    dispatch->dispatch_vkCmdPushDescriptorSetWithTemplate2 = NULL;
+ 
++   /* VK_EXT_device_generated_commands */
++   dispatch->dispatch_vkCmdPreprocessGeneratedCommandsEXT =
++      vkr_dispatch_vkCmdPreprocessGeneratedCommandsEXT;
++   dispatch->dispatch_vkCmdExecuteGeneratedCommandsEXT =
++      vkr_dispatch_vkCmdExecuteGeneratedCommandsEXT;
++
+    /* VK_KHR_acceleration_structure */
+    dispatch->dispatch_vkCmdBuildAccelerationStructuresIndirectKHR =
+       vkr_dispatch_vkCmdBuildAccelerationStructuresIndirectKHR;
+--- a/src/venus/vkr_common.c
++++ b/src/venus/vkr_common.c
+@@ -162,6 +162,7 @@
+    .EXT_depth_clip_enable = true,
+    .EXT_depth_range_unrestricted = true,
+    .EXT_descriptor_heap = true,
++   .EXT_device_generated_commands = true,
+    .EXT_dynamic_rendering_unused_attachments = true,
+    .EXT_extended_dynamic_state3 = true,
+    .EXT_external_memory_acquire_unmodified = true,
+--- a/src/venus/vkr_common.h
++++ b/src/venus/vkr_common.h
+@@ -181,6 +181,8 @@
+       VkDescriptorUpdateTemplate descriptor_update_template;
+ 
+       VkAccelerationStructureKHR acceleration_structure;
++      VkIndirectCommandsLayoutEXT indirect_commands_layout;
++      VkIndirectExecutionSetEXT indirect_execution_set;
+    } handle;
+ 
+    struct list_head track_head;
+@@ -335,6 +337,9 @@
+    case VK_OBJECT_TYPE_DESCRIPTOR_UPDATE_TEMPLATE:
+    /* VK_KHR_acceleration_structure */
+    case VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR:
++   /* VK_EXT_device_generated_commands */
++   case VK_OBJECT_TYPE_INDIRECT_COMMANDS_LAYOUT_EXT:
++   case VK_OBJECT_TYPE_INDIRECT_EXECUTION_SET_EXT:
+       return true;
+    default:
+       vkr_log("unrecognized object type %u", type);
+--- a/src/venus/vkr_context.c
++++ b/src/venus/vkr_context.c
+@@ -25,6 +25,7 @@
+ #include "vkr_descriptor_set.h"
+ #include "vkr_device.h"
+ #include "vkr_device_memory.h"
++#include "vkr_generated_commands.h"
+ #include "vkr_host_copy.h"
+ #include "vkr_image.h"
+ #include "vkr_instance.h"
+@@ -144,6 +145,10 @@
+       return VK_OBJECT_TYPE_COMMAND_BUFFER;
+    case VK_COMMAND_TYPE_vkDestroyAccelerationStructureKHR_EXT:
+       return VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR;
++   case VK_COMMAND_TYPE_vkDestroyIndirectCommandsLayoutEXT_EXT:
++      return VK_OBJECT_TYPE_INDIRECT_COMMANDS_LAYOUT_EXT;
++   case VK_COMMAND_TYPE_vkDestroyIndirectExecutionSetEXT_EXT:
++      return VK_OBJECT_TYPE_INDIRECT_EXECUTION_SET_EXT;
+    default:
+       return VK_OBJECT_TYPE_UNKNOWN;
+    }
+@@ -235,6 +240,7 @@
+    vkr_context_init_host_copy_dispatch(ctx);
+ 
+    vkr_context_init_acceleration_structure_dispatch(ctx);
++   vkr_context_init_generated_commands_dispatch(ctx);
+ }
+ 
+ static inline void
+--- a/src/venus/vkr_device.c
++++ b/src/venus/vkr_device.c
+@@ -323,6 +323,14 @@
+          vk->DestroyAccelerationStructureKHR(device, obj->handle.acceleration_structure,
+                                              NULL);
+          break;
++      case VK_OBJECT_TYPE_INDIRECT_COMMANDS_LAYOUT_EXT:
++         vk->DestroyIndirectCommandsLayoutEXT(device, obj->handle.indirect_commands_layout,
++                                              NULL);
++         break;
++      case VK_OBJECT_TYPE_INDIRECT_EXECUTION_SET_EXT:
++         vk->DestroyIndirectExecutionSetEXT(device, obj->handle.indirect_execution_set,
++                                            NULL);
++         break;
+       default:
+          vkr_log("Unhandled vkr_object(%p) with VkObjectType(%u)", obj,
+                  (uint32_t)obj->type);
+--- a/src/venus/vkr_device_object.json
++++ b/src/venus/vkr_device_object.json
+@@ -321,6 +321,35 @@
+         ]
+     },
+     {
++        "filename": "vkr_generated_commands_gen.h",
++        "objects": [
++            {
++                "vkr_type": "indirect_commands_layout",
++                "protocol_group": "generated_commands",
++                "vk_type": "VkIndirectCommandsLayoutEXT",
++                "vk_enum": "VK_OBJECT_TYPE_INDIRECT_COMMANDS_LAYOUT_EXT",
++                "generator": "simple-object",
++                "create_cmd": "vkCreateIndirectCommandsLayoutEXT",
++                "create_info": "pCreateInfo",
++                "create_obj": "pIndirectCommandsLayout",
++                "destroy_cmd": "vkDestroyIndirectCommandsLayoutEXT",
++                "destroy_obj": "indirectCommandsLayout"
++            },
++            {
++                "vkr_type": "indirect_execution_set",
++                "protocol_group": "generated_commands",
++                "vk_type": "VkIndirectExecutionSetEXT",
++                "vk_enum": "VK_OBJECT_TYPE_INDIRECT_EXECUTION_SET_EXT",
++                "generator": "simple-object",
++                "create_cmd": "vkCreateIndirectExecutionSetEXT",
++                "create_info": "pCreateInfo",
++                "create_obj": "pIndirectExecutionSet",
++                "destroy_cmd": "vkDestroyIndirectExecutionSetEXT",
++                "destroy_obj": "indirectExecutionSet"
++            }
++        ]
++    },
++    {
+         "filename": "vkr_acceleration_structure_gen.h",
+         "objects": [
+             {
+--- a/src/venus/vkr_device_object.py
++++ b/src/venus/vkr_device_object.py
+@@ -462,9 +462,10 @@
+ 
+     include_filenames = []
+     for json_obj in json_file['objects']:
+-        name = 'vn_protocol_renderer_{}.h'.format(
+-            json_obj['vkr_type'])
+-        include_filenames.append(name)
++        group = json_obj.get('protocol_group', json_obj['vkr_type'])
++        name = 'vn_protocol_renderer_{}.h'.format(group)
++        if name not in include_filenames:
++            include_filenames.append(name)
+     protocol_includes = '#include "' + '"\n#include "'.join(include_filenames) + '"'
+ 
+     return FILE_HEADER_TEMPL.format(script=script, guard=guard,
+--- /dev/null
++++ b/src/venus/vkr_generated_commands.c
+@@ -0,0 +1,181 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "vkr_generated_commands.h"
++
++#include "vkr_device.h"
++#include "vkr_physical_device.h"
++#include "vkr_pipeline.h"
++
++#include "vkr_generated_commands_gen.h"
++
++bool
++vkr_generated_commands_pipeline_ready(struct vkr_context *ctx, const void *pnext)
++{
++   const VkGeneratedCommandsPipelineInfoEXT *pipeline =
++      vkr_find_struct(pnext, VK_STRUCTURE_TYPE_GENERATED_COMMANDS_PIPELINE_INFO_EXT);
++   if (pipeline)
++      return vkr_context_require(ctx, pipeline->pipeline != VK_NULL_HANDLE,
++                                 "VkGeneratedCommandsPipelineInfoEXT::pipeline") &&
++             !vkr_pipeline_is_placeholder(pipeline->pipeline);
++
++   const VkGeneratedCommandsShaderInfoEXT *shaders =
++      vkr_find_struct(pnext, VK_STRUCTURE_TYPE_GENERATED_COMMANDS_SHADER_INFO_EXT);
++   if (shaders) {
++      for (uint32_t i = 0; i < shaders->shaderCount; i++) {
++         if (!vkr_context_require(ctx, shaders->pShaders[i] != VK_NULL_HANDLE,
++                                  "VkGeneratedCommandsShaderInfoEXT::pShaders[]"))
++            return false;
++      }
++   }
++   return true;
++}
++
++static void
++vkr_dispatch_vkGetGeneratedCommandsMemoryRequirementsEXT(
++   struct vn_dispatch_context *dispatch,
++   struct vn_command_vkGetGeneratedCommandsMemoryRequirementsEXT *args)
++{
++   struct vkr_device *dev = vkr_device_from_handle(args->device);
++   VKR_REQUIRE(dispatch, args->pInfo->indirectCommandsLayout);
++   VKR_REQUIRE(dispatch, dev->proc_table.GetGeneratedCommandsMemoryRequirementsEXT);
++
++   if (!vkr_generated_commands_pipeline_ready(dispatch->data, args->pInfo->pNext)) {
++      /* No preprocessing is recorded for a placeholder pipeline. Do not
++       * pass its null host handle down or ask the guest for scratch space.
++       */
++      const uint32_t count = dev->physical_device->memory_properties.memoryTypeCount;
++      args->pMemoryRequirements->memoryRequirements = (VkMemoryRequirements){
++         .alignment = 1,
++         .memoryTypeBits = UINT32_MAX >> (32 - count),
++      };
++      return;
++   }
++
++   vn_replace_vkGetGeneratedCommandsMemoryRequirementsEXT_args_handle(args);
++   dev->proc_table.GetGeneratedCommandsMemoryRequirementsEXT(
++      args->device, args->pInfo, args->pMemoryRequirements);
++}
++
++static void
++vkr_dispatch_vkCreateIndirectCommandsLayoutEXT(
++   struct vn_dispatch_context *dispatch,
++   struct vn_command_vkCreateIndirectCommandsLayoutEXT *args)
++{
++   struct vkr_device *dev = vkr_device_from_handle(args->device);
++   VKR_REQUIRE(dispatch, dev->proc_table.CreateIndirectCommandsLayoutEXT);
++   const VkIndirectCommandsLayoutCreateInfoEXT *info = args->pCreateInfo;
++   if (!info->pipelineLayout &&
++       !vkr_find_struct(info->pNext, VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO)) {
++      for (uint32_t i = 0; i < info->tokenCount; i++) {
++         const VkIndirectCommandsTokenTypeEXT type = info->pTokens[i].type;
++         if (type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_PUSH_CONSTANT_EXT ||
++             type == VK_INDIRECT_COMMANDS_TOKEN_TYPE_SEQUENCE_INDEX_EXT)
++            VKR_REQUIRE(dispatch, info->pipelineLayout);
++      }
++   }
++   vkr_indirect_commands_layout_create_and_add(dispatch->data, args);
++}
++
++static void
++vkr_dispatch_vkDestroyIndirectCommandsLayoutEXT(
++   struct vn_dispatch_context *dispatch,
++   struct vn_command_vkDestroyIndirectCommandsLayoutEXT *args)
++{
++   if (args->indirectCommandsLayout)
++      vkr_indirect_commands_layout_destroy_and_remove(dispatch->data, args);
++}
++
++static void
++vkr_dispatch_vkCreateIndirectExecutionSetEXT(
++   struct vn_dispatch_context *dispatch,
++   struct vn_command_vkCreateIndirectExecutionSetEXT *args)
++{
++   struct vkr_device *dev = vkr_device_from_handle(args->device);
++   VKR_REQUIRE(dispatch, dev->proc_table.CreateIndirectExecutionSetEXT);
++   if (args->pCreateInfo->type == VK_INDIRECT_EXECUTION_SET_INFO_TYPE_PIPELINES_EXT) {
++      const VkPipeline initial = args->pCreateInfo->info.pPipelineInfo->initialPipeline;
++      VKR_REQUIRE(dispatch, initial);
++      if (vkr_pipeline_is_placeholder(initial)) {
++         args->ret = VK_ERROR_UNKNOWN;
++         return;
++      }
++   } else {
++      const VkIndirectExecutionSetShaderInfoEXT *info = args->pCreateInfo->info.pShaderInfo;
++      for (uint32_t i = 0; i < info->shaderCount; i++)
++         VKR_REQUIRE(dispatch, info->pInitialShaders[i]);
++   }
++   vkr_indirect_execution_set_create_and_add(dispatch->data, args);
++}
++
++static void
++vkr_dispatch_vkDestroyIndirectExecutionSetEXT(
++   struct vn_dispatch_context *dispatch,
++   struct vn_command_vkDestroyIndirectExecutionSetEXT *args)
++{
++   if (args->indirectExecutionSet)
++      vkr_indirect_execution_set_destroy_and_remove(dispatch->data, args);
++}
++
++static void
++vkr_dispatch_vkUpdateIndirectExecutionSetPipelineEXT(
++   struct vn_dispatch_context *dispatch,
++   struct vn_command_vkUpdateIndirectExecutionSetPipelineEXT *args)
++{
++   struct vkr_device *dev = vkr_device_from_handle(args->device);
++   VKR_REQUIRE(dispatch, args->indirectExecutionSet);
++   VKR_REQUIRE(dispatch, dev->proc_table.UpdateIndirectExecutionSetPipelineEXT);
++   for (uint32_t i = 0; i < args->executionSetWriteCount; i++) {
++      const VkPipeline pipeline = args->pExecutionSetWrites[i].pipeline;
++      VKR_REQUIRE(dispatch, pipeline);
++      /* Keeping the previous pipeline at this index would execute the wrong
++       * pipeline. The guest creates indirectly bindable pipelines synchronously.
++       */
++      if (vkr_pipeline_is_placeholder(pipeline)) {
++         vkr_context_set_fatal(dispatch->data);
++         return;
++      }
++   }
++   vn_replace_vkUpdateIndirectExecutionSetPipelineEXT_args_handle(args);
++   dev->proc_table.UpdateIndirectExecutionSetPipelineEXT(
++      args->device, args->indirectExecutionSet, args->executionSetWriteCount,
++      args->pExecutionSetWrites);
++}
++
++static void
++vkr_dispatch_vkUpdateIndirectExecutionSetShaderEXT(
++   struct vn_dispatch_context *dispatch,
++   struct vn_command_vkUpdateIndirectExecutionSetShaderEXT *args)
++{
++   struct vkr_device *dev = vkr_device_from_handle(args->device);
++   VKR_REQUIRE(dispatch, args->indirectExecutionSet);
++   VKR_REQUIRE(dispatch, dev->proc_table.UpdateIndirectExecutionSetShaderEXT);
++   for (uint32_t i = 0; i < args->executionSetWriteCount; i++)
++      VKR_REQUIRE(dispatch, args->pExecutionSetWrites[i].shader);
++
++   vn_replace_vkUpdateIndirectExecutionSetShaderEXT_args_handle(args);
++   dev->proc_table.UpdateIndirectExecutionSetShaderEXT(
++      args->device, args->indirectExecutionSet, args->executionSetWriteCount,
++      args->pExecutionSetWrites);
++}
++
++void
++vkr_context_init_generated_commands_dispatch(struct vkr_context *ctx)
++{
++   struct vn_dispatch_context *dispatch = &ctx->dispatch;
++   dispatch->dispatch_vkGetGeneratedCommandsMemoryRequirementsEXT =
++      vkr_dispatch_vkGetGeneratedCommandsMemoryRequirementsEXT;
++   dispatch->dispatch_vkCreateIndirectCommandsLayoutEXT =
++      vkr_dispatch_vkCreateIndirectCommandsLayoutEXT;
++   dispatch->dispatch_vkDestroyIndirectCommandsLayoutEXT =
++      vkr_dispatch_vkDestroyIndirectCommandsLayoutEXT;
++   dispatch->dispatch_vkCreateIndirectExecutionSetEXT =
++      vkr_dispatch_vkCreateIndirectExecutionSetEXT;
++   dispatch->dispatch_vkDestroyIndirectExecutionSetEXT =
++      vkr_dispatch_vkDestroyIndirectExecutionSetEXT;
++   dispatch->dispatch_vkUpdateIndirectExecutionSetPipelineEXT =
++      vkr_dispatch_vkUpdateIndirectExecutionSetPipelineEXT;
++   dispatch->dispatch_vkUpdateIndirectExecutionSetShaderEXT =
++      vkr_dispatch_vkUpdateIndirectExecutionSetShaderEXT;
++}
+--- /dev/null
++++ b/src/venus/vkr_generated_commands.h
+@@ -0,0 +1,30 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef VKR_GENERATED_COMMANDS_H
++#define VKR_GENERATED_COMMANDS_H
++
++#include "vkr_common.h"
++
++struct vkr_indirect_commands_layout {
++   struct vkr_object base;
++};
++VKR_DEFINE_OBJECT_CAST(indirect_commands_layout,
++                       VK_OBJECT_TYPE_INDIRECT_COMMANDS_LAYOUT_EXT,
++                       VkIndirectCommandsLayoutEXT)
++
++struct vkr_indirect_execution_set {
++   struct vkr_object base;
++};
++VKR_DEFINE_OBJECT_CAST(indirect_execution_set,
++                       VK_OBJECT_TYPE_INDIRECT_EXECUTION_SET_EXT,
++                       VkIndirectExecutionSetEXT)
++
++bool
++vkr_generated_commands_pipeline_ready(struct vkr_context *ctx, const void *pnext);
++
++void
++vkr_context_init_generated_commands_dispatch(struct vkr_context *ctx);
++
++#endif /* VKR_GENERATED_COMMANDS_H */
+--- a/subprojects/venus-protocol.wrap
++++ b/subprojects/venus-protocol.wrap
+@@ -1,7 +1,7 @@
+ [wrap-git]
+ directory = venus-protocol-1.1.3
+ url = https://gitlab.freedesktop.org/virgl/venus-protocol.git
+-revision = v1.1.3
++revision = ca19b6358d7cc491bc3e4de76f04c6700876a8fa
+ depth = 1
+ 
+ [provide]

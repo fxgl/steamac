@@ -1,0 +1,26 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: fail views of images without memory
+
+A program that ignores a refused allocation creates views of an image
+that was never bound. Its Metal texture is NULL, and block texel views
+dereferenced the missing memory. Return VK_ERROR_OUT_OF_DEVICE_MEMORY.
+
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/vulkan/kk_image_view.c
++++ b/src/kosmickrisp/vulkan/kk_image_view.c
+@@ -295,6 +295,14 @@
+       if (image->vk.image_type == VK_IMAGE_TYPE_3D &&
+           view->vk.view_type != VK_IMAGE_VIEW_TYPE_3D)
+          mtl_handle = image->planes[image_plane].mtl_handle_array;
++
++      /* An image whose memory was refused was never bound */
++      if (mtl_handle == NULL) {
++         kk_log_image_view_request(dev, image, pCreateInfo);
++         mesa_loge("kk: image view of an image without memory");
++         kk_image_view_finish(dev, view);
++         return vk_error(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      }
+ 
+       /* Block texel view requires subresource aliasing. We do it here to avoid
+        * having to create a texture for every possible subresource up-front */

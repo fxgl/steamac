@@ -17,7 +17,8 @@
  *   pipeline_async <spv dir> sync    MESA_KK_ASYNC_DRAWS=0: the very first submission has every draw
  *
  * Both: with samplers in a set that can be updated after it is bound, the program compiled in advance is the one draws
- * use; pipelines and the device destroyed while pipelines are being created.
+ * use; pipelines and the device destroyed while pipelines are being created; immutable samplers, their YCbCr conversion
+ * and their set layout destroyed right after creating pipelines with them (STEAMAC-11A).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -231,6 +232,32 @@ static void frame(VkCommandBuffer cmd, VkRenderPass rp, VkFramebuffer fb, VkPipe
 	CK(vkQueueWaitIdle(queue));
 }
 
+/* Freed memory reads as 0x41 from then on (never given back) */
+static void *VKAPI_PTR poison_alloc(void *user, size_t size, size_t align, VkSystemAllocationScope scope)
+{
+	(void)user, (void)scope;
+	align = align < 16 ? 16 : align;
+	char *p = aligned_alloc(align, (align + size + align - 1) / align * align);
+	*(size_t *)p = size;
+	return p + align;
+}
+
+static void VKAPI_PTR poison_free(void *user, void *p)
+{
+	(void)user;
+	/* Samplers and conversions have an alignment of at most 16 */
+	if (p) memset(p, 0x41, *(size_t *)((char *)p - 16));
+}
+
+static void *VKAPI_PTR poison_realloc(void *user, void *p, size_t size, size_t align, VkSystemAllocationScope scope)
+{
+	(void)user, (void)p, (void)size, (void)align, (void)scope;
+	return NULL;
+}
+
+static const VkAllocationCallbacks poison = { .pfnAllocation = poison_alloc, .pfnReallocation = poison_realloc,
+	.pfnFree = poison_free };
+
 int main(int argc, char **argv)
 {
 	if (argc != 3) return 2;
@@ -244,7 +271,9 @@ int main(int argc, char **argv)
 	uint32_t n = 1;
 	CK(vkEnumeratePhysicalDevices(inst, &n, &pd));
 	float prio = 1;
-	VkPhysicalDeviceVulkan12Features f12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .samplerFilterMinmax = VK_TRUE,
+	VkPhysicalDeviceVulkan11Features f11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+		.samplerYcbcrConversion = VK_TRUE };
+	VkPhysicalDeviceVulkan12Features f12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &f11, .samplerFilterMinmax = VK_TRUE,
 		.descriptorIndexing = VK_TRUE, .descriptorBindingSampledImageUpdateAfterBind = VK_TRUE };
 	VkPhysicalDeviceFeatures2 f2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12,
 		.features.fragmentStoresAndAtomics = VK_TRUE };
@@ -646,7 +675,36 @@ int main(int argc, char **argv)
 		vkDestroyDescriptorSetLayout(dev, uab_layout, NULL);
 	}
 
-	/* 7. Destroyed while they are created, by the application and with the device */
+	/* 7. The application may destroy immutable samplers once nothing it does uses them; the pipelines are still compiling */
+	{
+		VkSamplerYcbcrConversion conversion;
+		CK(vkCreateSamplerYcbcrConversion(dev, &(VkSamplerYcbcrConversionCreateInfo){
+			VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO, .format = VK_FORMAT_G8_B8R8_2PLANE_420_UNORM,
+			.ycbcrModel = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709, .ycbcrRange = VK_SAMPLER_YCBCR_RANGE_ITU_NARROW },
+			&poison, &conversion));
+		VkSampler immutable[4];
+		for (unsigned k = 0; k < 4; k++)
+			CK(vkCreateSampler(dev, &(VkSamplerCreateInfo){ VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+				.pNext = &(VkSamplerYcbcrConversionInfo){ VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO,
+					.conversion = conversion },
+				.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+				.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE }, &poison, &immutable[k]));
+		VkDescriptorSetLayout layout;
+		CK(vkCreateDescriptorSetLayout(dev, &(VkDescriptorSetLayoutCreateInfo){
+			VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1,
+			.pBindings = &(VkDescriptorSetLayoutBinding){ 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4,
+				VK_SHADER_STAGE_ALL, immutable } }, NULL, &layout));
+		VkPipeline q[PIPELINES];
+		for (uint32_t i = 0; i < PIPELINES; i++) q[i] = graphics("frag", layout, 28 + i, &ms);
+		vkDestroyDescriptorSetLayout(dev, layout, NULL);
+		for (unsigned k = 0; k < 4; k++) vkDestroySampler(dev, immutable[k], &poison);
+		vkDestroySamplerYcbcrConversion(dev, conversion, &poison);
+		if (async) sleep(2);
+		for (uint32_t i = 0; i < PIPELINES; i++) vkDestroyPipeline(dev, q[i], NULL);
+		printf("     immutable samplers destroyed while pipelines with them compile\n");
+	}
+
+	/* 8. Destroyed while they are created, by the application and with the device */
 	for (uint32_t i = 0; i < 24; i++) {
 		VkPipeline q = i % 6 == 5 ? compute(100 + i, &ms) : graphics("frag", tex_layout, 8 + i % 20, &ms);
 		REQUIRE(!async || ms < AT_ONCE_MS, "creation %u took %.1f ms", i, ms);

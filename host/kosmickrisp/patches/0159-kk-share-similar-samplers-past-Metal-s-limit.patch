@@ -1,0 +1,244 @@
+From: steamac <steamac@fxgam.es>
+Subject: [PATCH] kk: share similar samplers past Metal's limit
+
+M1 and M2 have 1024 different samplers per process. 4000 are advertised,
+the minimum Vulkan allows, but creating the 1025th failed. DXVK keeps up to
+2048, most of them unused, and Venus creates samplers without waiting for
+the result: the first descriptor update with a missing one ended BioShock
+Infinite's context (STEAMAC-G).
+
+Creating them anyway is no way out: from the 1024th on, shaders read a wrong
+sampler. The limit is also the process's, not a device's, and all guest
+programs share one process.
+
+Count the different samplers of all devices, and give one past the limit the
+nearest existing one.
+
+Generated-by: LLM
+---
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -34,6 +34,7 @@
+ #include "util/os_time.h"
+ #include "util/set.h"
+ 
++#include <math.h>
+ #include <stdio.h>
+ #include <time.h>
+ 
+@@ -124,6 +125,112 @@
+ 
+ DERIVE_HASH_TABLE(mtl_sampler_packed);
+ 
++/* The different samplers all devices of the process have, each with the number
++ * of devices that do: Metal limits them per process, to 1024 on M1 and M2, and
++ * shaders silently read another sampler for those past that. */
++static struct {
++   simple_mtx_t lock;
++   struct hash_table *ht;
++} kk_live_samplers = {
++   .lock = SIMPLE_MTX_INITIALIZER,
++};
++
++/* Left for samplers of others in the process, e.g. Core Animation */
++#define KK_RESERVED_SAMPLERS 32u
++
++struct kk_live_sampler {
++   struct mtl_sampler_packed key;
++   uint32_t refcount;
++};
++
++/* How much sampling with `b` instead of `a` shows */
++static float
++kk_sampler_distance(const struct mtl_sampler_packed *a,
++                    const struct mtl_sampler_packed *b)
++{
++   float d = 0.0f;
++   if (a->normalized_coordinates != b->normalized_coordinates)
++      d += 1e6f;
++   if (a->compare_func != b->compare_func ||
++       a->reduction_mode != b->reduction_mode)
++      d += 1e5f;
++   if (a->mode_u != b->mode_u || a->mode_v != b->mode_v ||
++       a->mode_w != b->mode_w)
++      d += 1e4f;
++   if (a->border_color != b->border_color)
++      d += 1e3f;
++   if (a->min_filter != b->min_filter || a->mag_filter != b->mag_filter ||
++       a->mip_filter != b->mip_filter)
++      d += 1e2f;
++   if (a->max_anisotropy != b->max_anisotropy)
++      d += 1.0f;
++   /* Images have at most 15 levels */
++   d += fabsf(CLAMP(a->min_lod, 0.0f, 15.0f) - CLAMP(b->min_lod, 0.0f, 15.0f));
++   d += fabsf(CLAMP(a->max_lod, 0.0f, 15.0f) - CLAMP(b->max_lod, 0.0f, 15.0f));
++   return d;
++}
++
++/* Counts a device's use of `desc`. With no sampler left, `desc` becomes the
++ * nearest one there is: DXVK keeps up to 2048, most of them unused, and Venus
++ * guests do not survive a failure (STEAMAC-G). */
++static bool
++kk_live_sampler_acquire(struct kk_device *dev, struct mtl_sampler_packed *desc)
++{
++   const uint32_t limit = kk_device_physical(dev)->info.max_sampler_count;
++   struct kk_live_sampler *live = NULL;
++
++   simple_mtx_lock(&kk_live_samplers.lock);
++   if (kk_live_samplers.ht == NULL)
++      kk_live_samplers.ht = mtl_sampler_packed_table_create(NULL);
++   if (kk_live_samplers.ht == NULL)
++      goto out;
++
++   struct hash_entry *ent = _mesa_hash_table_search(kk_live_samplers.ht, desc);
++   if (ent != NULL) {
++      live = ent->data;
++   } else if (kk_live_samplers.ht->entries + KK_RESERVED_SAMPLERS < limit) {
++      live = ralloc(kk_live_samplers.ht, struct kk_live_sampler);
++      if (live != NULL) {
++         *live = (struct kk_live_sampler){.key = *desc};
++         _mesa_hash_table_insert(kk_live_samplers.ht, &live->key, live);
++      }
++   } else {
++      float best = INFINITY;
++      hash_table_foreach(kk_live_samplers.ht, entry) {
++         struct kk_live_sampler *other = entry->data;
++         const float d = kk_sampler_distance(desc, &other->key);
++         if (d < best) {
++            best = d;
++            live = other;
++         }
++      }
++      if (live != NULL) {
++         mesa_logw_once("kk: all %u samplers Metal has are in use, sharing "
++                        "similar ones from now on", limit);
++         *desc = live->key;
++      }
++   }
++   if (live != NULL)
++      live->refcount++;
++
++out:
++   simple_mtx_unlock(&kk_live_samplers.lock);
++   return live != NULL;
++}
++
++static void
++kk_live_sampler_release(const struct mtl_sampler_packed *desc)
++{
++   simple_mtx_lock(&kk_live_samplers.lock);
++   struct hash_entry *ent = _mesa_hash_table_search(kk_live_samplers.ht, desc);
++   struct kk_live_sampler *live = ent->data;
++   if (--live->refcount == 0) {
++      _mesa_hash_table_remove(kk_live_samplers.ht, ent);
++      ralloc_free(live);
++   }
++   simple_mtx_unlock(&kk_live_samplers.lock);
++}
++
+ static VkResult
+ kk_init_sampler_heap(struct kk_device *dev, struct kk_sampler_heap *h)
+ {
+@@ -133,7 +240,7 @@
+ 
+    /* We optimistically size the table to fit the maximum number of samplers we
+     * advertise. If this exceeds the hardware sampler limit, it is handled by
+-    * additional checks in `kk_sampler_heap_add_locked` */
++    * kk_live_sampler_acquire */
+    VkResult result = kk_query_table_init(dev, &h->table, MSL_MAX_SAMPLERS);
+ 
+    if (result != VK_SUCCESS) {
+@@ -152,11 +259,27 @@
+    while (entry) {
+       struct kk_rc_sampler *sampler = (struct kk_rc_sampler *)entry->data;
+       mtl_release(sampler->handle);
++      kk_live_sampler_release(&sampler->key);
+       entry = _mesa_hash_table_next_entry(h->ht, entry);
+    }
+    kk_query_table_finish(dev, &h->table);
+    ralloc_free(h->ht);
+    simple_mtx_destroy(&h->lock);
++}
++
++static bool
++kk_sampler_heap_find_locked(struct kk_sampler_heap *h,
++                            const struct mtl_sampler_packed *desc,
++                            struct kk_rc_sampler **out)
++{
++   struct hash_entry *ent = _mesa_hash_table_search(h->ht, desc);
++   if (ent == NULL)
++      return false;
++
++   *out = ent->data;
++   assert((*out)->refcount != 0);
++   (*out)->refcount++;
++   return true;
+ }
+ 
+ static VkResult
+@@ -164,25 +287,23 @@
+                            struct mtl_sampler_packed desc,
+                            struct kk_rc_sampler **out)
+ {
+-   struct kk_physical_device *pdev = kk_device_physical(dev);
+-
+-   struct hash_entry *ent = _mesa_hash_table_search(h->ht, &desc);
+-   if (ent != NULL) {
+-      *out = ent->data;
+-
+-      assert((*out)->refcount != 0);
+-      (*out)->refcount++;
+-
++   if (kk_sampler_heap_find_locked(h, &desc, out))
+       return VK_SUCCESS;
+-   }
+ 
+-   /* Constrain to device max sampler count */
+-   if (h->ht->entries >= pdev->info.max_sampler_count)
++   if (!kk_live_sampler_acquire(dev, &desc))
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
+-   struct kk_rc_sampler *rc = ralloc(h->ht, struct kk_rc_sampler);
+-   if (!rc)
++   /* It may be another one now, which this device already has */
++   if (kk_sampler_heap_find_locked(h, &desc, out)) {
++      kk_live_sampler_release(&desc);
++      return VK_SUCCESS;
++   }
++
++   struct kk_rc_sampler *rc = ralloc(h->ht, struct kk_rc_sampler);
++   if (!rc) {
++      kk_live_sampler_release(&desc);
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
++   }
+ 
+    mtl_sampler *handle = kk_sampler_create(dev, &desc);
+    uint64_t gpu_id = mtl_sampler_get_gpu_resource_id(handle);
+@@ -192,6 +313,7 @@
+    if (result != VK_SUCCESS) {
+       mtl_release(handle);
+       ralloc_free(rc);
++      kk_live_sampler_release(&desc);
+       return result;
+    }
+ 
+@@ -232,6 +354,7 @@
+       mtl_release(rc->handle);
+       kk_query_table_remove(dev, &h->table, rc->index);
+       _mesa_hash_table_remove_key(h->ht, &rc->key);
++      kk_live_sampler_release(&rc->key);
+       ralloc_free(rc);
+    }
+ }
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -575,7 +575,8 @@
+       timestamp_frequency ? (1000000000.0f / (float)timestamp_frequency) : 1.0f;
+ 
+    /* M1 and M2 are restricted to 1024 unique samplers, so there we advertise
+-    * the minimum allowed by spec. Otherwise, we advertise the maximum that fit
++    * the minimum allowed by spec and share similar ones past the limit
++    * (kk_live_sampler_acquire). Otherwise, we advertise the maximum that fit
+     * in our sampler table. */
+    uint32_t max_samplers = pdev->info.max_sampler_count >= MSL_MAX_SAMPLERS
+                               ? MSL_MAX_SAMPLERS

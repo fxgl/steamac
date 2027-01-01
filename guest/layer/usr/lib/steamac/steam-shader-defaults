@@ -1,110 +1,56 @@
-#!/bin/bash
-# steamac: ExecStartPre of steam.service (Steam is not running): Steam > Settings >
-# Downloads > "Shader Pre-Caching" and "Allow background processing of Vulkan
-# shaders" are on in the VM.
-#
-# With Shader Pre-Caching on, Steam downloads Proton's transcoded media
-# (shadercache/<appid>/transcoded_video.foz) and passes STEAM_COMPAT_TRANSCODED_MEDIA_PATH
-# to Proton, which plays those videos for cutscenes it cannot decode itself; with
-# it off they show a placeholder. Background processing replays downloaded
-# pipelines while Steam is idle instead of at game launch. DXVK's own state cache
-# lives in the Wine prefix and does not depend on these settings.
-#
-# Steam's defaults (config.vdf, InstallConfigStore/Software/Valve/Steam/ShaderCacheManager,
-# keys absent): DisableShaderCache 0 (pre-caching on), EnableShaderBackgroundProcessing 0
-# (background processing off). Fresh installs get "EnableShaderBackgroundProcessing" "1"
-# where config.vdf holds no value yet; before Steam's first start there is no
-# config.vdf and a minimal one is created, which Steam reads and fills in.
-#
-# Launcher 1.4 turned both off: it wrote "DisableShaderCache" "1" and
-# "EnableShaderBackgroundProcessing" "0" where they were missing and left an empty
-# marker next to config.vdf. With that marker both are switched on once, but only
-# if both values are still exactly those; if either was changed in Steam's
-# settings, both stay. Marker content "2": done, nothing is read or written again.
-set -euo pipefail
+#!/usr/bin/python3
+"""Undo what earlier launchers wrote to Steam > Settings > Downloads (ExecStartPre of steam.service).
 
-config=${HOME}/.local/share/Steam/config/config.vdf
-marker=${config%/*}/steamac-shader-defaults
-version=2
-[[ $(cat "$marker" 2>/dev/null) != "$version" ]] || exit 0
-if [[ -e $marker ]]; then mode=migrate; else mode=fresh; fi
+Steam's own defaults are right here: "Shader Pre-Caching" on, "Allow background processing of Vulkan
+shaders" off (both keys of config.vdf's ShaderCacheManager absent).
 
-current() {
-    if [[ -s $config ]]; then
-        cat "$config"
-    else
-        printf '"InstallConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n\t\t\t}\n\t\t}\n\t}\n}\n'
-    fi
-}
+- Pre-caching downloads Proton's transcoded media (shadercache/<appid>/transcoded_video.foz), which
+  Proton plays for cutscenes it cannot decode, and the pipelines other players recorded with Proton;
+  steam-shader-precache compiles those.
+- Background processing compiles the archive of a game's Linux version, also for a game that runs with
+  Proton, and holds its start back meanwhile. It can have more than a million pipelines (BeamNG.drive,
+  Counter-Strike 2): days of work at the few a second it reaches here.
 
-mkdir -p "${config%/*}"
-tmp=$(mktemp "$config.XXXXXX")
-trap 'rm -f "$tmp"' EXIT
-# fresh: adds a missing EnableShaderBackgroundProcessing "1" to ShaderCacheManager
-# (creating the block if needed). migrate: rewrites DisableShaderCache "1" -> "0"
-# and EnableShaderBackgroundProcessing "0" -> "1" when both are present with exactly
-# those values. Exit 3: nothing to do; 4: no Steam section.
-status=0
-current | LC_ALL=C awk -v mode="$mode" '
-BEGIN { RS = "\001"; steam = "installconfigstore/software/valve/steam"; scm = steam "/shadercachemanager" }
-{ text = text $0 }
-END {
-    n = length(text); d = 0; path = ""; want_key = 1; key = ""; scm_at = 0; steam_end = 0
-    for (i = 1; i <= n; i++) {
-        c = substr(text, i, 1)
-        if (c == "\"") {
-            for (j = i + 1; j <= n; j++) {
-                c = substr(text, j, 1)
-                if (c == "\\") j++
-                else if (c == "\"") break
-            }
-            s = substr(text, i + 1, j - i - 1)
-            if (want_key) { key = tolower(s); want_key = 0 }
-            else {
-                if (path == scm) { val[key] = s; at[key] = i + 1; cnt[key]++ }
-                want_key = 1
-            }
-            i = j
-        } else if (c == "{") {
-            p[++d] = key; path = d == 1 ? key : path "/" key; want_key = 1
-            if (path == scm) scm_at = i
-        } else if (c == "}" && d > 0) {
-            if (path == steam) steam_end = i
-            path = d == 1 ? "" : substr(path, 1, length(path) - length(p[d]) - 1); d--; want_key = 1
-        }
-    }
-    a = "disableshadercache"; b = "enableshaderbackgroundprocessing"
-    if (mode == "migrate") {
-        if (cnt[a] != 1 || cnt[b] != 1 || val[a] != "1" || val[b] != "0") exit 3
-        # Both values are one character: splice "0" and "1" in, in file order.
-        if (at[a] < at[b]) { x = at[a]; vx = "0"; y = at[b]; vy = "1" }
-        else { x = at[b]; vx = "1"; y = at[a]; vy = "0" }
-        printf "%s%s%s%s%s", substr(text, 1, x - 1), vx, substr(text, x + 1, y - x - 1), vy, substr(text, y + 1)
-        exit 0
-    }
-    if (!scm_at && !steam_end) exit 4
-    if (b in cnt) exit 3
-    t4 = "\t\t\t\t"; add = t4 "\t\"EnableShaderBackgroundProcessing\"\t\t\"1\""
-    if (scm_at) {
-        pos = scm_at; add = "\n" add
-    } else {
-        for (pos = steam_end - 1; pos > 0 && substr(text, pos, 1) != "\n"; pos--) ;
-        add = t4 "\"ShaderCacheManager\"\n" t4 "{\n" add "\n" t4 "}\n"
-        if (pos == 0) { pos = steam_end - 1; add = "\n" add }
-    }
-    printf "%s%s%s", substr(text, 1, pos), add, substr(text, pos + 1)
-}' > "$tmp" || status=$?
-case $mode/$status in
-    fresh/0) msg='background Vulkan shader processing on (config.vdf)' ;;
-    migrate/0) msg='Shader Pre-Caching and background Vulkan shader processing back on (launcher 1.4 had turned them off)' ;;
-    fresh/3) msg='background Vulkan shader processing already set in config.vdf, leaving it' ;;
-    migrate/3) msg='Shader Pre-Caching settings differ from what launcher 1.4 wrote, leaving them' ;;
-    */4) echo "steam-shader-defaults: no Steam section in $config yet, leaving it" >&2; exit 0 ;;
-    *) echo "steam-shader-defaults: awk failed (status $status), leaving $config" >&2; exit 0 ;;
-esac
-if [[ $status == 0 ]]; then
-    if [[ -e $config ]]; then chmod --reference="$config" "$tmp"; else chmod 0644 "$tmp"; fi
-    mv -f "$tmp" "$config"
-fi
-echo "steam-shader-defaults: $msg" >&2
-printf '%s\n' "$version" > "$marker"
+A marker next to config.vdf tells what was written, and is only acted on once:
+- empty (1.4): both off, "DisableShaderCache" "1" and "EnableShaderBackgroundProcessing" "0";
+- "2" (1.5 to 1.14.1): background processing on.
+Values that are not those were chosen in Steam and stay.
+"""
+import os
+from pathlib import Path
+import sys
+
+from steam_vdf import atomic_write, vdf_entries, vdf_set
+
+BLOCK = ("InstallConfigStore", "Software", "Valve", "Steam", "ShaderCacheManager")
+DISABLED, BACKGROUND = "DisableShaderCache", "EnableShaderBackgroundProcessing"
+WRITTEN = {"": {DISABLED: "1", BACKGROUND: "0"}, "2": {BACKGROUND: "1"}}
+DONE = "3"
+
+
+def main():
+    config = Path.home() / ".local/share/Steam/config/config.vdf"
+    marker = config.with_name("steamac-shader-defaults")
+    if not marker.exists():
+        return  # nothing of ours
+    written = WRITTEN.get(marker.read_text().strip())
+    if written is None:
+        return
+    if config.exists():
+        text = config.read_text()
+        values, _, _ = vdf_entries(text)
+        stored = {name: values.get(tuple(part.lower() for part in (*BLOCK, name)), (None,))[0] for name in written}
+        if stored == written:
+            for name in written:
+                text = vdf_set(text, (*BLOCK, name), None)
+            atomic_write(config, text)
+            print("steam-shader-defaults: Steam's own Shader Pre-Caching settings again", file=sys.stderr)
+    atomic_write(marker, DONE + "\n")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        print("steam-shader-defaults: leaving config.vdf: " + str(error), file=sys.stderr)
+        sys.exit(1)
