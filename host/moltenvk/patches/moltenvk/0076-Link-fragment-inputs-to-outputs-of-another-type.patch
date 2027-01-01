@@ -1,0 +1,111 @@
+From: Steamac maintainers <steamac@fxgam.es>
+Subject: [PATCH] MoltenVK: link fragment inputs to vertex outputs of another type or to none
+
+STEAMAC-2M. Find the fragment inputs of ordinary vertex/fragment pipelines whose vertex output is
+missing or has another 32-bit numeric type, and pass them to the fragment shader conversion only, so
+that the vertex shader is not converted again for them. The linked interface is part of the shader
+cache comparison already (0053).
+
+Requires SPIRV-Cross 0076.
+
+---
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.h b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.h
+index 31623a9..488b1df 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.h
+@@ -398,7 +398,7 @@ protected:
+     bool addGeometryShaderToPipeline(MTLMeshRenderPipelineDescriptor* plDesc, const VkGraphicsPipelineCreateInfo* pCreateInfo, mvk::SPIRVToMSLConversionConfiguration& shaderConfig, const VkPipelineShaderStageCreateInfo* pGeometrySS, VkPipelineCreationFeedback* pGeometryFB, SPIRVShaderOutputs &vertexOutputs);
+ #endif
+     template<typename T>
+-    bool addFragmentShaderToPipeline(T* plDesc, const VkGraphicsPipelineCreateInfo* pCreateInfo, mvk::SPIRVToMSLConversionConfiguration& shaderConfig, SPIRVShaderOutputs& prevOutput, const VkPipelineShaderStageCreateInfo* pFragmentSS, VkPipelineCreationFeedback* pFragmentFB);
++    bool addFragmentShaderToPipeline(T* plDesc, const VkGraphicsPipelineCreateInfo* pCreateInfo, mvk::SPIRVToMSLConversionConfiguration& shaderConfig, SPIRVShaderOutputs& prevOutput, const VkPipelineShaderStageCreateInfo* pFragmentSS, VkPipelineCreationFeedback* pFragmentFB, SPIRVShaderInputs* pLinkedInputs = nullptr);
+ 	template<class T>
+ 	bool addVertexInputToPipeline(T* inputDesc, const VkPipelineVertexInputStateCreateInfo* pVI, const mvk::SPIRVToMSLConversionConfiguration& shaderConfig);
+ 	bool verifyVertexInputBindings(const VkPipelineVertexInputStateCreateInfo* pVI, const mvk::SPIRVToMSLConversionConfiguration& shaderConfig);
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+index 17f010f..c06a335 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+@@ -1414,7 +1414,9 @@ static void logFailedMetalPipelineDescriptor(id descriptor) {
+ 	// Metal requires identical vector widths at a user varying. Vulkan permits absent producer
+ 	// components to be undefined, but never permits discarding components the producer did write.
+ 	// Link only real width mismatches: exact base type/location/component, no aliases or builtins.
+-	SPIRVShaderInputs fragmentInputs, linkWidths;
++	// It also requires the same numeric category and a producer for each varying, while Vulkan only leaves
++	// the values undefined: the fragment shader then reads the producer's bits, or zeros (SPIRV-Cross 0076).
++	SPIRVShaderInputs fragmentInputs, linkWidths, linkInputs;
+ 	if (_isRasterizing && pFragmentSS &&
+ 	    !getShaderInputs(_fragmentModule->getSPIRV(), spv::ExecutionModelFragment,
+ 	                     pFragmentSS->pName, fragmentInputs, errorLog)) {
+@@ -1446,8 +1448,38 @@ static void logFailedMetalPipelineDescriptor(id descriptor) {
+ 			auto linked = output;
+ 			linked.vecWidth = width;
+ 			linkWidths.push_back(linked);
++			linkInputs.push_back(linked);
+ 		}
+ 	}
++	for (const auto& input : fragmentInputs) {
++		if (!input.isUsed || input.builtin != spv::BuiltInMax || input.perPatch || input.index || !input.vecWidth) { continue; }
++		const mvk::SPIRVShaderInterfaceVariable* pOutput = nullptr;
++		uint32_t outputCount = 0;
++		for (const auto& output : vtxOutputs) {
++			if (output.isUsed && output.builtin == spv::BuiltInMax && !output.perPatch && !output.index &&
++			    output.location == input.location && output.component < input.component + input.vecWidth &&
++			    input.component < output.component + output.vecWidth) { pOutput = &output; outputCount++; }
++		}
++		if ( !outputCount ) {
++			auto linked = input;
++			linked.vecWidth = 0;
++			linkInputs.push_back(linked);
++			continue;
++		}
++		auto isInteger = [](SPIRType::BaseType type) { return type == SPIRType::Int || type == SPIRType::UInt; };
++		uint32_t width = std::max(input.vecWidth, pOutput->vecWidth);
++		// Metal links int to uint, but only of the same width.
++		bool differ = (isInteger(input.baseType) && pOutput->baseType == SPIRType::Float) ||
++		              (input.baseType == SPIRType::Float && isInteger(pOutput->baseType)) ||
++		              (input.baseType != pOutput->baseType && input.vecWidth != pOutput->vecWidth &&
++		               isInteger(input.baseType) && isInteger(pOutput->baseType));
++		if (outputCount != 1 || !differ || input.component != pOutput->component || input.component + width > 4 ||
++		    overlaps(vtxOutputs, *pOutput, width) || overlaps(fragmentInputs, input, width)) { continue; }
++		auto linked = *pOutput;
++		linked.vecWidth = width;
++		if (width != pOutput->vecWidth) { linkWidths.push_back(linked); }
++		linkInputs.push_back(linked);
++	}
+ 	shaderConfig.options.mslOptions.pad_stage_interface_components = true;
+ 	addNextStageInputToShaderConversionConfig(shaderConfig, linkWidths);
+ 
+@@ -1459,7 +1491,7 @@ static void logFailedMetalPipelineDescriptor(id descriptor) {
+ 	if (!addVertexInputToPipeline(plDesc.vertexDescriptor, pCreateInfo->pVertexInputState, shaderConfig)) { return nil; }
+ 
+ 	// Fragment shader - only add if rasterization is enabled
+-	if (!addFragmentShaderToPipeline(plDesc, pCreateInfo, shaderConfig, vtxOutputs, pFragmentSS, pFragmentFB)) { return nil; }
++	if (!addFragmentShaderToPipeline(plDesc, pCreateInfo, shaderConfig, vtxOutputs, pFragmentSS, pFragmentFB, &linkInputs)) { return nil; }
+ 
+ 	// Output
+ 	addFragmentOutputToPipeline(plDesc, pCreateInfo);
+@@ -2354,7 +2386,8 @@ static MSLVertexFormatInfo mvkMSLMeshVertexFormatInfo(MTLVertexFormat mtlFormat)
+ 													  SPIRVToMSLConversionConfiguration& shaderConfig,
+ 													  SPIRVShaderOutputs& shaderOutputs,
+ 													  const VkPipelineShaderStageCreateInfo* pFragmentSS,
+-													  VkPipelineCreationFeedback* pFragmentFB) {
++													  VkPipelineCreationFeedback* pFragmentFB,
++													  SPIRVShaderInputs* pLinkedInputs) {
+ 	const auto& implicit = _stageResources[kMVKShaderStageFragment].implicitBuffers.ids;
+ 	auto& mtlFeats = getMetalFeatures();
+ 	if (pFragmentSS) {
+@@ -2403,10 +2436,9 @@ static MSLVertexFormatInfo mvkMSLMeshVertexFormatInfo(MTLVertexFormat mtlFormat)
+ 		if (std::any_of(shaderOutputs.begin(), shaderOutputs.end(), [](const SPIRVShaderOutput& output) { return output.builtin == spv::BuiltInLayer; })) {
+ 			shaderConfig.options.mslOptions.arrayed_subpass_input = true;
+ 		}
+-		if (shaderConfig.options.mslOptions.pad_stage_interface_components) {
+-			// The ordinary vertex path supplies only proven same-type width mismatches.
+-			// Do not reinterpret mismatched base types or synthesize genuinely missing varyings.
+-			shaderConfig.shaderInputs = std::move(shaderConfig.shaderOutputs);
++		if (pLinkedInputs) {
++			// The ordinary vertex path supplies only the inputs that need linking.
++			addPrevStageOutputToShaderConversionConfig(shaderConfig, *pLinkedInputs);
+ 			shaderConfig.shaderOutputs.clear();
+ 		} else {
+ 			addPrevStageOutputToShaderConversionConfig(shaderConfig, shaderOutputs);

@@ -127,7 +127,7 @@
 #    preserve their own implementations, checking all decoded RGB9E5 channels.
 #    keyword_names.comp (STEAMAC-VB): instruction results named "half", "short" and "class".
 #    array_from_struct.comp (STEAMAC-11M/11N): an array extracted from a loaded buffer struct.
-#    a graphics link failure with a missing varying (STEAMAC-2M/41) must retain reflected stage diagnostics.
+#    a graphics link failure with a missing clip distance (STEAMAC-2M/41) must retain reflected stage diagnostics.
 #    texture_helpers.c (STEAMAC-3W): robust sampling through a sampler2D helper with an immutable YCbCr
 #    conversion must compile, and sampling a null descriptor must return four zeros.
 # 18. frag_output.c: fragment outputs of another numeric type than their color attachment (STEAMAC-2C: an unsigned
@@ -225,6 +225,8 @@
 #    sentry-87-components.sh (MoltenVK, STEAMAC-87/BB): split location components
 #    retain distinct vertex/fragment user names beside a width-linked varying,
 #    including interface blocks, float3+float, and serialized-cache reversal.
+#    sentry-2m-link.sh (MoltenVK, STEAMAC-2M): fragment inputs whose vertex output has
+#    another numeric type read its bits, ones without a vertex output read zeros.
 # indirect_count.c (STEAMAC-G, Counter-Strike 2 PageFaults): frames of five render passes (four MSAA 2x) with six
 # vkCmdDrawIndexedIndirectCount batches each (maxDrawCount 21, stride 20) whose counts and commands a compute
 # pass writes between render passes, also in the previous command buffer of the submit; three frames in flight.
@@ -617,12 +619,13 @@ run_projected_samples() {
 	pspv=$work/projected-spv
 	mkdir -p "$pspv"
 	glslangValidator -V --quiet "$here/shaders/projected.vert" -o "$pspv/projected.vert.spv"
-	for shape in 0 1 2 3 4 5 6 7; do
+	for shape in 0 1 2 3 4 5 6 7 8; do
 		glslangValidator -V --quiet -DSHAPE=$shape "$here/shaders/projected.frag" -o "$pspv/projected-$shape-0.frag.spv"
 		glslangValidator -V --quiet -DSHAPE=$shape -DREFERENCE "$here/shaders/projected.frag" -o "$pspv/projected-$shape-1.frag.spv"
 	done
 	build projected_samples
 	"$work/projected_samples" "$pspv"
+	"$work/projected_samples" "$pspv" generated-commands
 }
 
 if [ "${REPRO_CASE:-}" = projected-samples ]; then
@@ -1133,6 +1136,7 @@ if [ "$driver" = moltenvk ]; then
 	"$work/frag_output" "$gspv" dual-source
 	sh "$here/stage-widths.sh" "$libdir" "$work/stage-widths"
 	sh "$here/sentry-87-components.sh" "$libdir" "$work/sentry-87-components"
+	sh "$here/sentry-2m-link.sh" "$libdir" "$work/sentry-2m-link"
 	sh "$here/sentry-57-shared.sh" "$libdir/libMoltenVK.dylib" - "$inc" "$work/shared-memory"
 fi
 

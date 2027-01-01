@@ -1,5 +1,7 @@
 #version 450
+// A missing location reads zeros (SPIRV-Cross 0076); a missing clip distance still fails to link.
 layout(location = 3) in vec4 missingVarying;
+in float gl_ClipDistance[1];
 layout(location = 0) out vec4 color;
 // Expand to a small shader with a meaningful middle, outside the old 80/40 excerpt.
 // No optimizer is requested by run.sh; each assignment remains a distinct MSL line.
@@ -8,7 +10,7 @@ layout(location = 0) out vec4 color;
 #define STEP80 STEP10 STEP10 STEP10 STEP10 STEP10 STEP10 STEP10 STEP10
 void main()
 {
-    color = missingVarying;
+    color = missingVarying + vec4(gl_ClipDistance[0]);
     STEP80
     float fullSourceMiddle = color.x;
     color += vec4(fullSourceMiddle);

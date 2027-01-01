@@ -11,6 +11,8 @@
  * sentry-87-components.sh reuses this harness with --split-components: an unrelated
  * location contains float2+float2 or float3+float at distinct Components, with
  * equal/wider/narrower consumers exercising empty and sparse width adapter maps.
+ * sentry-2m-link.sh reuses it with --link-types: location 1 is written as vec4, uvec4 or not at
+ * all and read as every other type (kind 3, producer and consumer are the shaders' variants).
  * No tessellation or geometry ABI changes are required by this repro or accommodation.
  */
 #include <stdint.h>
@@ -164,10 +166,11 @@ static int run_pipeline(const char *dir, Case test, VkPipelineCache cache, VkQue
 int main(int argc, char **argv)
 {
     int split_components = argc == 3 && strcmp(argv[2], "--split-components") == 0;
-    if (argc != 2 && !split_components) {
-        fprintf(stderr, "usage: %s <spv-dir> [--split-components]\n", argv[0]); return 2;
+    int link_types = argc == 3 && strcmp(argv[2], "--link-types") == 0;
+    if (argc != 2 && !split_components && !link_types) {
+        fprintf(stderr, "usage: %s <spv-dir> [--split-components|--link-types]\n", argv[0]); return 2;
     }
-    const char *name = split_components ? "sentry-87-components" : "stage_widths";
+    const char *name = split_components ? "sentry-87-components" : link_types ? "sentry-2m-link" : "stage_widths";
     VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3 };
     VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
     VkInstance instance;
@@ -241,6 +244,10 @@ int main(int argc, char **argv)
             for (unsigned producer = 3; producer <= 4; producer++)
                 for (unsigned consumer = 3; consumer <= 4; consumer++)
                     cases[total++] = (Case){ producer, consumer, 0, mode, 0 };
+    } else if (link_types) {
+        for (unsigned producer = 0; producer < 3; producer++)
+            for (unsigned consumer = 0; consumer < 8; consumer++)
+                cases[total++] = (Case){ producer, consumer, 3, 0, 0 };
     } else {
         const unsigned pairs[][2] = { {3,3}, {3,4}, {3,2}, {4,3}, {4,4}, {2,4}, {1,3}, {2,3} };
         for (unsigned kind = 0; kind < 3; kind++)
