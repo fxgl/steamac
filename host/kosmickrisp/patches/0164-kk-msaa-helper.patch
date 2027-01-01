@@ -1,0 +1,109 @@
+LOCAL TO THIS PORT, NOT FOR MESA. Written with an AI assistant (Mesa's AGENTS.md asks for the
+trailer below); never sent upstream.
+
+From: Protium
+Subject: [PATCH] kk: Answer gl_HelperInvocation "no" in multisampled draws without a discard
+
+With more than one sample, Metal runs a fragment shader that writes memory
+once a sample, and a loop of subgroup operations inside a branch that not
+every invocation takes goes wrong there: ballots leave out invocations that
+are in the loop, and a loop that waits for its invocation's turn never ends.
+
+Godot 4's Forward+ renderer finds which lights touch which 32x32 screen tile
+in such a loop (cluster_render.glsl: subgroupBroadcastFirst, subgroupBallot,
+break), drawn at 4 samples into a framebuffer with no attachments, inside
+"if (!gl_HelperInvocation)". Godot's own macOS builds turn that branch off,
+because "simd_is_helper_thread() is unreliable with MSAA"; its Windows builds
+keep it. Under Wine the Alone at Sea demo (Godot 4.7.1) showed large black
+and bright squares where tiles had lost lights.
+
+A fragment shader that cannot discard keeps its invocation a helper or not
+for the whole shader, and Apple's hardware drops a helper's memory writes by
+itself, so in a multisampled pipeline whose fragment shader has no demote or
+terminate the shader's own gl_HelperInvocation is now answered "no", as
+Godot answers it for itself on macOS. A shader that can discard keeps
+simd_is_helper_thread().
+
+Protium's macos/tests/vk_helper_test.c, Godot's loop at 4 samples on an M4
+Pro, lanes left out of their own ballot:
+  before 109896 of 262144 (and the loop hangs the GPU in other shapes)
+  after  0
+
+Generated-by: LLM
+
+---
+Protium v0.7.5-beta.4, patch 0007.
+
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 018f783..168fa0a 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -549,12 +549,68 @@ lower_subpass_dim(nir_builder *b, nir_tex_instr *tex, UNUSED void *_data)
+    return true;
+ }
+ 
++static bool
++kk_fs_may_discard(nir_shader *nir)
++{
++   nir_foreach_function_impl(impl, nir) {
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++            switch (nir_instr_as_intrinsic(instr)->intrinsic) {
++            case nir_intrinsic_demote:
++            case nir_intrinsic_demote_if:
++            case nir_intrinsic_demote_samples:
++            case nir_intrinsic_terminate:
++            case nir_intrinsic_terminate_if:
++               return true;
++            default:
++               break;
++            }
++         }
++      }
++   }
++   return false;
++}
++
++static bool
++kk_lower_helper_to_false(nir_builder *b, nir_intrinsic_instr *intr,
++                         UNUSED void *data)
++{
++   if (intr->intrinsic != nir_intrinsic_load_helper_invocation &&
++       intr->intrinsic != nir_intrinsic_is_helper_invocation)
++      return false;
++
++   b->cursor = nir_before_instr(&intr->instr);
++   nir_def_replace(&intr->def, nir_imm_false(b));
++   return true;
++}
++
+ static void
+ kk_lower_fs(struct kk_device *dev, nir_shader *nir,
+             const struct vk_graphics_pipeline_state *state)
+ {
+    struct kk_physical_device *pdev = kk_device_physical(dev);
+ 
++   /* With more than one sample, Metal runs a fragment shader that writes
++    * memory once a sample, and a loop of subgroup operations inside a branch
++    * that not every invocation takes then goes wrong: ballots leave out
++    * invocations that are in the loop, and a loop that waits for its
++    * invocation's turn never ends. Godot 4 finds which lights touch which
++    * screen tile that way, in a branch on gl_HelperInvocation, and its own
++    * macOS builds turn that branch off because simd_is_helper_thread() "is
++    * unreliable with MSAA"; the Windows builds keep it, and their light tiles
++    * came out wrong, as black and bright squares. Without a discard an
++    * invocation stays a helper or not for the whole shader, and the hardware
++    * drops a helper's writes by itself, so here the shader's own question
++    * is answered "no", as Godot answers it for itself on macOS. The branch
++    * then holds every invocation.
++    */
++   if (state->ms && state->ms->rasterization_samples > 1 &&
++       !kk_fs_may_discard(nir))
++      NIR_PASS(_, nir, nir_shader_intrinsics_pass, kk_lower_helper_to_false,
++               nir_metadata_control_flow, NULL);
++
+    nir->info.fs.uses_sample_shading |=
+       state->ms && state->ms->sample_shading_enable;
+ 

@@ -666,3 +666,6 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              compiler crashed the VM on some vertex shaders of pipelines that support them
              (STEAMAC-13C, 1.15.0 and 1.15.1). Generated draws take one indirect draw per sequence.
              REPRO_CASE=generated-commands.
+  0164       A multisampled fragment shader that cannot discard is never told that it is a helper invocation:
+             a loop of subgroup operations in a branch on it lost lanes or never ended on Metal (the light
+             clusters of Godot 4). From Protium.
