@@ -659,4 +659,7 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              cannot link texture reads at a quotient of two of their components (undefined
              llvm.agx2.sample.itrproj.1xf: missing draws in Red Dead Redemption 2). From #238.
              REPRO_CASE=projected-samples.
-  0163       Avoid divergent helper checks in multisampled fragments.
+  0162       steamac: on M1 and M2 the position of a variable sample id comes from a table of constant
+             ones. With 0160 and 0161 Metal's compiler crashed the VM of 1.15.0 (STEAMAC-13C/KG,
+             "second-level indirections not handled in EI uniform ABI"). REPRO_CASE=projected-samples.
+  0164       Avoid divergent helper checks in multisampled fragments.

@@ -1,7 +1,11 @@
 /* Red Dead Redemption 2 on M1 and M2 (KosmicKrisp): a fragment shader that reads a texture at the
  * quotient of two components of a sample-rate input did not link in Metal ("Undefined symbols:
  * llvm.agx2.sample.itrproj.1xf"), and its draws were missing. Every shape is drawn with 4x MSAA and
- * compared with the same read at a coordinate Metal does not fuse. Usage: projected_samples <spv dir> */
+ * compared with the same read at a coordinate Metal does not fuse; the last shape compares the position
+ * of each sample with the standard one.
+ * STEAMAC-13C: with device-generated commands enabled, pipelines support Metal's indirect command buffers,
+ * and the offsets these inputs are read at crashed Metal's compiler, and so the VM.
+ * Usage: projected_samples <spv dir> [generated-commands] */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -12,7 +16,7 @@
 
 #define CK(x) do { VkResult r_ = (x); if (r_) { printf("FAIL %s: %d\n", #x, r_); exit(1); } } while (0)
 enum { W = 64, H = 64, TEX = 64, LEVELS = 4, LAYERS = 2 };
-static const char *const shapes[] = { "implicit", "lod", "bias", "gradient", "array", "gather", "interpolateAtSample", "other divisor" };
+static const char *const shapes[] = { "implicit", "lod", "bias", "gradient", "array", "gather", "interpolateAtSample", "other divisor", "sample position" };
 
 static VkDevice dev;
 static VkPhysicalDeviceMemoryProperties mem;
@@ -91,7 +95,8 @@ static void transition(VkCommandBuffer cb, VkImage i, VkImageLayout from, VkImag
 
 int main(int argc, char **argv)
 {
-	if (argc != 2) { fprintf(stderr, "usage: %s <spv dir>\n", argv[0]); return 2; }
+	const bool generated = argc == 3 && !strcmp(argv[2], "generated-commands");
+	if (argc != 2 + generated) { fprintf(stderr, "usage: %s <spv dir> [generated-commands]\n", argv[0]); return 2; }
 	setvbuf(stdout, NULL, _IONBF, 0);
 	VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3 };
 	VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
@@ -101,10 +106,12 @@ int main(int argc, char **argv)
 	uint32_t one = 1;
 	vkEnumeratePhysicalDevices(instance, &one, &pd);
 	vkGetPhysicalDeviceMemoryProperties(pd, &mem);
-	VkPhysicalDeviceVulkan13Features f13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .dynamicRendering = VK_TRUE };
+	VkPhysicalDeviceDeviceGeneratedCommandsFeaturesEXT dgc = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEVICE_GENERATED_COMMANDS_FEATURES_EXT, .deviceGeneratedCommands = VK_TRUE };
+	VkPhysicalDeviceVulkan13Features f13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, generated ? &dgc : NULL, .dynamicRendering = VK_TRUE };
 	VkPhysicalDeviceFeatures2 f2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f13, .features.sampleRateShading = VK_TRUE };
 	VkDeviceQueueCreateInfo qi = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = (float[]){ 1 } };
-	VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi };
+	VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi,
+		.enabledExtensionCount = generated, .ppEnabledExtensionNames = (const char *[]){ VK_EXT_DEVICE_GENERATED_COMMANDS_EXTENSION_NAME } };
 	CK(vkCreateDevice(pd, &dci, NULL, &dev));
 	VkQueue queue;
 	vkGetDeviceQueue(dev, 0, 0, &queue);
@@ -241,7 +248,8 @@ int main(int argc, char **argv)
 			wrong += d > 1;
 			blank += i % 4 == 3 && !pixels[1][i];
 		}
-		printf("%s projected %s: %u of %u components differ, by up to %u%s\n", wrong || blank ? "FAIL" : "OK  ", shapes[shape], wrong, W * H * 4, worst,
+		printf("%s projected %s%s: %u of %u components differ, by up to %u%s\n", wrong || blank ? "FAIL" : "OK  ", shapes[shape],
+		       generated ? ", generated commands enabled" : "", wrong, W * H * 4, worst,
 		       blank ? ", reference blank" : "");
 		failed += wrong || blank;
 	}
