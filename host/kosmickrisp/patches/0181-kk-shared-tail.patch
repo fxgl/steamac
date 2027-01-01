@@ -1,0 +1,456 @@
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 12e85c4..b0efb3c 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -388,6 +388,9 @@ kk_BeginCommandBuffer(VkCommandBuffer commandBuffer,
+       mtl_command_buffer_set_label(cmd->metal.cmd_buf,
+                                    cmd->vk.base.object_name);
+ 
++   cmd->shared_tail_bytes = 0;
++   cmd->simultaneous =
++      pBeginInfo->flags & VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT;
+    cmd->one_time_submit =
+       pBeginInfo->flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    cmd->compile_budget_ns = kk_cmd_buffer_device(cmd)->draw_compile_budget_ns;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 4202aff..fc31395 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -46,6 +46,7 @@ struct kk_root_descriptor_table {
+       } draw;
+       struct {
+          uint32_t base_group[3];
++         uint64_t shared_tail;
+       } cs;
+    };
+ 
+@@ -373,6 +374,8 @@ struct kk_cmd_buffer {
+    /* Set at vkBeginCommandBuffer. One-time-submit buffers skip command
+     * enqueueing in the trampolines since they can never be replayed. */
+    bool one_time_submit;
++   bool simultaneous;
++   uint32_t shared_tail_bytes;
+    /* What this command buffer's draws may still wait for programs that are
+     * compiling (kk_device::draw_compile_budget_ns) */
+    int64_t compile_budget_ns;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+index 96b5aef..ae49158 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -20,14 +20,44 @@
+ #include "vk_common_entrypoints.h"
+ 
+ static uint64_t
+-kk_compute_root(struct kk_cmd_buffer *cmd)
++kk_compute_root(struct kk_cmd_buffer *cmd, const struct kk_dispatch_record *shape)
+ {
+    struct kk_descriptor_state *desc = &cmd->state.cs.descriptors;
+ 
++   const struct kk_shader *cs = cmd->state.shaders[MESA_SHADER_COMPUTE];
++   uint32_t stride = cs->info.cs.shared_tail_stride;
++   if (cs->minmax)
++      stride = MAX2(stride, cs->minmax->info.cs.shared_tail_stride);
++   if (unlikely(stride)) {
++      if (!shape || shape->indirect || cmd->simultaneous ||
++          cmd->vk.level != VK_COMMAND_BUFFER_LEVEL_PRIMARY) {
++         vk_command_buffer_set_error(&cmd->vk, VK_ERROR_VALIDATION_FAILED_EXT);
++         return false;
++      }
++      uint32_t bytes = stride;
++      uint32_t remaining = 64u * 1024u * 1024u - cmd->shared_tail_bytes;
++      for (unsigned i = 0; i < 3; ++i) {
++         if (!shape->groups[i] ||
++             bytes > remaining / shape->groups[i]) {
++            vk_command_buffer_set_error(&cmd->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++            return false;
++         }
++         bytes *= shape->groups[i];
++      }
++      struct kk_ptr tail = kk_pool_alloc(cmd, bytes, 16);
++      if (!tail.gpu)
++         return false;
++      memset(tail.cpu, 0, bytes);
++      cmd->shared_tail_bytes += bytes;
++      desc->root.cs.shared_tail = tail.gpu;
++      desc->root_dirty = true;
++   }
++
+    if (desc->push_dirty)
+       kk_cmd_buffer_flush_push_descriptors(cmd, desc);
+-   if (desc->root_dirty)
+-      kk_upload_descriptor_root(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
++   if (desc->root_dirty &&
++       !kk_upload_descriptor_root(cmd, VK_PIPELINE_BIND_POINT_COMPUTE))
++      return false;
+ 
+    return desc->root.addr;
+ }
+@@ -64,7 +94,9 @@ kk_record_compute_dispatch(struct kk_cmd_buffer *cmd,
+ static bool
+ kk_flush_compute_state(struct kk_cmd_buffer *cmd, struct kk_dispatch_record *shape)
+ {
+-   const uint64_t root = kk_compute_root(cmd);
++   const uint64_t root = kk_compute_root(cmd, shape);
++   if (vk_command_buffer_has_error(&cmd->vk))
++      return false;
+    if (root)
+       kk_cmd_bind_root_to_argument_table(cmd, root);
+    const struct kk_pipeline_handles *pipe = kk_flush_compute_pipeline(cmd);
+@@ -114,7 +146,7 @@ kk_CmdDispatchBase(VkCommandBuffer commandBuffer, uint32_t baseGroupX,
+                    uint32_t groupCountZ)
+ {
+    /* Metal validation dislikes empty disptaches */
+-   if (groupCountX * groupCountY * groupCountZ == 0)
++   if (!groupCountX || !groupCountY || !groupCountZ)
+       return;
+ 
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+@@ -212,7 +244,9 @@ kk_dgc_dispatch(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
+                 const VkGeneratedCommandsInfoEXT *info, bool preprocessed)
+ {
+    kk_compute_base_group(cmd, 0, 0, 0);
+-   const uint64_t root = kk_compute_root(cmd);
++   const uint64_t root = kk_compute_root(cmd, NULL);
++   if (vk_command_buffer_has_error(&cmd->vk))
++      return;
+    const struct kk_dgc_output output =
+       kk_dgc_prepare(cmd, layout, info, preprocessed, root, NULL, 0, false);
+    if (unlikely(!output.params))
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index c8f2d16..c14aaa8 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -302,6 +302,156 @@ shared_var_info(const struct glsl_type *type, unsigned *size, unsigned *align)
+    *size = comp_size * length, *align = comp_size;
+ }
+ 
++struct kk_shared_interval {
++   nir_variable *var;
++   uint32_t first, last, bytes, offset;
++};
++
++static bool
++kk_simple_shared_deref(nir_deref_instr *d)
++{
++   if (d->modes != nir_var_mem_shared ||
++       (d->deref_type != nir_deref_type_var &&
++        d->deref_type != nir_deref_type_array))
++      return false;
++   nir_foreach_use_including_if(src, &d->def) {
++      if (nir_src_is_if(src))
++         return false;
++      nir_instr *use = nir_src_use_instr(src);
++      if (use->type == nir_instr_type_deref) {
++         nir_deref_instr *child = nir_instr_as_deref(use);
++         if (child->deref_type != nir_deref_type_array ||
++             src != &child->parent ||
++             child->modes != nir_var_mem_shared)
++            return false;
++      } else if (use->type == nir_instr_type_intrinsic) {
++         nir_intrinsic_instr *in = nir_instr_as_intrinsic(use);
++         if ((in->intrinsic != nir_intrinsic_load_deref &&
++              in->intrinsic != nir_intrinsic_store_deref) ||
++             src != &in->src[0] ||
++             (nir_intrinsic_access(in) & (ACCESS_VOLATILE | ACCESS_ATOMIC)))
++            return false;
++      } else {
++         return false;
++      }
++   }
++   return true;
++}
++
++static void
++kk_pack_shared_arrays(nir_shader *nir)
++{
++   if (nir->info.shared_size > 1024u * 1024u ||
++       nir->info.shared_memory_explicit_layout ||
++       nir->info.zero_initialize_shared_memory)
++      return;
++   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
++   if (!impl->structured)
++      return;
++   nir_foreach_function_impl(fn, nir) {
++      if (fn != impl)
++         return;
++   }
++
++   struct kk_shared_interval arrays[32] = {0};
++   unsigned count = 0;
++   nir_foreach_variable_with_modes(var, nir, nir_var_mem_shared) {
++      if (count == ARRAY_SIZE(arrays) || !glsl_type_is_array(var->type) ||
++          var->data.alignment > 16 || var->constant_initializer ||
++          !glsl_get_length(var->type) || glsl_get_length(var->type) > 262144)
++         return;
++      const struct glsl_type *element = glsl_get_array_element(var->type);
++      if (!glsl_type_is_vector_or_scalar(element) ||
++          glsl_get_bit_size(element) != 32 ||
++          glsl_get_explicit_stride(var->type) != 4 * glsl_get_vector_elements(element))
++         return;
++      arrays[count++] = (struct kk_shared_interval){.var = var, .first = UINT32_MAX};
++   }
++   if (!count)
++      return;
++
++   struct hash_table ranges;
++   _mesa_pointer_hash_table_init(&ranges, NULL);
++   uint32_t phase = 0;
++   nir_foreach_block(block, impl) {
++      nir_foreach_instr(instr, block) {
++         if (instr->type == nir_instr_type_deref) {
++            nir_deref_instr *d = nir_instr_as_deref(instr);
++            if (nir_deref_mode_may_be(d, nir_var_mem_shared) &&
++                !kk_simple_shared_deref(d))
++               goto done;
++            continue;
++         }
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++         nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
++         if (in->intrinsic == nir_intrinsic_load_shared ||
++             in->intrinsic == nir_intrinsic_store_shared ||
++             in->intrinsic == nir_intrinsic_shared_atomic ||
++             in->intrinsic == nir_intrinsic_shared_atomic_swap)
++            goto done;
++         if (in->intrinsic == nir_intrinsic_barrier &&
++             block->cf_node.parent == &impl->cf_node &&
++             nir_intrinsic_execution_scope(in) == SCOPE_WORKGROUP &&
++             nir_intrinsic_memory_scope(in) == SCOPE_WORKGROUP &&
++             (nir_intrinsic_memory_modes(in) & nir_var_mem_shared) &&
++             (nir_intrinsic_memory_semantics(in) & NIR_MEMORY_ACQ_REL) == NIR_MEMORY_ACQ_REL)
++            phase++;
++         if (in->intrinsic != nir_intrinsic_load_deref &&
++             in->intrinsic != nir_intrinsic_store_deref)
++            continue;
++         nir_deref_instr *d = nir_src_as_deref(in->src[0]);
++         if (!nir_deref_mode_may_be(d, nir_var_mem_shared))
++            continue;
++         while (d->deref_type == nir_deref_type_array &&
++                nir_deref_instr_parent(d)->deref_type != nir_deref_type_var)
++            d = nir_deref_instr_parent(d);
++         if (d->deref_type != nir_deref_type_array ||
++             d->arr.index.ssa->bit_size != 32)
++            goto done;
++         nir_variable *var = nir_deref_instr_parent(d)->var;
++         unsigned k = 0;
++         while (k < count && arrays[k].var != var)
++            k++;
++         if (k == count)
++            goto done;
++         struct kk_shared_interval *a = &arrays[k];
++         a->first = MIN2(a->first, phase);
++         a->last = phase;
++         uint32_t ub = nir_unsigned_upper_bound(nir, &ranges,
++                                                nir_get_scalar(d->arr.index.ssa, 0));
++         uint32_t last = MIN2(glsl_get_length(var->type) - 1, ub);
++         uint32_t bytes = (last + 1) * glsl_get_explicit_stride(var->type);
++         a->bytes = MAX2(a->bytes, bytes);
++      }
++   }
++   uint32_t peak = 0;
++   for (unsigned i = 0; i < count; i++) {
++      struct kk_shared_interval *a = &arrays[i];
++      if (a->first == UINT32_MAX || !a->bytes)
++         goto done;
++      for (unsigned j = 0; j < i; ++j) {
++         struct kk_shared_interval *b = &arrays[j];
++         if (b->first <= a->last && a->first <= b->last)
++            a->offset = MAX2(a->offset, align(b->offset + b->bytes, 16));
++      }
++      if (a->offset > nir->info.shared_size ||
++          a->bytes > nir->info.shared_size - a->offset)
++         goto done;
++      peak = MAX2(peak, a->offset + a->bytes);
++   }
++   if (peak >= nir->info.shared_size)
++      goto done;
++   if (KK_DEBUG(MSL))
++      mesa_logi("kk: packed shared arrays %u -> %u", nir->info.shared_size, peak);
++   for (unsigned i = 0; i < count; i++)
++      arrays[i].var->data.driver_location = arrays[i].offset;
++   nir->info.shared_size = peak;
++done:
++   _mesa_hash_table_fini(&ranges, NULL);
++}
++
++
+ struct lower_ycbcr_state {
+    uint32_t set_layout_count;
+    struct vk_descriptor_set_layout *const *set_layouts;
+@@ -883,9 +1033,14 @@ kk_lower_nir(struct kk_device *dev, nir_shader *nir, bool emulated_stage,
+             nir_lower_io_lower_64bit_to_32 |
+                nir_lower_io_use_interpolated_input_intrinsics);
+ 
++   bool fresh_shared = nir->info.shared_size == 0;
+    NIR_PASS(_, nir, nir_lower_vars_to_explicit_types, nir_var_mem_shared,
+             shared_var_info);
+ 
++   if (fresh_shared && nir->info.stage == MESA_SHADER_COMPUTE &&
++       nir->info.shared_size > pdev->info.max_compute_shared_memory_size)
++      kk_pack_shared_arrays(nir);
++
+    NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_mem_shared,
+             nir_address_format_32bit_offset);
+ 
+@@ -1243,6 +1398,122 @@ kk_compile_msl(struct kk_physical_device *pdev, nir_shader *nir,
+    return writes_memory;
+ }
+ 
++struct kk_shared_tail {
++   uint32_t limit;
++   uint32_t stride;
++   nir_def *base;
++};
++
++static bool
++kk_lower_shared_tail(nir_builder *b, nir_intrinsic_instr *in, void *data)
++{
++   const struct kk_shared_tail *tail = data;
++   if (in->intrinsic == nir_intrinsic_barrier) {
++      nir_variable_mode modes = nir_intrinsic_memory_modes(in);
++      if (!(modes & nir_var_mem_shared))
++         return false;
++      nir_intrinsic_set_memory_modes(in, modes | nir_var_mem_global);
++      return true;
++   }
++   bool load = in->intrinsic == nir_intrinsic_load_shared;
++   if (!load && in->intrinsic != nir_intrinsic_store_shared)
++      return false;
++
++   b->cursor = nir_before_instr(&in->instr);
++   nir_def *offset = in->src[load ? 0 : 1].ssa;
++   nir_def *parts[4];
++   for (unsigned i = 0; i < in->num_components; i++) {
++      if (!load && !(nir_intrinsic_write_mask(in) & BITFIELD_BIT(i)))
++         continue;
++      nir_def *word = nir_iadd_imm(b, offset, nir_intrinsic_base(in) + 4 * i);
++      word = nir_iand_imm(b, word, ~3u);
++      nir_def *value = load ? NULL : nir_channel(b, in->src[0].ssa, i);
++      nir_def *lo = NULL, *hi = NULL;
++      nir_if *branch = nir_push_if(b, nir_ult_imm(b, word, tail->limit));
++      if (load)
++         lo = nir_load_shared(b, 1, 32, word, .align_mul = 4);
++      else
++         nir_store_shared(b, value, word, .align_mul = 4, .write_mask = 1);
++      nir_push_else(b, branch);
++      nir_def *delta = nir_iadd_imm(b, word, -(int)tail->limit);
++      delta = nir_umin_imm(b, delta, tail->stride - 4);
++      nir_def *addr = nir_iadd(b, tail->base, nir_u2u64(b, delta));
++      if (load)
++         hi = nir_load_global(b, 1, 32, addr, .align_mul = 4);
++      else
++         nir_store_global(b, value, addr, .align_mul = 4, .write_mask = 1);
++      nir_pop_if(b, branch);
++      if (load)
++         parts[i] = nir_if_phi(b, lo, hi);
++   }
++   if (load)
++      nir_def_replace(&in->def, nir_vec(b, parts, in->num_components));
++   else
++      nir_instr_remove_v(&in->instr);
++   return true;
++}
++
++static uint32_t
++kk_split_shared(nir_shader *nir, uint32_t limit)
++{
++   if (!limit || limit % 16 || nir->info.shared_size <= limit ||
++       nir->info.shared_size > 65536)
++      return 0;
++   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
++   bool found = false;
++   nir_foreach_function_impl(fn, nir) {
++      if (fn != impl)
++         return 0;
++   }
++   nir_foreach_block(block, impl) {
++      nir_foreach_instr(instr, block) {
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++         nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
++         if (in->intrinsic == nir_intrinsic_shared_atomic ||
++             in->intrinsic == nir_intrinsic_shared_atomic_swap)
++            return 0;
++         bool load = in->intrinsic == nir_intrinsic_load_shared;
++         if (!load && in->intrinsic != nir_intrinsic_store_shared)
++            continue;
++         nir_def *val = load ? &in->def : in->src[0].ssa;
++         if (val->bit_size != 32 || in->num_components > 4 ||
++             in->src[load ? 0 : 1].ssa->bit_size != 32 ||
++             nir_intrinsic_align(in) < 4 || (nir_intrinsic_base(in) & 3) ||
++             (nir_intrinsic_access(in) & (ACCESS_VOLATILE | ACCESS_ATOMIC)))
++            return 0;
++         found = true;
++      }
++   }
++   if (!found)
++      return 0;
++
++   nir_builder b = nir_builder_at(nir_before_impl(impl));
++   nir_def *root = nir_load_buffer_ptr_kk(&b, 1, 64, .binding = 0);
++   nir_def *slot = nir_iadd_imm(&b, root,
++      offsetof(struct kk_root_descriptor_table, cs.shared_tail));
++   nir_def *base = nir_build_load_global_constant(&b, 1, 64, slot, .align_mul = 8);
++   nir_def *id = nir_load_workgroup_id(&b);
++   nir_def *grid = nir_load_num_workgroups(&b);
++   nir_def *index = nir_channel(&b, id, 2);
++   for (int i = 1; i >= 0; --i) {
++      index = nir_imul(&b, index, nir_channel(&b, grid, i));
++      index = nir_iadd(&b, index, nir_channel(&b, id, i));
++   }
++   uint32_t stride = align(nir->info.shared_size - limit, 16);
++   nir_def *off = nir_imul_imm(&b, index, stride);
++   struct kk_shared_tail tail = {
++      .limit = limit, .stride = stride,
++      .base = nir_iadd(&b, base, nir_u2u64(&b, off)),
++   };
++   nir_shader_intrinsics_pass(nir, kk_lower_shared_tail, nir_metadata_none, &tail);
++   nir->info.shared_size = limit;
++   nir_shader_gather_info(nir, impl);
++   if (KK_DEBUG(MSL))
++      mesa_logi("kk: shared tail %u bytes per workgroup", stride);
++   return stride;
++}
++
+ static VkResult
+ kk_compile_shader(struct kk_device *dev, nir_shader *nir,
+                   unsigned num_cull_distances,
+@@ -1267,6 +1538,15 @@ kk_compile_shader(struct kk_device *dev, nir_shader *nir,
+    VkResult result = VK_SUCCESS;
+ 
+    mesa_shader_stage stage = nir->info.stage;
++   uint32_t tail_stride = 0;
++   if (stage == MESA_SHADER_COMPUTE &&
++       nir->info.shared_size > pdev->info.max_compute_shared_memory_size) {
++      tail_stride = kk_split_shared(nir, pdev->info.max_compute_shared_memory_size);
++      if (!tail_stride) {
++         ralloc_free(nir);
++         return vk_error(dev, VK_ERROR_INVALID_SHADER_NV);
++      }
++   }
+    shader = vk_shader_zalloc(&dev->vk, &kk_shader_ops, stage, pAllocator,
+                              sizeof(*shader));
+    if (shader == NULL) {
+@@ -1274,6 +1554,8 @@ kk_compile_shader(struct kk_device *dev, nir_shader *nir,
+       return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
+    }
+ 
++   if (stage == MESA_SHADER_COMPUTE)
++      shader->info.cs.shared_tail_stride = tail_stride;
+    gather_shader_info(shader, nir, state);
+ 
+    /* A GS lowers clip and cull distances on its rasterization VS instead; the
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 9025c8f..7c46891 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -126,6 +126,7 @@ struct kk_shader_info {
+ 
+       struct {
+          struct mtl_size local_size;
++         uint32_t shared_tail_stride;
+       } cs;
+    };
+ };

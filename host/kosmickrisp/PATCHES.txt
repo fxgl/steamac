@@ -675,6 +675,19 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0174       Sampling an undefined image (OpUndef in dead code) gives an undefined result instead of taking the
              descriptor at offset 0 or aborting. From PlayPort.
   0178       The same for loads, stores, queries and atomics of an undefined storage image. From PlayPort. REPRO_CASE=undef-images.
+  0181       Experimental compute fallback for caches recorded above the device limit
+             (STEAMAC-57, #246). First trim unused array suffixes using NIR index bounds
+             and reuse space across disjoint lifetimes separated by top-level workgroup
+             barriers. Only handle simple, implicitly laid out arrays without zero init.
+             Keep the native prefix in threadgroup memory. For aligned
+             32-bit accesses, put the excess in a separate slice of a command-buffer
+             allocation per workgroup. Expand shared barriers to cover device memory.
+             No change to the reported limit or Fossilize 0002. Up to 64 KiB after packing per
+             group and 64 MiB of spill space per recording. Allocate for direct dispatches
+             in a primary without simultaneous use, including commands replayed from
+             secondary buffers. Reject oversized shaders outside the supported
+             subset (including shared atomics and volatile accesses) before Metal.
+             Run sh host/kosmickrisp/test/shared-tail.sh <KosmicKrisp ICD JSON> on M1 Max.
   0182       Background programs that wait for a place in the compile queue get it in the order they came: a late
              one could take the place of an earlier one again and again. test/compile_admission.sh.
   0183       steamac: global variables that a SPIR-V 1.4+ module leaves out of its entry point's interface stay

@@ -1,0 +1,41 @@
+#version 450
+layout(local_size_x = 121) in;
+layout(std430, binding = 0) buffer Result { vec4 result[968]; };
+shared uvec2 a[SIZE];
+#ifndef PREFIX
+shared uvec2 b[SIZE];
+#endif
+void main()
+{
+    uint lane = gl_LocalInvocationID.x;
+    uint group = gl_WorkGroupID.x + 2u * gl_WorkGroupID.y + 4u * gl_WorkGroupID.z;
+    uint first = group * 121u;
+#ifdef PREFIX
+    uint base = 0u;
+#else
+    uint base = SIZE - 121u;
+#endif
+    uint i = base + lane;
+    uint j = base + (lane + 1u) % 121u;
+    a[i] = uvec2(first + lane, 7u);
+    barrier();
+    uvec2 pair = a[j];
+#ifdef PREFIX
+    uint value = pair.y + 20u;
+#else
+#ifdef FENCE_ONLY
+    memoryBarrierShared();
+#elif !defined(OVERLAP)
+    barrier();
+#endif
+    b[i] = uvec2(first + lane, 27u);
+    barrier();
+    uint value = b[j].y;
+#ifdef OVERLAP
+    value += a[j].y - 7u;
+#endif
+#endif
+    uint t = (pair.x + (lane == 120u ? 121u : 0u)) % 968u;
+    result[first + lane] = vec4(t + 2u, 3u * t + 72u, t + pair.y,
+                                t + value + uint(t % 3u == 1u));
+}

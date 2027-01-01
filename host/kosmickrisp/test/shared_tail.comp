@@ -1,0 +1,25 @@
+#version 450
+layout(local_size_x = 121) in;
+layout(std430, binding = 0) buffer Result { vec4 result[968]; };
+shared uvec2 values[PAIRS];
+void main()
+{
+    uint lane = gl_LocalInvocationID.x;
+    uint group = gl_WorkGroupID.x + 2u * gl_WorkGroupID.y + 4u * gl_WorkGroupID.z;
+    uint first = group * 121u;
+    uint slot = PAIRS - 121u + lane;
+    values[slot] = uvec2(first + lane, 7u);
+    barrier();
+    uint next = PAIRS - 121u + (lane + 1u) % 121u;
+    uvec2 pair = values[next];
+    barrier();
+#ifdef SHARED_ATOMIC
+    atomicAdd(values[slot].y, 20u);
+#else
+    values[slot].y = pair.y + 20u;
+#endif
+    barrier();
+    uint t = (pair.x + (lane == 120u ? 121u : 0u)) % 968u;
+    result[first + lane] = vec4(t + 2u, 3u * t + 72u, t + pair.y,
+                                t + values[slot].y + uint(t % 3u == 1u));
+}
