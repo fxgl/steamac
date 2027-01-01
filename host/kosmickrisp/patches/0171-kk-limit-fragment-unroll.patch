@@ -1,0 +1,46 @@
+Subject: [PATCH] kk: Bound the cost of explicit fragment unroll hints
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 000000000000..000000000000 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -1432,6 +1432,29 @@
+    return true;
+ }
+ 
++/* SPIR-V Unroll is a hint. It bypasses NIR's normal cost limit and can
++ * expand one fragment loop into hundreds of thousands of instructions. */
++static void
++kk_limit_unroll_hints(nir_shader *nir)
++{
++   if (nir->info.stage != MESA_SHADER_FRAGMENT)
++      return;
++   nir_foreach_function_impl(impl, nir) {
++      nir_metadata_require(impl, nir_metadata_loop_analysis,
++                           nir->options->force_indirect_unrolling,
++                           (int)nir->options->force_indirect_unrolling_sampler);
++      nir_foreach_block(block, impl) {
++         nir_loop *loop = nir_block_get_following_loop(block);
++         if (!loop || loop->control != nir_loop_control_unroll || !loop->info)
++            continue;
++         const nir_loop_info *info = loop->info;
++         unsigned trips = info->max_trip_count ? info->max_trip_count : info->guessed_trip_count;
++         if ((uint64_t)trips * info->instr_cost > 8192)
++            loop->control = nir_loop_control_dont_unroll;
++      }
++   }
++}
++
+ static void
+ nir_opts(nir_shader *nir, void *data)
+ {
+@@ -1462,6 +1485,7 @@
+       NIR_PASS(progress, nir, nir_opt_constant_folding);
+ 
+       NIR_PASS(progress, nir, nir_opt_undef);
++      kk_limit_unroll_hints(nir);
+       NIR_PASS(progress, nir, nir_opt_loop_unroll);
+    } while (progress);
+ }

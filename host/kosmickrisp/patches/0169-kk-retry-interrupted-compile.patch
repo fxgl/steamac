@@ -1,0 +1,28 @@
+Subject: [PATCH] kk: Retry small interrupted Metal libraries once without blocking the pool (inspired by athei/mesa 5c8dcea6)
+
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+index 000000000000..000000000000 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.m
++++ b/src/kosmickrisp/bridge/mtl_compiler.m
+@@ -224,9 +224,18 @@
+       mtl_thread_msl[1] = _mesa_hash_string(src);
+       struct mtl_compile c;
+       mtl_compile_begin(&c, compiler, "library", 1u);
+-      NSError *error;
++      NSError *error = nil;
+       id<MTLLibrary> lib = [comp newLibraryWithDescriptor:desc error:&error];
+       mtl_compile_end(&c, lib != nil);
++      /* Only small libraries interrupted alongside another job. Keep the
++       * other workers free, including when a large compile crashes XPC. */
++      if (!lib && c.in_flight > 1 && ns_src.length <= 1024 * 1024 &&
++          [error.localizedDescription containsString:@"XPC_ERROR_CONNECTION_INTERRUPTED"]) {
++         error = nil;
++         mtl_compile_begin(&c, compiler, "library-retry", 1u);
++         lib = [comp newLibraryWithDescriptor:desc error:&error];
++         mtl_compile_end(&c, lib != nil);
++      }
+ 
+       if (lib == nil) {
+          fprintf(stderr, "Failed to create MTLLibrary: %s\n", [error.localizedDescription UTF8String]);

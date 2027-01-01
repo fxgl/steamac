@@ -1,0 +1,32 @@
+LOCAL TO THIS PORT, NOT FOR MESA. Written with an AI assistant (Mesa's AGENTS.md asks for the
+trailer below); never sent upstream.
+
+From: Protium
+Subject: [PATCH] kk: Disable KK_WORKAROUND_10 on M3+
+
+KK_WORKAROUND_10 prefixes every compute bcsel with a short-circuiting
+"(ulong)&buf0.contents[0] && ", which splits each select into multiple
+basic blocks in Apple's Metal compiler. On large UE5 compute shaders
+(e.g. Dragon Quest Monsters 4 Demo on Apple M4), thousands of bcsel
+instructions inflate the CFG and contribute to severe PromoteMemToReg
+memory growth and compile latency.
+
+Upstream Mesa disabled KK_WORKAROUND_10 on M3+ (Apple9 and newer) in
+commit 52238762 ("kk: Disable KK_WORKAROUND_10 on M3+"). Backport that
+disable to this snapshot.
+
+Generated-by: LLM
+---
+Protium v0.7.5-beta.4, patch 0009.
+
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index ee315a5..0457982 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1242,5 +1242,6 @@ kk_parse_environment_options(struct kk_physical_device *pdev)
+       settings->disabled_workarounds |= BITFIELD64_BIT(19);
+       settings->disabled_workarounds |= BITFIELD64_BIT(20);
+       settings->disabled_workarounds |= BITFIELD64_BIT(21);
++      settings->disabled_workarounds |= BITFIELD64_BIT(10);
+    }
+ }

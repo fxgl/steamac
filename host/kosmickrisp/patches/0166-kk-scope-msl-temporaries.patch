@@ -1,0 +1,484 @@
+LOCAL TO THIS PORT, NOT FOR MESA. Written with an AI assistant (Mesa's AGENTS.md asks for the
+trailer below); never sent upstream.
+
+From: Protium
+Subject: [PATCH] kk: Scope SSA temporaries and registers without zero init
+
+Large UE5 compute shaders (e.g. Dragon Quest Monsters 4 Demo on Apple M4)
+emit tens of thousands of SSA temporaries (t%u) and over a thousand
+register declarations (r%d) at the top of main_entrypoint, with r%d
+zero-initialized (= type(0)) and non-floating-point comparisons wrapped
+in "{ #pragma METAL fp math_mode(safe) }".
+
+That forces Apple's Metal compiler (LLVM SROAPass::promoteAllocas /
+PromoteMemToReg) to track function-wide live ranges across thousands of
+basic blocks. Under 8-thread PSO precompilation, MTLCompilerService
+exceeded 4 GB and repeatedly aborted in SmallPtrSetImplBase::Grow with
+llvm::report_bad_alloc_error.
+
+1. Restrict KK_WORKAROUND_14's math_mode(safe) comparison pragma to
+   floating-point comparisons, removing unnecessary block scopes around
+   integer comparisons.
+2. Remove the "= type(0)" zero initialization from decl_reg (r%d) and
+   sparse load temporaries, matching upstream MR !45954's fix for t%u.
+3. Declare SSA temporaries inline at their definition when all uses stay
+   within the defining lexical scope, and emit cross-scope temporaries
+   and decl_reg registers at the earliest CF node of their lowest common
+   enclosing lexical scope instead of function entry. Registers
+   (decl_reg) whose uses all fall inside one or more loops are hoisted
+   outside the outermost enclosing loop so loop-carried values without a
+   pre-loop store retain their MSL lifetime across iterations.
+
+Generated-by: LLM
+---
+Adapted for FX 1.12.1: retain trN sparse results, custom atomics and the
+function-scope fallback for deep branches flattened into sibling guards.
+
+diff --git a/src/kosmickrisp/compiler/msl_private.h b/src/kosmickrisp/compiler/msl_private.h
+index 372e793..4419740 100644
+--- a/src/kosmickrisp/compiler/msl_private.h
++++ b/src/kosmickrisp/compiler/msl_private.h
+@@ -27,6 +27,8 @@ struct nir_to_msl_ctx {
+    bool uses_per_draw_data;
+    unsigned short indentlevel;
+    unsigned next_cf_predicate;
++   BITSET_WORD *inline_defs;
++   struct hash_table *cf_node_decls;
+    struct io_slot_info inputs_info[NUM_TOTAL_VARYING_SLOTS];
+    struct io_slot_info outputs_info[NUM_TOTAL_VARYING_SLOTS];
+ };
+diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
+index 01f8804..1e41588 100644
+--- a/src/kosmickrisp/compiler/nir_to_msl.c
++++ b/src/kosmickrisp/compiler/nir_to_msl.c
+@@ -8,6 +8,7 @@
+ #include "msl_private.h"
+ #include "nir.h"
+ #include "nir_builder.h"
++#include "util/u_dynarray.h"
+ 
+ static const char *
+ get_stage_string(mesa_shader_stage stage)
+@@ -2559,11 +2560,15 @@ alu_fp_math_mode_pragma(struct nir_to_msl_ctx *ctx, const nir_alu_instr *alu)
+    }
+ 
+    /* KK_WORKAROUND_14 Since comparison operations must always preserve NANs,
+-    * this is always applied */
++    * this is always applied to floating-point comparisons */
+    if (!(ctx->disabled_workarounds & BITFIELD64_BIT(14))) {
+       bool is_min_max_sz = (alu->op == nir_op_fmin || alu->op == nir_op_fmax) &&
+                            (fp_math_ctrl & nir_fp_preserve_signed_zero);
+-      if (is_min_max_sz || nir_alu_instr_is_comparison(alu))
++      bool is_fp_cmp =
++         nir_alu_instr_is_comparison(alu) &&
++         nir_alu_type_get_base_type(nir_op_infos[alu->op].input_types[0]) ==
++            nir_type_float;
++      if (is_min_max_sz || is_fp_cmp)
+          return "safe";
+    }
+ 
+@@ -2579,6 +2584,8 @@ alu_fp_math_mode_pragma(struct nir_to_msl_ctx *ctx, const nir_alu_instr *alu)
+    return NULL;
+ }
+ 
++static void emit_predeclared_instr(struct nir_to_msl_ctx *ctx, nir_instr *instr);
++
+ static void
+ instr_to_msl(struct nir_to_msl_ctx *ctx, nir_instr *instr)
+ {
+@@ -2586,11 +2593,22 @@ instr_to_msl(struct nir_to_msl_ctx *ctx, nir_instr *instr)
+    case nir_instr_type_alu: {
+       nir_alu_instr *alu = nir_instr_as_alu(instr);
+       const char *math_mode = alu_fp_math_mode_pragma(ctx, alu);
++      bool is_inline =
++         ctx->inline_defs && BITSET_TEST(ctx->inline_defs, alu->def.index);
+       if (math_mode) {
++         if (is_inline) {
++            const char *type = msl_type_for_def(ctx->types, &alu->def);
++            P_IND(ctx, "%s t%d;\n", type, alu->def.index);
++         }
+          P_IND(ctx, "{\n");
+          P_IND(ctx, "#pragma METAL fp math_mode(%s)\n", math_mode);
++         P_IND(ctx, "t%d = ", alu->def.index);
++      } else if (is_inline) {
++         const char *type = msl_type_for_def(ctx->types, &alu->def);
++         P_IND(ctx, "%s t%d = ", type, alu->def.index);
++      } else {
++         P_IND(ctx, "t%d = ", alu->def.index);
+       }
+-      P_IND(ctx, "t%d = ", alu->def.index);
+       alu_to_msl(ctx, alu);
+       P(ctx, ";\n");
+       if (math_mode)
+@@ -2605,9 +2623,14 @@ instr_to_msl(struct nir_to_msl_ctx *ctx, nir_instr *instr)
+       assert(!"We should have inlined all functions by now");
+       break;
+    case nir_instr_type_tex:
++      if (ctx->inline_defs && BITSET_TEST(ctx->inline_defs, nir_instr_as_tex(instr)->def.index))
++         emit_predeclared_instr(ctx, instr);
+       tex_to_msl(ctx, nir_instr_as_tex(instr));
+       break;
+    case nir_instr_type_intrinsic:
++      if (ctx->inline_defs && instrinsic_needs_dest_type(nir_instr_as_intrinsic(instr)) &&
++          BITSET_TEST(ctx->inline_defs, nir_instr_as_intrinsic(instr)->def.index))
++         emit_predeclared_instr(ctx, instr);
+       intrinsic_to_msl(ctx, nir_instr_as_intrinsic(instr));
+       break;
+    case nir_instr_type_load_const:
+@@ -2683,9 +2706,67 @@ guarded_cf_list_to_metal(struct nir_to_msl_ctx *ctx, struct exec_list *list,
+    }
+ }
+ 
++static bool msl_instr_is_sparse_fetch(const nir_instr *instr);
++
++static void
++emit_predeclared_instr(struct nir_to_msl_ctx *ctx, nir_instr *instr)
++{
++   nir_def *def = NULL;
++   switch (instr->type) {
++   case nir_instr_type_alu:
++      def = &nir_instr_as_alu(instr)->def;
++      break;
++   case nir_instr_type_intrinsic: {
++      nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++      if (intr->intrinsic == nir_intrinsic_decl_reg) {
++         const char *reg_type = msl_uint_type(
++            nir_intrinsic_bit_size(intr), nir_intrinsic_num_components(intr));
++         P_IND(ctx, "%s r%d;\n", reg_type, intr->def.index);
++         return;
++      }
++      def = &intr->def;
++      break;
++   }
++   case nir_instr_type_tex: {
++      nir_tex_instr *tex = nir_instr_as_tex(instr);
++      def = &tex->def;
++      break;
++   }
++   default:
++      return;
++   }
++
++   if (msl_def_is_texture(ctx, def)) {
++      P_INDENT(ctx);
++      msl_emit_texture_type(ctx, nir_instr_as_intrinsic(instr));
++      P(ctx, " t%u;\n", def->index);
++   } else {
++      const char *type = msl_type_for_def(ctx->types, def);
++      if (type)
++         P_IND(ctx, "%s t%u;\n", type, def->index);
++      if (msl_instr_is_sparse_fetch(instr))
++         P_IND(ctx, "uint tr%u;\n", def->index);
++   }
++}
++
++static void
++emit_cf_node_decls(struct nir_to_msl_ctx *ctx, nir_cf_node *node)
++{
++   if (!ctx->cf_node_decls)
++      return;
++   struct hash_entry *entry = _mesa_hash_table_search(ctx->cf_node_decls, node);
++   if (!entry)
++      return;
++   struct util_dynarray *decls = entry->data;
++   util_dynarray_foreach(decls, nir_instr *, instr_ptr) {
++      emit_predeclared_instr(ctx, *instr_ptr);
++   }
++}
++
+ static void
+ cf_node_to_metal(struct nir_to_msl_ctx *ctx, nir_cf_node *node)
+ {
++   emit_cf_node_decls(ctx, node);
+    switch (node->type) {
+    case nir_cf_node_block: {
+       nir_block *block = nir_cf_node_as_block(node);
+@@ -3195,6 +3276,274 @@ predeclare_ssa_values(struct nir_to_msl_ctx *ctx, nir_function_impl *impl)
+    }
+ }
+ 
++struct msl_scope {
++   int parent;
++   unsigned depth;
++   nir_cf_node *owner_cf_node;
++};
++
++struct msl_scope_builder {
++   struct util_dynarray scopes;
++   int *block_scope;
++   struct hash_table *cf_order;
++   uintptr_t next_order;
++};
++
++static int
++msl_new_scope(struct msl_scope_builder *sb, int parent,
++              nir_cf_node *owner_cf_node)
++{
++   int id = util_dynarray_num_elements(&sb->scopes, struct msl_scope);
++   struct msl_scope s = {
++      .parent = parent,
++      .depth = parent >= 0
++                  ? util_dynarray_element(&sb->scopes, struct msl_scope, parent)
++                          ->depth +
++                       1u
++                  : 0u,
++      .owner_cf_node = owner_cf_node,
++   };
++   util_dynarray_append(&sb->scopes, s);
++   return id;
++}
++
++static void
++msl_build_cf_list_scopes(struct msl_scope_builder *sb, struct exec_list *list,
++                         int scope_id)
++{
++   foreach_list_typed(nir_cf_node, node, node, list) {
++      _mesa_hash_table_insert(sb->cf_order, node, (void *)(++sb->next_order));
++      switch (node->type) {
++      case nir_cf_node_block: {
++         nir_block *block = nir_cf_node_as_block(node);
++         sb->block_scope[block->index] = scope_id;
++         break;
++      }
++      case nir_cf_node_if: {
++         nir_if *ifnode = nir_cf_node_as_if(node);
++         int then_scope = msl_new_scope(sb, scope_id, node);
++         msl_build_cf_list_scopes(sb, &ifnode->then_list, then_scope);
++         if (!nir_cf_list_is_empty_block(&ifnode->else_list)) {
++            int else_scope = msl_new_scope(sb, scope_id, node);
++            msl_build_cf_list_scopes(sb, &ifnode->else_list, else_scope);
++         } else {
++            /* Empty else block still exists in NIR; attach to parent scope */
++            nir_block *eb = nir_if_first_else_block(ifnode);
++            sb->block_scope[eb->index] = scope_id;
++         }
++         break;
++      }
++      case nir_cf_node_loop: {
++         nir_loop *loop = nir_cf_node_as_loop(node);
++         int loop_scope = msl_new_scope(sb, scope_id, node);
++         msl_build_cf_list_scopes(sb, &loop->body, loop_scope);
++         break;
++      }
++      case nir_cf_node_function:
++         assert(!"All functions are supposed to be inlined");
++      }
++   }
++}
++
++static int
++msl_scope_lca(const struct msl_scope *scopes, int a, int b)
++{
++   if (a < 0)
++      return b;
++   if (b < 0)
++      return a;
++   while (scopes[a].depth > scopes[b].depth)
++      a = scopes[a].parent;
++   while (scopes[b].depth > scopes[a].depth)
++      b = scopes[b].parent;
++   while (a != b) {
++      a = scopes[a].parent;
++      b = scopes[b].parent;
++   }
++   return a;
++}
++
++static nir_cf_node *
++msl_cf_node_in_scope(const struct msl_scope *scopes, const int *block_scope,
++                     nir_block *block, int target_scope)
++{
++   int s = block_scope[block->index];
++   if (s == target_scope)
++      return &block->cf_node;
++   while (scopes[s].depth > scopes[target_scope].depth + 1u)
++      s = scopes[s].parent;
++   return scopes[s].owner_cf_node;
++}
++
++static nir_block *
++msl_src_block(const nir_src *src)
++{
++   if (nir_src_is_if(src)) {
++      nir_if *ifnode = nir_src_use_if(src);
++      return nir_cf_node_as_block(nir_cf_node_prev(&ifnode->cf_node));
++   }
++   return nir_src_use_instr(src)->block;
++}
++
++static void
++msl_track_earliest_node(struct msl_scope_builder *sb,
++                        const struct msl_scope *scopes, nir_block *block,
++                        int target_scope, nir_cf_node **best_node,
++                        uintptr_t *best_order)
++{
++   nir_cf_node *cand =
++      msl_cf_node_in_scope(scopes, sb->block_scope, block, target_scope);
++   struct hash_entry *e = _mesa_hash_table_search(sb->cf_order, cand);
++   uintptr_t ord = e ? (uintptr_t)e->data : UINTPTR_MAX;
++   if (!*best_node || ord < *best_order) {
++      *best_node = cand;
++      *best_order = ord;
++   }
++}
++
++static void
++msl_add_cf_node_decl(struct nir_to_msl_ctx *ctx, void *mem_ctx,
++                     nir_cf_node *node, nir_instr *instr)
++{
++   struct hash_entry *entry = _mesa_hash_table_search(ctx->cf_node_decls, node);
++   struct util_dynarray *decls;
++   if (entry) {
++      decls = entry->data;
++   } else {
++      decls = ralloc(mem_ctx, struct util_dynarray);
++      util_dynarray_init(decls, mem_ctx);
++      _mesa_hash_table_insert(ctx->cf_node_decls, node, decls);
++   }
++   util_dynarray_append(decls, instr);
++}
++
++static void
++msl_plan_variable_scopes(struct nir_to_msl_ctx *ctx, nir_function_impl *impl,
++                         void *mem_ctx)
++{
++   struct msl_scope_builder sb = {
++      .block_scope = rzalloc_array(mem_ctx, int, impl->num_blocks),
++      .cf_order = _mesa_pointer_hash_table_create(mem_ctx),
++      .next_order = 0,
++   };
++   util_dynarray_init(&sb.scopes, mem_ctx);
++   int root_scope = msl_new_scope(&sb, -1, NULL);
++   msl_build_cf_list_scopes(&sb, &impl->body, root_scope);
++
++   const struct msl_scope *scopes = sb.scopes.data;
++   /* FX emits deeply nested branches as sibling guards. A declaration
++    * inside such a guard would be invisible in the next sibling. */
++   for (unsigned i = 0; i < util_dynarray_num_elements(&sb.scopes, struct msl_scope); i++) {
++      if (scopes[i].depth >= 128) {
++         predeclare_ssa_values(ctx, impl);
++         return;
++      }
++   }
++   ctx->inline_defs = rzalloc_array(mem_ctx, BITSET_WORD,
++                                    BITSET_WORDS(impl->ssa_alloc));
++   ctx->cf_node_decls = _mesa_pointer_hash_table_create(mem_ctx);
++
++   nir_foreach_block(block, impl) {
++      int def_scope = sb.block_scope[block->index];
++      nir_foreach_instr(instr, block) {
++         if (instr->type == nir_instr_type_intrinsic &&
++             nir_instr_as_intrinsic(instr)->intrinsic ==
++                nir_intrinsic_decl_reg) {
++            nir_intrinsic_instr *decl = nir_instr_as_intrinsic(instr);
++            int lca = -1;
++            nir_foreach_use(src, &decl->def) {
++               nir_instr *use_instr = nir_src_use_instr(src);
++               lca = msl_scope_lca(scopes, lca,
++                                   sb.block_scope[use_instr->block->index]);
++               if (use_instr->type == nir_instr_type_intrinsic &&
++                   nir_instr_as_intrinsic(use_instr)->intrinsic ==
++                      nir_intrinsic_load_reg) {
++                  nir_intrinsic_instr *load = nir_instr_as_intrinsic(use_instr);
++                  nir_foreach_use_including_if(lsrc, &load->def) {
++                     nir_block *lb = msl_src_block(lsrc);
++                     lca = msl_scope_lca(scopes, lca, sb.block_scope[lb->index]);
++                  }
++               }
++            }
++            if (lca < 0)
++               continue;
++
++            /* A register whose uses all sit inside one or more loops may still
++             * carry its value across loop iterations (e.g. a loop phi without a
++             * pre-loop store). Hoist its declaration outside the outermost
++             * enclosing loop so its MSL lifetime spans every iteration.
++             */
++            for (int s = lca; s > 0; s = scopes[s].parent) {
++               if (scopes[s].owner_cf_node &&
++                   scopes[s].owner_cf_node->type == nir_cf_node_loop) {
++                  lca = scopes[s].parent;
++               }
++            }
++
++            nir_cf_node *first_node = NULL;
++            uintptr_t best_order = UINTPTR_MAX;
++            nir_foreach_use(src, &decl->def) {
++               nir_instr *use_instr = nir_src_use_instr(src);
++               msl_track_earliest_node(&sb, scopes, use_instr->block, lca,
++                                       &first_node, &best_order);
++               if (use_instr->type == nir_instr_type_intrinsic &&
++                   nir_instr_as_intrinsic(use_instr)->intrinsic ==
++                      nir_intrinsic_load_reg) {
++                  nir_intrinsic_instr *load = nir_instr_as_intrinsic(use_instr);
++                  nir_foreach_use_including_if(lsrc, &load->def) {
++                     msl_track_earliest_node(&sb, scopes, msl_src_block(lsrc),
++                                             lca, &first_node, &best_order);
++                  }
++               }
++            }
++            if (first_node)
++               msl_add_cf_node_decl(ctx, mem_ctx, first_node, instr);
++            continue;
++         }
++
++         nir_def *def;
++         switch (instr->type) {
++         case nir_instr_type_alu:
++            def = &nir_instr_as_alu(instr)->def;
++            break;
++         case nir_instr_type_intrinsic:
++            if (!instrinsic_needs_dest_type(nir_instr_as_intrinsic(instr)))
++               continue;
++            def = &nir_instr_as_intrinsic(instr)->def;
++            break;
++         case nir_instr_type_tex:
++            def = &nir_instr_as_tex(instr)->def;
++            break;
++         default:
++            continue;
++         }
++         if (!msl_def_is_texture(ctx, def) && !msl_type_for_def(ctx->types, def))
++            continue;
++
++         int lca = def_scope;
++         nir_foreach_use_including_if(src, def) {
++            nir_block *ub = msl_src_block(src);
++            lca = msl_scope_lca(scopes, lca, sb.block_scope[ub->index]);
++         }
++
++         if (lca == def_scope) {
++            BITSET_SET(ctx->inline_defs, def->index);
++         } else {
++            nir_cf_node *first_node = NULL;
++            uintptr_t best_order = UINTPTR_MAX;
++            msl_track_earliest_node(&sb, scopes, block, lca, &first_node,
++                                    &best_order);
++            nir_foreach_use_including_if(src, def) {
++               msl_track_earliest_node(&sb, scopes, msl_src_block(src), lca,
++                                       &first_node, &best_order);
++            }
++            if (first_node)
++               msl_add_cf_node_decl(ctx, mem_ctx, first_node, instr);
++         }
++      }
++   }
++}
++
+ /* Emitted as uint words rather than individual bytes to keep the
+  * generated source small.
+  */
+@@ -3276,10 +3625,12 @@ nir_to_msl(nir_shader *shader, struct nir_to_msl_options *options)
+    ctx.indentlevel++;
+    msl_emit_output_var(&ctx, shader);
+    emit_local_vars(&ctx, shader);
+-   predeclare_ssa_values(&ctx, impl);
++   void *scope_mem_ctx = ralloc_context(NULL);
++   msl_plan_variable_scopes(&ctx, impl, scope_mem_ctx);
+    foreach_list_typed(nir_cf_node, node, node, &impl->body) {
+       cf_node_to_metal(&ctx, node);
+    }
++   ralloc_free(scope_mem_ctx);
+    emit_output_return(&ctx, shader);
+    ctx.indentlevel--;
+    P(&ctx, "}\n");
