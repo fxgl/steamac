@@ -19,6 +19,8 @@
 #   REPRO_CASE=indirect-count ...                       GPU-culled indexed indirect count draws, CS2 frame shape
 #   REPRO_CASE=generated-commands ...                   KK device-generated draws and dispatches only
 #   REPRO_CASE=projected-samples ...                    KK texture reads at projected sample-rate inputs only
+#   REPRO_CASE=shader-lanes ...                         KK loop registers + subgroup ballots with MSAA only
+#   REPRO_CASE=undef-images ...                         KK shaders with undefined images only
 #   REPRO_CASE=sparse-streaming ...                     KK sparse BC contents + mixed sparse bind order only
 #   REPRO_CASE=pipeline-memory ...                      KK heap of 64 pipelines sharing a fragment shader only
 #   REPRO_CASE=cmd-buffer-memory ...                    KK heap of 4096 command buffers + replay of a long one only
@@ -238,6 +240,10 @@
 # 52-byte stride, GPU counts, explicit preprocessing, strips with restart, geometry shaders and tessellation.
 # projected_samples.c (KosmicKrisp only, Red Dead Redemption 2 on M1 and M2): textures read at a quotient of two
 # components of a sample-rate input, which Metal's compiler could not link; eight shapes against a reference.
+# shader_lanes.c (KosmicKrisp only, 0164/0166): values carried by loops, and subgroup ballots in a loop that helper
+# invocations skip, at 1 and 4 samples (Godot 4's light clusters).
+# A SPIR-V 1.6 module that leaves its buffer out of the entry point's interface must compile as well (0183, #242).
+# undef_images.c (KosmicKrisp only, 0174/0178): shaders that sample, load, query and store an undefined image.
 # sparse_streaming.c (KosmicKrisp only, #224/#225): BC sparse images with TRANSFER_DST usage keep what is copied into
 # every level, down to images of one block, and read zero where unbound; bursts of sparse binds that mix read-only,
 # storage and BC images and residency buffers complete.
@@ -631,6 +637,44 @@ run_projected_samples() {
 if [ "${REPRO_CASE:-}" = projected-samples ]; then
 	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
 	run_projected_samples
+	exit 0
+fi
+
+run_shader_lanes() {
+	lanes=$work/shader-lanes-spv
+	mkdir -p "$lanes"
+	for s in loop_registers.comp msaa_helper.vert msaa_helper.frag; do
+		glslangValidator -V --quiet --target-env vulkan1.3 "$here/shaders/shader_lanes/$s" -o "$lanes/$s.spv"
+	done
+	# The same shader without its buffer in the entry point's interface
+	spirv-dis "$lanes/loop_registers.comp.spv" | sed 's/^\( *OpEntryPoint GLCompute %main "main"\).*/\1/' > "$lanes/unlisted.spvasm"
+	spirv-as --target-env vulkan1.3 "$lanes/unlisted.spvasm" -o "$lanes/unlisted.comp.spv"
+	build shader_lanes
+	"$work/shader_lanes" "$lanes"
+}
+
+if [ "${REPRO_CASE:-}" = shader-lanes ]; then
+	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
+	run_shader_lanes
+	exit 0
+fi
+
+run_undef_images() {
+	undef=$work/undef-images-spv
+	mkdir -p "$undef"
+	glslangValidator -V --quiet "$here/shaders/v.vert" -o "$undef/v.vert.spv"
+	for s in sample.frag storage.frag storage.comp; do
+		spirv-as --target-env vulkan1.1 "$here/shaders/undef_images/$s.spvasm" -o "$undef/$s.spv"
+	done
+	build undef_images
+	"$work/undef_images" frag "$undef/sample.frag.spv" "$undef/v.vert.spv"
+	"$work/undef_images" frag "$undef/storage.frag.spv" "$undef/v.vert.spv"
+	"$work/undef_images" comp "$undef/storage.comp.spv"
+}
+
+if [ "${REPRO_CASE:-}" = undef-images ]; then
+	[ "$driver" = kosmickrisp ] || { echo "$REPRO_CASE requires KosmicKrisp" >&2; exit 2; }
+	run_undef_images
 	exit 0
 fi
 
@@ -1239,6 +1283,8 @@ if [ "$driver" = kosmickrisp ]; then
 	run_sparse_streaming
 	run_pipeline_memory
 	run_projected_samples
+	run_shader_lanes
+	run_undef_images
 	run_generated_commands
 	run_cmd_buffer_memory
 	run_pipeline_translate

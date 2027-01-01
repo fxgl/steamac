@@ -1,0 +1,34 @@
+#version 450
+// Values that live across the iterations of a loop, two of them first written inside it.
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) buffer B { uint rounds, steps, start, before, inside, nested; };
+void main()
+{
+	uint a = start;
+	for (uint i = 0; i < rounds; i++)
+		a = a * 7 + i;
+	before = a;
+
+	uint b, total = 0;
+	for (uint i = 0; i < rounds; i++) {
+		if (i == 0)
+			b = start;
+		else
+			b = b * 5 + i;
+		total ^= b;
+	}
+	inside = total;
+
+	uint c, sum = 0;
+	for (uint i = 0; i < rounds; i++) {
+		for (uint j = 0; j < steps; j++) {
+			if (start != 0) {
+				if (i + j == 0)
+					c = start + 3;
+				sum += c;
+				c = c * 3 + i * steps + j;
+			}
+		}
+	}
+	nested = sum;
+}

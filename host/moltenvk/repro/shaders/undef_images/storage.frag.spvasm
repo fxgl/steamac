@@ -1,0 +1,25 @@
+; A fragment shader that loads and stores an undefined storage image.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main" %color
+OpExecutionMode %main OriginUpperLeft
+OpDecorate %color Location 0
+%void = OpTypeVoid
+%mainfn = OpTypeFunction %void
+%f32 = OpTypeFloat 32
+%vec4 = OpTypeVector %f32 4
+%u32 = OpTypeInt 32 0
+%uvec2 = OpTypeVector %u32 2
+%storage = OpTypeImage %f32 2D 0 0 0 2 Rgba8
+%outptr = OpTypePointer Output %vec4
+%color = OpVariable %outptr Output
+%zero = OpConstant %u32 0
+%at = OpConstantComposite %uvec2 %zero %zero
+%main = OpFunction %void None %mainfn
+%start = OpLabel
+%nothing = OpUndef %storage
+%texel = OpImageRead %vec4 %nothing %at
+OpImageWrite %nothing %at %texel
+OpStore %color %texel
+OpReturn
+OpFunctionEnd

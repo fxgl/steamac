@@ -1,0 +1,22 @@
+; Loads, queries and stores an undefined storage image.
+OpCapability Shader
+OpCapability ImageQuery
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+%void = OpTypeVoid
+%mainfn = OpTypeFunction %void
+%u32 = OpTypeInt 32 0
+%uvec2 = OpTypeVector %u32 2
+%uvec4 = OpTypeVector %u32 4
+%storage = OpTypeImage %u32 2D 0 0 0 2 Rgba32ui
+%one = OpConstant %u32 1
+%at = OpConstantComposite %uvec2 %one %one
+%main = OpFunction %void None %mainfn
+%start = OpLabel
+%nothing = OpUndef %storage
+%size = OpImageQuerySize %uvec2 %nothing
+%texel = OpImageRead %uvec4 %nothing %at
+OpImageWrite %nothing %size %texel
+OpReturn
+OpFunctionEnd

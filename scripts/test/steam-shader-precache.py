@@ -126,7 +126,7 @@ class PrecacheTests(unittest.TestCase):
         self.assertIn("2005010", self.replayed()[-1])
 
     def test_steam_replay_has_priority(self):
-        self.foz("1174180", "steam_pipeline_cache.foz")
+        self.foz("1174180", BUCKET)
         comm = self.proc / "123" / "comm"
         comm.parent.mkdir(parents=True)
         comm.write_text("fossilize_repla\n")

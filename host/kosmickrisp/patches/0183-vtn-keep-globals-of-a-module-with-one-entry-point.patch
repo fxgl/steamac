@@ -1,0 +1,63 @@
+Subject: [PATCH] vtn: keep the globals of a module with one entry point
+
+Since SPIR-V 1.4 an entry point lists every global variable it uses, not only
+its inputs and outputs. Some generators leave resources out of the list, which
+is invalid (Red Dead Redemption 2 has such fragment shaders in its pipeline
+cache), and spirv_to_nir drops a variable that is not listed: the shader then
+fails with VK_ERROR_UNKNOWN at its first use.
+
+The filter is only needed to tell the globals of several entry points apart.
+With one entry point in the module every global is its own, so none is dropped.
+Inputs and outputs are still taken from the list.
+
+Found by #242, which did this for fragment shaders of SPIR-V 1.5 that use
+BufferBlock only.
+
+diff --git a/src/compiler/spirv/spirv_to_nir.c b/src/compiler/spirv/spirv_to_nir.c
+index fbb8d69..be5c170 100644
+--- a/src/compiler/spirv/spirv_to_nir.c
++++ b/src/compiler/spirv/spirv_to_nir.c
+@@ -5129,6 +5129,7 @@ vtn_handle_preamble_instruction(struct vtn_builder *b, SpvOp opcode,
+       break;
+ 
+    case SpvOpEntryPoint:
++      b->num_entry_points++;
+       vtn_handle_entry_point(b, w, count);
+       break;
+ 
+diff --git a/src/compiler/spirv/vtn_private.h b/src/compiler/spirv/vtn_private.h
+index a1b9614..8eaab86 100644
+--- a/src/compiler/spirv/vtn_private.h
++++ b/src/compiler/spirv/vtn_private.h
+@@ -710,6 +710,9 @@ struct vtn_builder {
+    uint32_t *interface_ids;
+    size_t interface_ids_count;
+ 
++   /* All entry points of the module, not only the one being translated */
++   unsigned num_entry_points;
++
+    struct vtn_function *func;
+    struct list_head functions;
+ 
+diff --git a/src/compiler/spirv/vtn_variables.c b/src/compiler/spirv/vtn_variables.c
+index d9c8202..756df7d 100644
+--- a/src/compiler/spirv/vtn_variables.c
++++ b/src/compiler/spirv/vtn_variables.c
+@@ -2828,9 +2828,16 @@ vtn_handle_variables(struct vtn_builder *b, SpvOp opcode,
+       /* Skip global variables that are not used by the entrypoint.  Before
+        * SPIR-V 1.4 the interface is only used for I/O variables, so extra
+        * variables will still need to be removed later.
++       *
++       * Some generators leave resources out of the interface of SPIR-V 1.4+
++       * modules, which is invalid, and use them nevertheless: dropping the
++       * variable would fail the whole shader. With a single entry point the
++       * variable can only be that entry point's, so it stays; an unused one
++       * is removed later.
+        */
+       if (!b->options->create_library &&
+-          (is_io || (b->version >= 0x10400 && is_global))) {
++          (is_io || (b->version >= 0x10400 && is_global &&
++                     b->num_entry_points > 1))) {
+          if (!bsearch(&w[2], b->interface_ids, b->interface_ids_count, 4, cmp_uint32_t))
+             break;
+       }

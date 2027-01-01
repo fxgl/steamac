@@ -1,0 +1,32 @@
+; Samples an undefined image through a defined sampler.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main" %color
+OpExecutionMode %main OriginUpperLeft
+OpDecorate %color Location 0
+OpDecorate %samp DescriptorSet 0
+OpDecorate %samp Binding 0
+%void = OpTypeVoid
+%mainfn = OpTypeFunction %void
+%f32 = OpTypeFloat 32
+%vec2 = OpTypeVector %f32 2
+%vec4 = OpTypeVector %f32 4
+%tex2d = OpTypeImage %f32 2D 0 0 0 1 Unknown
+%combined = OpTypeSampledImage %tex2d
+%sampler = OpTypeSampler
+%samplerptr = OpTypePointer UniformConstant %sampler
+%outptr = OpTypePointer Output %vec4
+%samp = OpVariable %samplerptr UniformConstant
+%color = OpVariable %outptr Output
+%half = OpConstant %f32 0.5
+%zero = OpConstant %f32 0
+%center = OpConstantComposite %vec2 %half %half
+%main = OpFunction %void None %mainfn
+%start = OpLabel
+%nothing = OpUndef %tex2d
+%s = OpLoad %sampler %samp
+%pair = OpSampledImage %combined %nothing %s
+%texel = OpImageSampleExplicitLod %vec4 %pair %center Lod %zero
+OpStore %color %texel
+OpReturn
+OpFunctionEnd
