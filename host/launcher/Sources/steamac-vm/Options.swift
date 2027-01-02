@@ -119,6 +119,10 @@ struct Options {
     /// with STEAMAC_WMTR=1); nil = off.
     var wmtrLibrary: String?
     var gptk: GPTK?
+    /// What SteamOS tells games about the GPU beyond what the driver reports (Settings > Display and Graphics > 3D).
+    var claimShaderModel66 = true
+    var claimFeatureLevel121 = true
+    var claimDiscreteGPU = true
     var shmMiB = 8192
     var gpuFlags: UInt32? = nil
     var gvproxyPath: String?
@@ -618,6 +622,9 @@ struct Options {
                 throw OptionError("steamac.gptk=1 requires an available GPTK runtime; use --gptk PATH")
             }
             if o.gptk != nil { add("steamac.gptk", "1") }
+            add("steamac.sm66", o.claimShaderModel66 ? "1" : "0")
+            add("steamac.fl12_1", o.claimFeatureLevel121 ? "1" : "0")
+            add("steamac.discrete_gpu", o.claimDiscreteGPU ? "1" : "0")
             add("steamac.gpu_mib", String(VMSizing.gpuBudgetMiB(memMiB: o.memMiB)))
             add("steamac.share", o.share == nil ? nil : o.shareMount)
             add("steamac.share_library", o.share != nil && o.shareLibrary ? "1" : nil)
@@ -672,6 +679,9 @@ struct Options {
             ov[.lanRemotePlay] = lanRemotePlay ? "--lan-remote-play" : "--no-lan-remote-play"
         } else { lanRemotePlay = s.lanRemotePlay }
         macTime = s.followMacTime
+        claimShaderModel66 = s.claimShaderModel66
+        claimFeatureLevel121 = s.claimFeatureLevel121
+        claimDiscreteGPU = s.claimDiscreteGPU
         if let override = cursorScaleOverride {
             ov[.cursorSize] = "--cmdline " + override
         } else {

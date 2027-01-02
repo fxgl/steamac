@@ -1,97 +1,34 @@
 #!/usr/bin/python3
-"""Give titles the environment they need, as a per-title default (steamac's "config, not code").
+"""Put the launch words of the user's per-game profiles in front of Steam's launch options.
 
 Steam passes leading launch-option assignments to a shell before reaper and
-`steam-launch-wrapper`. Our vkd3d defaults are inherited from steam.service,
-not gfx.txt (which the wrapper applies later with overwrite). The value lives in the account's
-UserLocalConfigStore (userdata/<account>/config/localconfig.vdf) under
+`steam-launch-wrapper`. The value lives in the account's UserLocalConfigStore
+(userdata/<account>/config/localconfig.vdf) under
 Software/Valve/Steam/apps/<appid>/LaunchOptions.
 
-Dragon's Dogma 2 (2054970) asks for D3D feature level 12_1. vkd3d-proton derives 12_1 from ROVs
-(VK_EXT_fragment_shader_interlock) and conservative rasterization (VK_EXT_conservative_rasterization);
-on Metal neither exists — conservative rasterization has no Metal API at all, and ROVs would need
-Metal's raster order groups mapped to the extension, which KosmicKrisp does not do yet. The title
-only checks the level, so it is reported: without it the game refuses the GPU with "Unsupported
-graphics card" before it draws a frame. Shader model 6_6 goes with it, and so do the driver's
-64-bit atomics, which steam.service keeps from D3D12 titles by default (VKD3D_DISABLE_EXTENSIONS
-in steam.service's environment; an empty list in the launch options opts back in per title).
-
-PRAGMATA (3357650) passes its startup graphics check with shader model 6_6 and the driver's
-64-bit buffer and image atomics. Its entry also requires sparse 2D image residency to stay on
-the tested KosmicKrisp path. KosmicKrisp can expose that feature starting with macOS 26.4.
-
-A title's entry applies only where the driver can back it: each lists the Vulkan features the
-Venus device must advertise (DD2: the 64-bit atomics, which KosmicKrisp has from Apple8/M2 on),
-read once from vulkaninfo when an entry needs applying or an owned value needs rechecking.
-If support goes away, our unchanged launch options are restored to their previous value.
+There are no built-in entries: what every game needs is set for every game
+(steam-gpu-features), and what one game needs is the user's choice.
 
 An observed user edit wins: the value we last wrote is remembered per account in
 ~/.config/steamac/title-defaults.json; if a title's LaunchOptions changed since, this script leaves
 it alone from then on (the marker file itself is the only state it keeps). Launch options that
 already carry the words are recorded as ours too, so removing them later is an edit that wins.
 
-Profile env words override TITLES; profile removal restores the prior launch options
-(or the built-in default). Each Steam start uses steam-profiles-wait's snapshot.
+Removing a profile restores the prior launch options, and so does an entry of an
+older version that had built-in ones. Each Steam start uses steam-profiles-wait's snapshot.
 """
 import json
 import os
 from pathlib import Path
 import re
 import shlex
-import subprocess
 import sys
 
 from steam_vdf import atomic_write, vdf_entries, vdf_set
 
-# appid -> (the environment assignments the title needs, in order;
-#           the Vulkan features the device must advertise for them to help).
-TITLES = {
-    # Dragon's Dogma 2: D3D feature level 12_1 and shader model 6_6, which needs the 64-bit atomics
-    # that are off by default (see the module docstring).
-    "2054970": (("VKD3D_DISABLE_EXTENSIONS=", "VKD3D_FEATURE_LEVEL=12_1", "VKD3D_SHADER_MODEL=6_6"),
-                ("shaderBufferInt64Atomics", "shaderImageInt64Atomics")),
-    # PRAGMATA passes its startup graphics check with SM 6.6 and the driver's atomics.
-    # Require sparse image residency as well to stay on the tested KosmicKrisp path.
-    "3357650": (("VKD3D_DISABLE_EXTENSIONS=", "VKD3D_SHADER_MODEL=6_6"),
-                ("shaderBufferInt64Atomics", "shaderImageInt64Atomics", "sparseResidencyImage2D")),
-}
-
 VDF_PATH = ("UserLocalConfigStore", "Software", "Valve", "Steam", "apps")
-
-
-_features = None
-
-
-def device_features():
-    """The Venus device's Vulkan features from vulkaninfo, name -> bool; None when unavailable."""
-    global _features
-    if _features is None:
-        try:
-            # Bounded: a wedged virtio-gpu fence must never block steam.service start.
-            result = subprocess.run(["timeout", "-k", "2", "10", "vulkaninfo"], capture_output=True, text=True,
-                                    check=False)
-            out = result.stdout if result.returncode == 0 else ""
-        except OSError:
-            out = ""
-        _features = {}
-        # vulkaninfo repeats the device properties/features for each GPU. Never take
-        # a CPU ICD's features, nor combine the capabilities of different devices.
-        for device in re.split(r"(?m)^GPU\d+:\s*$", out)[1:]:
-            if re.search(r"^\s*driverID\s*=\s*DRIVER_ID_MESA_VENUS\s*$", device, re.M):
-                for m in re.finditer(r"^\s*(\w+)\s*=\s*(true|false)\s*$", device, re.M):
-                    _features[m[1]] = m[2] == "true"
-                break
-        if not _features:
-            print("steam-title-defaults: no Vulkan features from vulkaninfo, leaving titles that need them", file=sys.stderr)
-            _features = False
-    return _features or None
-
-
-def device_backs(needs):
-    if not needs:
-        return True
-    features = device_features()
-    return None if features is None else all(features.get(name) for name in needs)
+# The built-in entry of versions whose marker did not name its words yet.
+LEGACY_WORDS = ("VKD3D_DISABLE_EXTENSIONS=", "VKD3D_FEATURE_LEVEL=12_1", "VKD3D_SHADER_MODEL=6_6")
 
 
 def want_launch_options(current, needed):
@@ -154,7 +91,7 @@ def profile_titles():
                 raise ValueError("invalid profile environment name")
             # Values are data, not shell code (including telemetry's allowed ';').
             words.append(name + "=" + (shlex.quote(value) if value else ""))
-        result[appid] = (tuple(words), ())
+        result[appid] = tuple(words)
     return result
 
 
@@ -162,7 +99,7 @@ def main():
     home = Path.home()
     marker_path = home / ".config/steamac/title-defaults.json"
     state = load_state(marker_path)
-    sources = dict(TITLES, **profile_titles())
+    sources = profile_titles()
     for config in sorted((home / ".local/share/Steam/userdata").glob("[0-9]*/config/localconfig.vdf")):
         account = config.parent.parent.name
         if not account.isdecimal():
@@ -173,7 +110,7 @@ def main():
             accounts = state.setdefault("accounts", {})
             written, pending = {}, {}
             for appid in sorted(set(sources) | set(accounts.get(account, {}))):
-                needed, needs = sources.get(appid, ((), ()))
+                needed = sources.get(appid, ())
                 path = (*VDF_PATH, appid, "LaunchOptions")
                 stored = values.get(tuple(part.lower() for part in path))
                 current = stored[0] if stored else None
@@ -191,13 +128,9 @@ def main():
                         continue
                     # Hand-added defaults become ours, too: removing them later is a user edit.
                     owned = True
-                backed = device_backs(needs) if needed else False
-                if backed is None:
-                    # A failed probe is not evidence that the driver lost a feature.
-                    continue
                 if owned:
-                    previous = marker.get("previous", without_defaults(current, marker.get("words", needed)))
-                    if not backed:
+                    previous = marker.get("previous", without_defaults(current, marker.get("words") or needed or LEGACY_WORDS))
+                    if not needed:
                         wanted = previous
                         next_marker = dict(marker, previous=previous, last=wanted, active=False)
                     else:
@@ -206,10 +139,8 @@ def main():
                         wanted = want_launch_options(previous, needed)
                         wanted = previous if wanted is None else wanted
                         next_marker = dict(marker, previous=previous, last=wanted, active=True, words=needed)
-                elif backed:
-                    next_marker = dict(marker, previous=current, last=wanted, active=True, words=needed)
                 else:
-                    continue
+                    next_marker = dict(marker, previous=current, last=wanted, active=True, words=needed)
                 if wanted != current:
                     text = vdf_set(text, path, wanted)
                     written[appid] = wanted
@@ -218,7 +149,8 @@ def main():
             if written:
                 # Record ownership only after every config change is on disk.
                 atomic_write(config, text)
-            accounts[account].update(pending)
+            if pending:
+                accounts.setdefault(account, {}).update(pending)
         except (OSError, ValueError) as error:
             print("steam-title-defaults: leaving account config: " + str(error), file=sys.stderr)
     atomic_write(marker_path, json.dumps(state, sort_keys=True) + "\n")

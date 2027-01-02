@@ -1,0 +1,68 @@
+#!/usr/bin/python3
+"""What games are told about the GPU beyond what the driver reports (Settings > Display and Graphics > 3D).
+
+Some games refuse to start over a feature Metal has only in part or not at all, though they run without the
+missing rest. Each of these is a switch of the user's for all games, never a list of games:
+
+steamac.sm66=1          D3D12 shader model 6.6. Metal's 64-bit atomics are unsigned min/max only (M2 and later);
+                        a pipeline that uses another one fails to compile. vkd3d-proton hides them by default
+                        (VKD3D_DISABLE_EXTENSIONS in steam.service's drop-in).
+steamac.fl12_1=1        D3D12 feature level 12_1. Of its two requirements rasterizer ordered views are real
+                        (KosmicKrisp 0184); conservative rasterization is drawn as the ordinary one. The
+                        override also claims what 12_0 requires, so the device must really have that.
+steamac.discrete_gpu=1  A discrete GPU (guest/mesa 0012).
+
+Writes the environment that steam.service reads with EnvironmentFile. Games inherit it from Steam, so a game's own
+launch options or profile override it: VKD3D_SHADER_MODEL=6_0, VKD3D_FEATURE_LEVEL=12_0, STEAMAC_DISCRETE_GPU=0.
+"""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+CLAIMS = {
+    "steamac.sm66": (("VKD3D_SHADER_MODEL=6_6", "VKD3D_DISABLE_EXTENSIONS="),
+                     ("shaderBufferInt64Atomics", "shaderImageInt64Atomics", "shaderInt8")),
+    "steamac.fl12_1": (("VKD3D_FEATURE_LEVEL=12_1",),
+                       ("logicOp", "sparseBinding", "sparseResidencyAliased", "sparseResidencyBuffer",
+                        "sparseResidencyImage2D", "shaderResourceResidency", "shaderResourceMinLod",
+                        "fragmentShaderPixelInterlock", "fragmentShaderSampleInterlock")),
+    "steamac.discrete_gpu": (("STEAMAC_DISCRETE_GPU=1",), ()),
+}
+
+
+def device_features():
+    """The Venus device's Vulkan features from vulkaninfo; empty when unavailable."""
+    try:
+        # Bounded: a wedged virtio-gpu fence must never block steam.service start.
+        result = subprocess.run(["timeout", "-k", "2", "10", "vulkaninfo"], capture_output=True, text=True, check=False)
+    except OSError:
+        return set()
+    # vulkaninfo repeats the features for each GPU. Never take a CPU ICD's, nor combine different devices.
+    for device in re.split(r"(?m)^GPU\d+:\s*$", result.stdout if result.returncode == 0 else "")[1:]:
+        if re.search(r"^\s*driverID\s*=\s*DRIVER_ID_MESA_VENUS\s*$", device, re.M):
+            return set(re.findall(r"^\s*(\w+)\s*=\s*true\s*$", device, re.M))
+    return set()
+
+
+def main():
+    words = Path(os.environ.get("STEAMAC_CMDLINE", "/proc/cmdline")).read_text().split()
+    wanted = [claim for claim in CLAIMS if claim + "=1" in words]
+    features = device_features() if any(CLAIMS[claim][1] for claim in wanted) else set()
+    lines = []
+    for claim in wanted:
+        environment, needs = CLAIMS[claim]
+        missing = [name for name in needs if name not in features]
+        if missing:
+            print(f"steam-gpu-features: {claim}: the device has no {', '.join(missing)}", file=sys.stderr)
+        else:
+            lines += environment
+    target = Path(os.environ["XDG_RUNTIME_DIR"]) / "steamac/gpu-features.env"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("".join(line + "\n" for line in lines))
+    print("steam-gpu-features: " + (" ".join(lines) or "nothing beyond the driver"), file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

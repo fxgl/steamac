@@ -41,9 +41,9 @@
   placement sparse resources 的稀疏绑定与驻留），MoltenVK 为 11_0；两者均为 SM 6.0（Apple GPU 不支持 SM 6.2+：
   vkd3d-proton 同时要求 FP32 非规格化数的归零与保留，而 Metal 不保留非规格化数）。
   virglrenderer 会记录各设备报告的 SM 6.0 前提条件与 SM 6.2 非规格化数属性。Age of Mythology: Retold
-  会因 "Shader model too low (Shader_Model_60)" 停止（STEAMAC-AB/AC/A0）；在使用 KosmicKrisp 的 M5 Max 上，
-  启动选项 `VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6 %command%` 曾绕过此检查进入菜单；
-  这只覆盖所报告的着色器模型，对局期间游戏仍可能退出。
+  会因 "Shader model too low (Shader_Model_60)" 停止（STEAMAC-AB/AC/A0）。使用 KosmicKrisp 时，
+  [兼容性](settings.md#兼容性)设置会改为报告 6.6（M2 或更新机型）和 12_1；在 M5 Max 上，6.6 曾使该游戏通过此检查
+  进入菜单。这只覆盖所报告的内容，对局期间游戏仍可能退出。
   同一渲染通道内，写入稀疏深度附件未绑定图块的深度仍保留在 Apple 的图块内存中。
   Stellar Blade 试玩版（UE4）在 M4 Max 上以 1280×800 达到 60 FPS；首次运行需数分钟编译着色器。
   Proton ARM64 中的 x86 模拟器（FEX）曾在 20 分钟后因其受保护 .exe 的 DEP 检查停止运行。

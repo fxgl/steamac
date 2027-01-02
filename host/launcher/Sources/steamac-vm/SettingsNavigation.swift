@@ -52,7 +52,7 @@ private extension Tab {
 
 /// Scroll targets for search results.
 enum SettingsGroup: Hashable {
-    case screen, players, controller, audio, shaderDetails, resources, client, ssh, integration, indicators, diagnostics, sharing
+    case screen, players, controller, audio, shaderDetails, resources, client, ssh, integration, indicators, diagnostics, sharing, gpuClaims
 }
 
 struct SettingsGlyph: View {
@@ -129,6 +129,9 @@ struct SettingsSearchResult: Identifiable {
         .init(.graphics, "KosmicKrisp", engine: .kosmickrisp, aliases: "Vulkan Metal"),
         .init(.graphics, "DXMT", engine: .dxmt, aliases: "D3D11 DirectX wmtr"),
         .init(.graphics, "GPTK", engine: .gptk, aliases: "D3DMetal DirectX D3D12 Rosetta"),
+        .init(.graphics, "Report Shader Model 6.6", .gpuClaims, aliases: "DirectX 12 D3D12 SM6"),
+        .init(.graphics, "Report Feature Level 12_1", .gpuClaims, aliases: "DirectX 12 D3D12"),
+        .init(.graphics, "Report a discrete GPU", .gpuClaims, aliases: "Vulkan integrated"),
         .init(.shaders, "Shader cache size", aliases: String(localized: "Clear Shader Cache…")),
         .init(.shaders, "Show indicator while shaders compile"), .init(.shaders, "Include background pre-compilation"),
         .init(.shaders, "Compile shaders without stopping the game"),

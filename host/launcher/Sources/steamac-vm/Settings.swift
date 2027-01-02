@@ -37,7 +37,7 @@ final class LauncherSettings: ObservableObject {
         case cpus, memMiB, sshEnabled, sshPort, network, lanRemotePlay, diskImage, sharedFolder, sharedMount, sharedLibrary,
              steamosBranch, steamClient
         // 3D
-        case gameEngine, vulkanDriver, wmtr, wmtrLibrary, gptk, gptkFramework
+        case gameEngine, vulkanDriver, wmtr, wmtrLibrary, gptk, gptkFramework, claimShaderModel66, claimFeatureLevel121, claimDiscreteGPU
         // Shaders
         case shaderCacheGiB, asyncShaderCompile, shaderCompilesBackground, compileShadersAhead
 
@@ -48,7 +48,7 @@ final class LauncherSettings: ObservableObject {
                  .soundEnabled, .cpus, .memMiB, .sshEnabled,
                  .sshPort, .network, .lanRemotePlay,
                  .diskImage, .sharedFolder, .sharedMount, .sharedLibrary, .steamClient, .followMacTime, .vulkanDriver, .wmtr, .wmtrLibrary,
-                 .gptk, .gptkFramework, .asyncShaderCompile, .cursorSize:
+                 .gptk, .gptkFramework, .claimShaderModel66, .claimFeatureLevel121, .claimDiscreteGPU, .asyncShaderCompile, .cursorSize:
                 return true
             default:
                 return false
@@ -444,6 +444,11 @@ final class LauncherSettings: ObservableObject {
     @Published var wmtrLibrary = "" { didSet { save(.wmtrLibrary, wmtrLibrary) } }
     @Published var gptk = false { didSet { save(.gptk, gptk) } }
     @Published var gptkFramework = "" { didSet { save(.gptkFramework, gptkFramework) } }
+    /// What games are told about the GPU beyond what the driver reports (kernel cmdline steamac.sm66=,
+    /// steamac.fl12_1=, steamac.discrete_gpu=; the guest's steam-gpu-features). For all games alike.
+    @Published var claimShaderModel66 = true { didSet { save(.claimShaderModel66, claimShaderModel66) } }
+    @Published var claimFeatureLevel121 = true { didSet { save(.claimFeatureLevel121, claimFeatureLevel121) } }
+    @Published var claimDiscreteGPU = true { didSet { save(.claimDiscreteGPU, claimDiscreteGPU) } }
     /// The shader store's budget (ShaderStore, Settings > Shaders); applies now.
     @Published var shaderCacheGiB = ShaderStore.defaultBudgetGiB { didSet { save(.shaderCacheGiB, shaderCacheGiB) } }
     /// KosmicKrisp leaves a draw or dispatch out of its frame while its program compiles instead
@@ -559,6 +564,9 @@ final class LauncherSettings: ObservableObject {
         string(.wmtrLibrary, &wmtrLibrary)
         bool(.gptk, &gptk)
         string(.gptkFramework, &gptkFramework)
+        bool(.claimShaderModel66, &claimShaderModel66)
+        bool(.claimFeatureLevel121, &claimFeatureLevel121)
+        bool(.claimDiscreteGPU, &claimDiscreteGPU)
         reloadGames()
     }
 
@@ -656,6 +664,9 @@ final class LauncherSettings: ObservableObject {
         case .wmtrLibrary: wmtrLibrary = text == "default" ? "" : text
         case .gptk: guard let b else { return false }; gptk = b
         case .gptkFramework: gptkFramework = text
+        case .claimShaderModel66: guard let b else { return false }; claimShaderModel66 = b
+        case .claimFeatureLevel121: guard let b else { return false }; claimFeatureLevel121 = b
+        case .claimDiscreteGPU: guard let b else { return false }; claimDiscreteGPU = b
         }
         return true
     }
@@ -699,6 +710,8 @@ final class LauncherSettings: ObservableObject {
         gameEngine = fresh.gameEngine
         vulkanDriver = fresh.vulkanDriver; wmtr = fresh.wmtr; wmtrLibrary = fresh.wmtrLibrary
         gptk = fresh.gptk; gptkFramework = fresh.gptkFramework
+        claimShaderModel66 = fresh.claimShaderModel66; claimFeatureLevel121 = fresh.claimFeatureLevel121
+        claimDiscreteGPU = fresh.claimDiscreteGPU
         loading = false
         reloadGames()
         log("settings: reset to defaults")
@@ -736,6 +749,7 @@ final class LauncherSettings: ObservableObject {
             .steamClient: steamClient.rawValue, .followMacTime: followMacTime,
             .vulkanDriver: vulkanDriver.rawValue, .wmtr: wmtr, .wmtrLibrary: wmtrLibrary,
             .gptk: gptk, .gptkFramework: gptk ? gptkFramework : "",
+            .claimShaderModel66: claimShaderModel66, .claimFeatureLevel121: claimFeatureLevel121, .claimDiscreteGPU: claimDiscreteGPU,
             .asyncShaderCompile: asyncShaderCompile,
         ]
         var s: [Key: String] = [:]

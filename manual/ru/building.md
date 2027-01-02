@@ -137,36 +137,31 @@ gamescope переводит на него фокус, и следующие к�
 один раз на установку Steam (метка `config/steamac-idle-screensaver`), поэтому время заставки,
 выбранное потом в настройках Steam, сохраняется.
 
-Окружение, которое игре нужно от драйвера, — значение по умолчанию, а не код:
-`/usr/lib/steamac/steam-title-defaults` (тоже ExecStartPre `steam.service`) ставит нужные слова
-`VAR=value` перед параметрами запуска игры в Steam (`%command%`).
-PRAGMATA (3357650) проходит проверку видеокарты при запуске с
-`VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6`. Запись применяется, когда устройство Venus
-объявляет 64-битные атомарные операции над буферами и изображениями, а также разреженное размещение
-двумерных изображений. KosmicKrisp может предоставлять разреженное размещение двумерных изображений
-начиная с macOS 26.4, поэтому с этим драйвером на macOS 26.0–26.3 параметры по умолчанию не применяются.
-Параметры проверены на Apple M5 с KosmicKrisp.
+Что игры узнают о видеокарте сверх сообщённого драйвером, решает настройка для всех игр, а не список игр
+([Совместимость](settings.md#совместимость)). Лаунчер передаёт в командной строке ядра `steamac.sm66=`,
+`steamac.fl12_1=` и `steamac.discrete_gpu=`; `/usr/lib/steamac/steam-gpu-features` (ExecStartPre
+`steam.service`) проверяет через `vulkaninfo`, что у устройства Venus есть нужная основа, и пишет
+`$XDG_RUNTIME_DIR/steamac/gpu-features.env`, который служба читает через `EnvironmentFile`:
 
-Dragon's Dogma 2 (2054970) требует D3D feature level 12_1, который vkd3d-proton выводит из ROV и conservative
-rasterization, — в Metal нет ни того, ни другого (у conservative rasterization нет API в Metal; ROV
-потребовали бы raster order groups Metal под `VK_EXT_fragment_shader_interlock`), а игра проверяет
-только уровень, поэтому он сообщается как `VKD3D_FEATURE_LEVEL=12_1 VKD3D_SHADER_MODEL=6_6`, вместе
-с `VKD3D_DISABLE_EXTENSIONS=` (пусто). 64-битные атомики KosmicKrisp — только беззнаковые min/max,
-поэтому `steam.service` по умолчанию скрывает `VK_KHR_shader_atomic_int64` и
-`VK_EXT_shader_image_atomic_int64` от всех D3D12-игр (`Environment=VKD3D_DISABLE_EXTENSIONS=…` в его
-drop-in; игра с другим 64-битным атомиком в шейдерах молча теряла бы эти пайплайны, а vkd3d-proton
-по ним сообщает shader model 6.6), а подходящая игра возвращает их своими параметрами запуска.
-Значение по умолчанию — унаследованное окружение Steam, а не строка в `gfx.txt`:
-`steam-launch-wrapper` выставляет все переменные из `$XDG_RUNTIME_DIR/steam/env/gfx.txt`, затем из
-`~/.config/steam/env/gfx.txt` поверх окружения игры, включая параметры запуска, так что
-`VKD3D_DISABLE_EXTENSIONS`, записанная там, действует для всех игр. Запись применяется, только если
-устройство Venus объявляет нужные ей возможности (у DD2 — 64-битные атомики, Apple8/M2 и новее), и
-снимается с возвратом прежних параметров запуска, если при следующем старте Steam их уже нет
-(драйвер переключён на MoltenVK, диск перенесён на M1); неудачная проверка ничего не меняет.
-Существующее значение только дополняется спереди, а не заменяется, значение без `%command%` не
-трогается, а правка в Steam после нашей побеждает (метка `~/.config/steamac/title-defaults.json`,
-там же прежнее значение).
-Слова `env` из профиля заменяют встроенную запись; без такого переопределения DD2 сохраняет значение по умолчанию с проверкой возможностей Venus.
+- `VKD3D_SHADER_MODEL=6_6 VKD3D_DISABLE_EXTENSIONS=`: нужны 64-битные атомарные операции над буферами и
+  изображениями и 8-битные целые (Apple8/M2 и новее). В KosmicKrisp это только беззнаковые min/max;
+  конвейер с другой такой операцией не соберётся. Без этой настройки drop-in скрывает от игр D3D12
+  `VK_KHR_shader_atomic_int64` и `VK_EXT_shader_image_atomic_int64`.
+- `VKD3D_FEATURE_LEVEL=12_1`: нужно всё, чего требуют 12_0 и rasterizer ordered views (sparse binding и
+  residency, то есть macOS 26.4 или новее, и `VK_EXT_fragment_shader_interlock`), потому что vkd3d-proton
+  заявляет вместе с уровнем и tiled resources. Ordered views настоящие (KosmicKrisp 0184). Консервативной
+  растеризации в Metal нет: такие draw рисуются как обычные.
+- `STEAMAC_DISCRETE_GPU=1`: Venus сообщает о дискретной видеокарте (`guest/mesa` 0012).
+
+Игры наследуют эти переменные от Steam, поэтому параметры запуска и профили меняют их для одной игры:
+`VKD3D_SHADER_MODEL=6_0`, `VKD3D_FEATURE_LEVEL=12_0`, `STEAMAC_DISCRETE_GPU=0`. В `gfx.txt` их нет:
+его переменные `steam-launch-wrapper` ставит поверх окружения игры, включая параметры запуска. Тесты:
+`scripts/test/steam-gpu-features.py`.
+
+`/usr/lib/steamac/steam-title-defaults` ставит слова из профилей игр пользователя перед параметрами запуска
+игры в Steam (`%command%`). Существующее значение только дополняется спереди, значение без `%command%` не
+трогается, а правка в Steam после нашей побеждает (метка `~/.config/steamac/title-defaults.json`, там же
+прежнее значение).
 
 SteamOS берёт часовой пояс и 12/24-часовой формат Mac (Настройки → Лаунчер
 **Использовать часовой пояс и формат времени Mac**, по умолчанию вкл., применяется при следующем запуске).

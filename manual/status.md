@@ -46,9 +46,9 @@ Stutters on the first pass are Metal compilation (~50–100 ms per new pipeline)
   residency on Metal 4 placement sparse resources), 11_0 on MoltenVK; SM 6.0 on both (no SM 6.2+ on Apple GPUs:
   vkd3d-proton needs both FP32 denormal flush-to-zero and preservation, and Metal does not preserve denormals).
   virglrenderer logs the SM 6.0 prerequisites and SM 6.2 denormal properties each device reports. Age of
-  Mythology: Retold stops with "Shader model too low (Shader_Model_60)" (STEAMAC-AB/AC/A0); on an M5 Max with
-  KosmicKrisp the launch options `VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6 %command%` got past this
-  check to the menu; this only overrides the reported shader model, and matches may still exit.
+  Mythology: Retold stops with "Shader model too low (Shader_Model_60)" (STEAMAC-AB/AC/A0). With KosmicKrisp
+  the [Compatibility](settings.md#compatibility) settings report 6.6 (M2 or newer) and 12_1 instead; on an M5 Max
+  6.6 got that game past this check to the menu. This only overrides what is reported, and matches may still exit.
   Within one render pass, depth written to unbound tiles of a sparse depth attachment stays in Apple's tile memory.
   Stellar Blade Demo (UE4) runs at 1280×800, 60 FPS on an M4 Max; the first run spends minutes compiling shaders. The
   x86 emulator in Proton ARM64 (FEX) stopped it once after 20 minutes (DEP check in its protected .exe).

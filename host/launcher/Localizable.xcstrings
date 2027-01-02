@@ -2354,6 +2354,22 @@
         }
       }
     },
+    "Compatibility" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Совместимость"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兼容性"
+          }
+        }
+      }
+    },
     "Compile shaders ahead of time" : {
       "localizations" : {
         "ru" : {
@@ -4857,6 +4873,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "我接受 Valve 的 SteamOS 许可和 Steam 订户协议"
+          }
+        }
+      }
+    },
+    "If a game crashes, or objects or effects are missing, try turning these off." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если игра вылетает либо пропадают объекты или эффекты, попробуйте выключить эти настройки."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果游戏崩溃，或者物体、效果缺失，请尝试关闭这些选项。"
           }
         }
       }
@@ -7715,6 +7747,22 @@
         }
       }
     },
+    "Report Feature Level 12_1" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщать о Feature Level 12_1"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "报告 Feature Level 12_1"
+          }
+        }
+      }
+    },
     "Report ID:" : {
       "localizations" : {
         "ru" : {
@@ -7727,6 +7775,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "报告 ID："
+          }
+        }
+      }
+    },
+    "Report Shader Model 6.6" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщать о Shader Model 6.6"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "报告 Shader Model 6.6"
           }
         }
       }
@@ -7759,6 +7823,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "报告问题…"
+          }
+        }
+      }
+    },
+    "Report a discrete GPU" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщать о дискретной видеокарте"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "报告为独立显卡"
           }
         }
       }
@@ -9265,6 +9345,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "软件更新"
+          }
+        }
+      }
+    },
+    "Some DirectX 12 games do not start without it. Works on M2 and newer with KosmicKrisp. Shaders that use 64-bit atomics Metal does not have are left out." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Без этого не запускаются некоторые игры на DirectX 12. Работает на M2 и новее с KosmicKrisp. Шейдеры, которым нужны 64-битные атомарные операции, отсутствующие в Metal, пропускаются."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分 DirectX 12 游戏没有它就无法启动。在 M2 及更新机型上配合 KosmicKrisp 使用。需要 Metal 不具备的 64 位原子操作的着色器会被跳过。"
+          }
+        }
+      }
+    },
+    "Some DirectX 12 games do not start without it. Works with KosmicKrisp. Conservative rasterization is replaced with the ordinary one." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Без этого не запускаются некоторые игры на DirectX 12. Работает с KosmicKrisp. Консервативная растеризация заменяется обычной."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分 DirectX 12 游戏没有它就无法启动。配合 KosmicKrisp 使用。保守光栅化会以普通光栅化代替。"
+          }
+        }
+      }
+    },
+    "Some Vulkan games use features Metal does not have when they see an integrated GPU." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Некоторые игры на Vulkan, увидев встроенную видеокарту, используют возможности, которых нет в Metal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分 Vulkan 游戏检测到集成显卡时，会使用 Metal 不具备的功能。"
           }
         }
       }

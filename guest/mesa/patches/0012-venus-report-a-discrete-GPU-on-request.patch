@@ -1,0 +1,38 @@
+From: steamac <steamac@local>
+Subject: [PATCH] venus: report a discrete GPU when STEAMAC_DISCRETE_GPU is set (#234)
+
+Red Dead Redemption 2's Vulkan renderer picks its path by the device type. On
+an integrated GPU it makes about 11,500 linear images, among them arrays, mip
+chains and 3D images, which Metal cannot make from a buffer, and stops before
+its menu. On a discrete GPU it copies through buffers.
+
+The launcher sets the variable for every game from a setting; a game's launch
+options can set it to 0. Works with both host drivers.
+
+diff --git a/src/virtio/vulkan/vn_physical_device.c b/src/virtio/vulkan/vn_physical_device.c
+index 0c2c0f6..ca6c81f 100644
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -15,6 +15,7 @@
+ #include "git_sha1.h"
+ #include "util/mesa-blake3.h"
+ #include "util/os_misc.h"
++#include "util/u_debug.h"
+ #include "vk_android.h"
+ #include "vk_common_entrypoints.h"
+ #include "vn_protocol_driver_device.h"
+@@ -583,6 +584,14 @@ vn_physical_device_sanitize_properties(struct vn_physical_device *physical_dev)
+             "%s", (strlen(instance->drirc.debug.force_vk_devicename) > 0) ?
+             instance->drirc.debug.force_vk_devicename : device_name);
+ 
++   /* Engines choose a path by the type: on an integrated GPU some fill linear
++    * images with mip levels and layers, which Metal does not have. The user can
++    * have the GPU reported as a discrete one.
++    */
++   if (props->deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU &&
++       debug_get_bool_option("STEAMAC_DISCRETE_GPU", false))
++      props->deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
++
+    props->driverID = VK_DRIVER_ID_MESA_VENUS;
+ 
+    snprintf(props->driverName, sizeof(props->driverName), "venus");

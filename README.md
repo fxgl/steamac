@@ -62,8 +62,8 @@ Which games run and how well, reported by players: [game statistics](https://fxg
 
 ## Limitations
 
-- Games that need DirectX 12 feature level 12_1 or a shader model above 6.0 (Unreal Engine 5 games,
-  for example) don't start.
+- DirectX 12 games that need a shader model above 6.0 (Unreal Engine 5 games, for example) don't start on M1 or
+  with MoltenVK. On M2 and newer some may ([Compatibility](manual/settings.md#compatibility)).
 - Anti-cheat that blocks virtual machines won't let you in.
 - A new effect stutters once while Metal compiles it (~50–100 ms); after that it is cached.
   If **Settings → Shaders** reports a failed clear, cached shaders may still be in use.

@@ -46,9 +46,9 @@
   residency)、MoltenVK では 11_0。どちらも SM 6.0 です (Apple GPU では SM 6.2+ はありません:
   vkd3d-proton は FP32 の非正規化数の flush-to-zero と保持の両方を必要としますが、Metal は非正規化数を保持しません)。
   virglrenderer は、各デバイスが報告する SM 6.0 の前提条件と SM 6.2 の非正規化数のプロパティをログに記録します。Age of
-  Mythology: Retold は "Shader model too low (Shader_Model_60)" で停止します (STEAMAC-AB/AC/A0)。M5 Max の
-  KosmicKrisp では、起動オプション `VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6 %command%` でこの
-  チェックを通過してメニューまで進みました。これは報告されるシェーダーモデルを上書きするだけで、対戦中に終了することがあります。
+  Mythology: Retold は "Shader model too low (Shader_Model_60)" で停止します (STEAMAC-AB/AC/A0)。KosmicKrisp では
+  [Compatibility](settings.md#compatibility) の設定が代わりに 6.6 (M2 以降) と 12_1 を報告します。M5 Max では 6.6 でこの
+  チェックを通過してメニューまで進みました。報告される値を上書きするだけで、対戦中に終了することがあります。
   1 つのレンダーパス内では、sparse な深度アタッチメントのバインドされていないタイルに書き込まれた深度は、Apple のタイルメモリに残ります。
   Stellar Blade Demo (UE4) は M4 Max で 1280×800、60 FPS で動作します。初回の実行ではシェーダーのコンパイルに数分かかります。
   Proton ARM64 の x86 エミュレーター (FEX) が、20 分後に一度停止させました (保護された .exe 内の DEP チェック)。

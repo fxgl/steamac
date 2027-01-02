@@ -90,6 +90,18 @@ macOS 26 以降の対応 GPU では、MetalFX がフォーカスのあるゲー�
 プレフィックスが使われます。フレームワークが見つからない場合や起動時の準備に失敗した場合も同様です。
 `--gptk /path/to/D3DMetal.framework` と `--no-gptk` は今回の起動だけに適用されます。
 
+#### Compatibility
+
+**Settings → Display and Graphics → 3D → Compatibility** は、Metal に一部しかない機能をゲームに報告します。実際には動作するのに、これらがないと起動を拒否するゲームがあります。既定でオンで、すべてのゲームに適用され、VM の起動時に反映されます。
+
+| 設定 | 効果 | 制限 |
+|---|---|---|
+| **Report Shader Model 6.6** | DirectX 12 のゲームが 6.0 ではなく Shader Model 6.6 を使えます | M2 以降、KosmicKrisp。符号なしの min/max 以外の 64 ビットアトミックを必要とするシェーダーは省かれます |
+| **Report Feature Level 12_1** | DirectX 12 のゲームに 12_0 ではなく 12_1 と報告します | KosmicKrisp、macOS 26.4 以降。コンサバティブラスタライゼーションは通常のものに置き換えられます |
+| **Report a discrete GPU** | Vulkan のゲームが、Metal にない画像を必要とすることがある統合 GPU 用の経路を選ばなくなります (Red Dead Redemption 2) | 両方のドライバー。ゲームがより高い画質設定を選ぶことがあります |
+
+ゲームがクラッシュしたり、物体やエフェクトが表示されなかったりする場合は、1 つずつオフにしてください。1 つのゲームだけで変更するには、Steam の起動オプションに `VKD3D_SHADER_MODEL=6_0 %command%`、`VKD3D_FEATURE_LEVEL=12_0 %command%`、`STEAMAC_DISCRETE_GPU=0 %command%` を追加します。DXMT と GPTK では使われません。
+
 ### Shaders
 
 KosmicKrisp のコンパイル進捗表示、キャッシュのサイズと使用量。**Clear** はそのゲームが最後に使用したシェーダーを、**Clear Shader Cache…** はすべての項目を削除します。失敗した場合は、他のランチャーの書き込みが終わってから再試行してください。
@@ -293,7 +305,6 @@ Vulkan ドライバーはプロセスごとではなく、**VM の起動ごと**
 Proton の `.steamac-dxmt` マーカーで DXMT を判別します。
 未知の動詞は引き続き無視されるため、新旧のホスト/ゲストの組み合わせでも動作します。
 
-Steam の起動時、プロファイルの起動用の語は `steam-title-defaults` の組み込みエントリーを上書きします。プロファイルに
-`env` がない場合、Dragon's Dogma 2 は Venus の機能に依存するデフォルトを維持します。所有権は変わりません:
+Steam の起動時、`steam-title-defaults` はプロファイルの語をゲームの起動オプションの前に付け加えます。
 後から Steam でユーザーが編集したものが優先されます。steamac が管理する語を置き換えたり削除したりしても
 古い代入が積み重なることはなく、削除すると以前の起動オプションに戻ります。

@@ -560,12 +560,37 @@ enum SettingsSelfTest {
         // Search should target the matching section, not just its parent page.
         for (query, tab, group) in [("FPS", SettingsWindowController.Tab.help, SettingsGroup.diagnostics),
                                     ("SSH", .streaming, .ssh), ("RAM", .advanced, .resources),
-                                    ("DPI", .display, .screen)] {
+                                    ("DPI", .display, .screen), ("12_1", .graphics, .gpuClaims)] {
             let result = SettingsSearchResult.matches(query).first
             result?.open(in: context)
             if context.tab != tab || context.searchTarget != group {
                 failures.append("search: \(query) did not open the matching controls")
             }
+        }
+        do {
+            let claimsBase = ["steamac-vm", "--kernel", "/dev/null", "--disk", "/dev/null", "--no-ssh",
+                    "--headless", "--frame-dump", "/dev/null", "--vulkan-driver", "moltenvk"]
+            let claims: [(ReferenceWritableKeyPath<LauncherSettings, Bool>, String)] = [
+                (\.claimShaderModel66, "steamac.sm66"), (\.claimFeatureLevel121, "steamac.fl12_1"), (\.claimDiscreteGPU, "steamac.discrete_gpu")]
+            for (path, word) in claims {
+                let saved = settings[keyPath: path]
+                for on in [true, false] {
+                    settings[keyPath: path] = on
+                    let words = try Options.resolve(claimsBase, settings: settings).0
+                        .cmdline.split(separator: " ")
+                    if words.filter({ $0.hasPrefix(word + "=") }) != [Substring(word + (on ? "=1" : "=0"))] {
+                        failures.append("GPU claims: \(word) does not follow its setting")
+                    }
+                }
+                let (explicit, _) = try Options.resolve(claimsBase + ["--cmdline", word + "=1"],
+                                                        settings: settings)
+                if !explicit.cmdline.contains(word + "=1") || explicit.cmdline.contains(word + "=0") {
+                    failures.append("GPU claims: \(word) on the command line does not win")
+                }
+                settings[keyPath: path] = saved
+            }
+        } catch {
+            failures.append("GPU claims: \(error)")
         }
         let permissions = (settings.wmtr, settings.gptk)
         for query in ["Frame generation", "MetalFX 2x"] {

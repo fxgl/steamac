@@ -94,6 +94,18 @@ selection use stock Proton and its original prefix. The same applies if the fram
 the tool could not be prepared at startup. `--gptk /path/to/D3DMetal.framework` and `--no-gptk`
 override the setting for one run.
 
+#### Compatibility
+
+**Settings → Display and Graphics → 3D → Compatibility** tells games about features that Metal has only in part. Some games refuse to start without them, though they run. The switches are on by default, apply to all games and take effect at VM start.
+
+| Switch | What it changes | Limits |
+|---|---|---|
+| **Report Shader Model 6.6** | DirectX 12 games may use Shader Model 6.6 instead of 6.0 | M2 or newer, KosmicKrisp. A shader that needs a 64-bit atomic operation other than unsigned min or max is left out |
+| **Report Feature Level 12_1** | DirectX 12 games see feature level 12_1 instead of 12_0 | KosmicKrisp, macOS 26.4 or later. Conservative rasterization is replaced with the ordinary one |
+| **Report a discrete GPU** | Vulkan games do not take the path for integrated GPUs, which can need images Metal does not have (Red Dead Redemption 2) | Both drivers. A game may choose higher graphics settings |
+
+If a game crashes, or objects or effects are missing, turn them off one by one. For one game only, add to its Steam launch options: `VKD3D_SHADER_MODEL=6_0 %command%`, `VKD3D_FEATURE_LEVEL=12_0 %command%` or `STEAMAC_DISCRETE_GPU=0 %command%`. DXMT and GPTK do not use these settings.
+
 ### Shaders
 
 KosmicKrisp compilation indicator and progress, cache size and usage. **Clear** removes shaders last used by one game. **Clear Shader Cache…** removes all entries. If the launcher reports a failure, retry after other launchers finish writing.
@@ -323,8 +335,7 @@ GPTK by the running game's D3DMetal prefix and DXMT by Proton's `.steamac-dxmt` 
 Enabling a backend in Settings alone does not count as using it.
 Unknown verbs remain ignored so old/new host/guest combinations work.
 
-On Steam start, profile launch words override `steam-title-defaults`' built-in entry; with no
-profile `env`, Dragon's Dogma 2 retains its Venus-feature-gated default. Ownership is unchanged:
+On Steam start, `steam-title-defaults` puts the profile's launch words in front of the game's launch options:
 a later user edit in Steam wins; replacing or removing steamac-owned words does not accumulate
 old assignments, and removal restores the previous launch options.
 

@@ -13,7 +13,7 @@ gfx=${XDG_RUNTIME_DIR:?}/steam/env/gfx.txt
 [[ -f $gfx ]] || exit 0
 
 # VKD3D_DISABLE_EXTENSIONS belongs in steam.service's inherited environment,
-# not gfx.txt: the launch wrapper overwrites inherited variables from this file.
+# not gfx.txt (steam-gpu-features): the launch wrapper overwrites inherited variables from this file.
 # Leave explicit stock/user lists alone, including their precedence over titles.
 budget=
 for word in $(cat /proc/cmdline); do

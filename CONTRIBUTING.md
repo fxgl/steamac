@@ -234,13 +234,15 @@ Each component, its pinned upstream and what its patches do are described in
 
 **No exceptions for single games or engines.** A fix must not know which program it serves: no checks of a
 game's name, Steam App ID, executable, `applicationName` or `pEngineName`, no built-in per-title launch
-options, and no feature reported as supported only to get one title past its check. A game shows the
+options, and no feature reported as supported only for one title. A game shows the
 problem; the fix goes where the cause is and helps every program that does the same:
 
 - find what the game does that we handle wrongly (an API call, a shader construct, a limit, a timing), and
   decide by that, not by the name;
 - implement a missing feature or emulate it correctly. If Metal cannot do it, say so in the issue: a
-  feature that is reported but not implemented breaks other programs silently;
+  feature that is reported but not implemented breaks other programs silently. Where games refuse to start
+  over the missing part though they run without it, it can become a switch in the settings for all games,
+  with its limits written next to it ([Compatibility](manual/settings.md#compatibility));
 - add a test that reproduces the cause without the game.
 
 Naming the game in a commit message, a comment or a test is fine: that is the evidence. Settings a user

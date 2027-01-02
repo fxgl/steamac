@@ -12,7 +12,7 @@ chmod +x "$T/bin/vulkaninfo"
 export PATH=$T/bin:$PATH
 gfx=$XDG_RUNTIME_DIR/steam/env/gfx.txt
 # Defaults must be inherited from Steam; putting them in gfx.txt would overwrite
-# DD2's launch options in the client-provided steam-launch-wrapper.
+# a game's launch options in the client-provided steam-launch-wrapper.
 grep -qx 'Environment=VKD3D_DISABLE_EXTENSIONS=VK_KHR_shader_atomic_int64,VK_EXT_shader_image_atomic_int64' \
     "$REPO/guest/layer/usr/lib/systemd/user/steam.service.d/50-steamac.conf"
 for value in absent '' VK_EXT_custom 'VK_EXT_custom;VK_KHR_shader_atomic_int64'; do

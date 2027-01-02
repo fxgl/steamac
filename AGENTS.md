@@ -6,7 +6,8 @@
 ## No exceptions for single games or engines
 
 Never fix a problem with a check of a game's name, Steam App ID, executable, `applicationName` or
-`pEngineName`, with built-in per-title launch options, or by reporting a feature that is not implemented.
+`pEngineName`, with built-in per-title launch options, or by reporting a feature that is not implemented. A
+feature Metal has only in part may become a switch in the settings for all games, if the maintainer agrees.
 This holds for our own patches as much as for pull requests. Find the cause and fix it for every program;
 the details are in [Pull requests](CONTRIBUTING.md#pull-requests).
 

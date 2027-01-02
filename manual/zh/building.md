@@ -114,30 +114,27 @@ Escape。启动器的鼠标、数位板与键盘会重置 Steam 的计时，但�
 `InstallConfigStore/Software/Valve/Steam/System`；0 = 从不），每个 Steam 安装只写一次（标记
 `config/steamac-idle-screensaver`），因此之后在 Steam 设置中选择的屏保时间会被保留。
 
-游戏需要驱动提供的环境变量是默认值，而不是代码：`/usr/lib/steamac/steam-title-defaults`（同样是
-`steam.service` 的 ExecStartPre）在游戏的 Steam 启动选项（`%command%`）前加上所需的 `VAR=value`。
-PRAGMATA（3357650）使用 `VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6` 通过启动时的显卡检查。
-其条目要求 Venus 设备公布 64 位缓冲区和图像原子操作，以及二维图像稀疏驻留。
-KosmicKrisp 从 macOS 26.4 起才可能公布二维图像稀疏驻留，因此在 macOS 26.0–26.3 上
-使用该驱动时，不会自动应用这组默认参数。
-已在 Apple M5 上使用 KosmicKrisp 验证这组参数。
+除驱动报告的内容外，游戏还会得知哪些显卡功能，由面向所有游戏的设置决定，而不是游戏列表
+（[兼容性](settings.md#兼容性)）。启动器在内核命令行中传入 `steamac.sm66=`、`steamac.fl12_1=` 和
+`steamac.discrete_gpu=`；`/usr/lib/steamac/steam-gpu-features`（`steam.service` 的 ExecStartPre）用
+`vulkaninfo` 检查 Venus 设备是否具备所需基础，并写入 `$XDG_RUNTIME_DIR/steamac/gpu-features.env`，
+由服务通过 `EnvironmentFile` 读取：
 
-Dragon's Dogma 2（2054970）要求 D3D 功能级别 12_1，vkd3d-proton 根据 ROV 和
-conservative rasterization 推出该级别——Metal 两者都没有（conservative rasterization 在 Metal 中没有
-API；ROV 需要把 Metal 的 raster order groups 映射为 `VK_EXT_fragment_shader_interlock`），而该游戏只检查
-级别，因此报告为 `VKD3D_FEATURE_LEVEL=12_1 VKD3D_SHADER_MODEL=6_6`，同时带上
-`VKD3D_DISABLE_EXTENSIONS=`（空）。KosmicKrisp 的 64 位原子操作只有无符号 min/max，所以
-`steam.service` 默认对所有 D3D12 游戏隐藏 `VK_KHR_shader_atomic_int64` 和
-`VK_EXT_shader_image_atomic_int64`（其 drop-in 中的 `Environment=VKD3D_DISABLE_EXTENSIONS=…`；着色器使用
-其他 64 位原子操作的游戏会悄悄丢失这些管线，而 vkd3d-proton 据此报告 shader model 6.6），合适的游戏
-通过自己的启动选项重新启用。该默认值是 Steam 继承的环境，而不是 `gfx.txt` 中的一行：
-`steam-launch-wrapper` 先后把 `$XDG_RUNTIME_DIR/steam/env/gfx.txt` 和 `~/.config/steam/env/gfx.txt`
-中的所有变量覆盖到游戏环境上（包括启动选项），所以写在那里的 `VKD3D_DISABLE_EXTENSIONS` 对所有游戏
-生效。条目仅在 Venus 设备公布其所需功能时应用（DD2：64 位原子操作，Apple8/M2 及更新），如果之后某次
-启动 Steam 时这些功能消失（驱动切换为 MoltenVK、磁盘移到 M1），则撤回并恢复原来的启动选项；探测失败
-时不做任何改动。已有的值只在前面追加、不会被替换，不含 `%command%` 的值不受影响，用户之后在 Steam
-中的修改优先（标记 `~/.config/steamac/title-defaults.json`，其中也保存原值）。
-配置中的 `env` 会覆盖内置条目；没有此覆盖时，DD2 仍保留受 Venus 功能检查约束的默认值。
+- `VKD3D_SHADER_MODEL=6_6 VKD3D_DISABLE_EXTENSIONS=`：需要缓冲区和图像的 64 位原子操作以及 8 位整数
+  （Apple8/M2 及更新）。KosmicKrisp 的 64 位原子操作只有无符号 min/max，使用其他操作的管线无法编译。
+  关闭时，drop-in 会对 D3D12 游戏隐藏 `VK_KHR_shader_atomic_int64` 和 `VK_EXT_shader_image_atomic_int64`。
+- `VKD3D_FEATURE_LEVEL=12_1`：需要 12_0 和 rasterizer ordered views 所需的全部功能（稀疏绑定与驻留，即
+  macOS 26.4 或更高版本，以及 `VK_EXT_fragment_shader_interlock`），因为 vkd3d-proton 会同时声明 tiled
+  resources。Ordered views 是真实支持的（KosmicKrisp 0184）。Metal 没有保守光栅化，此类绘制按普通方式光栅化。
+- `STEAMAC_DISCRETE_GPU=1`：Venus 报告独立显卡（`guest/mesa` 0012）。
+
+游戏从 Steam 继承这些变量，因此启动选项和配置可以针对单个游戏更改：`VKD3D_SHADER_MODEL=6_0`、
+`VKD3D_FEATURE_LEVEL=12_0`、`STEAMAC_DISCRETE_GPU=0`。它们不在 `gfx.txt` 中：`steam-launch-wrapper` 会用该文件的
+变量覆盖游戏环境（包括启动选项）。测试：`scripts/test/steam-gpu-features.py`。
+
+`/usr/lib/steamac/steam-title-defaults` 把用户游戏配置中的启动选项加到游戏的 Steam 启动选项（`%command%`）
+前面。已有的值只在前面追加、不会被替换，不含 `%command%` 的值不受影响，用户之后在 Steam 中的修改优先
+（标记 `~/.config/steamac/title-defaults.json`，其中也保存原值）。
 
 SteamOS 采用 Mac 的时区和 12/24 小时制（设置 → 启动器中
 **使用 Mac 的时区和时钟格式**，默认开启，下次启动生效）。

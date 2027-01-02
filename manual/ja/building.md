@@ -123,36 +123,30 @@ ExecStartPre) が `"IdleScreensaverACSeconds" "0"` と `"IdleScreensaverBatteryS
 ない場合に書き込みます。これは Steam のインストールごとに 1 回だけ行われるため (マーカー `config/steamac-idle-screensaver`)、
 後で Steam の設定で選んだスクリーンセーバーのタイムアウトは維持されます。
 
-ゲームが動作するドライバーに対して必要とするタイトルごとの環境は、コードではなくデフォルト値として扱います:
-`/usr/lib/steamac/steam-title-defaults` (これも `steam.service` の ExecStartPre) が、必要な
-`VAR=value` の語をタイトルの Steam 起動オプション (`%command%`) の前に付け加えます。
-PRAGMATA (3357650) は `VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6` を使うと、
-起動時のグラフィックスチェックを通過します。この設定は、Venus デバイスがバッファーと画像の
-64 ビットアトミック操作、および 2D 画像のスパース常駐を提供するときに適用されます。
-KosmicKrisp が 2D 画像のスパース常駐を提供できるのは macOS 26.4 以降です。
-そのため、このドライバーでは macOS 26.0～26.3 で既定値が適用されません。
-Apple M5 と KosmicKrisp の組み合わせで確認済みです。
+ドライバーが報告する内容に加えてゲームに GPU について何を伝えるかは、ゲームのリストではなく、すべてのゲームに
+共通の設定で決まります ([Compatibility](settings.md#compatibility))。ランチャーはカーネルコマンドラインで
+`steamac.sm66=`、`steamac.fl12_1=`、`steamac.discrete_gpu=` を渡します。`/usr/lib/steamac/steam-gpu-features`
+(`steam.service` の ExecStartPre) は、必要な基盤が Venus デバイスにあることを `vulkaninfo` で確認し、サービスが
+`EnvironmentFile` で読み込む `$XDG_RUNTIME_DIR/steamac/gpu-features.env` を書き込みます:
 
-Dragon's Dogma 2 (2054970) は D3D の機能レベル 12_1 を要求します。vkd3d-proton はこれを ROV と
-コンサバティブラスタライゼーションから導き出しますが、Metal にはどちらもありません (コンサバティブラスタライゼーションには Metal の API がなく、
-ROV には Metal の raster order groups を `VK_EXT_fragment_shader_interlock` に対応付ける必要があります)。また、この
-タイトルはレベルを確認するだけなので、`VKD3D_FEATURE_LEVEL=12_1 VKD3D_SHADER_MODEL=6_6` として報告されます。
-あわせて `VKD3D_DISABLE_EXTENSIONS=` (空) も設定されます。KosmicKrisp の 64 ビットアトミックは符号なしの
-min/max しか対応していないため、`steam.service` はデフォルトですべての D3D12 タイトルから `VK_KHR_shader_atomic_int64` と
-`VK_EXT_shader_image_atomic_int64` を外します
-(ドロップインの `Environment=VKD3D_DISABLE_EXTENSIONS=…`。シェーダーが別の 64 ビット
-アトミックを使うタイトルは、それらのパイプラインを黙って失うことになり、vkd3d-proton はそれらからシェーダーモデル 6.6 を報告します)。
-条件に合うタイトルは、自身の起動オプションでそれらを取り戻します。このデフォルトは Steam から継承された
-環境であって、`gfx.txt` の行ではありません: `steam-launch-wrapper` は
-`$XDG_RUNTIME_DIR/steam/env/gfx.txt` と、その次に `~/.config/steam/env/gfx.txt` のすべての変数を、起動オプションを含むゲームの
-環境の上に設定します。そのため、そこに書かれた `VKD3D_DISABLE_EXTENSIONS` はすべての
-タイトルで優先されます。エントリーは、Venus デバイスが必要な機能を提供している場合 (DD2 の場合:
-64 ビットアトミック、Apple8/M2 以降) にのみ適用され、以降の Steam 起動時にその機能がなくなっていれば
-(ドライバーを MoltenVK に切り替えた、ディスクを M1 に移した)、以前の起動オプションに戻して取り消されます。プローブが失敗した場合は
-何も変更しません。既存の値には前に付け加えるだけで、置き換えることはありません。`%command%` を含まない値は
-そのままにし、私たちの後に Steam で行った編集が優先されます (マーカー
-`~/.config/steamac/title-defaults.json`。以前の値もここに保持されます)。
-プロファイルの `env` の語は組み込みのエントリーより優先されます。プロファイルでの上書きがなければ、DD2 は機能に応じたデフォルトを維持します。
+- `VKD3D_SHADER_MODEL=6_6 VKD3D_DISABLE_EXTENSIONS=`: バッファーと画像の 64 ビットアトミックと 8 ビット整数が
+  必要です (Apple8/M2 以降)。KosmicKrisp の 64 ビットアトミックは符号なしの min/max だけで、ほかの操作を使う
+  パイプラインはコンパイルできません。オフの場合、ドロップインは D3D12 ゲームから `VK_KHR_shader_atomic_int64` と
+  `VK_EXT_shader_image_atomic_int64` を隠します。
+- `VKD3D_FEATURE_LEVEL=12_1`: 12_0 と rasterizer ordered views に必要なものすべて (スパースバインディングと
+  レジデンシー、つまり macOS 26.4 以降、および `VK_EXT_fragment_shader_interlock`) が必要です。vkd3d-proton は
+  レベルとともに tiled resources も報告するためです。Ordered views は実際に動作します (KosmicKrisp 0184)。Metal に
+  コンサバティブラスタライゼーションはなく、そのような描画は通常どおりラスタライズされます。
+- `STEAMAC_DISCRETE_GPU=1`: Venus がディスクリート GPU と報告します (`guest/mesa` 0012)。
+
+ゲームはこれらを Steam から継承するため、起動オプションやプロファイルでゲームごとに変更できます:
+`VKD3D_SHADER_MODEL=6_0`、`VKD3D_FEATURE_LEVEL=12_0`、`STEAMAC_DISCRETE_GPU=0`。`gfx.txt` には書きません。
+`steam-launch-wrapper` がその変数を、起動オプションを含むゲームの環境の上に設定するためです。テスト:
+`scripts/test/steam-gpu-features.py`。
+
+`/usr/lib/steamac/steam-title-defaults` は、ユーザーのゲームプロファイルの語をタイトルの Steam 起動オプション
+(`%command%`) の前に付け加えます。既存の値は置き換えず、`%command%` を含まない値はそのままにし、後から Steam で
+行った編集が優先されます (マーカー `~/.config/steamac/title-defaults.json`。以前の値もここに保持されます)。
 
 SteamOS は Mac のタイムゾーンと 12/24 時間の時刻形式を引き継ぎます (Settings → Launcher
 **Use the Mac's time zone and clock format**。デフォルトでオンで、次回の起動時に適用されます)。

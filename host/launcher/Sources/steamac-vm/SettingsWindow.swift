@@ -1996,7 +1996,39 @@ private struct GraphicsTab: View {
                         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Button("Choose an engine by game…") { context.showGames?(nil) }
+                GPUClaimsSection().id(SettingsGroup.gpuClaims)
             }
+        }
+    }
+}
+
+/// Features games ask for that Metal has only in part: switches for all games, never a list of games.
+private struct GPUClaimsSection: View {
+    @EnvironmentObject var settings: LauncherSettings
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $settings.claimShaderModel66) {
+                Label2(title: "Report Shader Model 6.6", systemImage: "function",
+                       detail: String(localized: "Some DirectX 12 games do not start without it. Works on M2 and newer with KosmicKrisp. Shaders that use 64-bit atomics Metal does not have are left out."),
+                       key: .claimShaderModel66, important: true)
+            }
+            Toggle(isOn: $settings.claimFeatureLevel121) {
+                Label2(title: "Report Feature Level 12_1", systemImage: "square.3.layers.3d",
+                       detail: String(localized: "Some DirectX 12 games do not start without it. Works with KosmicKrisp. Conservative rasterization is replaced with the ordinary one."),
+                       key: .claimFeatureLevel121, important: true)
+            }
+            Toggle(isOn: $settings.claimDiscreteGPU) {
+                Label2(title: "Report a discrete GPU", systemImage: "memorychip",
+                       detail: String(localized: "Some Vulkan games use features Metal does not have when they see an integrated GPU."),
+                       key: .claimDiscreteGPU, important: true)
+            }
+        } header: {
+            Text("Compatibility")
+        } footer: {
+            Text("If a game crashes, or objects or effects are missing, try turning these off.")
+                .font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

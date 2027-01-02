@@ -135,35 +135,32 @@ sleep. Before Steam starts, `/usr/lib/steamac/steam-idle-screensaver` (ExecStart
 missing, once per Steam installation (marker `config/steamac-idle-screensaver`), so a screensaver
 timeout chosen later in Steam's settings stays.
 
-Per-title environment that a game needs from the driver it runs on is a default, not code:
-`/usr/lib/steamac/steam-title-defaults` (also an ExecStartPre of `steam.service`) puts the required
-`VAR=value` words in front of a title's Steam launch options (`%command%`).
-PRAGMATA (3357650) uses `VKD3D_DISABLE_EXTENSIONS= VKD3D_SHADER_MODEL=6_6` to pass its startup
-graphics check. Its entry checks for 64-bit buffer and image atomics and sparse 2D image residency
-on the Venus device. KosmicKrisp can expose sparse 2D image residency starting with macOS 26.4,
-so the default does not apply with this driver on macOS 26.0–26.3.
-This combination was tested on an Apple M5 with KosmicKrisp.
+What games are told about the GPU beyond what the driver reports is a setting for all games, never a
+list of games ([Compatibility](settings.md#compatibility)). The launcher passes `steamac.sm66=`,
+`steamac.fl12_1=` and `steamac.discrete_gpu=` on the kernel command line; `/usr/lib/steamac/steam-gpu-features`
+(ExecStartPre of `steam.service`) checks with `vulkaninfo` that the Venus device has what each claim
+builds on and writes `$XDG_RUNTIME_DIR/steamac/gpu-features.env`, which the service reads with
+`EnvironmentFile`:
 
-Dragon's Dogma 2 (2054970) asks for D3D feature level 12_1, which vkd3d-proton derives from ROVs and
-conservative rasterization — on Metal neither exists (conservative rasterization has no Metal API;
-ROVs would need Metal's raster order groups mapped to `VK_EXT_fragment_shader_interlock`), and the
-title only checks the level, so it is reported as `VKD3D_FEATURE_LEVEL=12_1 VKD3D_SHADER_MODEL=6_6`,
-together with `VKD3D_DISABLE_EXTENSIONS=` (empty). KosmicKrisp's 64-bit atomics cover unsigned
-min/max only, so `steam.service` keeps `VK_KHR_shader_atomic_int64` and
-`VK_EXT_shader_image_atomic_int64` from every D3D12 title by default
-(`Environment=VKD3D_DISABLE_EXTENSIONS=…` in its drop-in; a title whose shaders use another 64-bit
-atomic would silently lose those pipelines, and vkd3d-proton reports shader model 6.6 from them), and
-a title that fits gets them back in its own launch options. The default is Steam's inherited
-environment, not a `gfx.txt` line: `steam-launch-wrapper` sets every variable of
-`$XDG_RUNTIME_DIR/steam/env/gfx.txt` and then `~/.config/steam/env/gfx.txt` over the game's
-environment, launch options included, so a `VKD3D_DISABLE_EXTENSIONS` written there wins for every
-title. An entry applies only where the Venus device advertises the features it needs (DD2's: the
-64-bit atomics, Apple8/M2 and later) and is taken back, restoring the previous launch options, when
-a later Steam start finds them gone (driver switched to MoltenVK, disk moved to an M1); a failed
-probe changes nothing. An existing value is only prefixed, never replaced, a value without
-`%command%` is left alone, and an edit made in Steam after ours wins (marker
+- `VKD3D_SHADER_MODEL=6_6 VKD3D_DISABLE_EXTENSIONS=`: needs 64-bit atomics on buffers and images and 8-bit
+  integers (Apple8/M2 and later). KosmicKrisp's 64-bit atomics are unsigned min/max only; a pipeline that uses
+  another one fails to compile. Without the claim the drop-in hides `VK_KHR_shader_atomic_int64` and
+  `VK_EXT_shader_image_atomic_int64` from D3D12 games.
+- `VKD3D_FEATURE_LEVEL=12_1`: needs what 12_0 and rasterizer ordered views need (sparse binding and residency,
+  so macOS 26.4 or later, and `VK_EXT_fragment_shader_interlock`), because vkd3d-proton's override claims tiled
+  resources too. The ordered views are real (KosmicKrisp 0184). Metal has no conservative rasterization: such
+  draws are rasterized as usual.
+- `STEAMAC_DISCRETE_GPU=1`: Venus reports a discrete GPU (`guest/mesa` 0012).
+
+Games inherit these from Steam, so launch options and profiles override them for one game:
+`VKD3D_SHADER_MODEL=6_0`, `VKD3D_FEATURE_LEVEL=12_0`, `STEAMAC_DISCRETE_GPU=0`. They are not in `gfx.txt`, whose
+variables `steam-launch-wrapper` sets over the game's environment, launch options included. Tests:
+`scripts/test/steam-gpu-features.py`.
+
+`/usr/lib/steamac/steam-title-defaults` puts the launch words of the user's per-game profiles in front of a
+title's Steam launch options (`%command%`). An existing value is only prefixed, never replaced, a value
+without `%command%` is left alone, and an edit made in Steam after ours wins (marker
 `~/.config/steamac/title-defaults.json`, which also keeps the previous value).
-Profile `env` words override the built-in entry; without a profile override, DD2 keeps the feature-gated default.
 
 SteamOS takes the Mac's time zone and 12/24-hour clock format (Settings → Launcher
 **Use the Mac's time zone and clock format**, on by default, applies on the next start).
