@@ -1,0 +1,77 @@
+diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
+index 9898c4b..2a79134 100644
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -38,6 +38,8 @@
+ #include "fossilize_external_replayer_control_block.hpp"
+ #include "fossilize_errors.hpp"
+ #include "util/object_cache.hpp"
++#include "SPIRV-Cross/spirv.hpp"
++#include <vector>
+ 
+ #include <string>
+ #include <unordered_set>
+@@ -2383,6 +2385,48 @@ struct ThreadedReplayer : StateCreatorInterface
+ 		return true;
+ 	}
+ 
++	static bool trim_unused_ms_array(VkShaderModuleCreateInfo &info, vector<uint32_t> &copy)
++	{
++		const auto *words = info.pCode;
++		const size_t size = info.codeSize / sizeof(uint32_t);
++		if (!words || size < 5 || info.codeSize % 4 || words[0] != spv::MagicNumber)
++			return false;
++
++		size_t capability = 0;
++		for (size_t i = 5; i < size;)
++		{
++			const uint32_t count = words[i] >> 16;
++			const auto op = words[i] & 0xffffu;
++			if (!count || count > size - i)
++				return false;
++			if (op == spv::OpCapability)
++			{
++				if (count != 2 || words[i + 1] == spv::CapabilityStorageImageMultisample)
++					return false;
++				if (words[i + 1] == spv::CapabilityImageMSArray)
++				{
++					if (capability)
++						return false;
++					capability = i;
++				}
++			}
++			else if (!capability)
++				return false;
++			else if (op == spv::OpTypeImage &&
++			         (count < 9 || count > 10 || (words[i + 6] && words[i + 7] != 1)))
++				return false;
++			i += count;
++		}
++		if (!capability)
++			return false;
++		copy.reserve(size - 2);
++		copy.assign(words, words + capability);
++		copy.insert(copy.end(), words + capability + 2, words + size);
++		info.pCode = copy.data();
++		info.codeSize = copy.size() * sizeof(uint32_t);
++		return true;
++	}
++
+ 	bool enqueue_create_shader_module(Hash hash, const VkShaderModuleCreateInfo *create_info, VkShaderModule *module) override
+ 	{
+ 		*module = VK_NULL_HANDLE;
+@@ -2406,6 +2450,14 @@ struct ThreadedReplayer : StateCreatorInterface
+ 			return true;
+ 		}
+ 
++		vector<uint32_t> trimmed;
++		auto local_info = *create_info;
++		if (!module_identifier_db && trim_unused_ms_array(local_info, trimmed))
++		{
++			LOGI("Removed unused ImageMSArray from replay module %016" PRIx64 ".\n", hash);
++			create_info = &local_info;
++		}
++
+ #ifdef FOSSILIZE_REPLAYER_SPIRV_VAL
+ 		if (opts.spirv_validate && !has_resource_in_whitelist(RESOURCE_SHADER_MODULE, hash))
+ 		{
