@@ -1265,6 +1265,9 @@ int main(int argc, char **argv)
          { .name = "52-byte indexed: GPU count < max", .indexed = true, .max = 3,
            .count_buffer = true, .count = 2, .gpu_count = true },
          { .name = "52-byte indexed: count == max, explicit", .indexed = true, .pre = true, .max = 2, .count_buffer = true, .count = 2 },
+         /* Not valid Vulkan, but what vkd3d-proton records for BeamNG.drive (0185) */
+         { .name = "count written after preprocessing", .indexed = true, .pre = true, .max = 3,
+           .count_buffer = true, .count = 2, .gpu_count = true },
          { .name = "52-byte indexed: zero count", .indexed = true, .max = 3, .count_buffer = true },
          { .name = "52-byte indexed: count clamped to max", .indexed = true, .max = 2,
            .count_buffer = true, .count = 9 },
