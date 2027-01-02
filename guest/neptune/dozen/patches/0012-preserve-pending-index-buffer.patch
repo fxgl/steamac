@@ -1,0 +1,18 @@
+Subject: [PATCH] dozen: preserve a pending index buffer across non-indexed draws
+Source: osy/virtio-win-mesa, pinned by guest/neptune/source.env
+
+A non-indexed draw skips the index buffer update but clears its dirty bit.
+The next indexed draw can then use the previous D3D12 view. Keep the bit
+until an indexed draw consumes it, without binding an unused buffer.
+
+Drop when NEPTUNE_CLIENT_COMMIT includes an equivalent fix.
+
+diff --git a/src/microsoft/vulkan/dzn_cmd_buffer.c b/src/microsoft/vulkan/dzn_cmd_buffer.c
+--- a/src/microsoft/vulkan/dzn_cmd_buffer.c
++++ b/src/microsoft/vulkan/dzn_cmd_buffer.c
+@@ -3759,4 +3759,4 @@ dzn_cmd_buffer_prepare_draw(struct dzn_cmd_buffer *cmdbuf, bool indexed)
+    /* Reset the dirty states */
+    cmdbuf->state.bindpoint[VK_PIPELINE_BIND_POINT_GRAPHICS].dirty &= DZN_CMD_BINDPOINT_DIRTY_HEAPS;
+-   cmdbuf->state.dirty = 0;
++   cmdbuf->state.dirty &= indexed ? 0 : DZN_CMD_DIRTY_IB;
+ }
