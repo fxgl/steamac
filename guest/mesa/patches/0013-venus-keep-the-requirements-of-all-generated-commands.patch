@@ -1,0 +1,154 @@
+From: lex <lex@users.noreply.github.com>
+Subject: [PATCH] venus: keep the requirements of all generated commands
+
+vkd3d-proton asks for the memory requirements of generated commands before
+every ExecuteIndirect, for the bound pipeline. 0010 kept the answers in 32
+slots for each layout, and answers that fell on the same slot replaced each
+other. In BeamNG.drive a third of the queries missed, 400 to 600 in a frame,
+and each waited for the renderer: 60% of the render thread's time.
+
+Keep them in a hash table. BeamNG.drive needs at most 58 for one layout.
+
+Generated-by: LLM
+---
+--- a/src/virtio/vulkan/vn_generated_commands.c
++++ b/src/virtio/vulkan/vn_generated_commands.c
+@@ -2,27 +2,42 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "util/hash_table.h"
++#include "util/ralloc.h"
++
+ #include "vn_device.h"
+ #include "vn_pipeline.h"
+ 
+ #include "vn_protocol_driver_generated_commands.h"
+ 
+-#define VN_DGC_CACHE_SIZE 32
++/* Entries of one layout. An application that keeps changing its counts starts
++ * over here instead of growing the table forever.
++ */
++#define VN_DGC_MAX_REQUIREMENTS 4096
+ 
+-struct vn_dgc_requirements {
++struct vn_dgc_key {
+    vn_object_id pipeline_id;
+    uint32_t sequence_count;
+    uint32_t draw_count;
++};
++static_assert(sizeof(struct vn_dgc_key) == 16, "hashed, must have no padding");
++
++struct vn_dgc_requirements {
++   struct vn_dgc_key key;
+    VkMemoryRequirements requirements;
+ };
+ 
++DERIVE_HASH_TABLE(vn_dgc_key)
++
+ struct vn_indirect_commands_layout {
+    struct vn_object_base base;
+    simple_mtx_t mutex;
+    /* The layout and pipeline are immutable. Use Venus object IDs rather
+     * than guest handles, whose storage can be reused after destruction.
++    * Applications ask before every draw, with as many pipelines as they
++    * have materials, and a query that is not in here waits for the renderer.
+     */
+-   struct vn_dgc_requirements cache[VN_DGC_CACHE_SIZE];
++   struct hash_table *requirements;
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(vn_indirect_commands_layout,
+                                base.vk,
+@@ -53,6 +68,12 @@
+    if (!layout)
+       return vn_error(dev->instance, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
++   layout->requirements = vn_dgc_key_table_create(NULL);
++   if (!layout->requirements) {
++      vk_free(alloc, layout);
++      return vn_error(dev->instance, VK_ERROR_OUT_OF_HOST_MEMORY);
++   }
++
+    vn_object_base_init(&layout->base,
+                        VK_OBJECT_TYPE_INDIRECT_COMMANDS_LAYOUT_EXT,
+                        &dev->base);
+@@ -62,6 +83,7 @@
+    VkResult result = vn_call_vkCreateIndirectCommandsLayoutEXT(
+       dev->primary_ring, device, pCreateInfo, NULL, &handle);
+    if (result != VK_SUCCESS) {
++      ralloc_free(layout->requirements);
+       vn_object_base_fini(&layout->base);
+       vk_free(alloc, layout);
+       return vn_result(dev->instance, result);
+@@ -86,6 +108,7 @@
+ 
+    vn_async_vkDestroyIndirectCommandsLayoutEXT(
+       dev->primary_ring, device, indirectCommandsLayout, NULL);
++   ralloc_free(layout->requirements);
+    simple_mtx_destroy(&layout->mutex);
+    vn_object_base_fini(&layout->base);
+    vk_free(pAllocator ? pAllocator : &dev->base.vk.alloc, layout);
+@@ -191,20 +214,20 @@
+       vn_indirect_commands_layout_from_handle(pInfo->indirectCommandsLayout);
+    const struct vn_pipeline *pipeline = pipeline_info
+       ? vn_pipeline_from_handle(pipeline_info->pipeline) : NULL;
+-   const vn_object_id pipeline_id = pipeline ? pipeline->base.id : 0;
+-   const uint32_t sequence_count = pInfo->maxSequenceCount;
+-   const uint32_t draw_count = pInfo->maxDrawCount;
+-   const unsigned slot = (pipeline_id + sequence_count + 17 * draw_count) %
+-                         VN_DGC_CACHE_SIZE;
+-   struct vn_dgc_requirements *entry = &layout->cache[slot];
++   const struct vn_dgc_key key = {
++      .pipeline_id = pipeline ? pipeline->base.id : 0,
++      .sequence_count = pInfo->maxSequenceCount,
++      .draw_count = pInfo->maxDrawCount,
++   };
+ 
+    simple_mtx_lock(&layout->mutex);
+-   const bool hit = entry->requirements.alignment &&
+-                    entry->pipeline_id == pipeline_id &&
+-                    entry->sequence_count == sequence_count &&
+-                    entry->draw_count == draw_count;
+-   if (hit)
++   const struct hash_entry *hit =
++      layout->requirements
++         ? _mesa_hash_table_search(layout->requirements, &key) : NULL;
++   if (hit) {
++      const struct vn_dgc_requirements *entry = hit->data;
+       pMemoryRequirements->memoryRequirements = entry->requirements;
++   }
+    simple_mtx_unlock(&layout->mutex);
+    if (hit)
+       return;
+@@ -212,13 +235,25 @@
+    pMemoryRequirements->memoryRequirements = (VkMemoryRequirements){0};
+    vn_call_vkGetGeneratedCommandsMemoryRequirementsEXT(
+       dev->primary_ring, device, pInfo, pMemoryRequirements);
++   if (!pMemoryRequirements->memoryRequirements.alignment)
++      return;
+ 
+    simple_mtx_lock(&layout->mutex);
+-   *entry = (struct vn_dgc_requirements){
+-      .pipeline_id = pipeline_id,
+-      .sequence_count = sequence_count,
+-      .draw_count = draw_count,
+-      .requirements = pMemoryRequirements->memoryRequirements,
+-   };
++   if (layout->requirements &&
++       layout->requirements->entries >= VN_DGC_MAX_REQUIREMENTS) {
++      ralloc_free(layout->requirements);
++      layout->requirements = vn_dgc_key_table_create(NULL);
++   }
++   struct vn_dgc_requirements *entry =
++      layout->requirements
++         ? ralloc(layout->requirements, struct vn_dgc_requirements) : NULL;
++   if (entry) {
++      *entry = (struct vn_dgc_requirements){
++         .key = key,
++         .requirements = pMemoryRequirements->memoryRequirements,
++      };
++      /* Another thread may have added it meanwhile: same content */
++      _mesa_hash_table_insert(layout->requirements, &entry->key, entry);
++   }
+    simple_mtx_unlock(&layout->mutex);
+ }
