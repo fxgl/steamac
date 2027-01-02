@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <initializer_list>
 #include <span>
 
@@ -104,7 +105,7 @@ vk::UniqueRenderPass makeRenderPass(vk::Device device)
 }
 
 void drawAndCopy(vk::CommandBuffer cmd, vk::RenderPass pass, vk::Framebuffer framebuffer,
-                 vk::Pipeline pipeline, vk::Buffer vertices, vk::Image image, vk::Buffer readback)
+                 vk::Pipeline pipeline, vk::Buffer vertices, vk::Image image, vk::Buffer readback, auto record)
 {
     cmd.begin(vk::CommandBufferBeginInfo{});
     const vk::ClearValue clear{};
@@ -113,7 +114,7 @@ void drawAndCopy(vk::CommandBuffer cmd, vk::RenderPass pass, vk::Framebuffer fra
                         vk::SubpassContents::eInline);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
     cmd.bindVertexBuffers(0, vertices, vertexOffset);
-    cmd.draw(3, 1, 0, 0);
+    record(cmd);
     cmd.endRenderPass();
     const vk::BufferImageCopy copy{
         .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1}, .imageExtent = {side, side, 1}};
@@ -125,20 +126,18 @@ void drawAndCopy(vk::CommandBuffer cmd, vk::RenderPass pass, vk::Framebuffer fra
     cmd.end();
 }
 
-void checkPixels(const uint8_t* pixels)
+void checkPixels(const uint8_t* pixels, const std::array<int, 4>& expected, int tolerance = 0)
 {
-    // The shader outputs (1, 2, 3, 4) / 4. Allow one UNORM step for rounding.
-    constexpr int expected[] = {64, 128, 191, 255};
     unsigned i = 0;
-    while (i < imageBytes && std::abs(pixels[i] - expected[i % 4]) <= 1)
+    while (i < imageBytes && std::abs(pixels[i] - expected[i % 4]) <= tolerance)
         ++i;
     if (i < imageBytes)
         UNSCOPED_INFO("pixel " << i / 4 << ", channel " << i % 4 << " expected "
-                      << expected[i % 4] << " +/- 1, got " << int(pixels[i]));
+                      << expected[i % 4] << " +/- " << tolerance << ", got " << int(pixels[i]));
     CHECK(i == imageBytes);
 }
 
-void checkFetch(std::initializer_list<VertexCase> inputs)
+void withTarget(auto test)
 {
     const vk::ApplicationInfo app{.apiVersion = VK_API_VERSION_1_2};
     auto instance = vk::createInstanceUnique({.pApplicationInfo = &app});
@@ -174,7 +173,7 @@ void checkFetch(std::initializer_list<VertexCase> inputs)
         return device->allocateMemoryUnique({.allocationSize = req.size, .memoryTypeIndex = i});
     };
     // Declare allocations first so the bound resources are destroyed before their memory.
-    vk::UniqueDeviceMemory imageMemory, vertexMemory, readbackMemory;
+    vk::UniqueDeviceMemory imageMemory, readbackMemory;
     auto image = device->createImageUnique({
         .imageType = vk::ImageType::e2D, .format = target, .extent = {side, side, 1},
         .mipLevels = 1, .arrayLayers = 1, .samples = vk::SampleCountFlagBits::e1,
@@ -195,28 +194,101 @@ void checkFetch(std::initializer_list<VertexCase> inputs)
         device->bindBufferMemory(*b, *storage, 0);
         return b;
     };
-    auto vertices = buffer(vertexMemory, vertexOffset + 3 * stride, vk::BufferUsageFlagBits::eVertexBuffer);
     auto readback = buffer(readbackMemory, imageBytes, vk::BufferUsageFlagBits::eTransferDst);
     auto* pixels = static_cast<uint8_t*>(device->mapMemory(*readbackMemory, 0, VK_WHOLE_SIZE));
 
-    for (const auto& input : inputs) {
-        CAPTURE(vk::to_string(input.format));
+    auto upload = [&](vk::UniqueDeviceMemory& storage, vk::BufferUsageFlags usage, const auto& data) {
+        auto b = buffer(storage, sizeof(data), usage);
+        std::memcpy(device->mapMemory(*storage, 0, VK_WHOLE_SIZE), &data, sizeof(data));
+        device->unmapMemory(*storage);
+        return b;
+    };
+    auto submit = [&](const VertexCase& input, vk::Buffer vertices, auto record) {
         auto pipeline = makePipeline(*device, *layout, *pass, input);
-        auto* data = static_cast<int8_t*>(device->mapMemory(*vertexMemory, 0, VK_WHOLE_SIZE));
-        for (int i = 0; i < 3; ++i)
-            std::copy(input.bytes.begin(), input.bytes.end(), data + vertexOffset + i * stride);
-        device->unmapMemory(*vertexMemory);
-
         auto commands = device->allocateCommandBuffersUnique({.commandPool = *pool, .commandBufferCount = 1});
         auto cmd = *commands.front();
-        drawAndCopy(cmd, *pass, *framebuffer, *pipeline, *vertices, *image, *readback);
+        drawAndCopy(cmd, *pass, *framebuffer, *pipeline, vertices, *image, *readback, record);
         const vk::SubmitInfo submit{.commandBufferCount = 1, .pCommandBuffers = &cmd};
         // A missing copy must not leave the previous draw looking correct.
         std::fill_n(pixels, imageBytes, 0);
         queue.submit(submit);
         queue.waitIdle();
-        checkPixels(pixels);
-    }
+        return pixels;
+    };
+    test(upload, submit);
     device->unmapMemory(*readbackMemory);
+}
+
+void checkFetch(std::initializer_list<VertexCase> inputs)
+{
+    withTarget([&](auto upload, auto submit) {
+        for (const auto& input : inputs) {
+            CAPTURE(vk::to_string(input.format));
+            vk::UniqueDeviceMemory memory;
+            std::array<int8_t, vertexOffset + 3 * stride> data{};
+            for (int i = 0; i < 3; ++i)
+                std::copy(input.bytes.begin(), input.bytes.end(), data.begin() + vertexOffset + i * stride);
+            auto vertices = upload(memory, vk::BufferUsageFlagBits::eVertexBuffer, data);
+            const auto* pixels = submit(input, *vertices, [](vk::CommandBuffer cmd) { cmd.draw(3, 1, 0, 0); });
+            // The shader outputs (1, 2, 3, 4) / 4. Allow one UNORM step for rounding.
+            checkPixels(pixels, {64, 128, 191, 255}, 1);
+        }
+    });
+}
+
+TEST_CASE("Dozen retains an index buffer bound before a non-indexed draw",
+          "[graphics][dozen][index-buffer]")
+{
+    enum class Draw { skip, direct, indirect };
+    using enum Draw;
+    withTarget([](auto upload, auto submit) {
+        // The UINT shader divides by four. Its corner pattern repeats every four vertex IDs.
+        using Vertex = std::array<int8_t, stride>;
+        constexpr Vertex red{4, 0, 0, 4}, green{0, 4, 0, 4}, blue{0, 0, 4, 4};
+        static_assert(vertexOffset == 2 * stride);
+        constexpr Vertex data[]{
+            {}, {}, red, red, red, {}, green, green, green, {}, blue, blue, blue};
+        constexpr std::array<uint16_t, 3> a{0, 1, 2}, b{4, 5, 6};
+        vk::UniqueDeviceMemory vertexMemory, memoryA, memoryB;
+        auto vertices = upload(vertexMemory, vk::BufferUsageFlagBits::eVertexBuffer, data);
+        auto bufferA = upload(memoryA, vk::BufferUsageFlagBits::eIndexBuffer, a);
+        auto bufferB = upload(memoryB, vk::BufferUsageFlagBits::eIndexBuffer, b);
+        const VertexCase input{vk::Format::eR8G8B8A8Uint, UINT_vert, {}};
+
+        vk::UniqueDeviceMemory plainMem, indexedMem;
+        constexpr VkDrawIndirectCommand plainArgs{3, 1, 8, 0};
+        constexpr VkDrawIndexedIndirectCommand indexedArgs{3, 1, 0, 0, 0};
+        auto plain = upload(plainMem, vk::BufferUsageFlagBits::eIndirectBuffer, plainArgs);
+        auto indexed = upload(indexedMem, vk::BufferUsageFlagBits::eIndirectBuffer, indexedArgs);
+
+        auto check = [&](bool bindB, Draw middle, Draw last, std::array<int, 4> expected) {
+            CAPTURE(bindB, middle, last);
+            const auto* pixels = submit(input, *vertices, [&](vk::CommandBuffer cmd) {
+                cmd.bindIndexBuffer(*bufferA, 0, vk::IndexType::eUint16);
+                cmd.drawIndexed(3, 1, 0, 0, 0); // Establish A in the backend.
+                if (bindB)
+                    cmd.bindIndexBuffer(*bufferB, 0, vk::IndexType::eUint16);
+                if (middle == direct)
+                    cmd.draw(3, 1, 8, 0);
+                if (middle == indirect)
+                    cmd.drawIndirect(*plain, 0, 1, sizeof(plainArgs));
+                if (last == direct)
+                    cmd.drawIndexed(3, 1, 0, 0, 0);
+                if (last == indirect)
+                    cmd.drawIndexedIndirect(*indexed, 0, 1, sizeof(indexedArgs));
+            });
+            checkPixels(pixels, expected);
+        };
+
+        for (Draw middle : {direct, indirect})
+            check(true, middle, skip, {0, 0, 255, 255}); // The intervening draw ran.
+        for (Draw last : {direct, indirect}) {
+            check(true, skip, last, {0, 255, 0, 255}); // B works without interruption.
+            for (Draw middle : {direct, indirect}) {
+                check(false, middle, last, {255, 0, 0, 255}); // A stays bound.
+                check(true, middle, last, {0, 255, 0, 255}); // B survives the middle draw.
+            }
+        }
+    });
 }
 } // namespace

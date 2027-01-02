@@ -16,7 +16,7 @@ tests/
 ├── README.md                         How to run and contribute tests
 ├── graphics/                         Rendering across the guest and host
 │   ├── dozen/                        Vulkan inputs translated to D3D12
-│   │   ├── scaled_vertex_fetch.cpp   Vertex formats, draws and pixel checks
+│   │   ├── scaled_vertex_fetch.cpp   Vertex formats, index bindings and pixel checks
 │   │   ├── scaled_vertex_fetch.vert  Index lookup and signed or unsigned conversion
 │   │   └── scaled_vertex_fetch.frag  Write the interpolated colour to the target
 │   ├── neptune/                      Direct3D requests and resources crossing the VM
@@ -158,6 +158,20 @@ for rounding. Without [Dozen patch 0007](https://github.com/fxgl/steamac/commit/
 all five scaled draws returned zero for the first channel. The UINT and UNORM
 controls passed. [Checking the pose](../guest/neptune/dozen/README.md#test-and-launch)
 still requires the game.
+
+### [Index buffer binding](graphics/dozen/scaled_vertex_fetch.cpp) · `[index-buffer]`
+
+The UINT shader repeats the same full-screen triangle every four vertex IDs.
+Index buffer A selects red vertices 0–2 and B selects green vertices 4–6.
+The test draws A, binds B, draws blue vertices 8–10 without indices, then
+draws indexed again. All 4,096 pixels must be opaque green. It tests direct
+and indirect forms of both the blue and final draws. Controls stop at blue,
+keep A bound for red, or draw B immediately for green.
+
+Without [Dozen patch 0012](../guest/neptune/dozen/patches/0012-preserve-pending-index-buffer.patch),
+the blue draw cleared the pending bind and all four sequences finished red
+on both Windows architectures. To reproduce the failure, omit only 0012
+in a scratch build and run the same graphics tests against both ICDs.
 
 ### [Display buffer export](graphics/neptune/display_buffer_export.sh) · Tekken 8 · [#167](https://github.com/fxgl/steamac/pull/167)
 
