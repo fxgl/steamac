@@ -1,0 +1,299 @@
+From: lex <lex@users.noreply.github.com>
+Subject: [PATCH] kk: read the input of generated commands at execution
+
+BeamNG.drive's trees, buildings and fences flickered with 0160: in some frames
+whole groups of them were missing.
+
+vkCmdPreprocessGeneratedCommandsEXT copied the arguments and their count, and
+the execution read the copy. vkd3d-proton preprocesses at the start of a
+command list unless it saw a transition to the indirect argument state in it,
+and the copy did not hold what the game had filled in by the execution.
+
+Vulkan requires the same content at both commands, so the copy is never
+needed. Preprocess does nothing now, and the execution reads the input
+itself. This also saves a dispatch and memory for each ExecuteIndirect.
+
+Generated-by: LLM
+---
+diff --git a/src/kosmickrisp/libkk/kk_dgc.cl b/src/kosmickrisp/libkk/kk_dgc.cl
+index b3ee505..168374b 100644
+--- a/src/kosmickrisp/libkk/kk_dgc.cl
++++ b/src/kosmickrisp/libkk/kk_dgc.cl
+@@ -6,27 +6,6 @@
+ #include "kk_counted_draws.h"
+ #include "kk_dgc.h"
+ 
+-KERNEL(32)
+-libkk_dgc_preprocess(constant uint *input, constant uint *count,
+-                     global uint *prepared, constant struct kk_dgc_token *tokens,
+-                     uint ntokens, uint stride, uint packed_stride,
+-                     uint max_count)
+-{
+-   const uint id = cl_global_id.x;
+-   const uint active = count ? min(*count, max_count) : max_count;
+-   if (id == 0)
+-      *prepared = active;
+-   if (id >= active)
+-      return;
+-
+-   input += id * stride;
+-   prepared += 1 + id * packed_stride;
+-   for (uint t = 0; t < ntokens; t++) {
+-      for (uint w = 0; w < tokens[t].words; w++)
+-         prepared[tokens[t].packed + w] = input[tokens[t].src + w];
+-   }
+-}
+-
+ static ulong
+ dgc_load_address(constant uint *p)
+ {
+@@ -76,7 +55,7 @@ dgc_generate(constant struct kk_dgc_generate_params *p, uint id)
+    constant struct kk_dgc_token *tokens = (constant struct kk_dgc_token *)p->tokens;
+    for (uint t = 0; t < p->ntokens; t++) {
+       const struct kk_dgc_token tok = tokens[t];
+-      constant uint *src = input + (p->prepared ? tok.packed : tok.src);
++      constant uint *src = input + tok.src;
+       switch (tok.op) {
+       case KK_DGC_PUSH:
+          for (uint w = 0; w < tok.words; w++)
+diff --git a/src/kosmickrisp/libkk/kk_dgc.h b/src/kosmickrisp/libkk/kk_dgc.h
+index 69bf339..87a422b 100644
+--- a/src/kosmickrisp/libkk/kk_dgc.h
++++ b/src/kosmickrisp/libkk/kk_dgc.h
+@@ -20,7 +20,6 @@ enum kk_dgc_token_op {
+ struct kk_dgc_token {
+    uint32_t op;
+    uint32_t src;
+-   uint32_t packed;
+    uint32_t words;
+    /* Push destination in words, or vertex binding number. */
+    uint32_t dst;
+@@ -44,7 +43,7 @@ struct kk_dgc_generate_params {
+    uint64_t input, count, predicate, root, roots, seqs;
+    uint64_t unroll_grid, unroll_draws, tokens, attribs, stats;
+    uint32_t ntokens, nattribs, stride, max_count;
+-   uint32_t root_qwords, push_word, prepared, inverted;
++   uint32_t root_qwords, push_word, inverted, pad;
+ };
+ 
+ struct kk_dgc_icb_job {
+diff --git a/src/kosmickrisp/vulkan/kk_cb_record.c b/src/kosmickrisp/vulkan/kk_cb_record.c
+index 8f0f64d..7a4a9ad 100644
+--- a/src/kosmickrisp/vulkan/kk_cb_record.c
++++ b/src/kosmickrisp/vulkan/kk_cb_record.c
+@@ -187,7 +187,6 @@ static const char *const kk_cb_op_names[KK_CB_OP_COUNT] = {
+ };
+ 
+ static const char *const kk_precomp_names[LIBKK_NUM_PROGRAMS] = {
+-   [LIBKK_DGC_PREPROCESS] = "dgc_preprocess",
+    [LIBKK_DGC_GENERATE] = "dgc_generate",
+    [LIBKK_DGC_GENERATE_BATCH] = "dgc_generate_batch",
+    [LIBKK_DGC_INDICES] = "dgc_indices",
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+index 96b5aef..b261efe 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -209,12 +209,12 @@ kk_CmdDispatchIndirect2KHR(VkCommandBuffer commandBuffer,
+ 
+ void
+ kk_dgc_dispatch(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
+-                const VkGeneratedCommandsInfoEXT *info, bool preprocessed)
++                const VkGeneratedCommandsInfoEXT *info)
+ {
+    kk_compute_base_group(cmd, 0, 0, 0);
+    const uint64_t root = kk_compute_root(cmd);
+    const struct kk_dgc_output output =
+-      kk_dgc_prepare(cmd, layout, info, preprocessed, root, NULL, 0, false);
++      kk_dgc_prepare(cmd, layout, info, root, NULL, 0, false);
+    if (unlikely(!output.params))
+       return;
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index c6fee45..d03a77c 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -3019,7 +3019,7 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+ 
+ void
+ kk_dgc_draw(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
+-            const VkGeneratedCommandsInfoEXT *info, bool preprocessed)
++            const VkGeneratedCommandsInfoEXT *info)
+ {
+    if (unlikely(cmd->skip_render_pass))
+       return;
+@@ -3046,7 +3046,7 @@ kk_dgc_draw(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
+                if (tok.op != KK_DGC_VERTEX || tok.dst != a.binding)
+                   continue;
+                attribs[nattribs++] = (struct kk_dgc_attrib){
+-                  .src = preprocessed ? tok.packed : tok.src,
++                  .src = tok.src,
+                   .stride_dst = offsetof(struct kk_root_descriptor_table,
+                                          draw.buffer_strides[a.binding]) / 4,
+                   .base_dst = offsetof(struct kk_root_descriptor_table,
+@@ -3068,7 +3068,7 @@ kk_dgc_draw(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
+    const bool use_unroll_grid = !(layout->index && emulated) &&
+       (info->sequenceCountAddress || cmd->state.cond_render.enabled);
+    const struct kk_dgc_output output =
+-      kk_dgc_prepare(cmd, layout, info, preprocessed, gfx->descriptors.root.addr,
++      kk_dgc_prepare(cmd, layout, info, gfx->descriptors.root.addr,
+                      attribs, nattribs, use_unroll_grid);
+    if (unlikely(!output.params))
+       return;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_generated.c b/src/kosmickrisp/vulkan/kk_cmd_generated.c
+index 17b1776..64eb897 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_generated.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_generated.c
+@@ -24,14 +24,12 @@ kk_CreateIndirectCommandsLayoutEXT(VkDevice device,
+    if (!layout)
+       return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
+-   layout->flags = info->flags;
+    layout->stride = info->indirectStride / 4;
+    layout->token_count = info->tokenCount;
+    for (uint32_t t = 0; t < info->tokenCount; t++) {
+       const VkIndirectCommandsLayoutTokenEXT *in = &info->pTokens[t];
+       struct kk_dgc_token *token = &layout->tokens[t];
+       token->src = in->offset / 4;
+-      token->packed = layout->packed_stride;
+       switch (in->type) {
+       case VK_INDIRECT_COMMANDS_TOKEN_TYPE_PUSH_CONSTANT_EXT:
+       case VK_INDIRECT_COMMANDS_TOKEN_TYPE_SEQUENCE_INDEX_EXT: {
+@@ -74,7 +72,6 @@ kk_CreateIndirectCommandsLayoutEXT(VkDevice device,
+          vk_object_free(&dev->vk, allocator, layout);
+          return vk_error(dev, VK_ERROR_FEATURE_NOT_PRESENT);
+       }
+-      layout->packed_stride += token->words;
+    }
+ 
+    *out = kk_dgc_layout_to_handle(layout);
+@@ -106,7 +103,7 @@ kk_dgc_unroll_offset(const struct kk_dgc_layout *layout, uint32_t count)
+ }
+ 
+ static uint64_t
+-kk_dgc_prepared_offset(const struct kk_dgc_layout *layout, uint32_t count)
++kk_dgc_scratch_size(const struct kk_dgc_layout *layout, uint32_t count)
+ {
+    const uint64_t unroll = layout->action == VK_INDIRECT_COMMANDS_TOKEN_TYPE_DISPATCH_EXT ?
+       0 : sizeof(VkDispatchIndirectCommand) +
+@@ -122,9 +119,7 @@ kk_GetGeneratedCommandsMemoryRequirementsEXT(
+    VK_FROM_HANDLE(kk_device, dev, device);
+    VK_FROM_HANDLE(kk_dgc_layout, layout, info->indirectCommandsLayout);
+    const uint32_t count = info->maxSequenceCount;
+-   uint64_t size = kk_dgc_prepared_offset(layout, count);
+-   if (layout->flags & VK_INDIRECT_COMMANDS_LAYOUT_USAGE_EXPLICIT_PREPROCESS_BIT_EXT)
+-      size += ((uint64_t)count * layout->packed_stride + 1) * sizeof(uint32_t);
++   const uint64_t size = kk_dgc_scratch_size(layout, count);
+ 
+    out->memoryRequirements = (VkMemoryRequirements) {
+       .size = align64(size, 8),
+@@ -140,34 +135,21 @@ kk_upload_dgc_tokens(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layo
+                          layout->token_count * sizeof(layout->tokens[0]), 4).gpu;
+ }
+ 
++/* Nothing to do ahead of time: Execute reads the input itself. Vulkan requires
++ * the same content at both, but vkd3d-proton preprocesses at the start of a
++ * command list when it sees no transition to the indirect argument state.
++ * For BeamNG.drive that is before its arguments are filled in: with a copy made
++ * here whole groups of objects flickered. */
+ VKAPI_ATTR void VKAPI_CALL
+ kk_CmdPreprocessGeneratedCommandsEXT(VkCommandBuffer commandBuffer,
+                                       const VkGeneratedCommandsInfoEXT *info,
+                                       VkCommandBuffer stateCommandBuffer)
+ {
+-   VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+-   VK_FROM_HANDLE(kk_dgc_layout, layout, info->indirectCommandsLayout);
+-   if (!info->maxSequenceCount)
+-      return;
+-
+-   /* Only the count and indirect input are needed here. Graphics/compute
+-    * state, descriptor addresses and the conditional predicate are applied
+-    * by Execute, where Vulkan requires the same state and predicate value.
+-    * In particular, the packed buffer holds no references to stateCommandBuffer. */
+-   const uint64_t tokens = kk_upload_dgc_tokens(cmd, layout);
+-   if (unlikely(!tokens))
+-      return;
+-   libkk_dgc_preprocess(cmd, kk_grid_1d(info->maxSequenceCount), false,
+-                        info->indirectAddress, info->sequenceCountAddress,
+-                        info->preprocessAddress +
+-                           kk_dgc_prepared_offset(layout, info->maxSequenceCount),
+-                        tokens, layout->token_count, layout->stride,
+-                        layout->packed_stride, info->maxSequenceCount);
+ }
+ 
+ struct kk_dgc_output
+ kk_dgc_prepare(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
+-               const VkGeneratedCommandsInfoEXT *info, bool preprocessed,
++               const VkGeneratedCommandsInfoEXT *info,
+                uint64_t root, const struct kk_dgc_attrib *attribs,
+                uint32_t nattribs, bool indirect_unroll)
+ {
+@@ -192,10 +174,9 @@ kk_dgc_prepare(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
+       .unroll_grid = indirect_unroll ? unroll_grid : 0,
+       .unroll_draws = indirect_unroll ? unroll_grid + sizeof(VkDispatchIndirectCommand) : 0,
+    };
+-   const uint64_t prepared = base + kk_dgc_prepared_offset(layout, max_count);
+    const struct kk_dgc_generate_params args = {
+-      .input = preprocessed ? prepared + 4 : info->indirectAddress,
+-      .count = preprocessed ? prepared : info->sequenceCountAddress,
++      .input = info->indirectAddress,
++      .count = info->sequenceCountAddress,
+       .predicate = cmd->state.cond_render.enabled ? cmd->state.cond_render.address : 0,
+       .root = root,
+       .roots = output.roots,
+@@ -206,11 +187,10 @@ kk_dgc_prepare(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
+       .attribs = attrs,
+       .ntokens = layout->token_count,
+       .nattribs = nattribs,
+-      .stride = preprocessed ? layout->packed_stride : layout->stride,
++      .stride = layout->stride,
+       .max_count = max_count,
+       .root_qwords = sizeof(struct kk_root_descriptor_table) / 8,
+       .push_word = offsetof(struct kk_root_descriptor_table, push) / 4,
+-      .prepared = preprocessed,
+       .inverted = cmd->state.cond_render.inverted,
+       .stats = kk_counted_draws_addr(cmd),
+    };
+@@ -242,9 +222,9 @@ kk_CmdExecuteGeneratedCommandsEXT(VkCommandBuffer commandBuffer,
+ 
+    if (compute) {
+       if (kk_cmd_has_compute_pipeline(cmd))
+-         kk_dgc_dispatch(cmd, layout, info, isPreprocessed);
++         kk_dgc_dispatch(cmd, layout, info);
+    } else if (kk_cmd_has_gfx_pipeline(cmd)) {
+-      kk_dgc_draw(cmd, layout, info, isPreprocessed);
++      kk_dgc_draw(cmd, layout, info);
+    }
+ }
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_generated.h b/src/kosmickrisp/vulkan/kk_cmd_generated.h
+index daabd95..c77d900 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_generated.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_generated.h
+@@ -11,9 +11,7 @@ struct kk_cmd_buffer;
+ 
+ struct kk_dgc_layout {
+    struct vk_object_base base;
+-   VkIndirectCommandsLayoutUsageFlagsEXT flags;
+    uint32_t stride;
+-   uint32_t packed_stride;
+    uint32_t token_count;
+    VkIndirectCommandsTokenTypeEXT action;
+    bool push;
+@@ -36,14 +34,14 @@ struct kk_dgc_output {
+ 
+ struct kk_dgc_output
+ kk_dgc_prepare(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
+-               const VkGeneratedCommandsInfoEXT *info, bool preprocessed,
++               const VkGeneratedCommandsInfoEXT *info,
+                uint64_t root, const struct kk_dgc_attrib *attribs,
+                uint32_t nattribs, bool indirect_unroll);
+ 
+ void kk_dgc_draw(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
+-                 const VkGeneratedCommandsInfoEXT *info, bool preprocessed);
++                 const VkGeneratedCommandsInfoEXT *info);
+ void kk_dgc_dispatch(struct kk_cmd_buffer *cmd, const struct kk_dgc_layout *layout,
+-                     const VkGeneratedCommandsInfoEXT *info, bool preprocessed);
++                     const VkGeneratedCommandsInfoEXT *info);
+ void kk_flush_generated_icb(struct kk_cmd_buffer *cmd, bool dispatch);
+ 
+ #define KK_DGC_MAX_COUNT (1u << 20)

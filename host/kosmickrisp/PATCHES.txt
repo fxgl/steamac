@@ -682,3 +682,6 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0184       steamac: VK_EXT_fragment_shader_interlock with Metal's raster order groups: Direct3D's rasterizer
              ordered views. Their shaders did not compile. Not per pixel in multisampled draws.
              REPRO_CASE=shader-lanes.
+  0185       steamac: generated commands read their arguments and count when they run, not when they are
+             preprocessed: vkd3d-proton preprocesses too early for BeamNG.drive, whose trees, buildings and
+             fences flickered (since 0160). REPRO_CASE=generated-commands.

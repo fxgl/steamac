@@ -237,7 +237,8 @@
 # On KosmicKrisp also the line command queue errors print of these commands (MESA_KK_DEBUG=cbs prints it too).
 # generated_commands.c (KosmicKrisp only, BeamNG.drive): VK_EXT_device_generated_commands with the token streams
 # vkd3d-proton makes of D3D12 command signatures: constants, sequence index, vertex and index buffers per draw,
-# 52-byte stride, GPU counts, explicit preprocessing, strips with restart, geometry shaders and tessellation.
+# 52-byte stride, GPU counts, explicit preprocessing (also before the count is written, 0185), strips with restart,
+# geometry shaders and tessellation.
 # projected_samples.c (KosmicKrisp only, Red Dead Redemption 2 on M1 and M2): textures read at a quotient of two
 # components of a sample-rate input, which Metal's compiler could not link; eight shapes against a reference.
 # shader_lanes.c (KosmicKrisp only, 0164/0166): values carried by loops, and subgroup ballots in a loop that helper
