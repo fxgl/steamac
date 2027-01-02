@@ -679,3 +679,6 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
              one could take the place of an earlier one again and again. test/compile_admission.sh.
   0183       steamac: global variables that a SPIR-V 1.4+ module leaves out of its entry point's interface stay
              when the module has one entry point; the shader failed to compile (#242). REPRO_CASE=shader-lanes.
+  0184       steamac: VK_EXT_fragment_shader_interlock with Metal's raster order groups: Direct3D's rasterizer
+             ordered views. Their shaders did not compile. Not per pixel in multisampled draws.
+             REPRO_CASE=shader-lanes.

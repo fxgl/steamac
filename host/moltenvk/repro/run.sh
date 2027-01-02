@@ -241,7 +241,7 @@
 # projected_samples.c (KosmicKrisp only, Red Dead Redemption 2 on M1 and M2): textures read at a quotient of two
 # components of a sample-rate input, which Metal's compiler could not link; eight shapes against a reference.
 # shader_lanes.c (KosmicKrisp only, 0164/0166): values carried by loops, and subgroup ballots in a loop that helper
-# invocations skip, at 1 and 4 samples (Godot 4's light clusters).
+# invocations skip, at 1 and 4 samples (Godot 4's light clusters); rasterizer ordered access per pixel and sample (0184).
 # A SPIR-V 1.6 module that leaves its buffer out of the entry point's interface must compile as well (0183, #242).
 # undef_images.c (KosmicKrisp only, 0174/0178): shaders that sample, load, query and store an undefined image.
 # sparse_streaming.c (KosmicKrisp only, #224/#225): BC sparse images with TRANSFER_DST usage keep what is copied into
@@ -641,9 +641,10 @@ fi
 run_shader_lanes() {
 	lanes=$work/shader-lanes-spv
 	mkdir -p "$lanes"
-	for s in loop_registers.comp msaa_helper.vert msaa_helper.frag; do
+	for s in loop_registers.comp msaa_helper.vert msaa_helper.frag interlock.vert interlock.frag; do
 		glslangValidator -V --quiet --target-env vulkan1.3 "$here/shaders/shader_lanes/$s" -o "$lanes/$s.spv"
 	done
+	glslangValidator -V --quiet --target-env vulkan1.3 -DSAMPLE "$here/shaders/shader_lanes/interlock.frag" -o "$lanes/interlock-sample.frag.spv"
 	# The same shader without its buffer in the entry point's interface
 	spirv-dis "$lanes/loop_registers.comp.spv" | sed 's/^\( *OpEntryPoint GLCompute %main "main"\).*/\1/' > "$lanes/unlisted.spvasm"
 	spirv-as --target-env vulkan1.3 "$lanes/unlisted.spvasm" -o "$lanes/unlisted.comp.spv"

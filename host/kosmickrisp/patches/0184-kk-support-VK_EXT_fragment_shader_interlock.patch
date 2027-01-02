@@ -1,0 +1,101 @@
+Subject: [PATCH] kk: support VK_EXT_fragment_shader_interlock
+
+Direct3D's rasterizer ordered views: fragments of one pixel run a section of
+the shader one after another, in drawing order. vkd3d-proton needs it for
+D3D12 feature level 12_1. A shader that used it got "Unknown intrinsic" in its
+MSL, did not compile, and its draws were missing.
+
+Metal has raster order groups, for resources that are arguments of the
+fragment function. Ours are reached through pointers in the root buffer, so the
+root buffer itself is put in a group in these shaders. That orders the shader
+from its first read of the root buffer on, which is more than the section asked
+for but never less. Shaders without an interlock do not change.
+
+Known limit: in a multisampled draw Metal runs a fragment shader that writes
+memory once a sample, and the samples of one pixel are not ordered. Sections
+per pixel are then wrong; sections per sample are right.
+
+diff --git a/src/kosmickrisp/compiler/nir_to_msl.c b/src/kosmickrisp/compiler/nir_to_msl.c
+index 28b4c85..d92ae90 100644
+--- a/src/kosmickrisp/compiler/nir_to_msl.c
++++ b/src/kosmickrisp/compiler/nir_to_msl.c
+@@ -113,6 +113,16 @@ emit_sysvals(struct nir_to_msl_ctx *ctx, nir_shader *shader)
+    }
+ }
+ 
++static bool
++shader_has_interlock(const nir_shader *shader)
++{
++   return shader->info.stage == MESA_SHADER_FRAGMENT &&
++          (shader->info.fs.pixel_interlock_ordered ||
++           shader->info.fs.pixel_interlock_unordered ||
++           shader->info.fs.sample_interlock_ordered ||
++           shader->info.fs.sample_interlock_unordered);
++}
++
+ static void
+ emit_inputs(struct nir_to_msl_ctx *ctx, nir_shader *shader)
+ {
+@@ -123,7 +133,15 @@ emit_inputs(struct nir_to_msl_ctx *ctx, nir_shader *shader)
+    default:
+       break;
+    }
+-   P_IND(ctx, "constant Buffer &buf0 [[buffer(0)]],\n");
++   /* Metal orders the fragments of a pixel by their accesses to a resource in a
++    * raster order group. Resources are reached through pointers here, which
++    * cannot be in one, so the root buffer stands in for all of them: the first
++    * read of it waits for the fragments before (begin_invocation_interlock). */
++   if (shader_has_interlock(shader)) {
++      P_IND(ctx, "device Buffer &buf0 [[buffer(0), raster_order_group(0)]],\n");
++   } else {
++      P_IND(ctx, "constant Buffer &buf0 [[buffer(0)]],\n");
++   }
+    P_IND(ctx, "constant SamplerTable &sampler_table [[buffer(1)]]");
+    if (ctx->uses_per_draw_data) {
+       P(ctx, ",\n");
+@@ -1707,6 +1725,22 @@ intrinsic_to_msl(struct nir_to_msl_ctx *ctx, nir_intrinsic_instr *instr)
+       P(ctx, ");\n");
+       break;
+    }
++   case nir_intrinsic_begin_invocation_interlock:
++      /* Writing back what was read makes this an access the next fragment of
++       * the pixel has to wait for. The value does not change. */
++      P_IND(ctx, "((device volatile Buffer &)buf0).contents[0] = "
++                 "((device volatile Buffer &)buf0).contents[0];\n");
++      P_IND(ctx, "atomic_thread_fence(mem_flags::mem_device | "
++                 "mem_flags::mem_texture, memory_order_seq_cst, "
++                 "thread_scope::thread_scope_device);\n");
++      break;
++   case nir_intrinsic_end_invocation_interlock:
++      P_IND(ctx, "atomic_thread_fence(mem_flags::mem_device | "
++                 "mem_flags::mem_texture, memory_order_seq_cst, "
++                 "thread_scope::thread_scope_device);\n");
++      P_IND(ctx, "((device volatile Buffer &)buf0).contents[0] = "
++                 "((device volatile Buffer &)buf0).contents[0];\n");
++      break;
+    case nir_intrinsic_demote:
+       P_IND(ctx, "discard_fragment();\n");
+       break;
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index f1ab84d..d1779c2 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -143,6 +143,7 @@ kk_get_device_extensions(const struct kk_instance *instance,
+       .KHR_shader_float_controls2 = true,
+       .KHR_shader_subgroup_rotate = true,
+       .KHR_vertex_attribute_divisor = true,
++      .EXT_fragment_shader_interlock = true,
+       .EXT_global_priority = true,
+       .EXT_global_priority_query = true,
+       .EXT_host_image_copy = true,
+@@ -507,6 +508,10 @@ kk_get_device_features(
+       .extendedDynamicState3SampleLocationsEnable = true,
+       .extendedDynamicState3TessellationDomainOrigin = true,
+ 
++      /* VK_EXT_fragment_shader_interlock */
++      .fragmentShaderSampleInterlock = true,
++      .fragmentShaderPixelInterlock = true,
++
+       /* EXT_image_2d_view_of_3d */
+       .image2DViewOf3D = true,
+       .sampler2DViewOf3D = true,
