@@ -52,7 +52,7 @@ private extension Tab {
 
 /// Scroll targets for search results.
 enum SettingsGroup: Hashable {
-    case screen, players, controller, audio, shaderDetails, resources, client, ssh, integration, indicators, diagnostics, sharing, gpuClaims
+    case screen, players, controller, audio, shaderDetails, resources, client, portForwards, ssh, integration, indicators, diagnostics, sharing, gpuClaims
 }
 
 struct SettingsGlyph: View {
@@ -151,6 +151,7 @@ struct SettingsSearchResult: Identifiable {
         .init(.advanced, "Steam client", .client), .init(.advanced, "Reset All Settings…", .client),
         .init(.streaming, "Network"), .init(.streaming, "Enable Moonlight streaming"), .init(.streaming, "Pair a device"),
         .init(.streaming, "Paired Moonlight clients"), .init(.streaming, "LAN Remote Play", aliases: "Steam Link"),
+        .init(.streaming, "Port forwarding", .portForwards, aliases: "TCP UDP gvproxy LAN"),
         .init(.streaming, "Enable SSH", .ssh), .init(.streaming, "SSH port", .ssh), .init(.streaming, "Password", .ssh, aliases: "SSH"),
         .init(.general, "When closing the window"), .init(.general, "Pause the game"), .init(.general, "Mute sound"),
         .init(.general, "Check for updates at startup"), .init(.general, "Share clipboard with SteamOS", .integration),

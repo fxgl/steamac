@@ -34,7 +34,7 @@ final class LauncherSettings: ObservableObject {
         // Streaming
         case streamingHost
         // Advanced
-        case cpus, memMiB, sshEnabled, sshPort, network, lanRemotePlay, diskImage, sharedFolder, sharedMount, sharedLibrary,
+        case cpus, memMiB, sshEnabled, sshPort, network, lanRemotePlay, portForwards, diskImage, sharedFolder, sharedMount, sharedLibrary,
              steamosBranch, steamClient
         // 3D
         case gameEngine, vulkanDriver, wmtr, wmtrLibrary, gptk, gptkFramework, claimShaderModel66, claimFeatureLevel121, claimDiscreteGPU
@@ -46,7 +46,7 @@ final class LauncherSettings: ObservableObject {
             case .openFullscreen, .dpiSource, .fixedDPI, .fixedWidthMM, .fixedHeightMM, .refreshRate,
                  .windowWidth, .windowHeight, .windowSizePreset, .retinaResolution, .metalHUD,
                  .soundEnabled, .cpus, .memMiB, .sshEnabled,
-                 .sshPort, .network, .lanRemotePlay,
+                 .sshPort, .network, .lanRemotePlay, .portForwards,
                  .diskImage, .sharedFolder, .sharedMount, .sharedLibrary, .steamClient, .followMacTime, .vulkanDriver, .wmtr, .wmtrLibrary,
                  .gptk, .gptkFramework, .claimShaderModel66, .claimFeatureLevel121, .claimDiscreteGPU, .asyncShaderCompile, .cursorSize:
                 return true
@@ -420,6 +420,8 @@ final class LauncherSettings: ObservableObject {
     @Published var network = true { didSet { save(.network, network) } }
     /// Opt-in: exposes Remote Play to the local network, unlike ordinary user-mode NAT.
     @Published var lanRemotePlay = false { didSet { save(.lanRemotePlay, lanRemotePlay) } }
+    /// Custom host -> guest gvproxy port forwards re-applied on every boot (persisted as spec strings).
+    @Published var portForwards: [PortForward] = [] { didSet { save(.portForwards, portForwards.map(\.spec)) } }
     /// Opt-in Moonlight host; only the windowed VM process opens its listeners.
     @Published var streamingHost = false { didSet { save(.streamingHost, streamingHost) } }
     /// "" = default (see AppBundle.defaultDisk()).
@@ -543,6 +545,9 @@ final class LauncherSettings: ObservableObject {
         int(.sshPort, &sshPort)
         bool(.network, &network)
         bool(.lanRemotePlay, &lanRemotePlay)
+        if let raw = d.stringArray(forKey: Key.portForwards.rawValue) {
+            portForwards = PortForward.deduplicated(raw.compactMap(PortForward.parse))
+        }
         bool(.streamingHost, &streamingHost)
         string(.diskImage, &diskImage)
         string(.sharedFolder, &sharedFolder)
@@ -648,6 +653,19 @@ final class LauncherSettings: ObservableObject {
         case .sshPort: guard let i else { return false }; sshPort = i
         case .network: guard let b else { return false }; network = b
         case .lanRemotePlay: guard let b else { return false }; lanRemotePlay = b
+        case .portForwards:
+            if text.isEmpty || text == "none" {
+                portForwards = []
+            } else {
+                var parsed: [PortForward] = []
+                var seen = Set<String>()
+                for item in text.split(separator: ",", omittingEmptySubsequences: false) {
+                    guard let rule = PortForward.parse(String(item).trimmingCharacters(in: .whitespaces)),
+                          seen.insert(rule.id).inserted else { return false }
+                    parsed.append(rule)
+                }
+                portForwards = parsed
+            }
         case .streamingHost: guard let b else { return false }; streamingHost = b
         case .diskImage: diskImage = text == "default" ? "" : text
         case .sharedFolder: sharedFolder = text == "none" ? "" : text
@@ -704,6 +722,7 @@ final class LauncherSettings: ObservableObject {
         soundVolume = fresh.soundVolume; soundMute = fresh.soundMute; soundLatency = fresh.soundLatency
         cpus = fresh.cpus; memMiB = fresh.memMiB; sshEnabled = fresh.sshEnabled; sshPort = fresh.sshPort; network = fresh.network
         lanRemotePlay = fresh.lanRemotePlay
+        portForwards = fresh.portForwards
         streamingHost = fresh.streamingHost
         diskImage = fresh.diskImage; sharedFolder = fresh.sharedFolder; sharedMount = fresh.sharedMount
         sharedLibrary = fresh.sharedLibrary; steamosBranch = fresh.steamosBranch; steamClient = fresh.steamClient
@@ -745,6 +764,7 @@ final class LauncherSettings: ObservableObject {
             .cursorSize: cursorSize.rawValue,
             .soundEnabled: soundEnabled, .cpus: cpus, .memMiB: memMiB, .sshEnabled: sshEnabled, .sshPort: sshPort,
             .network: network, .lanRemotePlay: lanRemotePlay,
+            .portForwards: portForwards.map(\.spec).joined(separator: ","),
             .diskImage: diskImage, .sharedFolder: sharedFolder, .sharedMount: sharedMount, .sharedLibrary: sharedLibrary,
             .steamClient: steamClient.rawValue, .followMacTime: followMacTime,
             .vulkanDriver: vulkanDriver.rawValue, .wmtr: wmtr, .wmtrLibrary: wmtrLibrary,

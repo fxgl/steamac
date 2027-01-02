@@ -206,6 +206,9 @@ enum Supervisor {
                         log("remote-play: disabled for this boot: \(error); port conflict or Local Network/firewall permission may block discovery")
                     }
                 }
+                if !o.portForwards.isEmpty {
+                    g.applyPortForwards(o.portForwards)
+                }
             }
             var env = ProcessInfo.processInfo.environment
             env[childEnv] = "1"

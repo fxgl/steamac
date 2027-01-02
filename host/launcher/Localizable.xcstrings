@@ -744,6 +744,28 @@
         }
       }
     },
+    "A %@ forward on host port %@ already exists." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A %1$@ forward on host port %2$@ already exists."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проброс %@ для порта хоста %@ уже существует."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主机端口 %2$@ 上已存在 %1$@ 转发规则。"
+          }
+        }
+      }
+    },
     "A disk-creation file or folder is no longer available. Reconnect the drive and check that the destination and download cache have not been moved or deleted, then try again." : {
       "localizations" : {
         "ru" : {
@@ -890,6 +912,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "大约还剩 %lld 分钟"
+          }
+        }
+      }
+    },
+    "Add" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加"
           }
         }
       }
@@ -2783,6 +2821,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自定内存"
+          }
+        }
+      }
+    },
+    "Custom port forwards" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пользовательский проброс портов"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义端口转发"
           }
         }
       }
@@ -4730,6 +4784,38 @@
         }
       }
     },
+    "Guest port" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Порт гостя"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机端口"
+          }
+        }
+      }
+    },
+    "Guest port must be between 1 and 65535." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Порт гостя должен быть от 1 до 65535."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机端口必须在 1 到 65535 之间。"
+          }
+        }
+      }
+    },
     "H" : {},
     "Hardware virtualization is unavailable on this system. FX Steam Launcher needs the macOS Hypervisor framework to start SteamOS. Run the launcher directly on a supported Mac." : {
       "localizations" : {
@@ -4841,6 +4927,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "home 分区（游戏，稀疏文件）"
+          }
+        }
+      }
+    },
+    "Host port" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Порт хоста"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主机端口"
+          }
+        }
+      }
+    },
+    "Host port must be between 1024 and 65535." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Порт хоста должен быть от 1024 до 65535."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主机端口必须在 1024 到 65535 之间。"
           }
         }
       }
@@ -5546,6 +5664,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在加载 Steam 界面"
+          }
+        }
+      }
+    },
+    "Local network" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Локальная сеть"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "局域网"
+          }
+        }
+      }
+    },
+    "Local network (0.0.0.0)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Локальная сеть (0.0.0.0)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "局域网 (0.0.0.0)"
           }
         }
       }
@@ -6308,6 +6458,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本次启动未建立与 SteamOS 的控制器连接。"
+          }
+        }
+      }
+    },
+    "No custom port forwards" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нет пользовательских правил проброса портов"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无自定义端口转发"
           }
         }
       }
@@ -7218,6 +7384,22 @@
         }
       }
     },
+    "Port forwarding" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проброс портов"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "端口转发"
+          }
+        }
+      }
+    },
     "Powered off" : {
       "localizations" : {
         "ru" : {
@@ -7278,6 +7460,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主控制器"
+          }
+        }
+      }
+    },
+    "Protocol" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Протокол"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "协议"
           }
         }
       }
@@ -7391,6 +7589,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "原始 GPT 磁盘映像（如 steamos.img）。会保留在原位置。"
+          }
+        }
+      }
+    },
+    "Re-applied to gvproxy on every start. Loopback forwards (127.0.0.1) stay on this Mac; local network forwards (0.0.0.0) expose the guest port to other devices—allow Local Network access when macOS asks." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Применяется в gvproxy при каждом запуске. Локальные правила (127.0.0.1) доступны только на этом Mac; правила локальной сети (0.0.0.0) открывают порт гостя для других устройств — разрешите доступ к локальной сети при запросе macOS."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每次启动时自动重新应用到 gvproxy。本机回环转发 (127.0.0.1) 仅限此 Mac 访问；局域网转发 (0.0.0.0) 会将客户机端口暴露给其他设备——请在 macOS 提示时允许本地网络访问。"
           }
         }
       }
@@ -7743,6 +7957,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "稍后提醒"
+          }
+        }
+      }
+    },
+    "Remove" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除"
           }
         }
       }
@@ -11411,6 +11641,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有写入磁盘或下载缓存的权限。请选择可写文件夹，或检查“访达”→“显示简介”→“共享与权限”。"
+          }
+        }
+      }
+    },
+    "This Mac only (127.0.0.1)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Только этот Mac (127.0.0.1)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅限此 Mac (127.0.0.1)"
           }
         }
       }
