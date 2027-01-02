@@ -70,6 +70,8 @@
 # its ring without the lock and the thread all others need (all of SteamOS froze while one game
 # compiled shaders, STEAMAC-8; with guest/mesa 0009), test/map_while_compiling.c;
 # test/exit_while_compiling.c checks 0030 in a guest.
+# Patch 0033 refreshes D3D12 fence feedback when a synchronous read reaches the target, so
+# the guest can read the shared value before the next periodic poll. See test/neptune-fence.c.
 #
 # Installation never rewrites a file in place (a running VM may have the dylib mapped): meson
 # installs into a staging DESTDIR and every file is moved into work/out/host (new inode).

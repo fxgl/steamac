@@ -1,0 +1,121 @@
+Subject: [PATCH] neptune: publish a completed D3D12 fence on a synchronous read
+Source: UTM Neptune, pinned by guest/neptune/source.env
+
+When a synchronous reply confirms the pending target, refresh the shared
+slot immediately. Repeated reads can then stay in the guest. Use the
+decoded object ID for the existing feedback lookup. The extra dispatch
+field is local to the host and leaves the wire format unchanged.
+Pin the slot mapping while polling, since the control thread can
+detach the resource while the backend reads the fence.
+
+diff --git a/src/neptune/neptune-protocol/npt_protocol_host_id3d12fence.h b/src/neptune/neptune-protocol/npt_protocol_host_id3d12fence.h
+--- a/src/neptune/neptune-protocol/npt_protocol_host_id3d12fence.h
++++ b/src/neptune/neptune-protocol/npt_protocol_host_id3d12fence.h
+@@ -23,6 +23,7 @@
+
+ struct npt_command_ID3D12Fence_GetCompletedValue {
+     void *_self;
++    uint64_t object_id; /* Local feedback lookup key, already decoded from the header. */
+     UINT64 ret;
+ };
+
+@@ -68,6 +69,7 @@
+         return;
+     }
+
++    args.object_id = object_id;
+     args._self = npt_cs_handle_lookup(ctx, object_id,
+                                        NPT_OBJECT_TYPE_ID3D12FENCE);
+     if (!args._self) {
+diff --git a/src/neptune/npt_feedback.h b/src/neptune/npt_feedback.h
+--- a/src/neptune/npt_feedback.h
++++ b/src/neptune/npt_feedback.h
+@@ -243,4 +243,7 @@
+                                     void *host_fence,
+                                     uint64_t value);
+
++void npt_feedback_fence_refresh(struct npt_context *ctx, uint64_t id,
++                                 void *fence, uint64_t value);
++
+ #endif /* NPT_FEEDBACK_H */
+diff --git a/src/neptune/npt_feedback.c b/src/neptune/npt_feedback.c
+--- a/src/neptune/npt_feedback.c
++++ b/src/neptune/npt_feedback.c
+@@ -588,11 +588,16 @@
+    if (!entry->host_obj || !entry->fb_res_id)
+       return false;
+
+-   struct npt_resource *res = npt_context_get_resource(ctx, entry->fb_res_id);
++   /* Resource teardown runs independently of the feedback lock. */
++   struct npt_resource *res = npt_context_pin_shm_resource(ctx, entry->fb_res_id);
++   if (!res)
++      return false;
+    struct npt_d3d11_fence_feedback_slot *slot =
+       npt_feedback_slot_ptr(res, entry->fb_offset, sizeof(*slot));
+-   if (!slot)
+-      return false;
++   if (!slot) {
++      npt_context_unpin_resource(ctx, res);
++      return false;
++   }
+
+    /* The substrate poll holds st->mutex across this call so no two
+     * threads write the same slot concurrently; the release store
+@@ -616,6 +621,7 @@
+    }
+    atomic_store_explicit(&slot->completed_value, (uint64_t)val,
+                          memory_order_release);
++   npt_context_unpin_resource(ctx, res);
+
+    /* D3D12 permits Signal to a lower value, and target_value only ever
+     * rises, so a rewound fence could never clear it again: latch the
+@@ -636,3 +642,21 @@
+
+    return (uint64_t)val >= entry->target_value;
+ }
++
++/* A synchronous read can reach the target before the next periodic poll.
++ * Re-read under the feedback lock so a racing rewind cannot publish stale data. */
++void
++npt_feedback_fence_refresh(struct npt_context *ctx, uint64_t id,
++                            void *fence, uint64_t value)
++{
++   if (!ctx || !ctx->feedback.table)
++      return;
++
++   npt_feedback_state_lock(ctx);
++   struct npt_feedback_entry *entry = npt_feedback_lookup_locked(ctx, id);
++   if (entry && entry->pending && entry->type == NPT_FEEDBACK_TYPE_FENCE12 &&
++       entry->host_obj == fence && value >= entry->target_value &&
++       npt_feedback_fence_poll_one(ctx, entry))
++      npt_feedback_clear_pending_locked(ctx, entry);
++   npt_feedback_state_unlock(ctx);
++}
+diff --git a/src/neptune/npt_overrides_d3d12_fence.c b/src/neptune/npt_overrides_d3d12_fence.c
+--- a/src/neptune/npt_overrides_d3d12_fence.c
++++ b/src/neptune/npt_overrides_d3d12_fence.c
+@@ -83,11 +83,24 @@
+    return args->ret;
+ }
+
++static UINT64
++npt_override_ID3D12Fence_GetCompletedValue(
++   struct npt_dispatch_context *dctx,
++   struct npt_command_ID3D12Fence_GetCompletedValue *args,
++   PFN_ID3D12Fence_GetCompletedValue original)
++{
++   UINT64 value = original(args->_self);
++   npt_feedback_fence_refresh(npt_context_from_dispatch(dctx), args->object_id,
++                              args->_self, value);
++   return value;
++}
++
+ struct npt_dispatch_id3d12commandqueue_overrides
+ npt_id3d12commandqueue_overrides = {
+    .Signal = npt_override_ID3D12CommandQueue_Signal,
+ };
+
+ struct npt_dispatch_id3d12fence_overrides npt_id3d12fence_overrides = {
++   .GetCompletedValue = npt_override_ID3D12Fence_GetCompletedValue,
+    .Signal = npt_override_ID3D12Fence_Signal,
+ };
