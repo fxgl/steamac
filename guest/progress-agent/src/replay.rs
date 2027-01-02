@@ -54,12 +54,32 @@ fn watch(exe: &Path) -> io::Result<File> {
 /// ".../shadercache/<appid>/fozpipelinesv6/steam_pipeline_cache.foz", and that directory.
 fn linux_archive(cmdline: &[u8]) -> Option<(u32, PathBuf)> {
     let args: Vec<&[u8]> = cmdline.split(|&b| b == 0).collect();
-    if !args.contains(&b"--master-process".as_slice()) {
+    let end = args.iter().position(|a| *a == b"--master-process")?;
+    if end < 2 || args.contains(&b"--slave-process".as_slice())
+        || args[end..].iter().any(|a| a.ends_with(b".foz")) {
         return None;
     }
-    let dir = Path::new(std::str::from_utf8(args.get(1)?).ok()?.strip_suffix("/steam_pipeline_cache.foz")?);
-    let appid = dir.strip_prefix(dir.parent()?.parent()?).ok()?.to_str()?.strip_suffix("/fozpipelinesv6")?;
-    Some((appid.parse().ok()?, dir.to_path_buf()))
+    // Steam can put the local archive first. Require the Linux archive and
+    // reject mixed jobs, including Proton subdirectories and unknown inputs.
+    let mut root = None;
+    let mut linux = false;
+    for arg in &args[1..end] {
+        let file = Path::new(std::str::from_utf8(arg).ok()?);
+        let dir = file.parent()?;
+        if !file.is_absolute() || !dir.ends_with("fozpipelinesv6")
+            || !dir.parent()?.parent()?.ends_with("shadercache")
+            || root.replace(dir).is_some_and(|prev| prev != dir) {
+            return None;
+        }
+        match file.file_name()?.to_str()? {
+            "steam_pipeline_cache.foz" => linux = true,
+            "steamapp_pipeline_cache.foz" => (),
+            _ => return None,
+        }
+    }
+    let dir = root?;
+    let appid = dir.parent()?.file_name()?.to_str()?.parse::<u32>().ok()?;
+    (linux && appid != 0).then(|| (appid, dir.to_path_buf()))
 }
 
 /// Steam starts the title with Proton: it is mapped to a tool other than a Linux runtime, and the
@@ -151,6 +171,14 @@ mod tests {
         let own = format!("{dir}/steamapprun_pipeline_cache.eb3c3503f5dca012/steam_pipeline_cache.foz");
         assert_eq!(linux_archive(&cmdline(&own, "--master-process")), None);
         assert_eq!(linux_archive(b""), None);
+        let local = format!("{dir}/steamapp_pipeline_cache.foz");
+        for pair in [format!("{local}\0{archive}"), format!("{archive}\0{local}")] {
+            assert_eq!(linux_archive(&cmdline(&pair, "--master-process")), Some((284160, PathBuf::from(dir))));
+        }
+        assert_eq!(linux_archive(&cmdline(&local, "--master-process")), None);
+        for other in [own, archive.replace("284160", "570"), format!("{dir}/unknown.foz")] {
+            assert_eq!(linux_archive(&cmdline(&format!("{archive}\0{other}"), "--master-process")), None);
+        }
     }
 
     #[test]
