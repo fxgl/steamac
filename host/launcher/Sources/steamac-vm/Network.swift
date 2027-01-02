@@ -2,6 +2,91 @@ import CKrun
 import Darwin
 import Foundation
 
+/// Custom host -> guest port forward applied to gvproxy on every boot (`--port-forward`,
+/// Settings > Network and Streaming > Port forwarding). Guest IP is gvproxy's static DHCP lease.
+struct PortForward: Codable, Equatable, Hashable, Identifiable {
+    enum Transport: String, Codable, CaseIterable, Hashable {
+        case tcp, udp
+        var label: String { rawValue.uppercased() }
+    }
+    var transport: Transport
+    var hostPort: Int
+    var guestPort: Int
+    var exposeToLAN: Bool
+
+    static let hostPortRange = 1024...65535
+    static let guestPortRange = 1...65535
+    static let guestHost = "192.168.127.2"
+
+    /// Unique key on the Mac: gvproxy cannot bind the same protocol and host port twice.
+    var id: String { "\(transport.rawValue):\(hostPort)" }
+    var bindAddress: String { exposeToLAN ? "0.0.0.0" : "127.0.0.1" }
+    var localAddress: String { "\(bindAddress):\(hostPort)" }
+    var remoteAddress: String { "\(Self.guestHost):\(guestPort)" }
+
+    /// Canonical CLI and UserDefaults form (e.g. `9757/tcp`, `8080:80/tcp`, `0.0.0.0:9757/udp`).
+    var spec: String {
+        let prefix = exposeToLAN ? "0.0.0.0:" : ""
+        let ports = hostPort == guestPort ? "\(hostPort)" : "\(hostPort):\(guestPort)"
+        return "\(prefix)\(ports)/\(transport.rawValue)"
+    }
+
+    /// Parse `[BIND:]HOST_PORT[:GUEST_PORT][/PROTO]`:
+    /// - `BIND`: `127.0.0.1` (default) or `0.0.0.0` (expose on LAN)
+    /// - `HOST_PORT`: 1024..65535
+    /// - `GUEST_PORT`: 1..65535 (defaults to `HOST_PORT`)
+    /// - `PROTO`: `tcp` (default) or `udp`
+    static func parse(_ raw: String) -> PortForward? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed == raw else { return nil }
+        let slashParts = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+        guard slashParts.count == 1 || slashParts.count == 2 else { return nil }
+        let transport: Transport
+        if slashParts.count == 2 {
+            guard let t = Transport(rawValue: slashParts[1].lowercased()) else { return nil }
+            transport = t
+        } else {
+            transport = .tcp
+        }
+        let colonParts = slashParts[0].split(separator: ":", omittingEmptySubsequences: false)
+        guard (1...3).contains(colonParts.count) else { return nil }
+        func strictPort(_ s: Substring, in range: ClosedRange<Int>) -> Int? {
+            guard !s.isEmpty, s.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let n = Int(s), range.contains(n) else { return nil }
+            return n
+        }
+        let exposeToLAN: Bool
+        let hostText: Substring
+        let guestText: Substring?
+        if colonParts[0] == "127.0.0.1" || colonParts[0] == "0.0.0.0" {
+            guard colonParts.count >= 2 else { return nil }
+            exposeToLAN = colonParts[0] == "0.0.0.0"
+            hostText = colonParts[1]
+            guestText = colonParts.count == 3 ? colonParts[2] : nil
+        } else {
+            guard colonParts.count <= 2 else { return nil }
+            exposeToLAN = false
+            hostText = colonParts[0]
+            guestText = colonParts.count == 2 ? colonParts[1] : nil
+        }
+        guard let hostPort = strictPort(hostText, in: hostPortRange) else { return nil }
+        let guestPort: Int
+        if let guestText {
+            guard let p = strictPort(guestText, in: guestPortRange) else { return nil }
+            guestPort = p
+        } else {
+            guestPort = hostPort
+        }
+        return PortForward(transport: transport, hostPort: hostPort, guestPort: guestPort, exposeToLAN: exposeToLAN)
+    }
+
+    /// Deduplicate by (transport, hostPort), preserving the first entry's order.
+    static func deduplicated(_ rules: [PortForward]) -> [PortForward] {
+        var seen = Set<String>()
+        return rules.filter { seen.insert($0.id).inserted }
+    }
+}
+
 /// gvproxy (containers/gvisor-tap-vsock) in vfkit unixgram mode backing virtio-net.
 /// Guest MAC 5a:94:ef:e4:0c:ee is gvproxy's built-in static DHCP lease -> 192.168.127.2,
 /// which is also the target of its -ssh-port forward (127.0.0.1:PORT -> guest :22).
@@ -107,6 +192,28 @@ final class Gvproxy {
         guard p.terminationStatus == 0 else {
             throw OptionError("gvproxy \(transport) \(local): \(String(decoding: response, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))")
         }
+    }
+
+    /// Apply custom host -> guest port forwards after gvproxy starts. Failures are logged and
+    /// skipped individually so a single busy host port never prevents the VM from booting.
+    @discardableResult
+    func applyPortForwards(_ rules: [PortForward]) -> [PortForward] {
+        guard !rules.isEmpty else { return [] }
+        var applied: [PortForward] = []
+        for rule in PortForward.deduplicated(rules) {
+            do {
+                try forward(protocol: rule.transport.rawValue, local: rule.localAddress, remote: rule.remoteAddress)
+                applied.append(rule)
+            } catch {
+                log("network: port forward \(rule.spec) skipped: \(error)")
+            }
+        }
+        if !applied.isEmpty {
+            let summary = applied.map { "\($0.localAddress)/\($0.transport.rawValue) → :\($0.guestPort)" }.joined(separator: ", ")
+            let lanNote = applied.contains(where: \.exposeToLAN) ? "; allow Local Network access" : ""
+            log("network: custom port forwards: \(summary) (\(PortForward.guestHost)\(lanNote))")
+        }
+        return applied
     }
 
     /// Read-only, on-demand report probe: distinguish lost forwards/API from an idle Steam.

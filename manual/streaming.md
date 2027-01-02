@@ -76,3 +76,22 @@ PS4 controllers. This changes the reported model, not which controls are support
 
 No HDR, native pen/touch, or video encryption is advertised; use a trusted LAN.
 `--selftest-stream` runs the component protocol/media checks without booting a VM.
+
+## Custom port forwarding
+
+**Settings → Network and Streaming → Port forwarding** (next start) lets you configure persistent
+TCP and UDP port forwards from the Mac to the SteamOS guest (`192.168.127.2`). The launcher
+re-applies them to gvproxy automatically on every boot, so LAN servers and streaming tools survive
+VM restarts.
+
+Each forward chooses a protocol (`TCP` or `UDP`), a host port (`1024–65535`), an optional guest port
+(`1–65535`, defaults to the host port), and whether it binds only on this Mac (`127.0.0.1`, default)
+or on the local network (`0.0.0.0`). Forwards exposed on `0.0.0.0` allow other devices on your LAN
+to reach the guest service; allow macOS **Local Network** access and any required firewall rules.
+If a host port is already in use on the Mac, that forward is logged and skipped without blocking the
+VM boot. Turning **Network** off disables custom port forwards as well.
+
+From the command line, `--port-forward [BIND:]HOST_PORT[:GUEST_PORT][/tcp|udp]` (repeatable;
+`BIND` is `127.0.0.1` by default or `0.0.0.0` for LAN) replaces the saved list for one boot—for
+example `--port-forward 0.0.0.0:9757/tcp --port-forward 0.0.0.0:9757/udp`. `--no-port-forwards`
+disables all saved custom forwards for one boot.

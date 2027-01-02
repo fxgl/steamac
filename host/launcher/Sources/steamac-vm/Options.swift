@@ -98,6 +98,7 @@ struct Options {
     var logFile: String?
     var network = true
     var lanRemotePlay = false
+    var portForwards: [PortForward] = []
     var selftestRemotePlay = false
     var selftestStream = false
     var selftestPointer = false
@@ -260,6 +261,9 @@ struct Options {
       --no-net             no virtio-net / gvproxy
       --lan-remote-play    expose Steam Remote Play on the LAN (Settings > Network and Streaming; off by default)
       --no-lan-remote-play disable the LAN discovery relay and Remote Play forwards for this boot
+      --port-forward SPEC  forward a host port into SteamOS (repeatable; replaces saved forwards for this boot):
+                           [BIND:]HOST_PORT[:GUEST_PORT][/tcp|udp], BIND=127.0.0.1 (default) or 0.0.0.0 (LAN)
+      --no-port-forwards   disable saved custom port forwards for this boot
       --no-sound           no virtio-snd (default: guest audio plays on the Mac's default output
                            device and follows it when it changes; guest recording uses the default
                            input device, asking for microphone permission the first time)
@@ -462,6 +466,16 @@ struct Options {
             case "--no-net": o.network = false
             case "--lan-remote-play": o.lanRemotePlay = true
             case "--no-lan-remote-play": o.lanRemotePlay = false
+            case "--port-forward":
+                let v = try value(a)
+                guard let rule = PortForward.parse(v) else {
+                    throw OptionError("--port-forward: expected [127.0.0.1:|0.0.0.0:]HOST_PORT[:GUEST_PORT][/tcp|udp] (host port 1024..65535), got \(v)")
+                }
+                guard !o.portForwards.contains(where: { $0.id == rule.id }) else {
+                    throw OptionError("--port-forward: duplicate \(rule.transport.rawValue) host port \(rule.hostPort)")
+                }
+                o.portForwards.append(rule)
+            case "--no-port-forwards": o.portForwards = []
             case "--no-sound": o.sound = false
             case "--ssh-port": o.sshPort = try int(a)
             case "--no-ssh": o.sshPort = 0
@@ -678,6 +692,11 @@ struct Options {
         if given("--lan-remote-play") || given("--no-lan-remote-play") {
             ov[.lanRemotePlay] = lanRemotePlay ? "--lan-remote-play" : "--no-lan-remote-play"
         } else { lanRemotePlay = s.lanRemotePlay }
+        if given("--port-forward") || given("--no-port-forwards") {
+            ov[.portForwards] = portForwards.isEmpty
+                ? "--no-port-forwards"
+                : portForwards.map { "--port-forward \($0.spec)" }.joined(separator: " ")
+        } else { portForwards = s.portForwards }
         macTime = s.followMacTime
         claimShaderModel66 = s.claimShaderModel66
         claimFeatureLevel121 = s.claimFeatureLevel121

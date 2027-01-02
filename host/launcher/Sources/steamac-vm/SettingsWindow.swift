@@ -342,6 +342,7 @@ private struct NetworkTab: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            PortForwardingSettings()
             SSHSettings()
         }
     }
@@ -1422,6 +1423,114 @@ struct ClearGameShaders: View {
 }
 
 // MARK: - SteamOS and remote access
+
+private struct PortForwardingSettings: View {
+    @EnvironmentObject var settings: LauncherSettings
+    @State private var transport: PortForward.Transport = .tcp
+    @State private var hostPortText = ""
+    @State private var guestPortText = ""
+    @State private var exposeToLAN = false
+    @State private var errorMessage: String?
+
+    private var hasLANForward: Bool { settings.portForwards.contains(where: \.exposeToLAN) }
+
+    private func addForward() {
+        let hostTrim = hostPortText.trimmingCharacters(in: .whitespaces)
+        guard let hostPort = Int(hostTrim), PortForward.hostPortRange.contains(hostPort) else {
+            errorMessage = String(localized: "Host port must be between 1024 and 65535.")
+            return
+        }
+        let guestTrim = guestPortText.trimmingCharacters(in: .whitespaces)
+        let guestPort: Int
+        if guestTrim.isEmpty {
+            guestPort = hostPort
+        } else if let parsed = Int(guestTrim), PortForward.guestPortRange.contains(parsed) {
+            guestPort = parsed
+        } else {
+            errorMessage = String(localized: "Guest port must be between 1 and 65535.")
+            return
+        }
+        let rule = PortForward(transport: transport, hostPort: hostPort, guestPort: guestPort, exposeToLAN: exposeToLAN)
+        if settings.portForwards.contains(where: { $0.id == rule.id }) {
+            errorMessage = String(localized: "A \(rule.transport.label) forward on host port \(String(rule.hostPort)) already exists.")
+            return
+        }
+        settings.portForwards.append(rule)
+        hostPortText = ""
+        guestPortText = ""
+        errorMessage = nil
+    }
+
+    var body: some View {
+        Section {
+            Label2(title: "Custom port forwards", systemImage: "arrow.left.arrow.right",
+                   detail: String(localized: "Re-applied to gvproxy on every start. Loopback forwards (127.0.0.1) stay on this Mac; local network forwards (0.0.0.0) expose the guest port to other devices—allow Local Network access when macOS asks."),
+                   key: .portForwards, important: hasLANForward)
+            if settings.portForwards.isEmpty {
+                Text("No custom port forwards").foregroundStyle(.secondary)
+            } else {
+                ForEach(settings.portForwards) { rule in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: "\(rule.localAddress) → :\(rule.guestPort) (\(rule.transport.label))")
+                                .font(.callout.monospaced())
+                                .textSelection(.enabled)
+                            Text(verbatim: rule.exposeToLAN ? String(localized: "Local network (0.0.0.0)") : String(localized: "This Mac only (127.0.0.1)"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Remove", role: .destructive) {
+                            settings.portForwards.removeAll { $0.id == rule.id }
+                            errorMessage = nil
+                        }
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Picker("Protocol", selection: $transport) {
+                        ForEach(PortForward.Transport.allCases, id: \.self) { t in
+                            Text(verbatim: t.label).tag(t)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 68)
+                    TextField("", text: $hostPortText, prompt: Text("Host port"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 92)
+                        .onChange(of: hostPortText) { _, v in
+                            hostPortText = String(v.filter { $0.isASCII && $0.isNumber }.prefix(5))
+                            errorMessage = nil
+                        }
+                        .onSubmit(addForward)
+                    Text(verbatim: "→").foregroundStyle(.secondary)
+                    TextField("", text: $guestPortText, prompt: Text("Guest port"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 92)
+                        .onChange(of: guestPortText) { _, v in
+                            guestPortText = String(v.filter { $0.isASCII && $0.isNumber }.prefix(5))
+                            errorMessage = nil
+                        }
+                        .onSubmit(addForward)
+                    Toggle("Local network", isOn: $exposeToLAN)
+                        .toggleStyle(.checkbox)
+                    Spacer()
+                    Button("Add", action: addForward)
+                        .disabled(hostPortText.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if let errorMessage {
+                    Text(verbatim: errorMessage).font(.caption).foregroundStyle(.red)
+                }
+            }
+        } header: {
+            Text("Port forwarding")
+        }
+        .disabled(!settings.network)
+        .id(SettingsGroup.portForwards)
+    }
+}
 
 private struct SSHSettings: View {
     @EnvironmentObject var settings: LauncherSettings

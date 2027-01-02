@@ -69,6 +69,111 @@ enum SettingsSelfTest {
         return calls() > before ? [] : ["voucher guard: dyld did not apply it"]
     }
 
+    private static func portForwardSelfCheck() -> [String] {
+        let domain = "es.fxgam.steamac.selftest-port-forwards-\(UUID().uuidString)"
+        let previousDomain = getenv("STEAMAC_DEFAULTS_DOMAIN").map { String(cString: $0) }
+        setenv("STEAMAC_DEFAULTS_DOMAIN", domain, 1)
+        let settings = LauncherSettings()
+        defer {
+            settings.defaults.removePersistentDomain(forName: domain)
+            if let previousDomain { setenv("STEAMAC_DEFAULTS_DOMAIN", previousDomain, 1) }
+            else { unsetenv("STEAMAC_DEFAULTS_DOMAIN") }
+        }
+        var failures: [String] = []
+        func check(_ ok: Bool, _ name: String) {
+            if !ok { failures.append("port forwards: \(name)") }
+        }
+        // Parser and canonical spec round-trips.
+        let valid: [(String, PortForward, String)] = [
+            ("9757", PortForward(transport: .tcp, hostPort: 9757, guestPort: 9757, exposeToLAN: false), "9757/tcp"),
+            ("9757/tcp", PortForward(transport: .tcp, hostPort: 9757, guestPort: 9757, exposeToLAN: false), "9757/tcp"),
+            ("9757/udp", PortForward(transport: .udp, hostPort: 9757, guestPort: 9757, exposeToLAN: false), "9757/udp"),
+            ("8080:80/tcp", PortForward(transport: .tcp, hostPort: 8080, guestPort: 80, exposeToLAN: false), "8080:80/tcp"),
+            ("127.0.0.1:8080:80/TCP", PortForward(transport: .tcp, hostPort: 8080, guestPort: 80, exposeToLAN: false), "8080:80/tcp"),
+            ("0.0.0.0:9757/udp", PortForward(transport: .udp, hostPort: 9757, guestPort: 9757, exposeToLAN: true), "0.0.0.0:9757/udp"),
+            ("0.0.0.0:9757:8080/UDP", PortForward(transport: .udp, hostPort: 9757, guestPort: 8080, exposeToLAN: true), "0.0.0.0:9757:8080/udp"),
+        ]
+        for (raw, expected, canonical) in valid {
+            let parsed = PortForward.parse(raw)
+            check(parsed == expected, "parse \(raw)")
+            check(parsed?.spec == canonical, "spec \(raw) -> \(canonical)")
+            check(PortForward.parse(canonical) == expected, "round-trip \(canonical)")
+        }
+        for bad in ["", " 9757/tcp", "80/tcp", "1023/tcp", "65536/tcp", "9757:0/tcp", "9757:65536/tcp",
+                    "192.168.1.2:9757/tcp", "9757/sctp", "9757/", "0.0.0.0", "1:2:3:4/tcp", "abc/tcp"] {
+            check(PortForward.parse(bad) == nil, "reject invalid \(bad)")
+        }
+        let deduped = PortForward.deduplicated([
+            PortForward(transport: .tcp, hostPort: 9757, guestPort: 9757, exposeToLAN: true),
+            PortForward(transport: .tcp, hostPort: 9757, guestPort: 80, exposeToLAN: false),
+            PortForward(transport: .udp, hostPort: 9757, guestPort: 9757, exposeToLAN: true),
+        ])
+        check(deduped.count == 2 && deduped[0].exposeToLAN && deduped[1].transport == .udp,
+              "deduplicate by (transport, hostPort) keeping tcp+udp distinct")
+
+        // Settings persistence, debug set, next-start restart tracking, and reset.
+        check(settings.portForwards.isEmpty && Options().portForwards.isEmpty, "default is empty")
+        check(LauncherSettings.Key.portForwards.nextStart, "key applies on next start")
+        check(settings.set("portForwards", "0.0.0.0:9757/tcp,0.0.0.0:9757/udp"), "debug set tcp+udp")
+        check(settings.portForwards.map(\.spec) == ["0.0.0.0:9757/tcp", "0.0.0.0:9757/udp"], "saved in memory")
+        check(LauncherSettings().portForwards == settings.portForwards, "reloaded from UserDefaults")
+        check(!settings.set("portForwards", "80/tcp") && settings.portForwards.count == 2, "invalid debug set rejected")
+        check(!settings.set("portForwards", "9757/tcp,0.0.0.0:9757/tcp") && settings.portForwards.count == 2,
+              "duplicate debug set rejected")
+        settings.noteBoot(overrides: [:], autoCapture: nil)
+        check(!settings.restartPending, "initial boot snapshot")
+        settings.portForwards.append(PortForward(transport: .tcp, hostPort: 8080, guestPort: 80, exposeToLAN: false))
+        check(settings.restartPending, "adding a forward needs a restart")
+        settings.portForwards.removeLast()
+        check(!settings.restartPending, "removing it clears restart")
+        settings.noteBoot(overrides: [.portForwards: "--no-port-forwards"], autoCapture: nil)
+        settings.portForwards = []
+        check(!settings.restartPending, "CLI override is excluded from restart tracking")
+        check(settings.set("portForwards", "0.0.0.0:9757/tcp"), "restore before reset")
+        settings.resetAll()
+        check(settings.portForwards.isEmpty && LauncherSettings().portForwards.isEmpty, "reset clears forwards")
+        check(settings.defaults.object(forKey: "portForwards") == nil, "reset removes saved key")
+
+        // CLI resolution and overrides.
+        let folder = NSTemporaryDirectory() + "steamac-port-forwards-\(UUID().uuidString)"
+        do {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(atPath: folder) }
+            let boot = folder + "/boot"
+            try Data().write(to: URL(fileURLWithPath: boot))
+            let base = ["steamac-vm", "--kernel", boot, "--disk", boot, "--no-ssh",
+                        "--headless", "--frame-dump", "/dev/null", "--vulkan-driver", "moltenvk"]
+            let saved = [PortForward(transport: .tcp, hostPort: 9757, guestPort: 9757, exposeToLAN: true)]
+            settings.portForwards = saved
+            let (fromSettings, ovNone) = try Options.resolve(base, settings: settings)
+            check(fromSettings.portForwards == saved && ovNone[.portForwards] == nil, "inherits saved forwards")
+            let (disabled, ovOff) = try Options.resolve(base + ["--no-port-forwards"], settings: settings)
+            check(disabled.portForwards.isEmpty && ovOff[.portForwards] == "--no-port-forwards", "--no-port-forwards disables")
+            let (overridden, ovCLI) = try Options.resolve(base + ["--port-forward", "8080:80/tcp", "--port-forward", "0.0.0.0:9757/udp"], settings: settings)
+            check(overridden.portForwards.map(\.spec) == ["8080:80/tcp", "0.0.0.0:9757/udp"]
+                  && ovCLI[.portForwards] == "--port-forward 8080:80/tcp --port-forward 0.0.0.0:9757/udp",
+                  "--port-forward replaces saved list for one boot")
+            check(settings.portForwards == saved && LauncherSettings().portForwards == saved,
+                  "one-run CLI override does not mutate saved preference")
+            let (lastWinsOff, ovLastOff) = try Options.resolve(base + ["--port-forward", "8080/tcp", "--no-port-forwards"], settings: settings)
+            check(lastWinsOff.portForwards.isEmpty && ovLastOff[.portForwards] == "--no-port-forwards", "last flag --no-port-forwards wins")
+            let (lastWinsOn, ovLastOn) = try Options.resolve(base + ["--no-port-forwards", "--port-forward", "8080/tcp"], settings: settings)
+            check(lastWinsOn.portForwards.map(\.spec) == ["8080/tcp"] && ovLastOn[.portForwards] == "--port-forward 8080/tcp",
+                  "last flag --port-forward wins")
+            var badRejected = false
+            do { _ = try Options.resolve(base + ["--port-forward", "80/tcp"], settings: settings) } catch { badRejected = true }
+            check(badRejected, "CLI rejects privileged host port")
+            var dupRejected = false
+            do { _ = try Options.resolve(base + ["--port-forward", "9757/tcp", "--port-forward", "0.0.0.0:9757/tcp"], settings: settings) } catch { dupRejected = true }
+            check(dupRejected, "CLI rejects duplicate (protocol, hostPort)")
+        } catch {
+            failures.append("port forwards: \(error)")
+        }
+        check(SettingsSearchResult.matches("port forwarding").contains { $0.tab == .streaming && $0.group == .portForwards },
+              "Settings search indexes Port forwarding")
+        return failures
+    }
+
     /// Use a private preferences domain, like ProvisionSelfTest's disk-selection checks.
     private static func sharedLibrarySelfCheck() -> [String] {
         let domain = "es.fxgam.steamac.selftest-share-library-\(UUID().uuidString)"
@@ -524,7 +629,7 @@ enum SettingsSelfTest {
             + UpdateChecker.selfCheck() + MacTime.selfCheck() + Options.shareMountSelfCheck() + KeyboardLayoutSync.selfCheck() + ClipboardSync.selfCheck() + GameProfile.selfCheck()
             + SteamControllerRouting.selfCheck() + GenericHIDRouting.selfCheck() + PadPort.coalesceSelfCheck() + HIDPlugIn.selfCheck()
             + Ext4Probe.selfCheck() + DiskShrinker.selfCheck() + CreateDiskWindowController.firstRunSelfCheck() + CreateDiskModel.phaseSelfCheck()
-            + sharedLibrarySelfCheck() + notchSelfCheck() + gptkSelfCheck()
+            + sharedLibrarySelfCheck() + portForwardSelfCheck() + notchSelfCheck() + gptkSelfCheck()
             + GameSessionTracker.selfCheck() + ratingSelfCheck() + MacCompatibility.selfCheck()
             + MemoryReclaim.selfCheck() + HostDiskSpace.selfCheck() + voucherGuardSelfCheck()
         failures += CrashReporting.graphicsSelfCheck()
