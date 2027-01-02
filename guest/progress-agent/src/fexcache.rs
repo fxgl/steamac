@@ -31,13 +31,15 @@ struct Extent {
 }
 
 /// How much of the two files is whole; None if they are not of the known format.
-fn whole(index: &File, data: &File) -> io::Result<Option<Extent>> {
-    let (index_len, data_len) = (index.metadata()?.len(), data.metadata()?.len());
+fn whole(index: &File, data: &File, data_len: u64) -> io::Result<Option<Extent>> {
+    let index_len = index.metadata()?.len();
     let mut reader = BufReader::with_capacity(1 << 20, index);
     reader.seek(SeekFrom::Start(0))?;
     let mut magic = [0; 16];
     for (file, len) in [(index, index_len), (data, data_len)] {
-        if len < 16 || file.read_exact_at(&mut magic, 0).is_err() || &magic != MAGIC {
+        if len < 16 { return Ok(None); }
+        file.read_exact_at(&mut magic, 0)?;
+        if &magic != MAGIC {
             return Ok(None);
         }
     }
@@ -69,8 +71,10 @@ fn whole(index: &File, data: &File) -> io::Result<Option<Extent>> {
             }
         };
         let mut record = [0; HEAD];
-        if at < 16 + HEAD as u64 || at > data_len || data.read_exact_at(&mut record, at - HEAD as u64).is_err()
-            || record[..KEY] != head[..KEY] {
+        if at < 16 + HEAD as u64 || at > data_len { break; }
+        // A failed read within the measured length is not evidence of a torn record.
+        data.read_exact_at(&mut record, at - HEAD as u64)?;
+        if record[..KEY] != head[..KEY] {
             break;
         }
         let data_end = at + u64::from(size_of(&record));
@@ -86,7 +90,11 @@ fn whole(index: &File, data: &File) -> io::Result<Option<Extent>> {
 fn repair(index_path: &Path, data_path: &Path) -> io::Result<bool> {
     let open = |path| OpenOptions::new().read(true).write(true).open(path);
     let (index, data) = (open(index_path)?, open(data_path)?);
-    let Some(extent) = whole(&index, &data)?.filter(|extent| extent.torn) else { return Ok(false) };
+    repair_open(index_path, &index, &data, data.metadata()?.len())
+}
+
+fn repair_open(index_path: &Path, index: &File, data: &File, data_len: u64) -> io::Result<bool> {
+    let Some(extent) = whole(index, data, data_len)?.filter(|extent| extent.torn) else { return Ok(false) };
     eprintln!("fx-progress: {}: torn after {} records, {} of {} bytes of the index left",
               index_path.display(), extent.records, extent.index, index.metadata()?.len());
     // Never an index that points past the data.
@@ -192,15 +200,17 @@ mod tests {
             self.index.extend(record(key, &entry));
         }
 
-        fn paths(&self) -> (PathBuf, PathBuf) {
-            (self.dir.join("a/b/RWCacheDB_1_idx.foz"), self.dir.join("a/b/RWCacheDB_1.foz"))
+        fn write(&self) -> (PathBuf, PathBuf) {
+            let index = self.dir.join("a/b/RWCacheDB_1_idx.foz");
+            let data = self.dir.join("a/b/RWCacheDB_1.foz");
+            fs::write(&index, &self.index).unwrap();
+            fs::write(&data, &self.data).unwrap();
+            (index, data)
         }
 
         /// Writes the files, repairs, and returns what is left of them.
         fn repaired(&self) -> (usize, Vec<u8>, Vec<u8>) {
-            let (index, data) = self.paths();
-            fs::write(&index, &self.index).unwrap();
-            fs::write(&data, &self.data).unwrap();
+            let (index, data) = self.write();
             let cut = repair_below(&self.dir, None);
             (cut, fs::read(index).unwrap(), fs::read(data).unwrap())
         }
@@ -238,6 +248,26 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_record_read_leaves_both_files_untouched() {
+        let mut cache = Cache::new("read-error");
+        cache.add("aa", b"code");
+        let last_header = cache.data.len() as u64;
+        cache.add("bb", b"more code");
+        let (index_path, data_path) = cache.write();
+        let open = |path| OpenOptions::new().read(true).write(true).open(path).unwrap();
+        let (index, data) = (open(&index_path), open(&data_path));
+        let len = data.metadata().unwrap().len();
+        // The last header becomes unreadable after the length check.
+        data.set_len(last_header + 1).unwrap();
+        let before = fs::read(&data_path).unwrap();
+
+        let result = repair_open(&index_path, &index, &data, len);
+        assert_eq!(fs::read(index_path).unwrap(), cache.index);
+        assert_eq!(fs::read(data_path).unwrap(), before);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
     fn an_index_never_points_past_the_data() {
         let mut cache = Cache::new("short");
         cache.add("aa", b"code");
@@ -262,9 +292,7 @@ mod tests {
         let mut cache = Cache::new("since");
         cache.add("aa", b"code");
         cache.index.push(0);
-        let (index, data) = cache.paths();
-        fs::write(&index, &cache.index).unwrap();
-        fs::write(&data, &cache.data).unwrap();
+        let (index, _) = cache.write();
         let changed = fs::metadata(&index).unwrap().modified().unwrap();
         assert_eq!(repair_below(&cache.dir, Some(changed)), 0);
         assert_eq!(repair_below(&cache.dir, Some(SystemTime::UNIX_EPOCH)), 1);
