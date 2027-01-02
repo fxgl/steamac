@@ -1,0 +1,47 @@
+Subject: [PATCH] kk: use the sample position table on Apple9
+
+With device-generated commands enabled, the projected-samples test on
+M4 Pro (macOS 27.2.1) fails to build the pipeline that interpolates at
+gl_SamplePosition. Metal reports "second-level indirections not handled
+in EI uniform ABI".
+
+Reuse the constant sample positions from workaround 20. The table holds
+four entries, so keep the direct lookup on devices supporting 8x MSAA.
+
+--- a/docs/drivers/kosmickrisp/workarounds.rst
++++ b/docs/drivers/kosmickrisp/workarounds.rst
+@@ -71,7 +71,7 @@
+ | macOS version: 27.2.1, 27.3.1, 27.4.0
+ | Metal ticket: Not reported
+ | Metal ticket status:
+-| CTS test failure: None. Any application that enables deviceGeneratedCommands (M1, M2)
++| CTS test failure: None. Any application that enables deviceGeneratedCommands (M1, M2, M4 Pro)
+ | Comments:
+
+ On M1 and M2 Metal's compiler crashes the process in
+@@ -80,6 +80,8 @@
+ ``interpolate_at_offset``, after ``AGX: second-level indirections not handled in EI uniform
+ ABI``. Arithmetic on the position does not help. Worked around by indexing a table of the
+ positions of constant ids. A ``switch`` or a chain of selects over them fails to compile.
++The same shader on an M4 Pro with macOS 27.2.1 fails to compile with the same diagnostic.
++Use the table on Apple9 as well, provided the device supports at most four samples.
+
+ | Log:
+ | 2027-01-01: Workaround implemented
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -1242,10 +1242,13 @@
+    if (pdev->info.gpu_apple_family < 9) {
+       settings->disabled_workarounds |= BITFIELD64_BIT(18);
+    }
++   /* The sample-position table has four entries. Apple9 needs it too. */
++   if (pdev->info.gpu_apple_family >= 10 ||
++       (pdev->info.supported_sample_counts & VK_SAMPLE_COUNT_8_BIT))
++      settings->disabled_workarounds |= BITFIELD64_BIT(20);
+    /* M1 and M2 only workarounds */
+    if (pdev->info.gpu_apple_family >= 9) {
+       settings->disabled_workarounds |= BITFIELD64_BIT(19);
+-      settings->disabled_workarounds |= BITFIELD64_BIT(20);
+       settings->disabled_workarounds |= BITFIELD64_BIT(21);
+       settings->disabled_workarounds |= BITFIELD64_BIT(10);
+    }
