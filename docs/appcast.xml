@@ -6,6 +6,93 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>FX Steam Launcher</title>
         <item>
+            <title>1.16.0</title>
+            <pubDate>Sat, 02 Jan 2027 14:06:59 +0300</pubDate>
+            <link>https://fxgl.github.io/steamac/</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
+            <sparkle:version>1.16.0</sparkle:version>
+            <sparkle:shortVersionString>1.16.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[New compatibility settings let more DirectX 12 and Vulkan games past their graphics card check. GPTK now works with ARM64 games.
+
+- **Compatibility settings:** some games refuse to start because of what they are told about the graphics card. Three new switches in **Settings → Display and Graphics → 3D → Compatibility** report Shader Model 6.6 (M2 and newer), feature level 12_1 (macOS 26.4 and newer) and a discrete GPU. The first two need KosmicKrisp. Metal has these features only in part, so if a game crashes, or objects or effects are missing, turn the switches off. They are on by default and apply to all games. We tested on an M1 Max, which cannot use Shader Model 6.6: reports from M2 and newer are welcome.
+- **PRAGMATA, Dragon's Dogma 2, Red Dead Redemption 2:** the switches now do what the built-in exceptions for the first two did. Red Dead Redemption 2 with Vulkan reached gameplay on an M1 Max in a test build with the same discrete GPU change. We have not run these three games on this version: please tell us how they do.
+- **Shader compilation:** KosmicKrisp gives Metal simpler shaders. Large ones were ready about 7% sooner in our test on an M1 Max. Our pre-compilation now gives way to Steam's own.
+- **Lighting in Godot 4 games:** fixes a cause of black or bright squares with KosmicKrisp and anti-aliasing.
+- **Rasterizer ordered views:** KosmicKrisp now supports them. Some DirectX games use them, for example for transparency. They do not work per pixel with MSAA yet.
+- **GPTK:** ARM64 games can use Direct3D. BeamNG.drive's ARM64 version now loads a level with DirectX 12; with DirectX 11 it still crashes. Cyberpunk 2077 reached gameplay on an M1 Max in the contributor's test: it used to crash over a missing memory feature.
+- **Per-game engine:** the DXMT or GPTK you chose for a game is now also used when Steam runs its Windows version in place of the Linux one.
+
+Most of the KosmicKrisp and GPTK fixes come from [DanielFontes](https://github.com/DanielFontes), Protium and PlayPort. Thank you!
+
+After the update, shaders of your installed games are compiled once more in the background. Steam may show “Processing Vulkan shaders” for several minutes at a game's first launch; you can skip it.
+
+**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and frame generation: macOS 26+). Signed with Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL sources: `FX-Steam-Launcher-1.16.0-gpl-sources.tar`.
+
+---
+
+Новые настройки совместимости помогают играм на DirectX 12 и Vulkan пройти проверку видеокарты. GPTK теперь работает и с ARM64-играми.
+
+- **Настройки совместимости:** некоторые игры отказываются запускаться из-за того, что им сообщают о видеокарте. Три новых переключателя в **Настройки → Экран и графика → 3D → Совместимость** сообщают о Shader Model 6.6 (M2 и новее), Feature Level 12_1 (macOS 26.4 и новее) и дискретной видеокарте. Для первых двух нужен KosmicKrisp. В Metal эти возможности есть лишь частично, поэтому, если игра вылетает либо пропадают объекты или эффекты, выключите переключатели. Они включены по умолчанию и действуют на все игры. Мы проверяли на M1 Max, где Shader Model 6.6 не работает, поэтому ждём отзывов с M2 и новее.
+- **PRAGMATA, Dragon's Dogma 2, Red Dead Redemption 2:** переключатели заменили встроенные исключения для первых двух игр. Red Dead Redemption 2 на Vulkan дошла до игрового процесса на M1 Max в тестовой сборке с такой же имитацией дискретной видеокарты. На этой версии мы три игры не запускали: расскажите, как они у вас работают.
+- **Сборка шейдеров:** KosmicKrisp передаёт Metal более простые шейдеры. Большие были готовы примерно на 7% раньше в нашем тесте на M1 Max. Наша предварительная сборка теперь уступает собственной сборке Steam.
+- **Свет в играх на Godot 4:** исправлена причина чёрных и ярких квадратов с KosmicKrisp и сглаживанием.
+- **Упорядоченные записи в пиксель (rasterizer ordered views):** KosmicKrisp теперь их поддерживает. Некоторые игры на DirectX используют их, например, для прозрачности. На уровне пикселя с MSAA они пока не работают.
+- **GPTK:** Direct3D доступен и ARM64-играм. ARM64-версия BeamNG.drive загружает уровень на DirectX 12; на DirectX 11 она по-прежнему падает. Cyberpunk 2077 у автора исправления дошла до игрового процесса на M1 Max: раньше она падала из-за отсутствующей функции памяти.
+- **Движок для отдельной игры:** выбранный для игры DXMT или GPTK теперь используется и тогда, когда Steam запускает её Windows-версию вместо Linux.
+
+Большую часть исправлений KosmicKrisp и GPTK подготовили [DanielFontes](https://github.com/DanielFontes), Protium и PlayPort. Спасибо!
+
+После обновления шейдеры установленных игр один раз соберутся заново в фоне. При первом запуске игры Steam может несколько минут показывать «Обработка шейдеров Vulkan»; этот шаг можно пропустить.
+
+**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и генерации кадров — macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов — в `FX-Steam-Launcher-1.16.0-gpl-sources.tar`.
+
+---
+
+新增的兼容性设置可让更多 DirectX 12 和 Vulkan 游戏通过显卡检查。GPTK 现在也支持 ARM64 游戏。
+
+- **兼容性设置：** 部分游戏会因为得到的显卡信息而拒绝启动。**设置 → 显示与图形 → 3D → 兼容性**中新增三个选项，分别报告 Shader Model 6.6（M2 及更新机型）、Feature Level 12_1（macOS 26.4 及更高版本）和独立显卡。前两项需要 KosmicKrisp。Metal 只具备这些功能的一部分，因此如果游戏崩溃，或者物体、效果缺失，请关闭这些选项。它们默认开启，适用于所有游戏。我们在 M1 Max 上测试，该机型无法使用 Shader Model 6.6，欢迎 M2 及更新机型的用户反馈。
+- **PRAGMATA、Dragon's Dogma 2、Red Dead Redemption 2：** 这些选项取代了此前针对前两款游戏的内置例外。在包含相同独立显卡改动的测试版本中，Red Dead Redemption 2 使用 Vulkan 在 M1 Max 上进入了游戏。我们尚未在此版本上运行这三款游戏，欢迎告诉我们运行情况。
+- **着色器编译：** KosmicKrisp 现在交给 Metal 的着色器更简单。在我们于 M1 Max 上的测试中，大型着色器约提前 7% 就绪。我们的预编译现在会让位于 Steam 自己的预编译。
+- **Godot 4 游戏的光照：** 修复了使用 KosmicKrisp 并开启抗锯齿时出现黑色或过亮方块的一个原因。
+- **光栅化器有序视图（rasterizer ordered views）：** KosmicKrisp 现已支持。部分 DirectX 游戏会用到它，例如用于透明效果。开启 MSAA 时，按像素排序尚不可用。
+- **GPTK：** ARM64 游戏也可以使用 Direct3D。BeamNG.drive 的 ARM64 版本可以用 DirectX 12 加载关卡；使用 DirectX 11 时仍会崩溃。在贡献者的测试中，Cyberpunk 2077 在 M1 Max 上进入了游戏，此前会因缺少某项内存功能而崩溃。
+- **单个游戏的引擎：** 当 Steam 运行某款游戏的 Windows 版本而非 Linux 版本时，现在也会使用您为它选择的 DXMT 或 GPTK。
+
+KosmicKrisp 和 GPTK 的大部分修复来自 [DanielFontes](https://github.com/DanielFontes)、Protium 和 PlayPort。感谢！
+
+更新后，已安装游戏的着色器会在后台重新编译一次。首次启动某款游戏时，Steam 可能会用几分钟处理 Vulkan 着色器，您可以跳过此步骤。
+
+**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 和帧生成需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL 源码见 `FX-Steam-Launcher-1.16.0-gpl-sources.tar`。
+
+---
+
+新しい互換性設定により、グラフィックスカードのチェックを通過できる DirectX 12 と Vulkan のゲームが増えます。GPTK は ARM64 のゲームにも対応しました。
+
+- **互換性設定：** GPU について伝えられる内容のために起動を拒否するゲームがあります。**Settings → Display and Graphics → 3D → Compatibility** の 3 つの新しいスイッチは、Shader Model 6.6（M2 以降）、Feature Level 12_1（macOS 26.4 以降）、ディスクリート GPU と報告します。最初の 2 つには KosmicKrisp が必要です。Metal にはこれらの機能が一部しかないため、ゲームがクラッシュしたり、物体やエフェクトが表示されなかったりする場合は、オフにしてください。既定でオンで、すべてのゲームに適用されます。テストに使った M1 Max では Shader Model 6.6 を利用できないため、M2 以降での動作状況をお知らせください。
+- **PRAGMATA、Dragon's Dogma 2、Red Dead Redemption 2：** 最初の 2 つのゲーム用の組み込みの例外は、このスイッチに置き換わりました。Red Dead Redemption 2 の Vulkan 版は、ディスクリート GPU と報告する同じ変更を入れたテストビルドで、M1 Max でプレイできる状態まで進みました。このバージョンでは 3 つとも起動を確認していません。動作状況をお知らせください。
+- **シェーダーのコンパイル：** KosmicKrisp が Metal に渡すシェーダーが簡潔になりました。M1 Max でのテストでは、大きなシェーダーの準備が約 7% 早く終わりました。ランチャーの事前コンパイルは Steam 自身のものに譲ります。
+- **Godot 4 のゲームの照明：** KosmicKrisp とアンチエイリアスの組み合わせで黒または明るい四角が現れる原因の 1 つを修正しました。
+- **Rasterizer ordered views：** KosmicKrisp が対応しました。透明表現などに使う DirectX のゲームがあります。MSAA 使用時のピクセル単位の順序付けにはまだ対応していません。
+- **GPTK：** ARM64 のゲームでも Direct3D を使えます。BeamNG.drive の ARM64 版は DirectX 12 でレベルを読み込めますが、DirectX 11 ではまだクラッシュします。コントリビューターのテストでは、Cyberpunk 2077 が M1 Max でプレイできる状態まで進みました。以前は、対応していないメモリ機能のためにクラッシュしていました。
+- **ゲームごとのエンジン：** Steam が Linux 版の代わりに Windows 版を実行するゲームでも、選択した DXMT または GPTK が使われます。
+
+KosmicKrisp と GPTK の修正の多くは [DanielFontes](https://github.com/DanielFontes) さん、Protium、PlayPort によるものです。ありがとうございます！
+
+更新後、インストール済みゲームのシェーダーがバックグラウンドで一度だけ再コンパイルされます。ゲームの初回起動時に、Steam の Vulkan シェーダー処理が数分間表示されることがありますが、スキップできます。
+
+**動作環境：** Apple シリコン搭載 Mac、macOS 15+（KosmicKrisp とフレーム生成は macOS 26+）。Developer ID（FX GAMES FZ LLC）で署名され、Apple の公証を受けています。1.9.11 以降では **FX Steam Launcher → Check for Updates…** を選んでください。GPL および LGPL のソース：`FX-Steam-Launcher-1.16.0-gpl-sources.tar`。
+
+]]></description>
+            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.16.0/FX-Steam-Launcher-1.16.0.dmg" length="104989378" type="application/octet-stream" sparkle:edSignature="bZ5CJPdMM9wLnrSb+5OLtC0jDqqs31p6d5Xk9ca1KkYrvs2QsPotulx0m9Z7iPwu9SLxA1lfZPqPjAdGzu4uCg=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.16.0/FX.Steam.Launcher1.16.0-1.15.2.delta" sparkle:deltaFrom="1.15.2" length="2109626" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="EiDW1qJbhz4t87ID84T6TKsidcgRJdWyg9/+4IvOa49vtxBmNHBECVIsAt2eAxtiTJCOR1PIrq8ZBCSnILXQAw=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.16.0/FX.Steam.Launcher1.16.0-1.15.1.delta" sparkle:deltaFrom="1.15.1" length="2137234" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="LO+4MeViCISHq/IbBbGj/GFz2XKsZx1Noxf5R51qxFeSAtT5xVwW9ZCvs8tUL2b4Qy5hptqySU5Hici1BWzzBQ=="/>
+                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.16.0/FX.Steam.Launcher1.16.0-1.15.0.delta" sparkle:deltaFrom="1.15.0" length="2277978" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="eRlnWefKxUy5CHuuT9Oid4L/Hr+DmuZTvwFkVfXYA5sRA0UkUXqMRf5879KLNjyQIqB9aCpiCKazec1/uHNbBA=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.15.2</title>
             <pubDate>Sat, 02 Jan 2027 01:13:09 +0300</pubDate>
             <link>https://fxgl.github.io/steamac/</link>
@@ -131,96 +218,9 @@ After the update, shaders of your installed games are compiled once more in the 
                 <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.1/FX.Steam.Launcher1.15.1-1.14.0.delta" sparkle:deltaFrom="1.14.0" length="2369882" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="lZgI1YxCCMz6hQ1fGu/IGN7PWAgsGkNBnLue2/0wzOEDoEy5WsXUf6PaDi3wn/VCa1t9WARVHpWTxg+LcoifBQ=="/>
             </sparkle:deltas>
         </item>
-        <item>
-            <title>1.15.0</title>
-            <pubDate>Thu, 31 Dec 2026 23:57:07 +0300</pubDate>
-            <link>https://fxgl.github.io/steamac/</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/fxgl/steamac/releases</sparkle:fullReleaseNotesLink>
-            <sparkle:version>1.15.0</sparkle:version>
-            <sparkle:shortVersionString>1.15.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[BeamNG.drive now runs with its whole world, SteamOS no longer freezes while a game compiles shaders, and you decide whether shaders are compiled ahead of time.
-
-- **BeamNG.drive:** trees, buildings, fences and roads no longer go missing with KosmicKrisp. The game could also crash the whole of SteamOS in 1.14; now such an error closes only the game. SteamOS picks the Proton version of the game by itself, because the Linux version does not work here. Other Direct3D 12 games that let the GPU choose what to draw benefit too. Thanks to lex for a fix for the Linux version (#197).
-- **No more freezes while shaders compile:** a game that compiled shaders could stop everything else in SteamOS, for many seconds in the worst case. In our test the longest wait of another program fell from 16 s to under 0.1 s with KosmicKrisp, and from 86 s with MoltenVK.
-- **Compiling shaders ahead of time:** you can turn it off in **Settings → Shaders → Compile shaders ahead of time**, for example to save battery. It goes on where it stopped instead of starting over, and starts again after you clear a game's shaders. Shaders are now listed under the game they belong to, and the card shows how many are left. After you have played a game, SteamOS can prepare more of its shaders than before.
-- **Faster game starts:** SteamOS no longer compiles shaders of a game's Linux version that you don't use. For BeamNG.drive and Counter-Strike 2 that could take days.
-- **Missing objects:** fixed shaders that did not compile, with MoltenVK and, on M1 and M2, with KosmicKrisp. The latter was reported with Red Dead Redemption 2. Thanks to DanielFontes (#238).
-- **Graphics limits:** games that ask for more than Metal allows go on with slightly lower quality instead of closing. This was reported with BioShock Infinite and Marvel's Spider-Man.
-- **Memory:** some games recorded far too much work for the GPU at once and used tens of gigabytes. This was reported with Foundation.
-- **Games that stopped right after the start:** SteamOS now repairs the cache of translated x86 code when a game was closed at the wrong moment.
-- **“SteamOS is not responding”** no longer appears just because the window is hidden.
-
-We have not tested Red Dead Redemption 2, BioShock Infinite, Marvel's Spider-Man and Foundation ourselves: please tell us how they run.
-
-**Requirements:** Apple silicon Mac, macOS 15+ (KosmicKrisp and frame generation: macOS 26+). Signed with Developer ID (FX GAMES FZ LLC) and notarized by Apple. On 1.9.11 or later choose **FX Steam Launcher → Check for Updates…**. GPL and LGPL sources: `FX-Steam-Launcher-1.15.0-gpl-sources.tar`.
-
----
-
-В BeamNG.drive теперь виден весь мир, SteamOS больше не зависает, пока игра компилирует шейдеры, а подготовку шейдеров заранее можно отключить.
-
-- **BeamNG.drive:** на KosmicKrisp больше не пропадают деревья, здания, заборы и дороги. Кроме того, в 1.14 игра могла уронить всю SteamOS; теперь при такой ошибке закрывается только она сама. SteamOS сама выбирает для игры Proton, потому что версия для Linux здесь не работает. Это поможет и другим играм на Direct3D 12, где GPU сам решает, что рисовать. Спасибо lex за исправление для версии для Linux (#197).
-- **Нет зависаний при компиляции шейдеров:** игра, которая компилировала шейдеры, могла остановить всё остальное в SteamOS, в худшем случае на много секунд. В нашем тесте самое долгое ожидание другой программы сократилось с 16 с до менее чем 0,1 с на KosmicKrisp и с 86 с на MoltenVK.
-- **Компиляция шейдеров заранее:** её можно отключить в разделе **Настройки → Шейдеры → Компилировать шейдеры заранее**, например чтобы беречь батарею. Она продолжается с того места, где остановилась, а после очистки шейдеров игры начинается заново. Шейдеры теперь учитываются у той игры, к которой относятся, а карточка показывает, сколько осталось. После того как вы поиграли, SteamOS может подготовить больше шейдеров этой игры, чем раньше.
-- **Игры запускаются быстрее:** SteamOS больше не компилирует шейдеры версии для Linux, если вы ею не пользуетесь. Для BeamNG.drive и Counter-Strike 2 это могло занимать дни.
-- **Пропавшие объекты:** исправили шейдеры, которые не компилировались на MoltenVK, а на M1 и M2 — и на KosmicKrisp. О последнем сообщали в Red Dead Redemption 2. Спасибо DanielFontes (#238).
-- **Ограничения графики:** если игре нужно больше, чем позволяет Metal, она продолжает работать с чуть меньшим качеством, а не закрывается. Сообщали о BioShock Infinite и Marvel's Spider-Man.
-- **Память:** некоторые игры отправляли GPU слишком много работы за один раз и занимали десятки гигабайт. Сообщали о Foundation.
-- **Игры, которые закрывались сразу после запуска:** SteamOS теперь восстанавливает кеш переведённого кода x86, если игру закрыли в неудачный момент.
-- **Сообщение «SteamOS не отвечает»** больше не появляется только из-за того, что окно скрыто.
-
-Red Dead Redemption 2, BioShock Infinite, Marvel's Spider-Man и Foundation мы сами не проверяли: напишите, как они работают.
-
-**Требования:** Mac на Apple Silicon, macOS 15+ (для KosmicKrisp и генерации кадров — macOS 26+). Подписано Developer ID (FX GAMES FZ LLC) и нотаризовано Apple. В версии 1.9.11 и новее выберите **FX Steam Launcher → Проверить обновления…**. Исходники GPL- и LGPL-компонентов — в `FX-Steam-Launcher-1.15.0-gpl-sources.tar`.
-
----
-
-BeamNG.drive 现在能显示完整的世界，游戏编译着色器时 SteamOS 不再卡住，并且可以关闭着色器的提前编译。
-
-- **BeamNG.drive：** 使用 KosmicKrisp 时，树木、建筑、围栏和道路不再缺失。在 1.14 中，该游戏还可能导致整个 SteamOS 崩溃；现在出现此类错误时只会关闭游戏本身。由于 Linux 版本在这里无法运行，SteamOS 会自动为它选择 Proton。其他由 GPU 决定绘制内容的 Direct3D 12 游戏也会受益。感谢 lex 为 Linux 版本提供的修复 (#197)。
-- **编译着色器时不再卡住：** 以前，正在编译着色器的游戏可能让 SteamOS 中的其他程序全部停住，最坏时长达许多秒。在我们的测试中，其他程序的最长等待时间在 KosmicKrisp 上从 16 秒降至 0.1 秒以内，在 MoltenVK 上则是从 86 秒降下来的。
-- **提前编译着色器：** 可在 **设置 → 着色器 → 提前编译着色器** 中关闭，例如为了节省电量。中断后会从停下的地方继续，清除某个游戏的着色器后会重新开始。着色器现在归入其所属的游戏，提示卡会显示剩余数量。玩过某个游戏后，SteamOS 能为它准备比以前更多的着色器。
-- **游戏启动更快：** SteamOS 不再编译您未使用的 Linux 版本的着色器。对于 BeamNG.drive 和 Counter-Strike 2，这可能需要数天。
-- **物体缺失：** 修复了在 MoltenVK 上无法编译的着色器，以及在 M1 和 M2 上使用 KosmicKrisp 时无法编译的着色器。后者的报告来自 Red Dead Redemption 2。感谢 DanielFontes (#238)。
-- **图形限制：** 游戏的需求超出 Metal 的限制时，会以略低的画质继续运行，而不是关闭。报告来自 BioShock Infinite 和 Marvel's Spider-Man。
-- **内存：** 部分游戏一次向 GPU 提交过多工作，会占用数十 GB 内存。报告来自 Foundation。
-- **启动后立即退出的游戏：** 如果游戏在不恰当的时刻被关闭，SteamOS 现在会修复已转译 x86 代码的缓存。
-- **“SteamOS 没有响应”** 不再仅仅因为窗口被隐藏而出现。
-
-我们尚未亲自测试 Red Dead Redemption 2、BioShock Infinite、Marvel's Spider-Man 和 Foundation，欢迎告诉我们它们的运行情况。
-
-**系统要求：** Apple 芯片 Mac，macOS 15+（KosmicKrisp 和帧生成需要 macOS 26+）。使用 Developer ID（FX GAMES FZ LLC）签名并经 Apple 公证。使用 1.9.11 或更高版本时，可选择 **FX Steam Launcher → 检查更新…**。GPL 和 LGPL 源码见 `FX-Steam-Launcher-1.15.0-gpl-sources.tar`。
-
----
-
-BeamNG.drive の世界がすべて表示されるようになり、ゲームがシェーダーをコンパイルしている間も SteamOS が固まらなくなりました。シェーダーの事前コンパイルはオフにできます。
-
-- **BeamNG.drive：** KosmicKrisp で木、建物、フェンス、道路が消えなくなりました。1.14 ではこのゲームが SteamOS 全体をクラッシュさせることもありましたが、今後はゲームだけが終了します。Linux 版はここでは動作しないため、SteamOS が自動的に Proton を選びます。描画内容を GPU が決めるほかの Direct3D 12 ゲームにも効果があります。Linux 版の修正を提供してくださった lex さんに感謝します (#197)。
-- **シェーダーのコンパイル中に固まらない：** これまでは、シェーダーをコンパイルしているゲームが SteamOS のほかのプログラムをすべて止め、長いときは何秒も続くことがありました。テストでは、ほかのプログラムの最長の待ち時間が、KosmicKrisp では 16 秒から 0.1 秒未満に、MoltenVK でも 86 秒から大きく短縮されました。
-- **シェーダーの事前コンパイル：** **Settings → Shaders → Compile shaders ahead of time** でオフにできます。バッテリーを節約したいときなどに便利です。中断したところから再開し、ゲームのシェーダーを削除すると最初からやり直します。シェーダーはそれを使うゲームごとに表示され、カードには残りの数が表示されます。一度プレイしたゲームでは、これまでより多くのシェーダーを準備できます。
-- **ゲームの起動が速く：** 使っていない Linux 版のシェーダーを SteamOS がコンパイルしなくなりました。BeamNG.drive や Counter-Strike 2 では何日もかかることがありました。
-- **表示されない物体：** MoltenVK でコンパイルできなかったシェーダーと、M1・M2 の KosmicKrisp でコンパイルできなかったシェーダーを修正しました。後者は Red Dead Redemption 2 で報告されたものです。DanielFontes さんに感謝します (#238)。
-- **グラフィックスの上限：** Metal の上限を超える要求をしたゲームは、終了せずに、わずかに低い画質で動作を続けます。BioShock Infinite と Marvel's Spider-Man で報告されています。
-- **メモリ：** 一部のゲームが一度に大量の処理を GPU に渡し、数十 GB を使っていました。Foundation で報告されています。
-- **起動直後に終了するゲーム：** ゲームが悪いタイミングで終了した場合、変換済み x86 コードのキャッシュを SteamOS が修復するようになりました。
-- **「SteamOS が応答していません」という表示**が、ウインドウを隠しただけでは出なくなりました。
-
-Red Dead Redemption 2、BioShock Infinite、Marvel's Spider-Man、Foundation は、私たち自身では確認していません。動作の様子をお知らせください。
-
-**動作環境：** Apple シリコン搭載 Mac、macOS 15+（KosmicKrisp とフレーム生成は macOS 26+）。Developer ID（FX GAMES FZ LLC）で署名され、Apple の公証を受けています。1.9.11 以降では **FX Steam Launcher → Check for Updates…** を選んでください。GPL および LGPL のソース：`FX-Steam-Launcher-1.15.0-gpl-sources.tar`。
-
-]]></description>
-            <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.0/FX-Steam-Launcher-1.15.0.dmg" length="103252960" type="application/octet-stream" sparkle:edSignature="XpLEPxflaaEqyP2IsZSQBO3Kokq9gkWNhxBVW5nhTPe+vwEmOknZtHUsLG2KQeiTeMq6oafxoCIEneAqmE55CQ=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.0/FX.Steam.Launcher1.15.0-1.14.1.delta" sparkle:deltaFrom="1.14.1" length="2309482" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Ao/5R1+hd5OqI1YSKIHaJSs9WLIodtiNTQXgYnxe5seR3xlOEIUnXf4uvOaDhlf+AjcyjRX6p2mfm8SmRiQXDw=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.0/FX.Steam.Launcher1.15.0-1.14.0.delta" sparkle:deltaFrom="1.14.0" length="2353478" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="hhc2VW5ht3KvPYok3qj1UBD69TizyhHzZtZrUhhOinebDSznGNaMpi0OcnxtOBBv4J+5ZDreRq3L0dUhtuGBAg=="/>
-                <enclosure url="https://github.com/fxgl/steamac/releases/download/v1.15.0/FX.Steam.Launcher1.15.0-1.12.1.delta" sparkle:deltaFrom="1.12.1" length="4499358" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Z+h5p/6z5asADQadxPiTYN41blGeveTw9qZaTpy8GO05sj8RDw9Phb4T4Ga7oWJSsHgRledwsUwk031udE4pCQ=="/>
-            </sparkle:deltas>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: S2Ssjy/CHUtCZBBscK7UPONDuQeV6xDc5LAneIpF4DOqKVmFMYiVH0XpDUx3llq5e1sSVrmM74bmmMkQqq/TAw==
-length: 31821
+edSignature: Jdh61RzHka6/bjkHqpMlWMSa18OjL8VL/aWdj+wWtEaUwEWGlVMrtS/qbWkllX2KNZnHcpSrSZM4BVrtg58ABw==
+length: 31817
 -->
