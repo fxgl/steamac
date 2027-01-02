@@ -1,0 +1,204 @@
+--- a/src/virtio/neptune/meson.build
++++ b/src/virtio/neptune/meson.build
+@@ -29,4 +29,5 @@
+   'npt_overrides_d3d12_device.c',
+   'npt_overrides_d3d12_fence.c',
++  'npt_overrides_d3d12_library.c',
+   'npt_overrides_d3d12_list.c',
+   'npt_overrides_d3d12_queue.c',
+--- a/src/virtio/neptune/npt_com.c
++++ b/src/virtio/neptune/npt_com.c
+@@ -1115,4 +1115,5 @@
+    npt_overrides_d3d12_resource_init();
+    npt_overrides_d3d12_fence_init();
++   npt_overrides_d3d12_library_init();
+    npt_overrides_d3d12_queue_init();
+    npt_overrides_d3d12_list_init();
+--- a/src/virtio/neptune/npt_overrides.h
++++ b/src/virtio/neptune/npt_overrides.h
+@@ -27,4 +27,5 @@
+ void npt_overrides_d3d12_resource_init(void);
+ void npt_overrides_d3d12_fence_init(void);
++void npt_overrides_d3d12_library_init(void);
+ void npt_overrides_d3d12_queue_init(void);
+ void npt_overrides_d3d12_list_init(void);
+--- /dev/null
++++ b/src/virtio/neptune/npt_overrides_d3d12_library.c
+@@ -0,0 +1,177 @@
++/* SPDX-License-Identifier: MIT
++ *
++ * StorePipeline is already fire-and-forget. Its host handle lookup waits
++ * for the pending PSO, however, blocking the next synchronous cache miss.
++ * Let independent names pass a bounded FIFO of stores on this library.
++ */
++#include <stdlib.h>
++#include <string.h>
++#include "npt_com.h"
++#include "npt_device.h"
++#include "npt_dispatch.h"
++#include "npt_overrides.h"
++#include "neptune-protocol/npt_protocol_client_id3d12pipelinelibrary.h"
++#include "neptune-protocol/npt_protocol_defs.h"
++
++enum { LIBRARY_BATCH = 8, LIBRARY_NAME = 64 };
++
++struct library_store {
++   WCHAR name[LIBRARY_NAME];
++   ID3D12PipelineState *pso;
++};
++
++struct library_aux {
++   mtx_t lock;
++   struct npt_device *dev;
++   unsigned count;
++   struct library_store stores[LIBRARY_BATCH];
++};
++
++static void
++library_destroy(void *data)
++{
++   struct library_aux *a = data;
++   /* Device teardown can force-destroy leaked wrappers in any order. */
++   if (!npt_device_is_shutting_down(a->dev)) {
++      for (unsigned i = 0; i < a->count; i++)
++         npt_com_default_release(a->stores[i].pso);
++   }
++   mtx_destroy(&a->lock);
++   free(a);
++}
++
++static void
++library_init(struct npt_com_base *com, struct npt_device *dev, uint64_t id)
++{
++   struct library_aux *a = com->aux;
++   /* Another thread may drain the FIFO. Only the single-ring transport
++    * orders its stores after the original thread's PSO creation. */
++   if (dev->multi_ring_enabled || mtx_init(&a->lock, mtx_plain) != thrd_success) {
++      free(a);
++      com->aux = NULL;
++      return;
++   }
++   a->dev = dev;
++   com->aux_destroy = library_destroy;
++}
++
++static void
++library_flush(void *self, struct library_aux *a)
++{
++   for (unsigned i = 0; i < a->count; i++) {
++      struct library_store *s = &a->stores[i];
++      npt_id3d12pipelinelibrary_default_StorePipeline(self, s->name, s->pso);
++      npt_com_default_release(s->pso);
++   }
++   a->count = 0;
++}
++
++static HRESULT NPT_STDMETHODCALLTYPE
++library_store(void *self, const WCHAR *name, ID3D12PipelineState *pso)
++{
++   struct library_aux *a = ((struct npt_com_base *)self)->aux;
++   if (!a)
++      return npt_id3d12pipelinelibrary_default_StorePipeline(self, name, pso);
++   unsigned n = 0;
++   if (name)
++      while (n < LIBRARY_NAME && name[n])
++         n++;
++   mtx_lock(&a->lock);
++   HRESULT hr = 0;
++   if (!n || !pso || n == LIBRARY_NAME) {
++      library_flush(self, a);
++      hr = npt_id3d12pipelinelibrary_default_StorePipeline(self, name, pso);
++   } else {
++      struct library_store *s = &a->stores[a->count++];
++      memcpy(s->name, name, (n + 1) * sizeof(*name));
++      npt_com_default_addref(pso);
++      s->pso = pso;
++      if (a->count == LIBRARY_BATCH)
++         library_flush(self, a);
++   }
++   mtx_unlock(&a->lock);
++   return hr;
++}
++
++/* NULL means the entire library is observable. A name comparison must
++ * include the terminator so prefixes do not alias. */
++static void
++library_before(void *self, const WCHAR *name)
++{
++   struct library_aux *a = ((struct npt_com_base *)self)->aux;
++   if (!a)
++      return;
++   mtx_lock(&a->lock);
++   for (unsigned i = 0; i < a->count; i++) {
++      unsigned j = 0;
++      const WCHAR *saved = a->stores[i].name;
++      while (name && saved[j] && saved[j] == name[j])
++         j++;
++      if (!name || saved[j] == name[j]) {
++         library_flush(self, a);
++         break;
++      }
++   }
++   mtx_unlock(&a->lock);
++}
++
++static HRESULT NPT_STDMETHODCALLTYPE
++library_graphics(void *self, const WCHAR *name, const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc,
++                 const IID *iid, void **out)
++{
++   library_before(self, name);
++   return npt_id3d12pipelinelibrary_default_LoadGraphicsPipeline(self, name, desc, iid, out);
++}
++
++static HRESULT NPT_STDMETHODCALLTYPE
++library_compute(void *self, const WCHAR *name, const D3D12_COMPUTE_PIPELINE_STATE_DESC *desc,
++                const IID *iid, void **out)
++{
++   library_before(self, name);
++   return npt_id3d12pipelinelibrary_default_LoadComputePipeline(self, name, desc, iid, out);
++}
++
++static HRESULT NPT_STDMETHODCALLTYPE
++library_stream(void *self, const WCHAR *name, const D3D12_PIPELINE_STATE_STREAM_DESC *desc,
++               const IID *iid, void **out)
++{
++   library_before(self, name);
++   return npt_id3d12pipelinelibrary1_default_LoadPipeline(self, name, desc, iid, out);
++}
++
++static SIZE_T NPT_STDMETHODCALLTYPE
++library_size(void *self)
++{
++   library_before(self, NULL);
++   return npt_id3d12pipelinelibrary_default_GetSerializedSize(self);
++}
++
++static HRESULT NPT_STDMETHODCALLTYPE
++library_serialize(void *self, void *data, SIZE_T length)
++{
++   library_before(self, NULL);
++   return npt_id3d12pipelinelibrary_default_Serialize(self, data, length);
++}
++
++static ULONG NPT_STDMETHODCALLTYPE
++library_release(void *self)
++{
++   library_before(self, NULL);
++   return npt_com_default_release(self);
++}
++
++void
++npt_overrides_d3d12_library_init(void)
++{
++   static const GUID *const tiers[] = {
++      &NPT_IID_ID3D12PipelineLibrary, &NPT_IID_ID3D12PipelineLibrary1, NULL,
++   };
++   NPT_REGISTER_OVERRIDE(id3d12pipelinelibrary, StorePipeline, library_store);
++   NPT_REGISTER_OVERRIDE(id3d12pipelinelibrary, LoadGraphicsPipeline, library_graphics);
++   NPT_REGISTER_OVERRIDE(id3d12pipelinelibrary, LoadComputePipeline, library_compute);
++   NPT_REGISTER_OVERRIDE(id3d12pipelinelibrary1, LoadPipeline, library_stream);
++   NPT_REGISTER_OVERRIDE(id3d12pipelinelibrary, GetSerializedSize, library_size);
++   NPT_REGISTER_OVERRIDE(id3d12pipelinelibrary, Serialize, library_serialize);
++   NPT_REGISTER_OVERRIDE(id3d12pipelinelibrary, Release, library_release);
++   npt_com_register_family(tiers, sizeof(struct library_aux), library_init);
++}
