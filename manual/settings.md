@@ -191,7 +191,9 @@ automatically. This also applies with `--no-memory-reclaim`.
 
 After an update of the launcher, shaders of installed games are compiled again in the background,
 those of the games played last first. A game started before that is finished has its own compiled
-while it loads.
+while it loads. Background Vulkan pre-compilation pauses during detected Metal use.
+Selecting DXMT or GPTK alone does not affect idle preparation.
+The game can still compile its own shaders.
 
 **When the Mac's own disk runs full, SteamOS gets write errors**, and saves or downloads can be lost.
 The launcher shows a card when less than 5 GB are left on the disk that holds SteamOS, and again when
