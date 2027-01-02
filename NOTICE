@@ -74,6 +74,7 @@ LLVM 15.0.7, linked statically into libwmtr_host.dylib by airconv.
 MIT (LICENSES/MIT.txt) - KosmicKrisp patch adaptations in host/kosmickrisp/patches/:
   0164: Ethan Hurst and Protium contributors, https://github.com/0xLeathery/protium (v0.7.5-beta.4)
   0165, 0166: Ethan Hurst and Protium contributors, https://github.com/0xLeathery/protium (v0.7.5-beta.4)
+  0173: Alexander Theissen and contributors, https://github.com/athei/mesa (c1257b02)
   0174, 0178: The Playport authors, https://github.com/playportdev/playport (db3d0a6ac, patches/mesa)
 
 Not covered by any license of this project:

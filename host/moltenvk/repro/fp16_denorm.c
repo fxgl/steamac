@@ -45,12 +45,12 @@ int main(int argc, char **argv)
 	VkPhysicalDeviceProperties2 props = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &fc };
 	vkGetPhysicalDeviceProperties2(pd, &props);
 	if (!fc.shaderDenormPreserveFloat16 ||
-	    fc.denormBehaviorIndependence != VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_32_BIT_ONLY) {
-		fprintf(stderr, "FAIL %s: shaderDenormPreserveFloat16=%u, denormBehaviorIndependence=%d (want true, 32_BIT_ONLY)\n",
+	    (fc.denormBehaviorIndependence != VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_32_BIT_ONLY && fc.denormBehaviorIndependence != VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL)) {
+		fprintf(stderr, "FAIL %s: shaderDenormPreserveFloat16=%u, denormBehaviorIndependence=%d (want true, 32_BIT_ONLY or ALL)\n",
 		        props.properties.deviceName, fc.shaderDenormPreserveFloat16, fc.denormBehaviorIndependence);
 		return 1;
 	}
-	printf("OK %s: shaderDenormPreserveFloat16=true, denormBehaviorIndependence=32_BIT_ONLY\n", props.properties.deviceName);
+	printf("OK %s: shaderDenormPreserveFloat16=true, denormBehaviorIndependence=%s\n", props.properties.deviceName, fc.denormBehaviorIndependence == VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL ? "ALL" : "32_BIT_ONLY");
 
 	VkPhysicalDeviceShaderFloat16Int8Features fp16 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES,
 		.shaderFloat16 = VK_TRUE };
