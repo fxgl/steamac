@@ -670,6 +670,7 @@ Patch notes in application order (upstream MRs as of 2026-10-06):
   0165       The compute select workaround (KK_WORKAROUND_10) is off on Apple9 and later, as in Mesa main. From Protium.
   0166       MSL temporaries and registers are declared where they are used, not at the top of the function: large
              compute shaders took the Metal compiler gigabytes. From Protium. REPRO_CASE=shader-lanes.
+  0168       Split deeply nested MSL control flow.
   0169       A small library whose compile the compiler service interrupted is compiled once more.
   0171       A fragment loop marked Unroll is unrolled only while the result stays below 8192 instructions.
   0174       Sampling an undefined image (OpUndef in dead code) gives an undefined result instead of taking the
