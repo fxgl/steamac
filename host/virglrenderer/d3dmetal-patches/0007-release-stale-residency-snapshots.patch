@@ -1,0 +1,86 @@
+Subject: [PATCH] metal: release stale residency snapshots before enumerating weak resources
+SPDX-License-Identifier: MIT
+
+The old snapshot held every member alive while allObjects built its
+replacement. Each refresh could therefore retain retired buffers again.
+Drop the cache reference first, outside the tracking mutex, and recheck
+for a snapshot published during destruction. A command buffer still owns
+its own reference through completion.
+
+Drain the temporary array locally so an outer autorelease pool cannot
+extend its lifetime across refreshes. An idle worker still needs another
+encoder to refresh, and overlapping command pins can carry entries forward.
+
+diff --git a/src/dmn_share_metal.mm b/src/dmn_share_metal.mm
+index 5c7d82d..77692b0 100644
+--- a/src/dmn_share_metal.mm
++++ b/src/dmn_share_metal.mm
+@@ -1587,9 +1587,9 @@ id swz_dev_newheap(id self, SEL _cmd, MTLHeapDescriptor* desc) {
+ std::atomic<uint64_t> g_next_tick_ns{0};
+ const uint64_t kTickNs = 100ull * 1000 * 1000;
+
+-/* Strong snapshot of g_sub_resources. Rebuilt when the tracked set grows
+- * (g_sub_gen) or after kSubSnapshotMaxAgeNs, so a resource the guest freed
+- * stays pinned for at most that long past the buffers that used it. */
++/* Strong snapshot of g_sub_resources. The next encoder refreshes it after
++ * a new registration or kSubSnapshotMaxAgeNs. An outstanding command can
++ * keep an otherwise retired resource visible to that refresh. */
+ struct DmnSubSnapshot {
+     std::atomic<int> refs;
+     NSArray*   arr;
+@@ -1883,18 +1883,40 @@ void sub_resource_track(id res, bool sparse) {
+ /* Current per-command-buffer snapshot, +1, or nil when that list is empty.
+  * Also where the residency-set sweep runs. */
+ DmnSubSnapshot* sub_snapshot_acquire(uint64_t now) {
+-    std::lock_guard<std::mutex> lk(g_sub_lock);
++    std::unique_lock<std::mutex> lk(g_sub_lock);
+     g_next_tick_ns.store(now + kTickNs, std::memory_order_release);
+     residency_sweep_locked(now);
++    while (g_sub_snap) {
++        // A concurrent encoder may have built this snapshot after our clock read.
++        if (g_sub_snap->gen == g_sub_gen &&
++            (now < g_sub_snap->built_ns ||
++             now - g_sub_snap->built_ns < kSubSnapshotMaxAgeNs)) {
++            g_sub_snap->refs.fetch_add(1, std::memory_order_relaxed);
++            return g_sub_snap;
++        }
++
++        // Drop only the cache's reference before enumerating the weak table.
++        // Otherwise each snapshot recaptures the last one's retired resources.
++        // Release outside the lock and recheck in case destruction re-enters
++        // tracking or another encoder publishes a replacement.
++        DmnSubSnapshot* stale = g_sub_snap;
++        g_sub_snap = nullptr;
++        lk.unlock();
++        sub_snapshot_release(stale);
++        lk.lock();
++    }
+     if (!g_sub_resources || g_sub_resources.count == 0)
+         return nil;
+-    if (g_sub_snap && g_sub_snap->gen == g_sub_gen &&
+-        now - g_sub_snap->built_ns < kSubSnapshotMaxAgeNs) {
+-        g_sub_snap->refs.fetch_add(1, std::memory_order_relaxed);
+-        return g_sub_snap;
+-    }
+
+-    NSArray* arr = [[g_sub_resources allObjects] retain];
++    // Do not let a long-lived thread pool keep the old array alive.
++    NSArray* arr;
++    @autoreleasepool {
++        arr = [[g_sub_resources allObjects] retain];
++    }
++    if (!arr.count) {
++        [arr release];
++        return nil;
++    }
+     DmnSubSnapshot* snap = new DmnSubSnapshot;
+     snap->refs.store(2, std::memory_order_relaxed); /* cache + caller */
+     snap->arr = arr;
+@@ -1903,7 +1925,6 @@ void sub_resource_track(id res, bool sparse) {
+     [arr getObjects:snap->ptrs range:NSMakeRange(0, snap->n)];
+     snap->gen = g_sub_gen;
+     snap->built_ns = now;
+-    sub_snapshot_release(g_sub_snap);
+     g_sub_snap = snap;
+     return snap;
+ }
