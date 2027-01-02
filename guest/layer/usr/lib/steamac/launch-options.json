@@ -1,9 +1,8 @@
 {
   "782330": {
     "game": "DOOM Eternal",
-    "env": "VN_PERF=no_async_present,no_async_set_alloc",
     "command": "bash -c 'exec \"${@/launcher\\/idTechLauncher.exe/DOOMEternalx64vk.exe}\"' -- %command%",
-    "reason": "The id launcher refuses the GPU, so the game is started without it (its mod options are not available). The game takes more samplers from a descriptor pool than it asked for: without no_async_set_alloc it ends with VK_ERROR_OUT_OF_POOL_MEMORY after the intro.",
-    "tested": "#172, #193: main menu on an M4 Pro with KosmicKrisp and Proton 11 ARM64"
+    "reason": "The id launcher refuses the GPU, so the game is started without it (its mod options are not available).",
+    "tested": "#172, #193: main menu on an M4 Pro with KosmicKrisp and Proton 11 ARM64, then also with VN_PERF=no_async_present,no_async_set_alloc; guest/mesa 0004, 0005 and 0013 fix what those avoided"
   }
 }

@@ -20,6 +20,7 @@
 #   0010 Venus: VK_EXT_device_generated_commands (D3D12 ExecuteIndirect that changes root constants).
 #        The protocol for it is generated from host/virglrenderer/patches/venus-protocol-dgc.diff,
 #        the same file the host side is built with.
+#   0013 Venus: an allocation past the descriptor counts of a pool is decided by the host driver.
 #   aarch64 (native: Steam, Proton ARM64EC/WoW64 unix side, gamescope, zink)
 #   x86_64 + i386 (FEX-emulated x86 apps; installed into the fex-mesa pressure-vessel provider),
 #   plus the x86_64 fault reporter for emulated games (/usr/lib/steamac/x86_64/fault-report.so)

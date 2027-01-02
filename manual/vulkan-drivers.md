@@ -38,11 +38,11 @@ shader caches. A pipeline the host driver cannot build is a placeholder in virgl
 and dispatches are dropped, the driver never sees `VK_NULL_HANDLE`.
 
 **DOOM Eternal (782330) on KosmicKrisp.** Use Proton Stable. The game gets the launch options below by
-default: they bypass the id launcher’s GPU check and let the host allocate descriptor sets. If you have set
+default: they bypass the id launcher’s GPU check. If you have set
 your own in **Properties → General → Launch Options** in Steam, they stay as they are; add this line there.
 
 ```sh
-VN_PERF=no_async_present,no_async_set_alloc bash -c 'exec "${@/launcher\/idTechLauncher.exe/DOOMEternalx64vk.exe}"' -- %command%
+bash -c 'exec "${@/launcher\/idTechLauncher.exe/DOOMEternalx64vk.exe}"' -- %command%
 ```
 
 This skips the launcher’s mod options. Textures may render incorrectly. Clear the launch options in Steam

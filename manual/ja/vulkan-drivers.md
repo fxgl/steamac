@@ -37,10 +37,10 @@ Metal の初期化前にのみ行われます。後から書き込めなくな�
 シェーダーキャッシュを再構築します。ホストのドライバーが構築できないパイプラインは virglrenderer ではプレースホルダーになります。その描画と
 ディスパッチは破棄され、ドライバーが `VK_NULL_HANDLE` を受け取ることはありません。
 
-**KosmicKrisp で DOOM Eternal（782330）を起動する場合。** Proton Stable を使ってください。このゲームには既定で次の起動オプションが設定されます。id ランチャーの GPU チェックをスキップし、ホストのドライバーがディスクリプターセットを割り当てます。Steam の**プロパティ → 一般 → 起動オプション**で自分の設定をしている場合は変更されないため、この 1 行をそこに追加してください。
+**KosmicKrisp で DOOM Eternal（782330）を起動する場合。** Proton Stable を使ってください。このゲームには既定で次の起動オプションが設定されます。id ランチャーの GPU チェックをスキップします。Steam の**プロパティ → 一般 → 起動オプション**で自分の設定をしている場合は変更されないため、この 1 行をそこに追加してください。
 
 ```sh
-VN_PERF=no_async_present,no_async_set_alloc bash -c 'exec "${@/launcher\/idTechLauncher.exe/DOOMEternalx64vk.exe}"' -- %command%
+bash -c 'exec "${@/launcher\/idTechLauncher.exe/DOOMEternalx64vk.exe}"' -- %command%
 ```
 
 ランチャーの MOD 設定は使えません。テクスチャが正しく表示されない場合があります。既定値を無効にするには、Steam で起動オプションを空にしてください。

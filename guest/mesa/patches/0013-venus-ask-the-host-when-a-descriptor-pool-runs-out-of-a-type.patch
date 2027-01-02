@@ -1,0 +1,135 @@
+From: steamac <steamac@local>
+Subject: [PATCH] venus: ask the host when a descriptor pool runs out of a type (#172)
+
+Venus allocates descriptor sets asynchronously and counts the descriptors of
+each type itself. When a type ran out it failed the allocation with
+VK_ERROR_OUT_OF_POOL_MEMORY without asking the host. The spec allows that,
+but since maintenance1 it also lets such an allocation succeed, and drivers
+that only count the memory of a pool (KosmicKrisp too) let it. Applications
+written against them do not handle the error: DOOM Eternal takes four more
+samplers from a pool whose 16 are in use and ended after the intro.
+VN_PERF=no_async_set_alloc avoided it, at the price of a round trip for every
+allocation of every pool.
+
+Send only the allocation the sizes do not cover synchronously and return what
+the host says. When it succeeds, the pool is synchronous until it is reset:
+the memory the sizes promise to other types may be gone. When it fails,
+nothing was taken and the pool stays asynchronous. maxSets is still enforced
+here, as by other drivers.
+
+An application that got the error once and still allocates copes with it, and
+from then on the sizes are the limit again. DXVK takes a pool of 1024 sets,
+fills it until it fails and resets it, about 30 times a second in Death's
+Door. Without this the rest of every pool was a round trip a set (1 to 80 us);
+with it the host refuses the game once instead of 3380 times in two minutes.
+
+Test: scripts/test/venus-descriptor-pool.c
+
+--- a/src/virtio/vulkan/vn_descriptor_set.c
++++ b/src/virtio/vulkan/vn_descriptor_set.c
+@@ -623,6 +623,9 @@
+    if (variable_info && !variable_info->descriptorSetCount)
+       variable_info = NULL;
+ 
++   /* The sets before this one are covered by the pool sizes. */
++   uint32_t covered_count = pAllocateInfo->descriptorSetCount;
++
+    uint32_t i = 0;
+    for (; i < pAllocateInfo->descriptorSetCount; i++) {
+       struct vn_descriptor_set_layout *layout =
+@@ -675,17 +678,33 @@
+       }
+ 
+       if (pool->current_state != VN_ASYNC_SET_ALLOC_NONE &&
++          i < covered_count &&
+           !vn_descriptor_pool_alloc_descriptors(
+              pool, layout, last_binding_descriptor_count)) {
+-         result = VK_ERROR_OUT_OF_POOL_MEMORY;
+-         goto fail;
++         /* When the pool has the sets but not the descriptors of some type,
++          * the spec lets the allocation succeed, and drivers that only count
++          * the memory of the pool do let it: applications rely on that. Only
++          * the renderer knows, so ask it instead of failing here.
++          *
++          * An application that got the error before and still allocates copes
++          * with it. Such applications (DXVK) fill every pool until it fails,
++          * and asking would make the rest of each pool synchronous.
++          */
++         if (pAllocateInfo->descriptorSetCount - i >
++                pool->max.set_count - pool->used.set_count ||
++             p_atomic_read(&dev->descriptor_pool_error_seen)) {
++            result = VK_ERROR_OUT_OF_POOL_MEMORY;
++            goto fail;
++         }
++         covered_count = i;
+       }
+ 
+       struct vn_descriptor_set *set =
+          vk_zalloc(alloc, sizeof(*set), VN_DEFAULT_ALIGN,
+                    VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+       if (!set) {
+-         if (pool->current_state != VN_ASYNC_SET_ALLOC_NONE) {
++         if (pool->current_state != VN_ASYNC_SET_ALLOC_NONE &&
++             i < covered_count) {
+             vn_descriptor_pool_free_descriptors(
+                pool, layout, last_binding_descriptor_count);
+          }
+@@ -717,7 +736,8 @@
+       pDescriptorSets[i] = vn_descriptor_set_to_handle(set);
+    }
+ 
+-   if (pool->current_state != VN_ASYNC_SET_ALLOC_NONE) {
++   const bool covered = covered_count == pAllocateInfo->descriptorSetCount;
++   if (pool->current_state != VN_ASYNC_SET_ALLOC_NONE && covered) {
+       vn_async_vkAllocateDescriptorSets(dev->primary_ring, device,
+                                         pAllocateInfo, pDescriptorSets);
+    } else {
+@@ -725,16 +745,33 @@
+          dev->primary_ring, device, pAllocateInfo, pDescriptorSets);
+       if (result != VK_SUCCESS)
+          goto fail;
++
++      /* These sets took memory the sizes promise to others, so from now on
++       * the sizes guarantee nothing until the pool is reset. A refusal takes
++       * nothing, and the pool stays asynchronous.
++       */
++      if (!covered) {
++         pool->current_state = VN_ASYNC_SET_ALLOC_NONE;
++         if (pool->last_layout != VK_NULL_HANDLE) {
++            vn_descriptor_set_layout_unref(dev, pool->last_layout);
++            pool->last_layout = VK_NULL_HANDLE;
++         }
++      }
+    }
+ 
+    return VK_SUCCESS;
+ 
+ fail:
++   if (result == VK_ERROR_OUT_OF_POOL_MEMORY ||
++       result == VK_ERROR_FRAGMENTED_POOL)
++      p_atomic_set(&dev->descriptor_pool_error_seen, true);
++
+    for (uint32_t j = 0; j < i; j++) {
+       struct vn_descriptor_set *set =
+          vn_descriptor_set_from_handle(pDescriptorSets[j]);
+ 
+-      if (pool->current_state != VN_ASYNC_SET_ALLOC_NONE) {
++      if (pool->current_state != VN_ASYNC_SET_ALLOC_NONE &&
++          j < covered_count) {
+          vn_descriptor_pool_free_descriptors(
+             pool, set->layout, set->last_binding_descriptor_count);
+       }
+--- a/src/virtio/vulkan/vn_device.h
++++ b/src/virtio/vulkan/vn_device.h
+@@ -42,6 +42,11 @@
+    struct vn_queue *queues;
+    uint32_t queue_count;
+ 
++   /* The application got an out-of-pool-memory error from this device; see
++    * vn_AllocateDescriptorSets.
++    */
++   bool descriptor_pool_error_seen;
++
+    struct vn_buffer_reqs_cache buffer_reqs_cache;
+    struct vn_image_reqs_cache image_reqs_cache;
+ 
