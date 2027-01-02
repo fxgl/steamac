@@ -339,6 +339,10 @@ On Steam start, `steam-title-defaults` puts the profile's launch words in front 
 a later user edit in Steam wins; replacing or removing steamac-owned words does not accumulate
 old assignments, and removal restores the previous launch options.
 
+A few games come with default launch options, for example
+[DOOM Eternal](vulkan-drivers.md). They apply only if you have set none in Steam. To turn them off, clear
+the game's launch options in Steam.
+
 ### Mac compatibility badge
 
 A game's page in **Settings → My Games** shows a badge next to its name: **Runs well** (green),

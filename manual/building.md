@@ -161,6 +161,9 @@ variables `steam-launch-wrapper` sets over the game's environment, launch option
 title's Steam launch options (`%command%`). An existing value is only prefixed, never replaced, a value
 without `%command%` is left alone, and an edit made in Steam after ours wins (marker
 `~/.config/steamac/title-defaults.json`, which also keeps the previous value).
+A game without launch options gets its entry of `/usr/lib/steamac/launch-options.json`, the one place for
+defaults of single games. Each entry has `game`, `env`, `command`, `reason` and `tested`; profile words win
+over the same names in `env`. Tests: `scripts/test/steam-title-defaults.py`.
 
 SteamOS takes the Mac's time zone and 12/24-hour clock format (Settings → Launcher
 **Use the Mac's time zone and clock format**, on by default, applies on the next start).

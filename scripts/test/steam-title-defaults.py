@@ -20,6 +20,9 @@ loader.exec_module(titles)
 GAME = "570"
 KEY = (*titles.VDF_PATH, GAME, "LaunchOptions")
 WORDS = "PROTON_LOG=1 DXVK_HUD=fps"
+SHIPPED = path.with_name("launch-options.json")
+DEFAULT = {"env": "VN_PERF=a,b DXVK_HUD=0", "command": "bash -c 'exec \"${@/a\\/b.exe/c.exe}\"' -- %command%"}
+DEFAULT_OPTIONS = DEFAULT["env"] + " " + DEFAULT["command"]
 
 
 class TitleDefaultsTests(unittest.TestCase):
@@ -29,7 +32,9 @@ class TitleDefaultsTests(unittest.TestCase):
         self.home = Path(self.temp.name)
         self.config = self.home / ".local/share/Steam/userdata/123/config/localconfig.vdf"
         self.marker = self.home / ".config/steamac/title-defaults.json"
-        self.env = dict(os.environ, HOME=str(self.home), XDG_RUNTIME_DIR=str(self.home / "runtime"))
+        self.env = dict(os.environ, HOME=str(self.home), XDG_RUNTIME_DIR=str(self.home / "runtime"),
+                        STEAMAC_LAUNCH_OPTIONS=str(self.home / "launch-options.json"))
+        self.defaults({})
         self.set_options(None)
 
     def set_options(self, value):
@@ -84,10 +89,74 @@ class TitleDefaultsTests(unittest.TestCase):
                 self.run_script()
                 self.assertEqual(self.options(), expected)
 
-    def test_no_builtin_entries(self):
+    def defaults(self, games):
+        (self.home / "launch-options.json").write_text(json.dumps(games))
+
+    def test_shipped_defaults_are_valid(self):
+        shipped = json.loads(SHIPPED.read_text())
+        self.assertEqual(list(shipped), sorted(shipped, key=int))
+        for appid, entry in shipped.items():
+            with self.subTest(appid=appid):
+                self.assertLessEqual(set(entry), {"game", "env", "command", "reason", "tested"})
+                self.assertTrue(entry["game"] and entry["reason"] and entry["tested"])
+                self.assertTrue(entry.get("env") or entry.get("command"))
+                titles.env_words(entry.get("env", ""))
+                command = entry.get("command", "%command%")
+                self.assertEqual(command.count("%command%"), 1)
+                subprocess.run(["bash", "-n", "-c", command.replace("%command%", "'a b' c")], check=True)
+
+    def test_default_applies_only_without_own_options(self):
+        self.defaults({GAME: DEFAULT})
+        for own in ("FOO=1 %command%", "--raw"):
+            self.set_options(own)
+            self.run_script()
+            self.assertEqual(self.options(), own)
+        for own in (None, ""):
+            with self.subTest(own=own):
+                self.marker.unlink(missing_ok=True)
+                self.set_options(own)
+                self.defaults({GAME: DEFAULT})
+                self.run_script()
+                self.assertEqual(self.options(), DEFAULT_OPTIONS)
+                config, marker = self.config.read_bytes(), self.marker.read_bytes()
+                self.run_script()
+                self.assertEqual((self.config.read_bytes(), self.marker.read_bytes()), (config, marker))
+                # Dropped from a later version
+                self.defaults({})
+                self.run_script()
+                self.assertEqual(self.options(), own)
+
+    def test_clearing_a_default_in_steam_wins(self):
+        self.defaults({GAME: DEFAULT})
         self.run_script()
-        for appid in ("2054970", "3357650", "1293830"):
-            self.assertIsNone(self.app_options(appid))
+        self.set_options("")
+        self.run_script()
+        self.run_script()
+        self.assertEqual(self.options(), "")
+
+    def test_hand_pasted_default_becomes_owned(self):
+        self.defaults({GAME: DEFAULT})
+        self.set_options(DEFAULT_OPTIONS)
+        self.run_script()
+        self.defaults({})
+        self.run_script()
+        self.assertIsNone(self.options())
+
+    def test_profile_words_win_over_the_default(self):
+        self.defaults({GAME: DEFAULT})
+        self.run_script()
+        self.profiles({GAME: {"env": "DXVK_HUD=fps"}})
+        self.run_script()
+        self.assertEqual(self.options(), "VN_PERF=a,b DXVK_HUD=fps " + DEFAULT["command"])
+        self.profiles({})
+        self.run_script()
+        self.assertEqual(self.options(), DEFAULT_OPTIONS)
+        # With options of the user's own the profile still applies, the default does not.
+        self.marker.unlink()
+        self.set_options("USER=1 %command%")
+        self.profiles({GAME: {"env": "DXVK_HUD=fps"}})
+        self.run_script()
+        self.assertEqual(self.options(), "DXVK_HUD=fps USER=1 %command%")
 
     def test_builtin_entries_of_older_versions_go(self):
         words = list(titles.LEGACY_WORDS)

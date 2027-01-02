@@ -232,9 +232,9 @@ Each component, its pinned upstream and what its patches do are described in
 6. For a larger change (a new feature, a new patch series, a different default), open an issue first so
    the approach is agreed before the work.
 
-**No exceptions for single games or engines.** A fix must not know which program it serves: no checks of a
-game's name, Steam App ID, executable, `applicationName` or `pEngineName`, no built-in per-title launch
-options, and no feature reported as supported only for one title. A game shows the
+**No exceptions for single games or engines in the code.** A fix must not know which program it serves: no
+checks of a game's name, Steam App ID, executable, `applicationName` or `pEngineName`, and no feature
+reported as supported only for one title. A game shows the
 problem; the fix goes where the cause is and helps every program that does the same:
 
 - find what the game does that we handle wrongly (an API call, a shader construct, a limit, a timing), and
@@ -247,8 +247,16 @@ problem; the fix goes where the cause is and helps every program that does the s
 
 Naming the game in a commit message, a comment or a test is fine: that is the evidence. Settings a user
 chooses for a game (launch options, per-game profiles) are the user's, not exceptions. A pull request that
-needs such an exception is not merged; describe the cause in an issue instead, and we will look for the
-general fix together.
+needs an exception in the code is not merged; describe the cause in an issue instead, and we will look for
+the general fix together.
+
+**Default launch options for a game** go into one file,
+`guest/layer/usr/lib/steamac/launch-options.json`, and nowhere else. An entry has only what a user could type
+into Steam's launch options: `env` (`NAME=value` words) and `command` (what follows them, with `%command%`).
+`reason` says what goes wrong without it, `tested` where it was tried: the Mac, the driver, and how far the
+game got. Use it when the game needs to be started differently, or while there is no general fix. When there
+is one, remove the entry in the same pull request. `python3 scripts/test/steam-title-defaults.py` checks the
+file.
 
 If the change affects what users see or do, update the English, Russian and Simplified Chinese README
 and manual in the same pull request, or say which translations are still needed.

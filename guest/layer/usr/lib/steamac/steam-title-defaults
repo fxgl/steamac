@@ -1,21 +1,25 @@
 #!/usr/bin/python3
-"""Put the launch words of the user's per-game profiles in front of Steam's launch options.
+"""Set Steam's launch options from the user's per-game profiles and from launch-options.json.
 
 Steam passes leading launch-option assignments to a shell before reaper and
 `steam-launch-wrapper`. The value lives in the account's UserLocalConfigStore
 (userdata/<account>/config/localconfig.vdf) under
 Software/Valve/Steam/apps/<appid>/LaunchOptions.
 
-There are no built-in entries: what every game needs is set for every game
-(steam-gpu-features), and what one game needs is the user's choice.
+launch-options.json has the defaults for single games, appid -> {game, env, command, reason, tested}:
+"env" are NAME=value words, "command" is what follows them ("%command%" if left out). It is the only
+place for them (CONTRIBUTING.md, Pull requests); this script knows no game. A default applies only
+where the user has no launch options; a profile's words are added to it and win over the same names.
 
 An observed user edit wins: the value we last wrote is remembered per account in
 ~/.config/steamac/title-defaults.json; if a title's LaunchOptions changed since, this script leaves
 it alone from then on (the marker file itself is the only state it keeps). Launch options that
 already carry the words are recorded as ours too, so removing them later is an edit that wins.
 
-Removing a profile restores the prior launch options, and so does an entry of an
-older version that had built-in ones. Each Steam start uses steam-profiles-wait's snapshot.
+Removing a profile or a default restores the prior launch options. Each Steam start uses
+steam-profiles-wait's snapshot.
+
+Test override: STEAMAC_LAUNCH_OPTIONS.
 """
 import json
 import os
@@ -31,17 +35,21 @@ VDF_PATH = ("UserLocalConfigStore", "Software", "Valve", "Steam", "apps")
 LEGACY_WORDS = ("VKD3D_DISABLE_EXTENSIONS=", "VKD3D_FEATURE_LEVEL=12_1", "VKD3D_SHADER_MODEL=6_6")
 
 
-def want_launch_options(current, needed):
-    """The LaunchOptions value to write, or None to leave the title alone."""
-    if current:
-        if "%command%" not in current:
+def launch_options(own, profile, default):
+    """The value for a game: the user's own launch options (or None), its profile's words, its default."""
+    if own:
+        if not profile or all(word in own.split() for word in profile):
+            return own
+        if "%command%" not in own:
             # Raw arguments: prefixing environment words would change what Steam runs.
             print("steam-title-defaults: launch options without %command%, leaving them", file=sys.stderr)
-            return None
-        if all(word in current.split() for word in needed):
-            return None
-        return " ".join(needed) + " " + current.lstrip()
-    return " ".join(needed) + " %command%"
+            return own
+        return " ".join(profile) + " " + own.lstrip()
+    if not profile and not default:
+        return own
+    words, command = default or ((), "%command%")
+    names = {word.split("=", 1)[0] for word in profile}
+    return " ".join((*(word for word in words if word.split("=", 1)[0] not in names), *profile, command))
 
 
 def without_defaults(current, needed):
@@ -73,6 +81,23 @@ def load_state(path):
         return {}
 
 
+def env_words(text):
+    words = []
+    for word in text.split():
+        name, value = word.split("=", 1)
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError("invalid environment name")
+        # Values are data, not shell code (including telemetry's allowed ';').
+        words.append(name + "=" + (shlex.quote(value) if value else ""))
+    return tuple(words)
+
+
+def title_defaults():
+    path = Path(os.environ.get("STEAMAC_LAUNCH_OPTIONS") or Path(__file__).with_name("launch-options.json"))
+    return {appid: (env_words(entry.get("env", "")), entry.get("command", "%command%"))
+            for appid, entry in json.loads(path.read_text()).items()}
+
+
 def profile_titles():
     persisted = Path.home() / ".config/steamac/game-profiles.json"
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/" + str(os.getuid())) / "steamac/game-profiles.json"
@@ -80,26 +105,14 @@ def profile_titles():
     if not path.exists() or not path.stat().st_size:
         return {}
     profiles = json.loads(path.read_text())
-    result = {}
-    for appid, profile in profiles["games"].items():
-        if "env" not in profile:
-            continue
-        words = []
-        for word in profile["env"].split():
-            name, value = word.split("=", 1)
-            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-                raise ValueError("invalid profile environment name")
-            # Values are data, not shell code (including telemetry's allowed ';').
-            words.append(name + "=" + (shlex.quote(value) if value else ""))
-        result[appid] = tuple(words)
-    return result
+    return {appid: env_words(profile["env"]) for appid, profile in profiles["games"].items() if "env" in profile}
 
 
 def main():
     home = Path.home()
     marker_path = home / ".config/steamac/title-defaults.json"
     state = load_state(marker_path)
-    sources = profile_titles()
+    profiles, defaults = profile_titles(), title_defaults()
     for config in sorted((home / ".local/share/Steam/userdata").glob("[0-9]*/config/localconfig.vdf")):
         account = config.parent.parent.name
         if not account.isdecimal():
@@ -109,8 +122,8 @@ def main():
             values, _, _ = vdf_entries(text)
             accounts = state.setdefault("accounts", {})
             written, pending = {}, {}
-            for appid in sorted(set(sources) | set(accounts.get(account, {}))):
-                needed = sources.get(appid, ())
+            for appid in sorted({*profiles, *defaults, *accounts.get(account, {})}):
+                profile, default = profiles.get(appid, ()), defaults.get(appid)
                 path = (*VDF_PATH, appid, "LaunchOptions")
                 stored = values.get(tuple(part.lower() for part in path))
                 current = stored[0] if stored else None
@@ -121,26 +134,24 @@ def main():
                         marker["user"] = True
                         print("steam-title-defaults: keeping " + appid + " launch options (user edit)", file=sys.stderr)
                     continue
+                # Always build from the user's own value, not from our last one: a changed
+                # profile replaces its assignments instead of accumulating them.
                 owned = "last" in marker and marker.get("active", True)
-                wanted = want_launch_options(current, needed) if needed else None
-                if not owned and wanted is None:
-                    if not needed or not current or "%command%" not in current:
-                        continue
-                    # Hand-added defaults become ours, too: removing them later is a user edit.
-                    owned = True
                 if owned:
-                    previous = marker.get("previous", without_defaults(current, marker.get("words") or needed or LEGACY_WORDS))
-                    if not needed:
-                        wanted = previous
-                        next_marker = dict(marker, previous=previous, last=wanted, active=False)
-                    else:
-                        # Rebuild from the baseline, not our old words: a changed
-                        # profile replaces its assignments instead of accumulating them.
-                        wanted = want_launch_options(previous, needed)
-                        wanted = previous if wanted is None else wanted
-                        next_marker = dict(marker, previous=previous, last=wanted, active=True, words=needed)
+                    previous = marker.get("previous", without_defaults(current, marker.get("words") or profile or LEGACY_WORDS))
+                # Hand-added defaults become ours, too: removing them later is a user edit.
+                elif default and current == launch_options(None, profile, default):
+                    owned, previous = True, None
+                elif profile and current and "%command%" in current and all(word in current.split() for word in profile):
+                    owned, previous = True, without_defaults(current, profile)
                 else:
-                    next_marker = dict(marker, previous=current, last=wanted, active=True, words=needed)
+                    previous = current
+                wanted = launch_options(previous, profile, default)
+                if not owned and wanted == current:
+                    continue
+                next_marker = dict(marker, previous=previous, last=wanted, active=bool(profile or default and not previous))
+                if next_marker["active"]:
+                    next_marker["words"] = profile
                 if wanted != current:
                     text = vdf_set(text, path, wanted)
                     written[appid] = wanted

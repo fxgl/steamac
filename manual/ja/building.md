@@ -147,6 +147,9 @@ ExecStartPre) が `"IdleScreensaverACSeconds" "0"` と `"IdleScreensaverBatteryS
 `/usr/lib/steamac/steam-title-defaults` は、ユーザーのゲームプロファイルの語をタイトルの Steam 起動オプション
 (`%command%`) の前に付け加えます。既存の値は置き換えず、`%command%` を含まない値はそのままにし、後から Steam で
 行った編集が優先されます (マーカー `~/.config/steamac/title-defaults.json`。以前の値もここに保持されます)。
+起動オプションのないゲームには `/usr/lib/steamac/launch-options.json` の項目が使われます。ゲームごとの既定値を
+置く場所はここだけです。各項目には `game`、`env`、`command`、`reason`、`tested` があり、プロファイルの語は `env` の
+同じ名前より優先されます。テスト: `scripts/test/steam-title-defaults.py`。
 
 SteamOS は Mac のタイムゾーンと 12/24 時間の時刻形式を引き継ぎます (Settings → Launcher
 **Use the Mac's time zone and clock format**。デフォルトでオンで、次回の起動時に適用されます)。

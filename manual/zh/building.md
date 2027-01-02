@@ -135,6 +135,9 @@ Escape。启动器的鼠标、数位板与键盘会重置 Steam 的计时，但�
 `/usr/lib/steamac/steam-title-defaults` 把用户游戏配置中的启动选项加到游戏的 Steam 启动选项（`%command%`）
 前面。已有的值只在前面追加、不会被替换，不含 `%command%` 的值不受影响，用户之后在 Steam 中的修改优先
 （标记 `~/.config/steamac/title-defaults.json`，其中也保存原值）。
+没有启动选项的游戏会使用 `/usr/lib/steamac/launch-options.json` 中的对应条目，这是单个游戏默认值的唯一位置。
+每个条目包含 `game`、`env`、`command`、`reason` 和 `tested`；配置中的同名变量优先于 `env`。
+测试：`scripts/test/steam-title-defaults.py`。
 
 SteamOS 采用 Mac 的时区和 12/24 小时制（设置 → 启动器中
 **使用 Mac 的时区和时钟格式**，默认开启，下次启动生效）。
